@@ -52,10 +52,21 @@ interface OpenWithdrawal {
   failed: boolean;
   /** The meeting has had another connection, or none, since: how it ends says nothing about the connection of now. */
   isLeft: boolean;
+  /** The person has left the meeting since. */
+  isOut: boolean;
+  /** Its last try had no answer, or one that says nothing about the next try. */
+  isUnanswered: boolean;
+  /** It goes on beyond the usual tries. */
+  isLate: boolean;
+  /** Whether the page takes the recording to be over. */
+  isOver(): boolean;
+  /** Starts the tries again after they have ended without an answer. */
+  goOn(): void;
 }
 
 const MAX_STAY_REVISION = 1_000_000;
 const RETRY_WAITS_MS = [1000, 4000];
+const LONGEST_WAIT_MS = 30_000;
 const MAX_RESENDS = 3;
 
 const entries = new Map<string, Entry>();
@@ -135,6 +146,9 @@ function settle(target: ConsentTarget, entry: Entry, status: 'stored' | 'refused
 const isTurnedDown = (err: unknown): boolean => isApiError(err) && err.status >= 400 && err.status < 500;
 
 const isRefusal = (err: unknown): boolean => isApiError(err) && (err.status === 404 || err.status === 409);
+
+/** Turned down for now only: a session that has run out, a request that was too slow, too many requests. */
+const mayPassLater = (err: unknown): boolean => !isTurnedDown(err) || (isApiError(err) && [401, 408, 429].includes(err.status));
 
 /** Also ends when the delivery is dropped, so the caller has to look at the job after it. */
 const wait = (entry: Entry, ms: number): Promise<void> =>
@@ -270,9 +284,13 @@ export function noteHostStart(recordingId: string, connectionId: string): void {
   notify();
 }
 
+/** Whether it goes on after the usual tries: on a connection that the page has left nobody can press again. */
+const goesOn = (block: OpenWithdrawal): boolean => block.isLeft && !block.isOut && block.isUnanswered;
+
 async function deliverWithdraw(
   target: ConsentTarget,
   entry: Entry,
+  block: OpenWithdrawal,
   turnOffTracks: () => Promise<void>
 ): Promise<'done' | WithdrawFailure | null> {
   const job = entry.job;
@@ -283,28 +301,57 @@ async function deliverWithdraw(
     try {
       const answer = await put(target, entry, 'withdraw', revision);
       if (answer.decision === 'withdraw') return 'done';
+      block.isUnanswered = false;
       if (resends === MAX_RESENDS) return 'failed';
       resends += 1;
       failures = 0;
       revision = entry.revision + 1;
     } catch (err) {
+      block.isUnanswered = mayPassLater(err);
       if (isApiError(err, 'recording_withdrawal_not_supported')) return 'unsupported';
       if (isRefusal(err)) return 'failed';
       // The person asked to stop, so their devices do not wait for the retries.
       await turnOffTracks();
       failures += 1;
-      if (failures > RETRY_WAITS_MS.length) return 'failed';
-      await wait(entry, RETRY_WAITS_MS[failures - 1]!);
-      if (entry.job !== job) return null;
+      const isLast = failures > RETRY_WAITS_MS.length;
+      if (isLast && !goesOn(block)) return 'failed';
+      block.isLate ||= isLast;
+      do {
+        await wait(entry, RETRY_WAITS_MS[failures - 1] ?? Math.min(1000 * 2 ** failures, LONGEST_WAIT_MS));
+        if (entry.job !== job) return null;
+        if (isLast && !goesOn(block)) return 'failed';
+        // The server can name the same recording again.
+      } while (isLast && block.isOver());
     }
   }
 }
 
+/** Sends the withdrawal of a connection until it has an outcome. Null when that says nothing about the connection of now. */
+async function carryOut(
+  target: ConsentTarget, entry: Entry, block: OpenWithdrawal, turnOffTracks: () => Promise<void>
+): Promise<'done' | WithdrawFailure | null> {
+  const key = keyOf(target.recordingId, target.connectionId);
+  const outcome = await deliverWithdraw(target, entry, block, turnOffTracks);
+  // A reset drops the entry: the answer then belongs to nobody.
+  if (outcome === null || entries.get(key) !== entry) return null;
+  entry.isWithdrawing = false;
+  // The notice that is open by then is not read out again for a late answer.
+  if (outcome === 'done' && !block.isLate) withdrawn.add(target.recordingId);
+  if (!block.isLeft) return outcome;
+  // The person has been asked again since, and that answer stands.
+  blocked.delete(key);
+  notify();
+  return null;
+}
+
 /**
  * Done only when the server answers `withdraw`: the recorder leaves the person out and the notice asks
- * again. Any refusal and any failure turns the devices off, until a withdrawal or a new Stay is stored.
+ * again. Any refusal and any failure turns the devices off, until a withdrawal or a new Stay is stored. `onRefused` runs
+ * in the step in which the page offers to try again.
  */
-export async function withdrawConsent(target: ConsentTarget, turnOffTracks: () => Promise<void>): Promise<'done' | WithdrawFailure | null> {
+export async function withdrawConsent(
+  target: ConsentTarget, turnOffTracks: () => Promise<void>, { onRefused, isOver }: { onRefused?: () => void; isOver?: () => boolean } = {}
+): Promise<'done' | WithdrawFailure | null> {
   const { meetingId, recordingId, connectionId } = target;
   const key = keyOf(recordingId, connectionId);
   const entry = entryOf(recordingId, connectionId);
@@ -315,22 +362,22 @@ export async function withdrawConsent(target: ConsentTarget, turnOffTracks: () =
   entry.withdrawFailure = null;
   // What became of a Stay before it no longer matters.
   if (entry.isStopped) entry.notStored = false;
-  const block: OpenWithdrawal = { meetingId, recordingId, connectionId, failed: false, isLeft: false };
+  const block: OpenWithdrawal = {
+    meetingId, recordingId, connectionId, failed: false, isLeft: false, isOut: false, isUnanswered: false, isLate: false,
+    isOver: isOver ?? (() => false),
+    goOn: () => {
+      cancel(entry);
+      Object.assign(block, { failed: false, isLate: true });
+      entry.isWithdrawing = true;
+      void carryOut(target, entry, block, async () => {});
+    },
+  };
   blocked.set(key, block);
   notify();
 
   const turnOffOwnTracks = async () => { if (!block.isLeft) await turnOffTracks(); };
-  const outcome = await deliverWithdraw(target, entry, turnOffOwnTracks);
-  // A reset drops the entry: the answer then belongs to nobody.
-  if (outcome === null || entries.get(key) !== entry) return null;
-  entry.isWithdrawing = false;
-  if (outcome === 'done') withdrawn.add(recordingId);
-  if (block.isLeft) {
-    // The person has been asked again since, and that answer stands.
-    blocked.delete(key);
-    notify();
-    return null;
-  }
+  const outcome = await carryOut(target, entry, block, turnOffOwnTracks);
+  if (outcome === null) return null;
   if (outcome === 'done') {
     entry.notStored = false;
     entry.isStopped = false;
@@ -344,6 +391,7 @@ export async function withdrawConsent(target: ConsentTarget, turnOffTracks: () =
   entry.isStopped = true;
   block.failed = true;
   const goingOff = turnOffOwnTracks();
+  onRefused?.();
   notify();
   await goingOff;
   return block.isLeft ? null : outcome;
@@ -351,13 +399,18 @@ export async function withdrawConsent(target: ConsentTarget, turnOffTracks: () =
 
 /**
  * A new or lost connection makes the notice ask again after a withdrawal that was not stored or has no answer yet, so
- * the next connection sends no Stay by itself. A delivery under way goes on.
+ * the next connection sends no Stay by itself. The withdrawal goes on until it is stored, the server has turned it down,
+ * the recording is over or the person leaves the meeting.
  */
 export function observeConnection(meetingId: string, connectionId: string | null): void {
   for (const [key, block] of [...blocked]) {
-    if (block.meetingId !== meetingId || block.isLeft || block.connectionId === connectionId) continue;
+    if (block.meetingId !== meetingId) continue;
+    block.isOut ||= connectionId === null;
+    if (block.isLeft || block.connectionId === connectionId) continue;
     block.isLeft = true;
-    if (block.failed) blocked.delete(key);
+    // A Stay that is under way was pressed later.
+    if (block.failed && goesOn(block) && entries.get(key)?.status !== 'sending') block.goOn();
+    else if (block.failed) blocked.delete(key);
     forgetRecordingConsent(block.recordingId);
     notify();
   }

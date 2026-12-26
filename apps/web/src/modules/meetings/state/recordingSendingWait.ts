@@ -53,7 +53,7 @@ export function holdSending(
   return hold;
 }
 
-/** The devices are off now and the page says so, so the wait itself is no longer named. It goes on. */
+/** The page says that the devices stay off, so the wait itself is no longer named. It goes on, and a next press takes over from it. */
 export function keepAfterRefusal(hold: SendingHold): void {
   clearTimeout(hold.namedTimer);
   hold.isLong = false;

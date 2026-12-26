@@ -7,7 +7,7 @@
  * decision after it (keptTracks.ts).
  *
  * The browser can refuse to put the track of a device on the sender that it had before. Microphone and camera then get
- * a new capture on a sender of their own.
+ * a new capture on a sender of their own. A share is stopped, and the call that started it fails.
  */
 import type { KeptTracks } from './keptTracks';
 import type { SenderGate } from './senderGate';
@@ -39,11 +39,15 @@ const SOURCES: Record<SwitchName, string[]> = {
 export function followDeviceSwitches(participant: SwitchingParticipant, kept: KeptTracks | undefined, { gate, onOff, unpublish }: Senders): DeviceSwitches {
   const off = new Set<string>();
   const turningOn: string[] = [];
+  /** The tracks that their senders do not carry. On a connection that is being replaced the senders do not say. */
+  const findSilent = async (sources: string[], hasFailed = false) => {
+    if (!gate || kept?.isWaiting()) return [];
+    const missing = await gate.missing({ sources, isAskedAgain: !hasFailed });
+    return kept?.isWaiting() ? [] : missing;
+  };
   /** Takes back a track that its sender does not carry. A new capture that never got there is stopped as well. */
   const takeBackSilent = async (sources: string[], hasFailed: boolean): Promise<boolean> => {
-    if (!gate || kept?.isWaiting()) return false;
-    const missing = await gate.missing({ sources, isAskedAgain: !hasFailed });
-    if (kept?.isWaiting()) return false;
+    const missing = await findSilent(sources, hasFailed);
     await Promise.all(missing.map(async ({ track, wanted }) => {
       wanted.stop?.();
       await unpublish(track)?.catch(() => undefined);
@@ -58,8 +62,14 @@ export function followDeviceSwitches(participant: SwitchingParticipant, kept: Ke
     let lastOff = 0;
     const turnOn = async (call: number, rest: unknown[]): Promise<unknown> => {
       const answer = await turn(true, ...rest).then((value) => ({ value }), (error: unknown) => ({ error }));
-      if (name !== 'setScreenShareEnabled' && (await takeBackSilent(SOURCES[name], 'error' in answer)) && lastOff < call) return turn(true, ...rest);
+      const isShare = name === 'setScreenShareEnabled';
+      if (!isShare && (await takeBackSilent(SOURCES[name], 'error' in answer)) && lastOff < call) return turn(true, ...rest);
       if ('error' in answer) throw answer.error;
+      // Picture and sound of a share are one thing, and the browser starts another one only from a click.
+      if (isShare && (await findSilent(SOURCES[name])).length > 0 && lastOff < call) {
+        await participant[name]?.(false);
+        throw new Error('The browser did not send the whole share');
+      }
       return answer.value;
     };
     participant[name] = async (on, ...rest) => {

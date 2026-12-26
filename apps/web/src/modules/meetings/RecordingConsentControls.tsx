@@ -29,9 +29,9 @@ const STAY_TEXT: Record<NonNullable<RecordingConsentControlsState['stayLine']>, 
 
 const WITHDRAW_FAILURE_TEXT: Record<NonNullable<RecordingConsentControlsState['withdrawFailure']>, string> = {
   failed:
-    'Could not withdraw your consent. Please try again. Your microphone, camera and screen share were turned off.',
+    'Could not withdraw your consent. Please try again. Your microphone, camera and screen share are not being sent.',
   unsupported:
-    'Could not withdraw your consent. Your microphone, camera and screen share were turned off. Leave the meeting if you no longer want to be recorded.',
+    'Could not withdraw your consent. Your microphone, camera and screen share are not being sent. Leave the meeting if you no longer want to be recorded.',
 };
 
 function devicesBackText({ mic, camera }: DevicesBack): string {
@@ -104,12 +104,13 @@ export const RecordingConsentControls: React.FC<{ controls?: RecordingConsentCon
   return (
     <div className={cn(!isEmpty && 'flex shrink-0 flex-col gap-2 border-t border-border bg-card px-3 py-2 text-xs')}>
       {/* Always on the page: a screen reader announces a change inside a region that it knows already. */}
-      <div aria-live="polite" className={cn(!line && 'sr-only')}>
+      <div aria-live="polite" className={cn(line || withdrawFailure ? 'flex flex-col gap-2' : 'sr-only')}>
         {line && (
           <p data-testid="recording-check" className="text-foreground">
             {line}
           </p>
         )}
+        {withdrawFailure && <p className="text-destructive">{WITHDRAW_FAILURE_TEXT[withdrawFailure]}</p>}
       </div>
       {stayLine && (
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -122,11 +123,6 @@ export const RecordingConsentControls: React.FC<{ controls?: RecordingConsentCon
             </Button>
           )}
         </div>
-      )}
-      {withdrawFailure && (
-        <p role="alert" className="text-destructive">
-          {WITHDRAW_FAILURE_TEXT[withdrawFailure]}
-        </p>
       )}
       {(canWithdraw || canStay) && (
         <div className="flex flex-wrap items-center justify-between gap-2">
