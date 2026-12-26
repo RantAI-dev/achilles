@@ -686,6 +686,11 @@ async fn the_highest_revision_wins_whatever_the_order_of_arrival() {
         (withdraw("again", 2), 60),
         (stay("again", 3), 40),
         (withdraw("again", 4), 50),
+        // The same order, but the clock had come far enough, so the second Stay held for a while.
+        (stay("held", 1), 10),
+        (withdraw("held", 2), 60),
+        (stay("held", 3), 40),
+        (withdraw("held", 4), 70),
         // A withdrawal and a Stay in the same microsecond do not touch either.
         (stay("both", 1), 10),
         (withdraw("both", 2), 40),
@@ -716,12 +721,15 @@ async fn the_highest_revision_wins_whatever_the_order_of_arrival() {
             ("both".to_owned(), 10, Some(40)),
             ("both".to_owned(), 41, None),
             ("gone".to_owned(), 30, None),
+            ("held".to_owned(), 10, Some(40)),
+            ("held".to_owned(), 61, Some(70)),
             ("skip".to_owned(), 10, Some(30)),
             ("twice".to_owned(), 10, Some(25)),
             ("twice".to_owned(), 25, None),
         ]
     );
-    // Every withdrawal has the time of its own row, and says when a Stay before it has a later one.
+    // Every withdrawal has the time of its own row, and says when a Stay before it begins later. The
+    // second Stay of "again" has the time 40 and holds from 61, so 50 lies before it.
     let ben = ben.participant_id.hyphenated().to_string();
     let withdrawals: Vec<(&str, i64, bool)> = view
         .withdrawals
@@ -733,10 +741,12 @@ async fn the_highest_revision_wins_whatever_the_order_of_arrival() {
         withdrawals,
         [
             ("again", 60, false),
-            ("again", 50, false),
+            ("again", 50, true),
             ("back", 60, false),
             ("both", 40, false),
             ("gone", 20, true),
+            ("held", 60, false),
+            ("held", 70, false),
             ("late", 10, true),
             ("same", 10, false),
             ("skip", 40, false),
