@@ -1,6 +1,6 @@
 // What goes out while a withdrawal is not stored and the server names a recording: the same one again, or the next one.
 import { afterAll, afterEach, beforeEach, describe, expect, it as test, jest, mock } from 'bun:test';
-import { act, cleanup } from '@testing-library/react';
+import { act, cleanup, screen } from '@testing-library/react';
 import { ApiError } from '../../../api/errors';
 import { resetRecordingConsentSend } from '../state/recordingConsentSend';
 import { resetRecordingConsent } from '../state/recordingState';
@@ -208,7 +208,8 @@ describe('a share that the server has not confirmed when a notice opens, with no
 });
 
 describe('what a screen reader says after a refusal', () => {
-  const lines = () => [...document.querySelectorAll('[aria-live="polite"]')].map((node) => node.textContent).filter(Boolean).join(' ');
+  const announcers = () => [...document.querySelectorAll('[aria-live="polite"], [role="alert"]')].map((node) => node.textContent).filter(Boolean);
+  const lines = () => announcers().join(' ');
   for (const [name, code] of [['turned down', 'conflict'], ['not supported', 'recording_withdrawal_not_supported']] as const) {
     for (const isStopping of [false, true]) {
       it(`is one text, and it stays (${name}${isStopping ? ', while the recording stops' : ''})`, async () => {
@@ -227,16 +228,45 @@ describe('what a screen reader says after a refusal', () => {
         const watch = new MutationObserver(() => { if (said.at(-1) !== lines()) said.push(lines()); });
         watch.observe(document.body, { subtree: true, childList: true, characterData: true });
         await answer();
+        expect([page.live(), page.sending()]).toEqual(['camera', 'nothing']);
+        const whileSwitching = lines();
+        expect([announcers().length, /turned off/.test(whileSwitching)]).toEqual([1, false]);
         letGo();
         await settle();
         await page.pass(3_000);
         watch.disconnect();
-        expect(said).toEqual([lines()]);
-        expect(lines().length).toBeGreaterThan(0);
+        expect([said, whileSwitching]).toEqual([[lines()], lines()]);
+        expect(lines()).toContain('Could not withdraw your consent.');
         page.stop();
       });
     }
   }
+});
+
+describe('the way out after a refusal', () => {
+  it('works from the moment the page offers it, while a camera is still going off', async () => {
+    const { page } = await agreed();
+    const button = () => screen.queryByRole('button', { name: 'Withdraw consent' });
+    let letGo = () => {};
+    FakeRoom.cameraOff = new Promise((resolve) => { letGo = resolve; });
+    await withdrawn(page, true);
+    expect([page.live(), button()?.getAttribute('aria-disabled')]).toEqual(['camera', null]);
+    const sent = page.sent().length;
+    const answer = page.holdWithdrawal(refuse('conflict'));
+    await act(async () => { button()!.click(); });
+    await settle();
+    // The end of the first withdrawal says nothing about the second.
+    letGo();
+    await settle();
+    expect([page.sent().length - sent, button()?.getAttribute('aria-disabled'), page.sending()]).toEqual([1, 'true', 'nothing']);
+    await page.withdraw();
+    expect(page.sent().length - sent).toBe(1);
+    await answer();
+    page.withdrawalAnswer();
+    await page.withdraw();
+    expect([page.sent().length - sent, page.notice()]).toEqual([2, 'rec-1']);
+    page.stop();
+  });
 });
 
 describe('two devices that could not send again', () => {

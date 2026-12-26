@@ -354,9 +354,10 @@ describe('recording consent state machine', () => {
     });
 
     await waitFor(() => expect(screen.getByTestId('prompt-reason').textContent).toBe('reconnect'));
-    expect(sess.micCalls).toEqual([false]);
-    expect(sess.camCalls).toEqual([false]);
-    expect(sess.screenCalls).toEqual([false]);
+    // Once with the snapshot after the cut, and once more when the notice opens.
+    expect(sess.micCalls).toEqual([false, false]);
+    expect(sess.camCalls).toEqual([false, false]);
+    expect(sess.screenCalls).toEqual([false, false]);
     expect(screen.getByTestId('prompt-mic').textContent).toBe('true');
     expect(screen.getByTestId('prompt-cam').textContent).toBe('true');
     expect(screen.getByTestId('prompt-screen').textContent).toBe('true');
@@ -364,9 +365,9 @@ describe('recording consent state machine', () => {
     // Stay restores mic & cam, leaves screen share off.
     await user.click(screen.getByRole('button', { name: 'Stay' }));
     await waitFor(() => expect(screen.getByTestId('prompt-reason').textContent).toBe('none'));
-    expect(sess.micCalls).toEqual([false, true]);
-    expect(sess.camCalls).toEqual([false, true]);
-    expect(sess.screenCalls).toEqual([false]);
+    expect(sess.micCalls).toEqual([false, false, true]);
+    expect(sess.camCalls).toEqual([false, false, true]);
+    expect(sess.screenCalls).toEqual([false, false]);
     expect(screen.getByTestId('local-screen').textContent).toBe('false');
 
     // First recording ends before a second recording starts while disconnected.
@@ -392,8 +393,8 @@ describe('recording consent state machine', () => {
 
     await user.click(screen.getByRole('button', { name: 'Stay' }));
     await waitFor(() => expect(screen.getByTestId('prompt-reason').textContent).toBe('none'));
-    expect(sess.micCalls).toEqual([false]); // NOT re-enabled because mutedByHost
-    expect(sess.camCalls).toEqual([false, true]);
+    expect(sess.micCalls).toEqual([false, false]); // NOT re-enabled because mutedByHost
+    expect(sess.camCalls).toEqual([false, false, true]);
     h.stop();
   });
 

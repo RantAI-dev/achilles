@@ -12,8 +12,8 @@ import { alsoBesideCall, createHarness, makeActiveRec, makeMeeting, type Consent
 const WITHDRAW = 'Withdraw consent';
 const FAILED = /Could not withdraw your consent\. Please try again\./;
 const CANNOT_WITHDRAW =
-  'Could not withdraw your consent. Your microphone, camera and screen share were turned off. Leave the meeting if you no longer want to be recorded.';
-const TURNED_OFF = /Your microphone, camera and screen share were turned off\./;
+  'Could not withdraw your consent. Your microphone, camera and screen share are not being sent. Leave the meeting if you no longer want to be recorded.';
+const TURNED_OFF = /Your microphone, camera and screen share are not being sent\./;
 const NOT_STORED = 'Your answer could not be stored, so you are not being recorded.';
 
 const it = alsoBesideCall(test);
