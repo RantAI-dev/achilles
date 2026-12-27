@@ -2,7 +2,7 @@
 // types, refused without field errors) and then their values, one field error each.
 
 import { isItemAnchor } from './docCommentAnchor';
-import type { DocCommentsStore } from './docCommentsStore';
+import type { DocCommentsStore, DocThreadAnchor } from './docCommentsStore';
 import { personHolds, type RequiredRole } from './docCommentsAccess';
 import type { CallerContext } from './handlers/auth';
 import { charLength, type FieldError, fieldError, parseUuid, trimWhitespace } from './http';
@@ -14,6 +14,8 @@ const MAX_QUOTED_TEXT_CHARS = 500;
 const MAX_MENTION_IDS = 20;
 // Every control character but `\n` and `\t`.
 const DISALLOWED_CONTROL_RE = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/;
+// An id of a deck, as the server checks it. Not taken from a deck or sheet model: the start bundle holds none.
+const DECK_ID_RE = /^[A-Za-z0-9_-]{1,16}$/;
 
 type Json = Record<string, unknown>;
 
@@ -30,25 +32,44 @@ function idList(value: unknown): string[] | null | undefined {
 }
 
 export interface ThreadShape {
-  anchorStart: string;
-  anchorEnd: string;
-  generation: number;
-  quotedText: string;
+  anchor: DocThreadAnchor;
   body: string;
   mentionUserIds: string[] | null;
 }
 
+function isObject(value: unknown): value is Json {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** What the create bodies of both kinds share. */
+function threadRest(obj: Json): { body: string; mentionUserIds: string[] | null } | null {
+  const mentionUserIds = idList(obj.mentionUserIds);
+  if (typeof obj.body !== 'string' || mentionUserIds === undefined) return null;
+  return { body: obj.body, mentionUserIds };
+}
+
 export function threadShape(obj: Json): ThreadShape | null {
   if (!hasExactly(obj, ['anchor', 'generation', 'quotedText', 'body', 'mentionUserIds'])) return null;
-  const { anchor, generation, quotedText, body } = obj;
-  if (typeof anchor !== 'object' || anchor === null || Array.isArray(anchor)) return null;
-  if (!hasExactly(anchor as Json, ['start', 'end'])) return null;
-  const { start, end } = anchor as Json;
-  const mentionUserIds = idList(obj.mentionUserIds);
+  const { anchor, generation, quotedText } = obj;
+  if (!isObject(anchor) || !hasExactly(anchor, ['start', 'end'])) return null;
+  const { start, end } = anchor;
+  const rest = threadRest(obj);
   if (typeof start !== 'string' || typeof end !== 'string' || typeof generation !== 'number') return null;
-  if (!Number.isInteger(generation) || typeof quotedText !== 'string' || typeof body !== 'string') return null;
-  if (mentionUserIds === undefined) return null;
-  return { anchorStart: start, anchorEnd: end, generation, quotedText, body, mentionUserIds };
+  if (!Number.isInteger(generation) || typeof quotedText !== 'string' || rest === null) return null;
+  return { anchor: { kind: 'text', start, end, generation, quotedText }, ...rest };
+}
+
+export function slideThreadShape(obj: Json): ThreadShape | null {
+  if (!hasExactly(obj, ['anchor', 'quotedText', 'body', 'mentionUserIds'])) return null;
+  const { anchor } = obj;
+  if (!isObject(anchor) || !hasExactly(anchor, ['pageId', 'elementId'])) return null;
+  const { pageId } = anchor;
+  const elementId = anchor.elementId ?? null;
+  const quotedText = obj.quotedText ?? null;
+  const rest = threadRest(obj);
+  if (typeof pageId !== 'string' || (elementId !== null && typeof elementId !== 'string')) return null;
+  if ((quotedText !== null && typeof quotedText !== 'string') || rest === null) return null;
+  return { anchor: { kind: 'slide', pageId, elementId, quotedText }, ...rest };
 }
 
 /** The body of a reply and of an edit. */
@@ -80,18 +101,31 @@ export function checkBody(raw: string, errors: FieldError[]): string {
   return body;
 }
 
-export function checkThreadValues(shape: ThreadShape, errors: FieldError[]): void {
-  for (const [field, value] of [['/anchor/start', shape.anchorStart], ['/anchor/end', shape.anchorEnd]]) {
-    if (!isItemAnchor(value)) {
-      errors.push(fieldError(field, 'invalid', 'Anchor position must be a valid Yjs relative position naming an item.'));
-    }
-  }
-  if (shape.generation < 1) errors.push(fieldError('/generation', 'invalid', 'Generation must be at least 1.'));
-  if (DISALLOWED_CONTROL_RE.test(shape.quotedText)) {
+function checkQuotedText(quotedText: string, errors: FieldError[]): void {
+  if (DISALLOWED_CONTROL_RE.test(quotedText)) {
     errors.push(fieldError('/quotedText', 'invalid', 'Quoted text must not contain control characters.'));
-  } else if (shape.quotedText === '' || charLength(shape.quotedText) > MAX_QUOTED_TEXT_CHARS) {
+  } else if (quotedText === '' || charLength(quotedText) > MAX_QUOTED_TEXT_CHARS) {
     errors.push(fieldError('/quotedText', 'invalid', 'Quoted text must be between 1 and 500 characters.'));
   }
+}
+
+export function checkThreadValues({ anchor }: ThreadShape, errors: FieldError[]): void {
+  if (anchor.kind === 'text') {
+    for (const [field, value] of [['/anchor/start', anchor.start], ['/anchor/end', anchor.end]]) {
+      if (!isItemAnchor(value)) {
+        errors.push(fieldError(field, 'invalid', 'Anchor position must be a valid Yjs relative position naming an item.'));
+      }
+    }
+    if (anchor.generation < 1) errors.push(fieldError('/generation', 'invalid', 'Generation must be at least 1.'));
+  } else {
+    // The form only: the server opens no deck to look for them.
+    for (const [field, id] of [['/anchor/pageId', anchor.pageId], ['/anchor/elementId', anchor.elementId]] as const) {
+      if (id !== null && !DECK_ID_RE.test(id)) {
+        errors.push(fieldError(field, 'invalid', 'An id is 1 to 16 letters, digits, underscores or hyphens.'));
+      }
+    }
+  }
+  if (anchor.quotedText !== null) checkQuotedText(anchor.quotedText, errors);
 }
 
 /** The ids once each, in the order given; `required` also refuses an empty list. */

@@ -1,5 +1,5 @@
 //! A [`Workbook`] from its stored parts: reading rules R1 to R4, R7 and R8, with the merges and
-//! arrays in [`crate::covers`].
+//! arrays in [`crate::covers`] and the filter (R10) in [`crate::filter`].
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -97,6 +97,9 @@ fn sheet(
     covers::drop_covered(&mut stored, &merges);
     let cells = covers::cells(stored, &merges, &row_index, &col_index, array_cells);
 
+    let filter = raw
+        .filter
+        .and_then(|filter| filter.resolve(&row_index, &col_index));
     let row_props = props(raw.row_props, &row_index, styles);
     let col_props = props(raw.col_props, &col_index, styles);
     Sheet {
@@ -113,6 +116,7 @@ fn sheet(
         cells,
         cell_styles,
         merges,
+        filter,
     }
 }
 

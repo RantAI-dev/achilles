@@ -3,7 +3,7 @@ import type { DocSessions } from './sessions';
 
 type Watched = Pick<DocSessions, 'subscribe' | 'needsLeaveQuestion' | 'allStored'>;
 
-function ask(event: BeforeUnloadEvent): void {
+export function askBeforeUnload(event: BeforeUnloadEvent): void {
   event.preventDefault();
   // Browsers before Chrome 119 read only this.
   event.returnValue = '';
@@ -18,8 +18,8 @@ export function askBeforeLosingText(sessions: Watched, page?: Window): void {
     const lost = sessions.needsLeaveQuestion() && !sessions.allStored();
     if (lost === listening) return;
     listening = lost;
-    if (lost) target.addEventListener('beforeunload', ask);
-    else target.removeEventListener('beforeunload', ask);
+    if (lost) target.addEventListener('beforeunload', askBeforeUnload);
+    else target.removeEventListener('beforeunload', askBeforeUnload);
   };
   sessions.subscribe(follow);
   follow();

@@ -7,12 +7,20 @@ import type { DocScreenProps } from './DocScreen';
 const load = () => lazy(() => import('./DocScreen'));
 let Screen = load();
 
-export const EditorLoadFailed: React.FC<{ onRetry: () => void }> = ({ onRetry }) => (
+/** `useOld`: left out, there is no older screen to go back to from here. */
+export const EditorLoadFailed: React.FC<{ onRetry: () => void; useOld?: () => void }> = ({ onRetry, useOld }) => (
   <div role="alert" className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center">
     <p className="text-sm text-muted-foreground">The editor could not be loaded</p>
-    <Button type="button" variant="outline" size="sm" onClick={onRetry}>
-      Try again
-    </Button>
+    <div className="flex flex-wrap items-center justify-center gap-2">
+      <Button type="button" variant="outline" size="sm" onClick={onRetry}>
+        Try again
+      </Button>
+      {useOld && (
+        <Button type="button" variant="ghost" size="sm" onClick={useOld}>
+          Use the old screen
+        </Button>
+      )}
+    </div>
   </div>
 );
 

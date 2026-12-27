@@ -1,4 +1,3 @@
-import { formatUserFacingError, isApiError } from '../../../api/errors';
 import {
   getActiveRecording,
   type ActiveRecordingResponse,
@@ -8,6 +7,7 @@ import {
 } from '../../../api/clients/meetingRecordings';
 import { registerStoreReset } from '../../../store/resetRegistry';
 import type { MeetingRecordingChangedFrame } from './recordingFrame';
+import { clearNaming, isOverSinceJoin, noteNamed } from './recordingNaming';
 
 export interface MonotonicRecordingEntry {
   id: string;
@@ -18,6 +18,7 @@ export interface MonotonicRecordingEntry {
   endedAt: string | null;
   endReason: RecordingEndReason | null;
   updatedAt: string;
+  isConsentEnforced?: boolean;
   receivedAtMs?: number;
   receivedSeq?: number;
 }
@@ -33,6 +34,8 @@ export interface DetailFetchStamp {
   atMs: number;
   seq: number;
   fromFetchStart?: boolean;
+  /** The fetched meeting named an active recording, so the fetch never said that nothing runs. */
+  namesActive?: boolean;
 }
 
 export interface ReconcileActiveRecordingInput {
@@ -83,13 +86,15 @@ function compareIsoTimes(a: string, b: string): number {
   return a > b ? 1 : -1;
 }
 
-const consentedRecordingIds = new Set<string>();
+// Each consent with the meeting whose visit it was given in.
+const consentedRecordingIds = new Map<string, string>();
 const pendingHostStarts = new Map<string, number>();
 const monotonicRecordings = new Map<string, MonotonicRecordingEntry>();
 const latestUnexpectedEnds = new Map<string, MonotonicRecordingEntry>();
 const terminalEventSeqs = new Map<string, number>();
-// Recording ids the server reported in a non-active state. A recording id never becomes active again.
-const endedRecordingKeys = new Set<string>();
+// When an event last said that a recording is over, on the shared clock. A fetched meeting or a join answer brings
+// that recording back only if it was asked for after that event.
+const endedSeqs = new Map<string, number>();
 // `${meetingId}:${recordingId}` the server confirmed deleted over the live socket. A confirmed
 // delete outranks a list refetch: the refetch can fail (503) while the deletion is already fact.
 const remotelyDeletedRecordingKeys = new Set<string>();
@@ -97,7 +102,10 @@ const inFlightDetailFetches = new Map<string, DetailFetchStamp>();
 const lastDetailFetches = new Map<string, DetailFetchStamp>();
 const listeners = new Set<() => void>();
 let stateVersion = 0;
-let hostStartGeneration = 0;
+// A start under way belongs to the visit it was made in. The counter never goes back, so an old one never matches.
+let lastHostStartGeneration = 0;
+let hostStartGenerationOfAll = 0;
+const hostStartGenerations = new Map<string, number>();
 let clockSeq = 0;
 
 export function nextRecordingClockSeq(): number {
@@ -127,9 +135,25 @@ export function hasRecordingConsent(recordingId: string): boolean {
   return consentedRecordingIds.has(recordingId);
 }
 
-export function markRecordingConsented(recordingId: string): void {
+export function forgetRecordingConsent(recordingId: string): void {
+  if (consentedRecordingIds.delete(recordingId)) notify();
+}
+
+const hostStartGeneration = (meetingId: string): number => hostStartGenerations.get(meetingId) ?? hostStartGenerationOfAll;
+
+/** A Stay holds for one visit to its meeting, and a start that is still under way belongs to the visit before. */
+export function forgetRecordingConsents(meetingId: string): void {
+  hostStartGenerations.set(meetingId, (lastHostStartGeneration += 1));
+  pendingHostStarts.delete(meetingId);
+  for (const [recordingId, givenIn] of [...consentedRecordingIds]) {
+    if (givenIn === meetingId) consentedRecordingIds.delete(recordingId);
+  }
+  notify();
+}
+
+export function markRecordingConsented(recordingId: string, meetingId: string): void {
   if (!recordingId || consentedRecordingIds.has(recordingId)) return;
-  consentedRecordingIds.add(recordingId);
+  consentedRecordingIds.set(recordingId, meetingId);
   notify();
 }
 
@@ -152,16 +176,18 @@ export function isRecordingRemotelyDeleted(meetingId: string, recordingId: strin
 }
 
 export function resetRecordingConsent(): void {
-  hostStartGeneration += 1;
+  hostStartGenerationOfAll = lastHostStartGeneration += 1;
+  hostStartGenerations.clear();
   consentedRecordingIds.clear();
   pendingHostStarts.clear();
   monotonicRecordings.clear();
   latestUnexpectedEnds.clear();
   terminalEventSeqs.clear();
-  endedRecordingKeys.clear();
+  endedSeqs.clear();
   remotelyDeletedRecordingKeys.clear();
   inFlightDetailFetches.clear();
   lastDetailFetches.clear();
+  clearNaming();
   notify();
 }
 
@@ -170,7 +196,7 @@ registerStoreReset(resetRecordingConsent);
 export function beginHostRecordingStart(meetingId: string): number {
   pendingHostStarts.set(meetingId, (pendingHostStarts.get(meetingId) ?? 0) + 1);
   notify();
-  return hostStartGeneration;
+  return hostStartGeneration(meetingId);
 }
 
 function releaseHostRecordingStart(meetingId: string): void {
@@ -187,16 +213,16 @@ export function completeHostRecordingStart(
   recordingId: string,
   generation?: number
 ): void {
-  if (generation !== undefined && generation !== hostStartGeneration) return;
+  if (generation !== undefined && generation !== hostStartGeneration(meetingId)) return;
   releaseHostRecordingStart(meetingId);
   if (recordingId) {
-    consentedRecordingIds.add(recordingId);
+    consentedRecordingIds.set(recordingId, meetingId);
   }
   notify();
 }
 
 export function cancelHostRecordingStart(meetingId: string, generation?: number): void {
-  if (generation !== undefined && generation !== hostStartGeneration) return;
+  if (generation !== undefined && generation !== hostStartGeneration(meetingId)) return;
   releaseHostRecordingStart(meetingId);
   notify();
 }
@@ -246,13 +272,14 @@ export function frameToMonotonicEntry(
     endedAt: frame.endedAt,
     endReason: frame.endReason,
     updatedAt: frame.updatedAt,
+    ...(frame.isConsentEnforced === undefined ? {} : { isConsentEnforced: frame.isConsentEnforced }),
   };
 }
 
 export function toActiveRecordingResponse(
   entry: Pick<
     MonotonicRecordingEntry,
-    'id' | 'sessionNumber' | 'status' | 'startedBy' | 'startedAt' | 'updatedAt'
+    'id' | 'sessionNumber' | 'status' | 'startedBy' | 'startedAt' | 'updatedAt' | 'isConsentEnforced'
   >
 ): ActiveRecordingResponse | null {
   if (!isActiveRecordingStatus(entry.status)) return null;
@@ -263,29 +290,36 @@ export function toActiveRecordingResponse(
     startedBy: entry.startedBy,
     startedAt: entry.startedAt,
     updatedAt: entry.updatedAt,
+    isConsentEnforced: entry.isConsentEnforced ?? false,
   };
 }
 
+/** `asked`: the word is a fetched meeting's, which counts from when the question left. */
 export function recordRecordingChange(
   epoch: number,
-  frame: MeetingRecordingChangedFrame
+  frame: MeetingRecordingChangedFrame,
+  asked?: DetailFetchStamp
 ): boolean {
   const key = trackerKey(epoch, frame.meetingId);
   const candidate: MonotonicRecordingEntry = {
     ...frameToMonotonicEntry(frame),
-    receivedAtMs: Date.now(),
-    receivedSeq: nextRecordingClockSeq(),
+    receivedAtMs: asked?.atMs ?? Date.now(),
+    receivedSeq: asked?.seq ?? nextRecordingClockSeq(),
   };
   const existing = monotonicRecordings.get(key);
+  // What an event said after that question about a recording that runs stays, whichever recording it is. One that has
+  // ended says something of itself only, which `isEndedSince` answers.
+  const isToldSince =
+    asked && existing && isActiveRecordingStatus(existing.status) && (existing.receivedSeq ?? 0) >= asked.seq;
+  if (asked && (isToldSince || isEndedSince(epoch, frame.meetingId, candidate.id, asked.seq))) return false;
+  if (existing?.id === candidate.id) candidate.isConsentEnforced ??= existing.isConsentEnforced;
   let unexpectedRecorded = false;
   let endedRecorded = false;
 
   if (!isActiveRecordingStatus(candidate.status)) {
     const endedKey = endedRecordingKey(epoch, frame.meetingId, candidate.id);
-    if (!endedRecordingKeys.has(endedKey)) {
-      endedRecordingKeys.add(endedKey);
-      endedRecorded = true;
-    }
+    endedRecorded = !endedSeqs.has(endedKey);
+    endedSeqs.set(endedKey, candidate.receivedSeq!);
     if (!existing || !isActiveRecordingStatus(existing.status) || existing.id === candidate.id) {
       terminalEventSeqs.set(key, (terminalEventSeqs.get(key) ?? 0) + 1);
     }
@@ -303,6 +337,7 @@ export function recordRecordingChange(
     return false;
   }
   monotonicRecordings.set(key, candidate);
+  noteNamed(epoch, frame.meetingId, { id: candidate.id, isConsentEnforced: frame.isConsentEnforced }, candidate.receivedSeq!);
   notify();
   return true;
 }
@@ -331,7 +366,12 @@ function endedRecordingKey(epoch: number, meetingId: string, recordingId: string
 
 // True once the server has reported this recording in a non-active state, even if LiveKit still reports isRecording.
 export function hasRecordingEnded(epoch: number, meetingId: string, recordingId: string): boolean {
-  return endedRecordingKeys.has(endedRecordingKey(epoch, meetingId, recordingId));
+  return endedSeqs.has(endedRecordingKey(epoch, meetingId, recordingId));
+}
+
+/** An event said that this recording is over, at `seq` or later. */
+export function isEndedSince(epoch: number, meetingId: string, recordingId: string | undefined, seq: number): boolean {
+  return (endedSeqs.get(endedRecordingKey(epoch, meetingId, recordingId ?? '')) ?? -1) >= seq;
 }
 
 export function markDetailFetchStarted(epoch: number, meetingId: string): void {
@@ -341,14 +381,23 @@ export function markDetailFetchStarted(epoch: number, meetingId: string): void {
   });
 }
 
-export function markDetailFetchSucceeded(epoch: number, meetingId: string): void {
+/** `asked`: when a fetch outside the query cache left; without it the query's own fetch counts. */
+export function markDetailFetchSucceeded(
+  epoch: number,
+  meetingId: string,
+  asked?: DetailFetchStamp,
+  active: ActiveRecordingResponse | null = null
+): void {
   const key = trackerKey(epoch, meetingId);
-  const started = inFlightDetailFetches.get(key);
-  inFlightDetailFetches.delete(key);
-  lastDetailFetches.set(
-    key,
-    started ? { ...started, fromFetchStart: true } : { atMs: Date.now(), seq: nextRecordingClockSeq() }
-  );
+  const started = asked ?? inFlightDetailFetches.get(key);
+  if (!asked) inFlightDetailFetches.delete(key);
+  const namesActive = active !== null;
+  lastDetailFetches.set(key, started ? { ...started, fromFetchStart: true, namesActive } : { atMs: Date.now(), seq: nextRecordingClockSeq() });
+  if (started && active) {
+    noteNamed(epoch, meetingId, active, started.seq);
+    // Kept as an event about the recording is, so that a later write into the page's copy of the meeting cannot drop it.
+    recordRecordingChange(epoch, { ...active, meetingId, recordingId: active.id, endedAt: null, endReason: null }, started);
+  }
   // A poll that returns the same detail re-renders nothing, yet its stamp can end a lingering REC.
   notify();
 }
@@ -366,7 +415,7 @@ export function getDetailFetchedStamp(epoch: number, meetingId: string): DetailF
 
 // Seq is the shared clock (receivedSeq, detail-fetch stamps, the LiveKit rise);
 // ms decides only when a seq is missing, mirroring fetchedAfterWs above.
-function isStampAfterRose(
+export function isStampAfterRose(
   stampSeq: number | null | undefined,
   stampAtMs: number | null | undefined,
   roseSeq: number | null | undefined,
@@ -393,7 +442,10 @@ export function reconcileActiveRecording({
 
   if (detailActive && wsEntry) {
     if (isRecordingUpdateAtLeastAsNew(wsEntry, detailActive)) {
-      mergedActive = toActiveRecordingResponse(wsEntry);
+      // An event can leave the value out that a fetch has for the same recording.
+      const isConsentEnforced =
+        wsEntry.isConsentEnforced ?? (wsEntry.id === detailActive.id ? detailActive.isConsentEnforced : undefined);
+      mergedActive = toActiveRecordingResponse({ ...wsEntry, isConsentEnforced });
     } else {
       mergedActive = detailActive;
     }
@@ -486,13 +538,21 @@ export function getEffectiveActiveRecording(
       finishing: false,
     };
   }
+  const detailActive = getActiveRecording(meeting);
+  const wsEntry = getMonotonicRecording(epoch, meeting.id);
+  // The page writes into its copy of the meeting too. Only a fetch says when the server was asked, and so whether a
+  // meeting that names no recording is newer than what an event or the join answer named.
+  const answered = detailFetched?.fromFetchStart === true ? detailFetched : null;
+  // A copy that was not fetched has no such time, and then names no recording that an event has ended.
+  const isOver = isOverSinceJoin(epoch, meeting.id, detailActive?.id) || isEndedSince(epoch, meeting.id, detailActive?.id, answered?.seq ?? 0);
   return reconcileActiveRecording({
-    detailActive: getActiveRecording(meeting),
-    detailUpdatedAt: meeting.updatedAt ?? null,
-    detailFetchedAtMs: detailFetched?.atMs ?? null,
-    detailFetchedSeq: detailFetched?.seq ?? null,
-    detailFetchedFromFetchStart: detailFetched?.fromFetchStart ?? null,
-    wsEntry: getMonotonicRecording(epoch, meeting.id),
+    detailActive: isOver ? null : detailActive,
+    // An event about the meeting's status raises `updatedAt` in the copy, so it is no time of an answer.
+    detailUpdatedAt: null,
+    detailFetchedAtMs: answered?.atMs ?? null,
+    detailFetchedSeq: answered?.seq ?? null,
+    detailFetchedFromFetchStart: answered ? true : null,
+    wsEntry: isOverSinceJoin(epoch, meeting.id, wsEntry?.id) ? null : wsEntry,
     livekitRecording,
     livekitStartedAt,
     livekitRoseAtMs: livekitRose?.atMs ?? null,
@@ -526,17 +586,4 @@ export function formatUnexpectedRecordingEnd(
   }
 }
 
-export function formatRecordingStartError(err: unknown): string {
-  if (isApiError(err, 'recording_busy') && err.retryAfterSeconds !== null && err.retryAfterSeconds > 0) {
-    const seconds = Math.ceil(err.retryAfterSeconds);
-    if (seconds < 60) {
-      return `Another meeting is being recorded right now. Try again in ${seconds} second${seconds === 1 ? '' : 's'}.`;
-    }
-    const minutes = Math.round(seconds / 60);
-    if (minutes <= 1) {
-      return 'Another meeting is being recorded right now. Try again in about a minute.';
-    }
-    return `Another meeting is being recorded right now. Try again in about ${minutes} minutes.`;
-  }
-  return formatUserFacingError(err, 'Could not start recording. Please try again.');
-}
+export { formatRecordingStartError } from './recordingStartError';

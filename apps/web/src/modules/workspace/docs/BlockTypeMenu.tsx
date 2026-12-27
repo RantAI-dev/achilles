@@ -4,29 +4,22 @@ import React from 'react';
 import { Button } from '../../../components/ui/button';
 import { MenuContent, MenuRadioGroup, MenuRadioItem, MenuRoot, MenuTrigger } from '../../../components/ui/menu';
 import { cn } from '../../../lib/cn';
-import { shortcutText } from './toolbarActions';
+import { shortcutText, TEXT_ACTIONS } from './toolbarActions';
 import { TOOLBAR_BUTTON, ToolbarTip } from './ToolbarButton';
 import { useReturnToText } from './useReturnToText';
 
-const LEVELS = [1, 2, 3] as const;
-
 /** A heading of another level keeps its name here, but the menu does not offer it. */
-function currentType(editor: Editor): { value: string; name: string } {
-  if (editor.isActive('heading')) {
-    const level = editor.getAttributes('heading').level as number;
-    return { value: `heading-${level}`, name: `Heading ${level}` };
-  }
-  if (editor.isActive('codeBlock')) return { value: 'codeBlock', name: 'Code block' };
-  return { value: 'text', name: 'Text' };
+function currentName(editor: Editor): string {
+  if (editor.isActive('heading')) return `Heading ${editor.getAttributes('heading').level}`;
+  if (editor.isActive('codeBlock')) return 'Code block';
+  return 'Text';
 }
 
 export const BlockTypeMenu: React.FC<{ editor: Editor; editable: boolean }> = ({ editor, editable }) => {
   const menu = useReturnToText(editor, editable);
-  const current = currentType(editor);
-  const choose = (value: string) => {
-    const level = LEVELS.find((one) => value === `heading-${one}`);
-    if (level) editor.commands.setHeading({ level });
-    else editor.commands.setParagraph();
+  const current = currentName(editor);
+  const choose = (name: string) => {
+    TEXT_ACTIONS.find((action) => action.label === name)?.run(editor);
     menu.setOpen(false);
   };
   return (
@@ -37,26 +30,22 @@ export const BlockTypeMenu: React.FC<{ editor: Editor; editable: boolean }> = ({
             <Button
               variant="ghost"
               size="sm"
-              aria-label={`Block type: ${current.name}`}
+              aria-label={`Block type: ${current}`}
               aria-disabled={!editable}
               className={cn(TOOLBAR_BUTTON, 'w-28 justify-between gap-1 px-2')}
             />
           }
         >
-          <span className="truncate">{current.name}</span>
+          <span className="truncate">{current}</span>
           <ChevronDown aria-hidden="true" className="h-3.5 w-3.5 shrink-0 opacity-60" />
         </MenuTrigger>
       </ToolbarTip>
       <MenuContent side="bottom" align="start" aria-label="Block type">
-        <MenuRadioGroup value={current.value} onValueChange={(value) => choose(value as string)}>
-          <MenuRadioItem value="text" closeOnClick>
-            <span className="flex-1">Text</span>
-            <span className="text-xs text-muted-foreground">{shortcutText('Mod+Alt+0')}</span>
-          </MenuRadioItem>
-          {LEVELS.map((level) => (
-            <MenuRadioItem key={level} value={`heading-${level}`} closeOnClick>
-              <span className="flex-1">{`Heading ${level}`}</span>
-              <span className="text-xs text-muted-foreground">{shortcutText(`Mod+Alt+${level}`)}</span>
+        <MenuRadioGroup value={current} onValueChange={(value) => choose(value as string)}>
+          {TEXT_ACTIONS.map(({ label, keys }) => (
+            <MenuRadioItem key={label} value={label} closeOnClick>
+              <span className="flex-1">{label}</span>
+              <span className="text-xs text-muted-foreground">{shortcutText(keys)}</span>
             </MenuRadioItem>
           ))}
         </MenuRadioGroup>

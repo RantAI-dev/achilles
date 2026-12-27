@@ -475,7 +475,9 @@ async fn capabilities_name_the_backed_modules_and_are_reexported_from_the_crate_
             "calendar.notifications",
             "workspace",
             "docs.comments",
+            "slides.comments",
             "docs.versions",
+            "drive.versions",
             "tasks",
             "approvals",
         ]

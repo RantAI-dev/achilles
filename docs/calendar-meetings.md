@@ -608,15 +608,61 @@ set to the initiator's org; `calls.org_id` is the initiator's org.
   the fullscreen container. Shown once per recording and browser tab: on start, before late joiners
   connect microphone and camera (directly or from the lobby), and after a reconnect if missed. The
   client reads recording state from the meeting payload, realtime events, and LiveKit's room recording
-  flag. Start, stop, and delete are audited.
+  flag. When a full reconnect begins, the page turns microphone, camera and screen share off unless its
+  consent check allows them, and brings microphone and camera back after the check. During a full
+  reconnect the page publishes no track. Devices that the check allows go out right after it, and a running
+  screen share goes on without a new choice of window. Start, stop, and delete are audited. `PUT .../recordings/{recordingId}/consent` with
+  `connectionId`, `decision` (`stay` or `withdraw`) and `revision` stores the caller's own answer for one
+  of their connections and returns the answer that holds for it. The client counts `revision` per connection
+  from 1, and a repeated or older revision changes nothing. The limits on answers and connections refuse
+  a `stay`, never a `withdraw`: above a limit, one that has no `stay` to end is answered but not stored.
+  A `withdraw` that is answered without being stored has no stored time, so its `decidedAt` is the time of
+  the answer.
+  A start may carry the host's `connectionId`, which stores that the host stays. `isConsentEnforced` on
+  `activeRecording` and in `meeting.recording_changed` says whether the recorder of this recording takes
+  a `withdraw`. Where it is `false`, `withdraw` gets `409 recording_withdrawal_not_supported`. After a press on
+  "Withdraw consent", sending waits until the server has stored a withdrawal: microphone, camera and screen share
+  stay on and send nothing, and go on by themselves with the answer, or when that recording ends. When the server
+  refuses the withdrawal, for whatever reason, or a try does not reach it, the page turns the three off. Sending stays
+  off until the server has stored a withdrawal or a new Stay, that recording has ended, the person is on another
+  connection, or has left, and the page says so. Turning the devices off also takes back a device that is still on its
+  way on. A device whose track the browser does not send again after such a wait is turned off, and the page names it.
+  A withdrawal without an answer goes on after the person is on another connection. The page waits longer from one try
+  to the next, 30 seconds at most, until the server has stored it or turned it down, that recording has ended or the
+  person has left. It changes nothing on the new connection.
+- **Recorder setting.** `ACHILLES_RECORDING_BACKEND` chooses who makes a new recording: `egress`
+  (default) is the method above, `rust` is Achilles' own recorder, a program outside the server that
+  finds its work in the database. A `rust` start answers `starting` without a call to Egress. It has
+  the same rights, audit line and storage limit, and is also refused with `503`
+  `recording_queue_full` while too much of earlier recordings still waits to be put together. The
+  setting needs the media plane, S3 and `ACHILLES_RECORDING_LOG_KEY`. A recording keeps the recorder
+  it started with: stop, and the clean-up of a recording that hangs, follow the recording and not the
+  setting. So the setting can go back to `egress` while a `rust` recording runs. Going back to an
+  older server binary needs more care, see "Going back to an older server" in `docs/cutover.md`.
+- **File type.** A finished recording is an MP4 or a WebM video, told by the file's first bytes. Its
+  file name, `contentType` and the type in the signed link follow what was found. The storage key ends
+  in `.mp4` in both cases. The first 16 KiB of the file decide: a file of another kind, and one that
+  shows only sound there, is refused and made again, with a longer wait after each refusal. A
+  recording of Egress is an MP4 only.
+- **While a file is prepared.** A `rust` recording is `processing` after its stop while the file is
+  put together, and the host may delete it then (`isDeletable`). The list gives `expectedReadyAt`, the
+  time the file is expected in steps of 5 minutes, from the work ahead in the queue. It is `null` for
+  other recordings and while no compose worker has been heard from for 5 minutes. In the first 5
+  minutes after a stop it is given in any case, also when no worker runs. `isDelayed` says
+  that making the file failed once and is tried again. `hasMissingPeople` and `hasMissingPictures`
+  say that the recorder had to leave people, or pictures, out of the file.
 - **API.** Start, stop, list, `GET .../{id}/download?disposition=inline|attachment`, delete, and
-  `activeRecording` on meeting and join responses; events `meeting.recording_changed`,
+  `activeRecording` on meeting and join responses. The meeting detail and the join response also carry
+  the boolean `isDeviceHoldRequired`: when true, the page keeps microphone, camera and screen share
+  off after a reconnect until it has asked the server again. Events `meeting.recording_changed`,
   `meeting.recording_ready` and `meeting.recording_deleted`. The deleted event carries `meetingId` and
   `recordingId` and goes to the session readers, the same people who can list the recording. Off by
-  default unless `ACHILLES_LIVEKIT_EGRESS_ENABLED=true`.
+  default unless `ACHILLES_LIVEKIT_EGRESS_ENABLED=true` or `ACHILLES_RECORDING_BACKEND=rust`.
 - **Web.** Record button for the host (under "More" on small screens), recordings in a side panel and on
-  the ended meeting view, player in a dialog, and `processing` / `failed` states. The demo door plays
-  a small bundled sample video.
+  the ended meeting view, player in a dialog, and `processing` / `failed` states. While a file is
+  prepared the panel says "Preparing, ready in about N minutes" or "Preparing takes longer than usual"
+  and asks for the list again every minute. A recording with missing people or pictures says so in one
+  sentence each, without names or reasons. The demo door plays a small bundled sample video.
 - **Left out.** Recording calls, audio-only recording, pause/resume, automatic recording, participant
   requests, transcripts, trimming, sharing outside the meeting, layout selection, admin deletion, and
   automatic expiry.

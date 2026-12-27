@@ -587,6 +587,7 @@ describe('CalendarModule views and transport wiring', () => {
 
     await user.click(screen.getByText('My Event'));
     await user.click(await screen.findByRole('button', { name: 'Cancel Event' }));
+    await user.click(await screen.findByRole('button', { name: 'Confirm cancel' }));
     await waitFor(() => {
       expect(calls.some((c) => c.method === 'DELETE' && c.path === '/v1/calendar/events/ev-mine')).toBe(true);
     });
@@ -638,6 +639,7 @@ describe('CalendarModule views and transport wiring', () => {
     const user = userEvent.setup();
     await user.click(await screen.findByText('My Event'));
     await user.click(await screen.findByRole('button', { name: 'Cancel Event' }));
+    await user.click(await screen.findByRole('button', { name: 'Confirm cancel' }));
     await waitFor(() => {
       expect(calls.some((c) => c.method === 'DELETE' && c.path === '/v1/calendar/events/ev-mine')).toBe(true);
     });

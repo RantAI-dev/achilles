@@ -35,7 +35,7 @@ pub(crate) fn require(holds: bool) -> Result<(), RuleError> {
 }
 
 /// Whether `text` has at most `max` UTF-16 units. It reads no further than one unit past.
-fn within_utf16(text: &str, max: usize) -> bool {
+pub(crate) fn within_utf16(text: &str, max: usize) -> bool {
     text.len() <= max || text.encode_utf16().nth(max).is_none()
 }
 

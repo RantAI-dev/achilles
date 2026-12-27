@@ -3,7 +3,6 @@ import { getMeeting, joinMeeting, type MeetingDetail } from '../../../api/client
 import { formatUserFacingError, isApiError } from '../../../api/errors';
 import type { MediaSession, MediaSessionSnapshot } from '../../../api/media/mediaSession';
 import { meetingKeys, useMeetingQueryClient } from '../../../api/queries/meetingKeys';
-import { getActiveRecording } from '../../../api/clients/meetingRecordings';
 import { useFeatureTransport, useMediaAdapter, useSessionEpoch } from '../../../api/RuntimeProvider';
 import {
   disconnectOutcome,
@@ -11,19 +10,21 @@ import {
   mapJoinErrorToPhase,
   type MeetingSessionPhase,
 } from './meetingSessionOutcomes';
+import { endVisit, startVisit, type MeetingVisit } from './meetingVisit';
 import { participantUserIdForIdentity } from './presenceRoster';
 import {
   applyInitialConnectRecordingGate, buildConsentPrompt, createSessionConsentState,
-  disableLocalSessionTracks, evaluateConnectedRecording, findUnconsentedPreConnectPrompt,
-  handleConnectedSnapshotConsent, isRoomRecordingConsented, resetLiveSessionConsent,
-  resetSessionConsentState, resolveConsentAcceptance, resolveDetailFetchedStamp, restoreSessionTracks,
-  wrapSessionMediaControls,
+  disableLocalSessionTracks, evaluateConnectedRecording, findUnconsentedPreConnectPrompt, resetLiveSessionConsent,
+  resetSessionConsentState, resolveConsentAcceptance, resolveDetailFetchedStamp,
   type RecordingConsentPrompt, type RecordingConsentReason,
 } from './recordingConsentFlow';
+import { followLiveNotice } from './recordingLiveNotice';
+import { wrapSessionMediaControls } from './recordingMediaControls';
+import { createRoomAnswers, handleConnectedSnapshotConsent, noteJoinAnswer, resumeAfterStay } from './recordingRoomAnswer';
 import {
-  getRecordingStateVersion, getTerminalRecordingSeq, hasRecordingConsent,
-  recordRecordingChange, subscribeRecordingState,
+  getRecordingStateVersion, getTerminalRecordingSeq, hasRecordingConsent, nextRecordingClockSeq, subscribeRecordingState,
 } from './recordingState';
+import { useRecordingConsentSend, type RecordingConsentControlsState } from './useRecordingConsentSend';
 
 export type { MeetingSessionPhase, RecordingConsentPrompt, RecordingConsentReason };
 export { disconnectOutcome, joinNotice, mapJoinErrorToPhase };
@@ -38,6 +39,7 @@ export interface MeetingSessionState {
   consentPrompt?: RecordingConsentPrompt | null;
   acceptConsent?: () => Promise<void>;
   declineConsent?: () => Promise<void>;
+  consentControls?: RecordingConsentControlsState;
   join: (opts?: { micOn?: boolean; cameraOn?: boolean }) => Promise<void>;
   leave: () => Promise<void>;
   resetPhase: () => void;
@@ -47,6 +49,7 @@ export type UseMeetingSessionResult = MeetingSessionState & {
   consentPrompt: RecordingConsentPrompt | null;
   acceptConsent: () => Promise<void>;
   declineConsent: () => Promise<void>;
+  consentControls: RecordingConsentControlsState;
 };
 
 export function useMeetingSession(
@@ -57,10 +60,7 @@ export function useMeetingSession(
   const mediaAdapter = useMediaAdapter();
   const sessionEpoch = useSessionEpoch();
   const queryClient = useMeetingQueryClient();
-  const recordingStateVersion = useSyncExternalStore(
-    subscribeRecordingState,
-    getRecordingStateVersion
-  );
+  const recordingStateVersion = useSyncExternalStore(subscribeRecordingState, getRecordingStateVersion);
 
   const [phase, setPhase] = useState<MeetingSessionPhase>('idle');
   const [session, setSession] = useState<MediaSession | null>(null);
@@ -70,6 +70,7 @@ export function useMeetingSession(
   const [consentPrompt, setConsentPromptState] = useState<RecordingConsentPrompt | null>(null);
 
   const sessionRef = useRef<MediaSession | null>(null);
+  const visitRef = useRef<MeetingVisit | null>(null);
   const unsubRef = useRef<(() => void) | null>(null);
   const autoJoiningRef = useRef(false);
   const mountedRef = useRef(true);
@@ -106,6 +107,7 @@ export function useMeetingSession(
       meeting.status !== 'live'
   );
 
+  /** Closes the media session only. The visit goes on, so what was answered for it stays. */
   const cleanupSession = useCallback(async () => {
     unsubRef.current?.();
     unsubRef.current = null;
@@ -116,22 +118,33 @@ export function useMeetingSession(
       setSession(null);
       setSnapshot(null);
     }
-    if (current) {
-      try {
-        await current.leave();
-      } catch {
-        // Ignore errors when tearing down a closing session.
-      }
+    try {
+      await current?.leave();
+    } catch {
+      // Ignore errors when tearing down a closing session.
     }
   }, []);
+
+  /** Every end of a visit comes through here, with or without a media session. */
+  const finishVisit = useCallback(() => {
+    endVisit(visitRef);
+    return cleanupSession();
+  }, [cleanupSession]);
+
+  // In development React also runs the effects below again right after the mount, when the call dock has already
+  // asked to join. A call has no answer to forget, and `isStale` ends a join whose page is gone.
+  const leavePage = useCallback(
+    () => (visitRef.current?.isCall ? cleanupSession() : finishVisit()),
+    [cleanupSession, finishVisit]
+  );
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      void cleanupSession();
+      void leavePage();
     };
-  }, [cleanupSession]);
+  }, [leavePage]);
 
   const resetConsentAndSessionRefs = useCallback(() => {
     autoJoiningRef.current = false;
@@ -145,8 +158,8 @@ export function useMeetingSession(
     setErrorMessage(null);
     setRefused(null);
     setPhase('idle');
-    void cleanupSession();
-  }, [meeting?.id, sessionEpoch, cleanupSession, resetConsentAndSessionRefs]);
+    void leavePage();
+  }, [meeting?.id, sessionEpoch, leavePage, resetConsentAndSessionRefs]);
 
   const handleMeetingEnded = useCallback(
     async (targetMeetingId: string, beforeExpiresAt: string | null, requestEpoch: number) => {
@@ -182,12 +195,11 @@ export function useMeetingSession(
   );
 
   const handleJoinFailure = useCallback(
-    async (err: unknown, targetMeetingId: string, beforeExpiresAt: string | null, requestEpoch: number) => {
-      if (!mountedRef.current) return;
+    async (err: unknown, visit: MeetingVisit, beforeExpiresAt: string | null, requestEpoch: number) => {
+      if (visitRef.current !== visit) return;
+      void finishVisit();
       if (isApiError(err) && err.code === 'meeting_ended') {
-        if (activeIdRef.current === targetMeetingId && epochRef.current === requestEpoch) {
-          await handleMeetingEnded(targetMeetingId, beforeExpiresAt, requestEpoch);
-        }
+        await handleMeetingEnded(visit.meetingId, beforeExpiresAt, requestEpoch);
         return;
       }
       if (isApiError(err)) {
@@ -200,36 +212,27 @@ export function useMeetingSession(
       setPhase('idle');
       setErrorMessage(formatUserFacingError(err, 'Could not join the meeting. Please try again.'));
     },
-    [handleMeetingEnded]
+    [handleMeetingEnded, finishVisit]
   );
 
   const connectWithJoin = useCallback(
-    async (targetMeetingId: string, opts: { micOn: boolean; cameraOn: boolean }) => {
+    async (visit: MeetingVisit, opts: { micOn: boolean; cameraOn: boolean }) => {
+      const { meetingId: targetMeetingId, isCall } = visit;
       const requestEpoch = epochRef.current;
+      const isStale = () =>
+        visitRef.current !== visit ||
+        !mountedRef.current ||
+        activeIdRef.current !== targetMeetingId ||
+        epochRef.current !== requestEpoch;
+      const asked = { atMs: Date.now(), seq: nextRecordingClockSeq() };
       const joined = await joinMeeting(transport, targetMeetingId);
       if (epochRef.current === requestEpoch) {
         void queryClient.invalidateQueries({ queryKey: meetingKeys.list(requestEpoch) });
       }
-      if (!mountedRef.current || activeIdRef.current !== targetMeetingId || epochRef.current !== requestEpoch) {
-        return;
-      }
+      if (isStale()) return;
 
-      const isCall = meetingRef.current?.kind === 'call';
-      const joinedActive = getActiveRecording(joined);
-      if (joinedActive) {
-        recordRecordingChange(requestEpoch, {
-          meetingId: targetMeetingId,
-          recordingId: joinedActive.id,
-          sessionNumber: joinedActive.sessionNumber,
-          status: joinedActive.status,
-          startedBy: joinedActive.startedBy,
-          startedAt: joinedActive.startedAt,
-          endedAt: null,
-          endReason: null,
-          updatedAt: joinedActive.updatedAt,
-        });
-      }
-      if (!isCall && joinedActive && !hasRecordingConsent(joinedActive.id)) {
+      const joinedActive = isCall ? null : noteJoinAnswer(requestEpoch, targetMeetingId, joined, asked);
+      if (joinedActive && !joinedActive.isConsentEnforced && !hasRecordingConsent(joinedActive.id)) {
         setPrompt(
           buildConsentPrompt(joinedActive.id, 'post_join', {
             openedAtTerminalSeq: getTerminalRecordingSeq(requestEpoch, targetMeetingId),
@@ -252,10 +255,13 @@ export function useMeetingSession(
       }
 
       await cleanupSession();
-      if (!mountedRef.current || activeIdRef.current !== targetMeetingId || epochRef.current !== requestEpoch) {
-        return;
-      }
+      if (isStale()) return;
 
+      const answers = createRoomAnswers({
+        transport, queryClient, consent: consentRef.current, meetingId: targetMeetingId,
+        epoch: () => epochRef.current, meeting: () => meetingRef.current, detailFetched: getDetailFetched,
+      });
+      consentRef.current.roomCheck.answers = answers;
       const nextSession = await mediaAdapter.connect({
         serverUrl: joined.serverUrl,
         token: joined.token,
@@ -266,26 +272,13 @@ export function useMeetingSession(
         cameraOn: opts.cameraOn,
         resolveParticipant: (identity) => participantUserIdForIdentity(meetingRef.current, identity),
         suppressAutoPublishIfRecording: !isCall,
-        isRecordingConsented: (roomIsRecording) =>
-          consentRef.current.prompt?.reason !== 'reconnect' &&
-          consentRef.current.prompt?.reason !== 'connect_race' &&
-          isRoomRecordingConsented({
-            meeting: meetingRef.current,
-            meetingId: targetMeetingId,
-            epoch: epochRef.current,
-            roomIsRecording,
-            detailFetched: getDetailFetched(meetingRef.current, epochRef.current),
-            livekitToken: consentRef.current.livekitToken,
-            tracker: consentRef.current.runTracker,
-          }),
+        isRecordingConsented: answers.mayPublish,
       });
-      if (!mountedRef.current || activeIdRef.current !== targetMeetingId || epochRef.current !== requestEpoch) {
+      if (isStale()) {
         await nextSession.leave().catch(() => {});
         return;
       }
 
-      const isConnectStale = () =>
-        !mountedRef.current || activeIdRef.current !== targetMeetingId || epochRef.current !== requestEpoch;
       const racePrompt = await applyInitialConnectRecordingGate({
         session: nextSession,
         meeting: meetingRef.current,
@@ -294,9 +287,9 @@ export function useMeetingSession(
         prefs: opts,
         consent: consentRef.current,
         detailFetched: getDetailFetched(meetingRef.current, requestEpoch),
-        isStale: isConnectStale,
+        isStale,
       });
-      if (isConnectStale()) {
+      if (isStale()) {
         await nextSession.leave().catch(() => {});
         return;
       }
@@ -307,12 +300,12 @@ export function useMeetingSession(
         wrapSessionMediaControls(
           nextSession,
           consentRef.current,
-          () => sessionRef.current === nextSession && !isConnectStale()
+          () => sessionRef.current === nextSession && !isStale()
         )
       );
       setSnapshot(readySnap);
 
-      unsubRef.current = nextSession.subscribe(() => {
+      const followSession = () => {
         if (!mountedRef.current || sessionRef.current !== nextSession) return;
         const nextSnap = nextSession.getSnapshot();
         setSnapshot(nextSnap);
@@ -324,7 +317,7 @@ export function useMeetingSession(
           resetLiveSessionConsent(consentRef.current);
           setPhase(outcome.phase);
           if (outcome.message) setErrorMessage(outcome.message);
-          void cleanupSession();
+          void finishVisit();
           return;
         }
 
@@ -347,10 +340,14 @@ export function useMeetingSession(
             epochRef.current === subEpoch,
           setPrompt,
         });
-      });
+      };
+      unsubRef.current = nextSession.subscribe(followSession);
 
+      if (racePrompt) setPrompt(racePrompt);
+      // The connection was cut or closed before the page followed it.
+      if (readySnap.disconnectReason || readySnap.reconnectEpoch || readySnap.connection === 'reconnecting') followSession();
+      if (isStale()) return;
       if (racePrompt) {
-        setPrompt(racePrompt);
         setPhase('connected');
         return;
       }
@@ -359,7 +356,7 @@ export function useMeetingSession(
       const notice = joinNotice(opts, readySnap.participants);
       if (notice) setErrorMessage(notice);
     },
-    [transport, mediaAdapter, currentUserId, queryClient, cleanupSession, setPrompt, getDetailFetched]
+    [transport, mediaAdapter, currentUserId, queryClient, cleanupSession, finishVisit, setPrompt, getDetailFetched]
   );
 
   const join = useCallback(
@@ -373,6 +370,7 @@ export function useMeetingSession(
       };
       joinPrefsRef.current = prefs;
       setErrorMessage(null);
+      const visit = startVisit(visitRef, meeting);
 
       const preJoinPrompt = findUnconsentedPreConnectPrompt({
         meeting,
@@ -389,9 +387,9 @@ export function useMeetingSession(
 
       setPhase('joining');
       try {
-        await connectWithJoin(meeting.id, prefs);
+        await connectWithJoin(visit, prefs);
       } catch (err) {
-        await handleJoinFailure(err, meeting.id, beforeExpiresAt, requestEpoch);
+        await handleJoinFailure(err, visit, beforeExpiresAt, requestEpoch);
       }
     },
     [meeting, connectWithJoin, handleJoinFailure, setPrompt, getDetailFetched]
@@ -401,8 +399,8 @@ export function useMeetingSession(
     resetConsentAndSessionRefs();
     setErrorMessage(null);
     setPhase('idle');
-    await cleanupSession();
-  }, [cleanupSession, resetConsentAndSessionRefs]);
+    await finishVisit();
+  }, [finishVisit, resetConsentAndSessionRefs]);
 
   const resetPhase = useCallback(() => {
     consentRef.current.pendingConnectRestore = null;
@@ -410,12 +408,14 @@ export function useMeetingSession(
     setPrompt(null);
     setErrorMessage(null);
     setPhase('idle');
-  }, [setPrompt]);
+    void finishVisit();
+  }, [setPrompt, finishVisit]);
 
   const acceptConsent = useCallback(async () => {
     const prompt = consentRef.current.prompt;
     const currentMeeting = meetingRef.current;
-    if (!prompt || !currentMeeting) return;
+    const visit = visitRef.current;
+    if (!prompt || !currentMeeting || !visit) return;
     const targetMeetingId = currentMeeting.id;
     const currentEpoch = epochRef.current;
     const activeSession = sessionRef.current;
@@ -440,9 +440,9 @@ export function useMeetingSession(
       const beforeExpiresAt = currentMeeting.expiresAt ?? null;
       setPhase('joining');
       try {
-        await connectWithJoin(targetMeetingId, joinPrefsRef.current);
+        await connectWithJoin(visit, joinPrefsRef.current);
       } catch (err) {
-        await handleJoinFailure(err, targetMeetingId, beforeExpiresAt, currentEpoch);
+        await handleJoinFailure(err, visit, beforeExpiresAt, currentEpoch);
       }
       return;
     }
@@ -454,23 +454,11 @@ export function useMeetingSession(
       activeIdRef.current === targetMeetingId &&
       epochRef.current === currentEpoch;
 
-    if (prompt.reason === 'connect_race') {
-      const restore = consentRef.current.pendingConnectRestore;
-      consentRef.current.pendingConnectRestore = null;
-      if (!restore) return;
-      if (!(await restoreSessionTracks(activeSession, restore, isSameActiveSession))) return;
-      const notice = joinNotice(restore, activeSession.getSnapshot().participants);
-      if (notice) setErrorMessage(notice);
-      return;
-    }
-
-    if (prompt.reason === 'reconnect') {
-      consentRef.current.pendingConnectRestore = null;
-      const restore = consentRef.current.pendingReconnectRestore;
-      consentRef.current.pendingReconnectRestore = null;
-      if (!restore) return;
-      await restoreSessionTracks(activeSession, restore, isSameActiveSession);
-    }
+    const restored = await resumeAfterStay({
+      prompt, session: activeSession, consent: consentRef.current, isSessionActive: isSameActiveSession,
+    });
+    const notice = restored && prompt.reason === 'connect_race' && joinNotice(restored, activeSession.getSnapshot().participants);
+    if (notice) setErrorMessage(notice);
   }, [connectWithJoin, handleJoinFailure, setPrompt, getDetailFetched]);
 
   const declineConsent = useCallback(async () => {
@@ -481,13 +469,16 @@ export function useMeetingSession(
     if (!prompt) return;
     if (prompt.reason === 'pre_join' || prompt.reason === 'lobby' || prompt.reason === 'post_join') {
       setPhase('idle');
+      await finishVisit();
       return;
     }
     if (sessionRef.current) {
-      await disableLocalSessionTracks(sessionRef.current);
+      // The devices may still be on their way off since a live notice opened, whatever the snapshot says.
+      const isLive = prompt.reason === 'live_start';
+      await disableLocalSessionTracks(sessionRef.current, { every: isLive, isWaitingForAll: isLive });
     }
     await leave();
-  }, [leave, setPrompt]);
+  }, [leave, setPrompt, finishVisit]);
 
   useEffect(() => {
     if (
@@ -537,6 +528,7 @@ export function useMeetingSession(
     }
     if (me?.admissionState === 'admitted' && !autoJoiningRef.current) {
       const requestEpoch = epochRef.current;
+      const visit = startVisit(visitRef, meeting);
       const lobbyPrompt = findUnconsentedPreConnectPrompt({
         meeting,
         epoch: requestEpoch,
@@ -551,16 +543,16 @@ export function useMeetingSession(
       }
 
       autoJoiningRef.current = true;
-      const targetId = meeting.id;
       const beforeExpiresAt = meeting.expiresAt ?? null;
-      void connectWithJoin(targetId, joinPrefsRef.current)
-        .catch((err) => handleJoinFailure(err, targetId, beforeExpiresAt, requestEpoch))
+      void connectWithJoin(visit, joinPrefsRef.current)
+        .catch((err) => handleJoinFailure(err, visit, beforeExpiresAt, requestEpoch))
         .finally(() => {
           autoJoiningRef.current = false;
         });
     }
   }, [phase, meeting, currentUserId, connectWithJoin, handleJoinFailure, setPrompt, getDetailFetched]);
 
+  const { roomCheck } = consentRef.current;
   useEffect(() => {
     if (phase !== 'connected' || !meeting || meeting.kind === 'call') return;
     const { nextLivekitToken, nextPrompt } = evaluateConnectedRecording({
@@ -571,13 +563,20 @@ export function useMeetingSession(
       tracker: consentRef.current.runTracker,
       openPrompt: consentRef.current.prompt,
       detailFetched: getDetailFetched(meeting, sessionEpoch),
-      livekitRose: { atMs: consentRef.current.runTracker.roseAtMs, seq: consentRef.current.runTracker.roseSeq },
+      roomCheck,
     });
     consentRef.current.livekitToken = nextLivekitToken;
-    if (nextPrompt !== consentRef.current.prompt) {
-      setPrompt(nextPrompt);
-    }
-  }, [phase, meeting, snapshot?.isRecording, sessionEpoch, recordingStateVersion, setPrompt, getDetailFetched]);
+    const activeSession = sessionRef.current;
+    followLiveNotice({
+      session: activeSession, consent: consentRef.current, next: nextPrompt, setPrompt,
+      isSessionActive: () => mountedRef.current && activeSession !== null && sessionRef.current === activeSession,
+    });
+  }, [phase, meeting, snapshot?.isRecording, sessionEpoch, recordingStateVersion, roomCheck, roomCheck.isHolding, setPrompt, getDetailFetched]);
+
+  const consentControls = useRecordingConsentSend({
+    transport, meeting, epoch: sessionEpoch, snapshot, session, sessionRef, prompt: consentPrompt, detailFetched: getDetailFetched,
+    consent: consentRef.current,
+  });
 
   return {
     phase,
@@ -588,6 +587,7 @@ export function useMeetingSession(
     consentPrompt,
     acceptConsent,
     declineConsent,
+    consentControls,
     join,
     leave,
     resetPhase,

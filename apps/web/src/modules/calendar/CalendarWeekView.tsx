@@ -12,6 +12,7 @@ import type { FocusRequest } from './useGridScroll';
 import { useSlotKeys } from './useSlotKeys';
 import { HourLabels, HourSlots } from './CalendarHourGrid';
 import { openNowHour, type FoldEdge } from './hourScale';
+import { QuickCreateDraft, startQuickDraft, useDropQuickDraftOnLeave, type QuickCreateContext } from './QuickCreateDraft';
 import { useHourGrid } from './useHourGrid';
 import type { CreateEventPrefill } from '../../store/calendarUiStore';
 import type { CompanyHoliday } from '../../types/achilles';
@@ -31,6 +32,7 @@ import {
 import { EventPopoverBody } from './EventPopoverContent';
 import { CancelledEventBadge } from './CancelledEventBadge';
 import { CANCELLED_CHIP_CLASS, isCancelledEvent } from './cancelledEvent';
+import { EVENT_POPOVER_SURFACE } from './eventPopoverSurface';
 
 interface CalendarWeekViewProps {
   visibleWeekDates: readonly string[];
@@ -61,6 +63,8 @@ interface CalendarWeekViewProps {
   onSecondaryTimezoneChange: (tz: SecondaryTimezoneId) => void;
   onSelectDay: (iso: string) => void;
   onOpenCreateModal: (prefill?: CreateEventPrefill) => void;
+  /** Set where a slot click drafts an event in place instead of opening the full form. */
+  quickCreate?: QuickCreateContext;
   onEditEvent: (ev: CalendarViewEvent) => void;
 }
 
@@ -92,8 +96,10 @@ export const CalendarWeekView: React.FC<CalendarWeekViewProps> = ({
   onSecondaryTimezoneChange,
   onSelectDay,
   onOpenCreateModal,
+  quickCreate,
   onEditEvent,
 }) => {
+  useDropQuickDraftOnLeave();
   const { gridScroll, scale, toggleFold } = useHourGrid({
     workStartHour,
     workEndHour,
@@ -204,7 +210,7 @@ export const CalendarWeekView: React.FC<CalendarWeekViewProps> = ({
                               align="start"
                               className="z-40"
                             >
-                              <Popover.Popup className="w-80 rounded-lg border border-border bg-popover text-popover-foreground shadow-lg p-4 outline-none">
+                              <Popover.Popup className={EVENT_POPOVER_SURFACE}>
                                 <EventPopoverBody
                                   event={ev}
                                   roomById={roomById}
@@ -258,7 +264,7 @@ export const CalendarWeekView: React.FC<CalendarWeekViewProps> = ({
                   dateIso={iso}
                   variant="week"
                   slotKeys={slotKeys}
-                  onCreate={(date, hour) => onOpenCreateModal({ date, startHour: hour })}
+                  onCreate={(date, hour) => (quickCreate ? startQuickDraft(date, hour) : onOpenCreateModal({ date, startHour: hour }))}
                   onToggleFold={toggleFold}
                 />
 
@@ -278,6 +284,7 @@ export const CalendarWeekView: React.FC<CalendarWeekViewProps> = ({
                   onToggleFold={toggleFold}
                   nowHour={isToday ? nowHour : null}
                 />
+                {quickCreate && <QuickCreateDraft dateIso={iso} scale={scale} {...quickCreate} />}
               </div>
             );
           })}

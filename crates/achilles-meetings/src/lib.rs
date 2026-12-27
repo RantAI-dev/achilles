@@ -62,10 +62,27 @@ pub use queries::{KIND_DELETE_ROOM, KIND_REAP, KIND_REMOVE_PARTICIPANT};
 pub use recordings::for_test as recordings_for_test;
 pub use recordings::{
     ActiveRecording, HashOutcome, MAX_RECORDING_BYTES, MeetingRecording, NewRecordingBlob,
-    ReconcileReport, RecordingBlobStore, RecordingEndReason, RecordingHashDeps,
-    RecordingReconcileDeps, RecordingService, RecordingStatus, RecordingStoreError, RecordingWakes,
-    VerifiedRecording, drain_orphan_recording_keys, hash_once, reconcile_once,
-    recording_owned_keys, run_recording_hash_worker, run_recording_reconcile,
+    ReconcileReport, RecordingBlobStore, RecordingEndReason, RecordingFileType, RecordingHashDeps,
+    RecordingOutputStore, RecordingReconcileDeps, RecordingService, RecordingStatus,
+    RecordingStoreError, RecordingWakes, VerifiedRecording, drain_orphan_recording_keys, hash_once,
+    reconcile_once, recording_owned_keys, run_recording_hash_worker, run_recording_reconcile,
+    run_rust_recording_reconcile,
+};
+pub use recordings::{
+    CaptureEnd, CaptureGrant, ComposeFailure, ComposeGrant, ComposeResult, ConsentInterval,
+    ConsentView, ConsentWithdrawal, ControlError, Lease, LimitKind, LogObjectMeta, Missing,
+    RecorderControl, StoredLogObject,
+};
+pub use recordings::{ConsentDecision, ConsentInput, RecordingConsent};
+pub use recordings::{
+    KeyMissing, LogKey, LogKeyConfigError, LogKeyring, MAX_LOG_OBJECT_BYTES,
+    MAX_LOG_OBJECTS_PER_RECORDING, MAX_SEALED_LOG_OBJECT_BYTES, OpenError, SealError,
+    open_log_object, seal_log_object,
+};
+pub use recordings::{
+    MAX_STORED_LOG_BYTES, MAX_WAITING_COMPOSE_SECONDS, OpenUpload, OpenUploadsPage,
+    PurgeObjectPage, PurgeReport, RecordingPurgeDeps, RecordingPurgeStore, SecondNetReport,
+    check_rust_start_limits, purge_once, purge_second_net_once, run_recording_purge,
 };
 pub use service::MeetingService;
 pub use session_access::{ReadableSessions, session_readers_for_test};

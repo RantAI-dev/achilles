@@ -52,6 +52,8 @@ function demoBoundary(includeDemo: boolean): Plugin {
     plugins: [demoBoundary(includeDemo), react(), tailwindcss(), pdfjsAssetsPlugin()],
     // `@/` mirrors the tsconfig path so components added by the shadcn CLI resolve.
     resolve: { alias: { '@': path.join(root, 'src') } },
+    // The calculation worker loads its WebAssembly lazily, which splits it; the default format cannot.
+    worker: { format: 'es' },
     server: {
       // Egress runs in Docker and fetches the recording template from the host, which sends this Host header.
       allowedHosts: ['host.docker.internal'],

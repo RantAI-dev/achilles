@@ -65,6 +65,8 @@ export interface DialogContentProps {
   instant?: boolean;
   /** Where focus goes on close when the opener may be gone; Base UI's `finalFocus`. */
   finalFocus?: React.ComponentProps<typeof BaseDialog.Popup>['finalFocus'];
+  /** Where focus goes on open when the first control is not it; Base UI's `initialFocus`. */
+  initialFocus?: React.ComponentProps<typeof BaseDialog.Popup>['initialFocus'];
 }
 
 export const DialogContent: React.FC<DialogContentProps> = ({
@@ -76,6 +78,7 @@ export const DialogContent: React.FC<DialogContentProps> = ({
   alignTop = false,
   instant = false,
   finalFocus,
+  initialFocus,
 }) => {
   // Inside a fullscreen element the browser draws only its subtree, so the dialog must portal
   // into the same container menus use; outside one this is `document.body`, as before.
@@ -98,6 +101,7 @@ export const DialogContent: React.FC<DialogContentProps> = ({
       >
         <BaseDialog.Popup
           finalFocus={finalFocus}
+          initialFocus={initialFocus}
           className={cn(
             'relative w-full max-w-lg rounded-lg border border-border bg-popover text-popover-foreground shadow-lg outline-none origin-center',
             instant

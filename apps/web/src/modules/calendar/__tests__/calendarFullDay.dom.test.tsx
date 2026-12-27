@@ -1,7 +1,7 @@
 // The day, week and rooms grids cover the whole day (00:00-24:00), open scrolled to the
 // working hours, and draw every event at its own wall-clock time in the viewer's zone.
 import { afterEach, beforeEach, describe, expect, it, setSystemTime } from 'bun:test';
-import { act, cleanup, fireEvent, renderHook, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, renderHook, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useCalendarUiStore } from '../../../store/calendarUiStore';
 import { eventRow } from './calendarFocus.harness';
@@ -218,6 +218,8 @@ describe('clicking an empty slot and form defaults', () => {
     await mountView('day', '2026-12-15');
     const user = userEvent.setup();
     await user.click(await screen.findByRole('button', { name: 'Schedule on Tue, Dec 15 at 20:00' }));
+    // A slot click drafts in place; More options opens the full form at that time.
+    await user.click(await screen.findByRole('button', { name: 'More options' }));
     expect(await screen.findByText('This time is outside your working hours.')).toBeTruthy();
     expect(screen.getByRole('combobox', { name: 'Start time' }).textContent).toContain('20:00');
   });
@@ -283,6 +285,10 @@ describe('keyboard slots', () => {
 
     const user = userEvent.setup();
     await user.keyboard('{Enter}');
+    // Enter drafts at the focused slot; its full form keeps the working-hours notice.
+    const draft = await screen.findByRole('dialog', { name: 'New event' });
+    expect(within(draft).getByRole('combobox', { name: 'Start time' }).textContent).toContain('00:00');
+    await user.click(within(draft).getByRole('button', { name: 'More options' }));
     expect(await screen.findByText('This time is outside your working hours.')).toBeTruthy();
   });
 });

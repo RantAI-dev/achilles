@@ -12,6 +12,10 @@ use crate::export_gc::EXPORT_GC_MIN_AGE;
 /// Lifetime of a presigned export download URL (300 seconds).
 pub const EXPORT_DOWNLOAD_TTL: Duration = Duration::from_secs(300);
 
+/// The slowest rate a write is waited for. The configured S3 timeout (30 s by default) would ask
+/// for 3.4 MiB/s on a 100 MiB export, so a large one gets one second per MiB instead.
+const EXPORT_PUT_MIN_BYTES_PER_SECOND: u64 = 1_048_576;
+
 /// Key of an ephemeral export: `exports/{org_id}/{export_id}`.
 #[must_use]
 pub fn export_key(org_id: Uuid, export_id: Uuid) -> String {
@@ -33,19 +37,33 @@ impl BlobService {
         self
     }
 
-    /// Stores `bytes` as an S3-only export for `caller`'s organization, with
-    /// `Content-Type: application/octet-stream` and an attachment disposition built from
-    /// `filename`. Over `max_size_bytes` is `TooLarge`; past the put limit is `RateLimited`.
+    /// [`put_export_up_to`](Self::put_export_up_to) capped at the configured `max_size_bytes`.
     pub async fn put_export(
         &self,
         caller: &Caller,
         filename: &str,
         bytes: Bytes,
     ) -> Result<ExportObject, BlobError> {
+        self.put_export_up_to(caller, filename, bytes, self.config.max_size_bytes)
+            .await
+    }
+
+    /// Stores `bytes` as an S3-only export for `caller`'s organization, with
+    /// `Content-Type: application/octet-stream` and an attachment disposition built from
+    /// `filename`. Over `max_bytes` is `TooLarge`; past the put limit is `RateLimited`. An export
+    /// format with its own cap passes it here, above or below the configured blob maximum.
+    pub async fn put_export_up_to(
+        &self,
+        caller: &Caller,
+        filename: &str,
+        bytes: Bytes,
+        max_bytes: u64,
+    ) -> Result<ExportObject, BlobError> {
         let _ = caller.org()?;
         let filename =
             validation::validate_filename(filename).map_err(|err| BlobError::Invalid(vec![err]))?;
-        if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > self.config.max_size_bytes {
+        let size = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+        if size > max_bytes {
             return Err(BlobError::TooLarge);
         }
         self.export_limiter
@@ -57,8 +75,12 @@ impl BlobService {
         let export_id = Uuid::now_v7();
         let key = export_key(caller.org_id, export_id);
         let disposition = content_disposition_for(ContentDisposition::Attachment, &filename);
+        let allowed = self
+            .config
+            .timeout
+            .max(Duration::from_secs(size / EXPORT_PUT_MIN_BYTES_PER_SECOND));
         match tokio::time::timeout(
-            self.config.timeout,
+            allowed,
             self.store.put_with_content_disposition(
                 &key,
                 bytes,

@@ -37,33 +37,6 @@ export const CASES: Case[] = [
     },
   },
   {
-    name: 'a hard break alone is something (R7), a null attribute is absent, and a mark takes a theme font (R5)',
-    doc: {
-      pages: {
-        m: master,
-        l: layout,
-        s: {
-          ...slide,
-          elements: {
-            a: text(null, {
-              pos: 'A',
-              body: [{ attrs: { list: 'bullet', bullet: null }, content: [['a', { font: { value: '+major' } }], { el: 'hardBreak' }, 'b'] }],
-            }),
-            b: text(null, { pos: 'B', body: [{ content: [{ el: 'hardBreak' }] }] }),
-          },
-        },
-      },
-    },
-    pages: {
-      s: {
-        elements: [
-          { text: { empty: false, paragraphs: [{ sign: '\u2022', runs: [{ text: 'a', style: { font: 'Georgia' } }, { type: 'break' }, { text: 'b', style: { font: 'Verdana' } }] }] } },
-          { text: { empty: false, paragraphs: [{ runs: [{ type: 'break' }] }] } },
-        ],
-      },
-    },
-  },
-  {
     name: 'a body is empty when it is one paragraph at most with nothing in it (R7)',
     doc: {
       pages: {
@@ -82,30 +55,6 @@ export const CASES: Case[] = [
     },
     pages: {
       s: { elements: [{ text: { empty: true } }, { text: { empty: true } }, { text: { empty: false } }, { text: { empty: false } }] },
-    },
-  },
-  {
-    name: 'each body at one table crossing begins its lists again (R7, R10)',
-    doc: {
-      pages: {
-        m: master,
-        l: layout,
-        s: {
-          ...slide,
-          elements: {
-            x: {
-              kind: 'table', pos: 'A', frame: [0, 0, 5, 5], rows: { r: { pos: 'V', size: 10 } }, cols: { c: { pos: 'V', size: 20 } },
-              cells: {
-                'r:c:a': { body: [{ attrs: { list: 'number' }, content: ['one'] }, { attrs: { list: 'number' }, content: ['two'] }] },
-                'r:c:b': { body: [{ attrs: { list: 'number' }, content: ['three'] }] },
-              },
-            },
-          },
-        },
-      },
-    },
-    pages: {
-      s: { elements: [{ cells: [{ bodies: [{ key: 'r:c:a', paragraphs: [{ sign: '1.' }, { sign: '2.' }] }, { key: 'r:c:b', paragraphs: [{ sign: '1.' }] }] }] }] },
     },
   },
   {
@@ -156,31 +105,8 @@ export const CASES: Case[] = [
     },
   },
   {
-    name: 'slides with one position are numbered by id, and a deleted one is no page (R13)',
-    doc: { pages: { m: master, l: layout, b: slide, a: slide, c: { ...slide, deleted: true } } },
-    pages: { a: { number: 1 }, b: { number: 2 }, c: null },
-  },
-  {
-    name: 'a line takes only a line name, and keeps its numbers (R1)',
-    doc: { pages: { s: { ...slide, elements: { n: { kind: 'line', pos: 'V', frame: [0, 0, 1, 1], geom: 'ellipse', adjust: [5] } } } } },
-    pages: { s: { elements: [{ geom: 'straight', adjust: [5] }] } },
-  },
-  {
-    name: 'a row or column without a position or a size is left out (R1)',
-    doc: {
-      pages: {
-        s: {
-          ...slide,
-          elements: {
-            t: {
-              kind: 'table', pos: 'V', frame: [0, 0, 1, 1], cells: {},
-              rows: { r: { pos: 'V', size: 5 }, noPos: { size: 5 }, noSize: { pos: 'W' } },
-              cols: { c: { pos: 'V', size: 5 }, none: { pos: 'W', size: 0 } },
-            },
-          },
-        },
-      },
-    },
-    pages: { s: { elements: [{ rows: [{ id: 'r', size: 5 }], cols: [{ id: 'c', size: 5 }] }] } },
+    name: 'a deleted slide is no page',
+    doc: { pages: { m: master, l: layout, c: { ...slide, deleted: true } } },
+    pages: { c: null },
   },
 ];

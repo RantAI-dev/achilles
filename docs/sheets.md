@@ -12,7 +12,10 @@ reads as the seed. A client that opens an empty Sheet sends exactly these bytes,
 before its first edit. Two clients that do it at once send the same items, so the second is a no-op.
 
 The server refuses any other first content, and refuses new blocks of client id 1 after that. Never
-use client id 1 for your own edits.
+use client id 1 for your own edits. Client id 2 writes the content of an import: never use it
+either.
+
+A Sheet made by an [import](#import) is not empty. It takes no seed.
 
 ## Schema
 
@@ -57,6 +60,7 @@ A sheet Map has these keys and no other. The nine nested types (the id lists, th
 | `cells` | entry list | `rowId:colId` to cell content |
 | `cellStyles` | entry list | `rowId:colId` to a style id |
 | `merges` | Map | `rowId:colId` of the first corner to `rowId:colId` of the last corner |
+| `filter` | Any | the [filter](#filter) of the sheet; a sheet without one has no such key |
 
 ### Cell content
 
@@ -68,6 +72,9 @@ with exactly those two keys.
 - Any other string is literal text.
 - An empty string is refused. A cleared cell has no entry.
 - An error constant is the formula `=#N/A`.
+- A number with no `numFmt`, or `General` in any case, shows with at most 11 significant digits, or
+  as many as its whole part has when it is below 1e15 and that is more; a CSV export writes it with
+  up to 15.
 
 Text is at most 32,767 UTF-16 units and a formula at most 8,192.
 
@@ -106,6 +113,59 @@ A style is an Any map with any of:
 
 The empty map is the plain style. It is how a cell undoes the style of its row or column.
 
+### Filter
+
+A sheet has at most one filter, and everyone in the document sees the same one. It is one value: a
+client writes the whole of it at each change, so of two people who change it at once one wins. A
+client writes it only when the server announces the capability `sheets.filter`: an older server
+refuses the key, and every edit of a document that holds it or once held it. The value is a map with
+these keys and no other:
+
+- `top`, a row id: the header row. It always shows.
+- `left` and `right`, column ids: the first and the last column.
+- `bottom`, a row id: the last row. Without it the filter runs to the last row of the sheet, also
+  when rows come later.
+- `cols`, a map of at most 256 entries from a column id to the condition of that column. It may be
+  empty: the header then shows its filter buttons and no row is hidden.
+
+A condition is a map with `hide` or `show` (never both), `if`, or one of the two and `if`:
+
+- `hide` is a list of the texts whose rows are hidden. A text it does not name shows.
+- `show` is a list of the only texts whose rows show.
+- The empty text is allowed in both. It stands for the blank cells.
+- `if` is a map with `is` and the operands that it takes:
+
+| `is` | Operands | A cell matches when |
+|---|---|---|
+| `empty`, `notEmpty` | none | its text is empty, or is not |
+| `contains`, `notContains`, `startsWith`, `endsWith`, `textIs` | `value`, a text of 1 to 255 UTF-16 units | its text does so, both in lower case as in R8 |
+| `eq`, `ne`, `gt`, `ge`, `lt`, `le` | `value`, a finite number | its number compares so |
+| `between`, `notBetween` | `value` and `to`, finite numbers | its number lies from the one to the other, both included, or does not |
+| `dateIs`, `dateBefore`, `dateAfter` | `value`, a whole number from 0 to 2,958,465, the serial number of a day | its number falls on that day, before it, or after it |
+
+The text of a cell is the text it shows, with its number format and the locale of the workbook. A cell
+without content, or under a merge, has the empty text. Texts of `hide` and `show` are compared as they
+are, with upper and lower case apart. A cell text longer than 255 UTF-16 units is compared by its
+first 255, and that cut never splits a character. A cell that holds no number matches `ne` and
+`notBetween` and no other operator on a number or a date.
+
+A list has no text twice, and each text is at most 255 UTF-16 units. One filter holds at most 5,000
+texts of at most 131,072 UTF-16 units together, the texts of its lists and of its `if` both counted.
+A client writes the shorter of the two lists.
+
+A row between the header and the last row shows when it passes the condition of every column. The
+filter hides rows in the view only. It writes no `hidden` in `rowProps`, and a row hidden there stays
+hidden. A client works the rows out when it opens the sheet, when the filter changes and when a
+person asks for it. An edit alone neither hides nor shows a row, so a row does not vanish under the
+person who types in it.
+
+The lists hold shown texts, so another number format or another locale changes what they match, and a
+`show` list may then hide every row. A client makes it plain that a filter is on, and lets a person
+clear it in one action.
+
+The cases in `crates/achilles-sheet-codec/tests/fixtures/filter-cases.json` fix what matches: a text, a
+number or none, a condition and the answer. Every implementation passes them.
+
 ## Writing rules
 
 The server does not enforce these. A client that breaks one loses other people's edits or its own
@@ -119,7 +179,7 @@ undo.
   tracked part is the insert of its id in `order`.
 - **W3.** Never delete structure, also when it is empty, because someone offline may be writing to it.
   An empty batch costs about 10 bytes. To delete a sheet, take its id out of `order` and delete the
-  entries of its lists, its ids and its merges in the same tracked action.
+  entries of its lists, its ids, its merges and its filter in the same tracked action.
 - **W4.** No transaction writes more than 512 KiB. Split a larger paste, in row order, and close the
   undo manager's capture after each part. The UI may undo the parts as one step. A client that was
   offline sends its own updates one by one, in order, never one merged difference.
@@ -178,6 +238,10 @@ The server (`achilles_sheets::project`) and every client read the same document 
   another cell with an entry, or when it overlaps a merge or an array already taken. An array whose
   `to` is its own cell counts as one of the 250,000 cells. One that reads as its anchor only for a
   reason above counts none.
+- **R10.** A filter whose header row is not live, or whose `bottom` is before its header row, is
+  dropped. `left` with `right`, and `bottom`, shrink as in R5. When the columns cross, the filter is
+  dropped. A condition of a column that is not live, or that lies outside the columns of the filter,
+  is left out.
 
 The searchable text of a Sheet is, per sheet in tab order, its name, then the literal texts and
 numbers of the grid in row then column order, with a tab between cells of a row and a newline between
@@ -201,6 +265,8 @@ client can always delete its way back under one.
 | Entries of `names` | 2,000 |
 | Rows of one sheet | 200,000 |
 | Columns of one sheet | 16,384 |
+| Conditions of one filter | 256 |
+| Texts of one filter | 5,000 |
 | Items of `order` | 200 |
 | Entries of `sheets` (a sheet once made stays) | 1,000 |
 | Live items of one batch | 8,192 |
@@ -232,3 +298,95 @@ The server refuses:
 An update larger than 1,048,576 bytes, one that takes the document past 16,777,216 bytes and a frame
 longer than `ACHILLES_CRDT_MAX_FRAME_BYTES` close with `1009` and without an `ERROR` frame. The other
 close codes are those of every document socket ([realtime.md](realtime.md)).
+
+## Import
+
+An import of the format `csv` (`POST /v1/office/imports`, a file of at most 10 MiB) makes a new
+Sheet with one sheet, `Sheet1`, of at least 1,000 rows and 26 columns. The server writes its content
+with client id 2.
+
+- **Encodings.** A file that starts with a UTF-16 byte order mark is UTF-16, and one that does not
+  decode as that fails the job with `invalid_request`. The rest is read as UTF-8, or as
+  Windows-1252 when it is not UTF-8. A file that decodes and holds a NUL character is refused in
+  every encoding with `unsupported_media_type`, which refuses UTF-32 too; UTF-16 that does not
+  decode answers `invalid_request` first. Other control characters are kept as they are.
+- **Separator.** Tab, semicolon or comma: the one that splits the most of the first 100 records into
+  the same number of fields. A tie goes to the first in that order, and a file none of them splits
+  has one column.
+- **Rows.** An empty line stays an empty row.
+- **Quotes.** A field in quotes is read by the same rules as one without, so `"12"` is a number.
+- **Numbers.** A field written as a JSON number with at most 15 digits, not counting the zeros in
+  front, is a number, such as `-1250.5` or `2e3`. `TRUE` and `FALSE` are booleans. Everything else
+  is text, so `007`, `+5`, `1,250`, `$5` and a number with a space around it stay as written. So
+  does a number a double cannot hold, such as `1e400`, and one below the smallest normal double,
+  such as `5E-324`.
+- **Formulas.** None. A text that starts with `=` or `'` is stored with a leading `'`.
+- **Limits.** More than 200,000 rows, 16,384 columns or 250,000 filled cells, a text of more than
+  32,767 UTF-16 code units, or a document of more than 16,777,216 bytes fails the job with
+  `payload_too_large`.
+
+An import of the format `xlsx` (at most 50 MiB) keeps each sheet with its cells, formulas, number
+formats and styles, row and column sizes, hidden rows, columns and sheets, merges, frozen panes, tab
+colour and defined names. What a document does not hold is left out and counted in the job's
+`dropped`, pictures among it, under `images`. A sheet ends at its last content or merge, never at
+a format.
+
+- **Refused.** A file with macros, an encrypted one, the old binary format and another Office file
+  under the name of a workbook fail with `unsupported_media_type`. A damaged one, one with NUL in a
+  cell or with XML the guard refuses fails with `invalid_request`. So do XML nested past its depth,
+  a cell or row outside a sheet, a row or cell given twice, a cell outside its row and a tab that
+  leads to no part.
+- **Formulas.** A document stores a formula as the file has it, and nothing is calculated. One it
+  cannot hold becomes its cached value, counted per cell under `formulas`: a data table, a link to
+  another file, a range over several sheets, a union or an intersection of ranges, a function nobody
+  defines, a name that is not one cell or range with its rows and columns fixed, a table named
+  without a column, a table in a formula that several cells share (in the cells after the first), a
+  `LET` or `LAMBDA` name that is also a defined name, one whose `@` cannot be written with proof,
+  and every formula of a sheet with `!` in its name. The cells such an array formula filled keep
+  their values.
+- **Values.** A value that is none of its cell's type, such as a number too large for a double, is
+  text, and so is an error value the reader has no name for. An error value is the formula that
+  gives it.
+- **Looks.** A pattern fill keeps only its background colour, one without a pattern type has no
+  colour, a font size is rounded to a whole point, and raised or lowered text becomes plain. A
+  plain cell in a row or column with a style gets the empty style.
+- **Merges.** A cell under a merged area keeps its content, hidden until the area is unmerged.
+  Until then a formula does not see it (rule R6), so its result can differ from the file's.
+- **Dates.** In a workbook that counts from 1904, the dates of cells move to the usual count.
+  Lengths of time and dates written inside a formula do not.
+- **Names.** A defined name keeps the text of the file. One a document cannot hold, such as a name
+  of two areas, is left out and counted under `definedNames`. A sheet name a document refuses is
+  changed and kept unique. If every sheet would be hidden, the first is shown.
+- **Limits.** As for `csv`, and at most 2,000 entries in the file, 200 MiB decompressed, 100
+  times the file's size and 2,000,000 cells, those with nothing but a format included. A sheet or
+  table name has at most 255 characters, over which the job fails with `payload_too_large`. The
+  events and elements of an XML part have limits like the others, and so have the names formulas
+  look up: a formula past that limit becomes its cached value. The formula
+  texts of a file and the columns of its tables have limits too.
+
+## Export
+
+`POST /v1/sheets/{assetId}/exports` with `{ "format": "csv", "sheetId": "s1" }` makes a file from
+the sheet as it is stored, for anyone who may view it. The answer is `201` with `id`, `format`,
+`filename` (`<title> - <sheet name>.csv`), `url` and `urlExpiresAt`. The URL downloads the file
+for 300 seconds. `xlsx` is not offered yet and answers `400` on `/format`; it takes no `sheetId`,
+as it will hold every sheet. The server announces the capability `sheets.export` when it has
+object storage and can run its own program for the export.
+
+The CSV holds the text each cell shows, with formulas calculated, in UTF-8 with CRLF line ends.
+A number without a format of its own is the exception: the file has up to 15 significant digits of
+it, with a decimal point in every locale, where the cell may show fewer. A number closer to zero
+than 0.000001, or of 1e15 and more, has an exponent, as `1E-7`. The file runs to the last row and
+column with a value, hidden ones included. A text that starts with `=` is written as it is, so a
+spreadsheet program that opens the file reads it as a formula.
+
+| Status | Why |
+|---|---|
+| `400` | The body is wrong, or the document has no sheet with that id |
+| `401` | No live session |
+| `403` | The request's origin is not allowed, or you were deactivated |
+| `404` | No view access, or the asset is missing, foreign, trashed or no Sheet |
+| `413` | The CSV is over 50 MiB, or the sheet takes too much time or memory to calculate |
+| `415` | The body is not JSON |
+| `429` | You have another export running, as one runs at a time for each person over all formats. Or you reached the limit of exports for each person in a time window. Wait for `Retry-After` |
+| `503` | The server is busy or has no object storage. Wait for `Retry-After` |

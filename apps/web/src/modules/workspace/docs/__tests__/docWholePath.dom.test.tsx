@@ -16,9 +16,8 @@ import {
   ALEX_ID,
   JORDAN_ID,
   mountDrive,
-  openWorkspaceAsset,
   PersonaSwitcher,
-  switchToUser,
+  type PageSetters,
 } from '../../drive/__tests__/demoDriveHarness';
 import { CHOICE_KEY } from '../liveEditor';
 import { LAUNCH_ID } from './screenHarness';
@@ -70,9 +69,10 @@ function server() {
       loadDocSessions: () => Promise.resolve(sessions),
     };
     localStorage.setItem(CHOICE_KEY, 'on');
-    const view = mountDrive(runtime, { extra: <PersonaSwitcher /> });
-    act(() => switchToUser!(userId));
-    act(() => openWorkspaceAsset!(LAUNCH_ID));
+    const page = {} as PageSetters;
+    const view = mountDrive(runtime, { extra: <PersonaSwitcher page={page} /> });
+    act(() => page.switchToUser(userId));
+    act(() => page.openWorkspaceAsset(LAUNCH_ID));
     return view;
   };
 }

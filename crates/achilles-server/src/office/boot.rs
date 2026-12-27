@@ -4,10 +4,13 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use achilles_blobs::{BlobQuotaGuard, ObjectStore};
+use achilles_blobs::{BlobQuotaGuard, BlobService, ObjectStore};
 use achilles_core::asset_kind::AssetKind;
 use achilles_crdt::CrdtStore;
-use achilles_office::{OfficeError, OfficeFormat, OfficeImporters, OfficeSemaphore, OfficeWorker};
+use achilles_office::{
+    ChildLimits, OfficeError, OfficeFormat, OfficeImporter, OfficeImporters, OfficeSemaphore,
+    OfficeWorker,
+};
 use achilles_workspace::WorkspaceService;
 use sqlx::PgPool;
 use tokio::sync::{Notify, watch};
@@ -21,10 +24,30 @@ pub(crate) struct Readers {
     importers: OfficeImporters,
 }
 
+/// A file the child reads into a new sheet. What the child answers already is the first update.
+struct SheetFile;
+
+impl OfficeImporter for SheetFile {
+    fn asset_kind(&self) -> AssetKind {
+        AssetKind::Sheet
+    }
+
+    fn task(&self) -> &'static str {
+        achilles_sheet_files::IMPORT_SHEET
+    }
+
+    fn limits(&self) -> ChildLimits {
+        achilles_sheet_files::IMPORT_SHEET_LIMITS
+    }
+}
+
 /// Every format this server has an importer for.
-fn registered() -> OfficeImporters {
+#[must_use]
+pub fn registered() -> OfficeImporters {
     // A format is added here, one `with` line each.
     OfficeImporters::new()
+        .with(OfficeFormat::Csv, Arc::new(SheetFile))
+        .with(OfficeFormat::Xlsx, Arc::new(SheetFile))
 }
 
 /// The child and the formats it can import, possibly none: the routes still answer then, and
@@ -85,8 +108,10 @@ async fn self_tested(registered: &OfficeImporters, child: &dyn ImportChild) -> O
 pub(crate) struct Services {
     pub pool: PgPool,
     pub quota_guard: Arc<dyn BlobQuotaGuard>,
+    pub blobs: Arc<BlobService>,
     pub store: Arc<dyn ObjectStore>,
-    pub max_concurrent_jobs: usize,
+    /// The job slots of this server, which the exports take from too.
+    pub semaphore: Arc<OfficeSemaphore>,
     pub workspace: WorkspaceService,
     pub crdt: Arc<CrdtStore>,
     pub document_limits: HashMap<AssetKind, usize>,
@@ -99,11 +124,17 @@ impl Readers {
         !self.importers.is_empty()
     }
 
+    /// The program the exports run their writers in.
+    pub(crate) fn child(&self) -> Arc<OfficeWorker> {
+        Arc::clone(&self.child)
+    }
+
     pub(crate) fn service(self, services: Services) -> Arc<OfficeImports> {
         let parts = OfficeImportsParts {
             pool: services.pool,
             quota_guard: services.quota_guard,
-            semaphore: Arc::new(OfficeSemaphore::new(services.max_concurrent_jobs)),
+            blobs: services.blobs,
+            semaphore: services.semaphore,
             importers: self.importers,
             child: self.child,
             store: services.store,
@@ -139,7 +170,7 @@ impl Loop {
 #[allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
 mod tests {
     use achilles_db::BoxFuture;
-    use achilles_office::{ChildLimits, OfficeImporter, OfficePermit};
+    use achilles_office::OfficePermit;
 
     use super::*;
 

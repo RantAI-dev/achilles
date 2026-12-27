@@ -231,6 +231,20 @@ describeContract(DOC_SYNC, (target) => {
     await sees(b, "Kickoff notes");
   });
 
+  test("a viewer raised to editor writes without joining again", async () => {
+    const { owner, asset, grantId, a, b, stored } = await two(target(), "viewer");
+    const { doc } = b.getSnapshot();
+    expect(b.getSnapshot()).toMatchObject({ role: "viewer", editable: false });
+    await setGrantRole(target(), owner, asset.id, grantId, "editor");
+    await until("raised", () => b.getSnapshot().editable, () => shown(b));
+    // A second join would have brought a fresh copy or left this phase.
+    expect(b.getSnapshot()).toMatchObject({ phase: "live", role: "editor", notice: null });
+    expect(b.getSnapshot().doc).toBe(doc);
+    type(b, "Agenda from the new editor");
+    await sees(a, "Agenda from the new editor");
+    expect(await agree(stored, [a, b])).toBe("<paragraph>Agenda from the new editor</paragraph>");
+  });
+
   test("a person whose access is removed is told the document can no longer be read", async () => {
     const { owner, asset, grantId, b } = await two(target());
     await deleteGrant(target(), owner, asset.id, grantId);

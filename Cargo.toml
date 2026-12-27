@@ -1,5 +1,7 @@
 [workspace]
 members = ["crates/*"]
+# Copied code: each copy is its own workspace, so our lints and lock file do not reach it.
+exclude = ["vendor"]
 resolver = "3"
 
 [workspace.package]
@@ -21,6 +23,7 @@ achilles-crdt = { path = "crates/achilles-crdt" }
 achilles-db = { path = "crates/achilles-db" }
 achilles-doc-codec = { path = "crates/achilles-doc-codec" }
 achilles-docs = { path = "crates/achilles-docs" }
+achilles-media-token = { path = "crates/achilles-media-token" }
 achilles-meetings = { path = "crates/achilles-meetings" }
 achilles-message = { path = "crates/achilles-message" }
 achilles-notify = { path = "crates/achilles-notify" }
@@ -32,8 +35,16 @@ achilles-sheet-codec = { path = "crates/achilles-sheet-codec" }
 achilles-sheet-files = { path = "crates/achilles-sheet-files" }
 achilles-sheets = { path = "crates/achilles-sheets" }
 achilles-slide-codec = { path = "crates/achilles-slide-codec" }
+achilles-slide-files = { path = "crates/achilles-slide-files" }
+achilles-slides = { path = "crates/achilles-slides" }
 achilles-tasks = { path = "crates/achilles-tasks" }
 achilles-workspace = { path = "crates/achilles-workspace" }
+# Media engine (achilles-media): the copies in vendor/, each a workspace of its own.
+crabkit-auth = { path = "vendor/crabkit/crates/auth" }
+crabkit-config = { path = "vendor/crabkit/crates/config" }
+crabkit-proto = { path = "vendor/crabkit/crates/proto" }
+crabkit-rtc = { path = "vendor/crabkit/crates/rtc" }
+str0m = { path = "vendor/str0m", default-features = false, features = ["rust-crypto"] }
 argon2 = { version = "0.5.3", features = ["std", "password-hash"] }
 axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "matched-path", "tokio"] }
 axum-core = "0.5.6"
@@ -41,19 +52,26 @@ base64ct = { version = "1.8.3", features = ["std"] }
 bytes = "1.12.2"
 # CSV export (achilles-sheet-files).
 csv = { version = "1.4", default-features = false }
+# Media server only (achilles-media): the join request of the clients is compressed with gzip.
+flate2 = { version = "1.1.11", default-features = false, features = ["rust_backend"] }
 hex = "0.4.3"
 hmac = "0.13.0"
 http = "1.6.0"
 http-body-util = "0.1.5"
 # Sheet calculation (achilles-sheet-calc): formula lexer and evaluator. It has no default features.
 ironcalc_base = { version = "=0.9.1", default-features = false }
+# Server only (achilles-sheet-files): the XLSX reader, fed only the entries the ZIP guard checked.
+ironcalc = { version = "=0.9.1", default-features = false }
 # Time zones only, from the bundled tzdb: the runtime image ships no /usr/share/zoneinfo.
 jiff = { version = "0.2.46", default-features = false, features = ["tzdb-bundle-always"] }
 hyper = { version = "1.13.0", default-features = false, features = ["client", "http1"] }
 hyper-rustls = { version = "0.27.9", default-features = false, features = ["http1", "ring", "tls12", "webpki-tokio"] }
 hyper-util = { version = "0.1.21", default-features = false, features = ["client-legacy", "http1", "tokio"] }
+# Copied code (vendor/README.md), only for achilles-media-codecs: Opus for the tracks and the sound of a recording.
+opus-pure = { path = "vendor/opus-pure", default-features = false }
 percent-encoding = "2.3.2"
 pulldown-cmark = { version = "0.13.6", default-features = false }
+ring = { version = "0.17.14", default-features = false }
 rustls = { version = "0.23.47", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
@@ -70,6 +88,9 @@ unicode-normalization = "0.1.26"
 utoipa = { version = "5.5.0", default-features = false, features = ["macros"] }
 uuid = { version = "1.29.3", default-features = false, features = ["v7", "std", "serde"] }
 webpki-roots = "1.0.12"
+# Copied code (vendor/README.md), only for achilles-media-codecs: VP8 for the tracks and the picture of a recording.
+vp8-decoder = { path = "vendor/vp8/crates/vp8-decoder", default-features = false }
+vp8-encoder = { path = "vendor/vp8/crates/vp8-encoder", default-features = false }
 # Server only (achilles-crdt): the Yjs v1 update codec. The sync and weak features are not used.
 yrs = { version = "0.28.2", default-features = false }
 # Server only (achilles-crdt): zstd snapshots. The bulk API needs no feature beyond the defaults off.
@@ -93,6 +114,21 @@ opt-level = 3
 # and without the assertion the cell shows #VALUE!, as in a release build.
 [profile.dev.package.ironcalc_base]
 debug-assertions = false
+
+# A codec without optimisation takes minutes for tests that take seconds with it.
+[profile.dev.package.opus-pure]
+opt-level = 3
+
+[profile.dev.package.vp8-decoder]
+opt-level = 3
+
+[profile.dev.package.vp8-encoder]
+opt-level = 3
+
+# str0m takes this crate from the registry otherwise, where it builds a C library for the
+# certificate. Cargo reads [patch] only from the root manifest, so the one in vendor/ does not count.
+[patch.crates-io]
+str0m-rust-crypto = { path = "vendor/str0m-rust-crypto" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

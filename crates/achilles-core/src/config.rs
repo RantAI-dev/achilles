@@ -30,6 +30,10 @@ pub struct Config {
     pub recording: RecordingConfig,
     /// `ACHILLES_RECORDING_TEMPLATE_URL`: the page Egress loads for a recording. `None` when unset.
     pub recording_template_url: Option<String>,
+    /// `ACHILLES_RECORDING_LOG_KEY`, as given: the server decodes it at start. `None` when unset.
+    pub recording_log_key: Option<RecordingLogKeyText>,
+    /// `ACHILLES_RECORDING_BACKEND`: the recorder of new recordings.
+    pub recording_backend: RecordingBackend,
     /// `ACHILLES_WORKSPACE_ORG_QUOTA_BYTES`: the org's Workspace storage quota.
     pub workspace: WorkspaceConfig,
     /// `ACHILLES_CRDT_MAX_FRAME_BYTES`: the document socket frame cap.
@@ -112,7 +116,7 @@ pub use crate::crdt_config::CrdtSettings;
 pub use crate::ip_cidr::IpCidr;
 pub use crate::media_config::{LiveKitKeys, MediaConfig, MediaPlaneMode};
 pub use crate::office_config::OfficeConfig;
-pub use crate::recording_config::RecordingConfig;
+pub use crate::recording_config::{RecordingBackend, RecordingConfig, RecordingLogKeyText};
 pub use crate::s3_config::{LargeFileConfig, S3Config};
 pub use crate::workspace_config::WorkspaceConfig;
 
@@ -321,6 +325,13 @@ impl Config {
         let recording =
             crate::recording_config::parse(&non_empty, parsed_media.media.as_ref(), s3.as_ref())?;
         let recording_template_url = crate::recording_config::parse_template_url(&non_empty)?;
+        let recording_log_key = crate::recording_config::parse_log_key(&non_empty);
+        let recording_backend = crate::recording_config::parse_backend(
+            &non_empty,
+            parsed_media.media.as_ref(),
+            s3.as_ref(),
+            recording_log_key.as_ref(),
+        )?;
         let workspace = crate::workspace_config::parse(&non_empty)?;
         let crdt = crate::crdt_config::parse(&non_empty)?;
         let office = crate::office_config::parse(&non_empty)?;
@@ -354,6 +365,8 @@ impl Config {
             env,
             recording,
             recording_template_url,
+            recording_log_key,
+            recording_backend,
             workspace,
             crdt,
             office,

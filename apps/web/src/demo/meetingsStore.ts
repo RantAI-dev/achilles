@@ -98,7 +98,7 @@ export interface MeetingRecordingRecord {
   endReason: RecordingEndReason | null;
   durationSeconds: number | null;
   sizeBytes: number | null;
-  contentType: 'video/mp4';
+  contentType: 'video/mp4' | 'video/webm';
   blobId: string | null;
   createdAt: string;
   createdOrder: number;
@@ -333,7 +333,7 @@ export class MeetingsStore {
       status: recording.status as ActiveRecordingResponse['status'],
       startedBy: recording.startedBy,
       startedAt: recording.startedAt,
-      updatedAt: recording.updatedAt,
+      updatedAt: recording.updatedAt, isConsentEnforced: false,
     };
   }
 

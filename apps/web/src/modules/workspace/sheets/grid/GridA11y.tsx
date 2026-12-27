@@ -1,8 +1,8 @@
 /** The grid as a screen reader meets it: the visible window as DOM, and what a selection says. */
-import { memo, useEffect, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import { cellName, columnName } from './columnName';
 import { anchorOf, contains, growToMerges, mergeAt, sameArea } from './selection';
-import type { GridSelection, GridSource, Pos } from './types';
+import type { GridFill, GridSelection, GridSource, Pos } from './types';
 
 const ANNOUNCE_AFTER = 500;
 
@@ -81,7 +81,7 @@ export const GridA11y = memo(function GridA11y({ prefix, source, label, describe
   );
 });
 
-export function SelectionAnnouncer({ source, selection }: { source: GridSource; selection: GridSelection }) {
+export function SelectionAnnouncer({ source, selection, report }: { source: GridSource; selection: GridSelection; report?: GridFill['report'] }) {
   const [said, setSaid] = useState('');
   const { area } = selection;
   const active = anchorOf(source.merges, selection.active);
@@ -90,11 +90,16 @@ export function SelectionAnnouncer({ source, selection }: { source: GridSource; 
     ? ''
     : `${cellName({ row: area.top, col: area.left })} to ${cellName({ row: area.bottom, col: area.right })} selected`;
 
+  // What a fill did stands in place of the count, until the selection is another.
+  const spent = useRef<GridFill['report']>(null);
+  if (report && !sameArea(report.area, area)) spent.current = report;
+  const next = report && report !== spent.current ? report.text : range;
+
   useEffect(() => {
-    if (!range) return setSaid('');
-    const timer = window.setTimeout(() => setSaid(range), ANNOUNCE_AFTER);
+    if (!next) return setSaid('');
+    const timer = window.setTimeout(() => setSaid(next), ANNOUNCE_AFTER);
     return () => window.clearTimeout(timer);
-  }, [range]);
+  }, [next]);
 
   return (
     <div aria-live="polite" className="sr-only">

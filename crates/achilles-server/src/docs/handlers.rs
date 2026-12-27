@@ -2,10 +2,11 @@
 //! Built without any string literal containing `/v1/docs/` so `rust_reads_test.sh`
 //! never treats route patterns as reads of the repository `docs/` directory.
 
+use achilles_core::asset_kind::AssetKind;
 use achilles_core::error::{ApiError, FieldError};
 use achilles_core::idempotency::extract_idempotency_header;
 use achilles_docs::comments::{
-    Anchor, CreateCommentInput, CreateThreadInput, EditCommentInput, MentionScope, ThreadFilter,
+    CreateCommentInput, CreateThreadInput, EditCommentInput, MentionScope, Thread, ThreadFilter,
 };
 use achilles_workspace::spaces::parse_limit;
 use axum::Json;
@@ -13,6 +14,7 @@ use axum::body::Body;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
+use serde::Serialize;
 
 use super::types::{
     AnchorRequest, AnchorResponse, CandidatePageResponse, CandidateResponse, CommentAccessResponse,
@@ -68,6 +70,42 @@ async fn read_body<T: serde::de::DeserializeOwned>(
     read_json_exact_within(headers, body, DOCS_BODY_MAX_BYTES).await
 }
 
+/// What differs between the comment routes of a Doc and of a deck: the kind the service serves,
+/// the shape of a thread and the scopes of the candidates. Everything else is shared below.
+pub(super) trait Surface {
+    const KIND: AssetKind;
+    type NewThread: serde::de::DeserializeOwned + Into<CreateThreadInput> + Send;
+    type Thread: TryFrom<Thread, Error = ApiError> + Serialize;
+    type Page: Serialize;
+
+    fn page(data: Vec<Self::Thread>, next_cursor: Option<String>) -> Self::Page;
+    fn scope(raw: Option<&str>) -> Result<MentionScope, ApiError>;
+}
+
+struct Docs;
+
+impl Surface for Docs {
+    const KIND: AssetKind = AssetKind::Doc;
+    type NewThread = CreateThreadRequest;
+    type Thread = ThreadResponse;
+    type Page = ThreadPageResponse;
+
+    fn page(data: Vec<ThreadResponse>, next_cursor: Option<String>) -> ThreadPageResponse {
+        ThreadPageResponse { data, next_cursor }
+    }
+
+    fn scope(raw: Option<&str>) -> Result<MentionScope, ApiError> {
+        parse_scope(raw)
+    }
+}
+
+fn thread_response<S: Surface>(status: StatusCode, thread: Thread) -> Response {
+    match S::Thread::try_from(thread) {
+        Ok(thread) => (status, Json(thread)).into_response(),
+        Err(err) => err.into_response(),
+    }
+}
+
 fn parse_status(raw: Option<&str>) -> Result<ThreadFilter, ApiError> {
     match raw {
         None => Ok(ThreadFilter::Open),
@@ -114,6 +152,15 @@ fn parse_scope(raw: Option<&str>) -> Result<MentionScope, ApiError> {
     )
 )]
 pub(crate) async fn list_threads(
+    state: State<OrgState>,
+    caller: OrgCaller,
+    path: Path<String>,
+    uri: Uri,
+) -> Response {
+    list_threads_on::<Docs>(state, caller, path, uri).await
+}
+
+pub(super) async fn list_threads_on<S: Surface>(
     State(state): State<OrgState>,
     OrgCaller(caller): OrgCaller,
     Path(raw_asset_id): Path<String>,
@@ -134,18 +181,14 @@ pub(crate) async fn list_threads(
     let cursor = query_value(&uri, "cursor");
     let caller = workspace_caller(&caller);
     match state
-        .docs_comments_service()
+        .comments_service(S::KIND)
         .list_threads(&caller, asset_id, status, limit, cursor.as_deref())
         .await
     {
-        Ok(page) => (
-            StatusCode::OK,
-            Json(ThreadPageResponse {
-                data: page.data.into_iter().map(ThreadResponse::from).collect(),
-                next_cursor: page.next_cursor,
-            }),
-        )
-            .into_response(),
+        Ok(page) => match page.data.into_iter().map(S::Thread::try_from).collect() {
+            Ok(data) => (StatusCode::OK, Json(S::page(data, page.next_cursor))).into_response(),
+            Err(err) => ApiError::into_response(err),
+        },
         Err(err) => ApiError::from(err).into_response(),
     }
 }
@@ -170,6 +213,16 @@ pub(crate) async fn list_threads(
     )
 )]
 pub(crate) async fn create_thread(
+    state: State<OrgState>,
+    caller: OrgCaller,
+    path: Path<String>,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    create_thread_on::<Docs>(state, caller, path, headers, body).await
+}
+
+pub(super) async fn create_thread_on<S: Surface>(
     State(state): State<OrgState>,
     OrgCaller(caller): OrgCaller,
     Path(raw_asset_id): Path<String>,
@@ -180,28 +233,19 @@ pub(crate) async fn create_thread(
         Ok(id) => id,
         Err(err) => return err.into_response(),
     };
-    let req: CreateThreadRequest = match read_body(&headers, body).await {
+    let req: S::NewThread = match read_body(&headers, body).await {
         Ok(req) => req,
         Err(err) => return err.into_response(),
     };
     let key = extract_idempotency_header(&headers);
     let caller = workspace_caller(&caller);
-    let input = CreateThreadInput {
-        anchor: Anchor {
-            start: req.anchor.start,
-            end: req.anchor.end,
-        },
-        generation: req.generation,
-        quoted_text: req.quoted_text,
-        body: req.body,
-        mention_user_ids: req.mention_user_ids,
-    };
+    let input = req.into();
     match state
-        .docs_comments_service()
+        .comments_service(S::KIND)
         .create_thread(&caller, asset_id, input, key)
         .await
     {
-        Ok(thread) => (StatusCode::CREATED, Json(ThreadResponse::from(thread))).into_response(),
+        Ok(thread) => thread_response::<S>(StatusCode::CREATED, thread),
         Err(err) => ApiError::from(err).into_response(),
     }
 }
@@ -224,6 +268,14 @@ pub(crate) async fn create_thread(
     )
 )]
 pub(crate) async fn get_thread(
+    state: State<OrgState>,
+    caller: OrgCaller,
+    path: Path<(String, String)>,
+) -> Response {
+    get_thread_on::<Docs>(state, caller, path).await
+}
+
+pub(super) async fn get_thread_on<S: Surface>(
     State(state): State<OrgState>,
     OrgCaller(caller): OrgCaller,
     Path((raw_asset_id, raw_thread_id)): Path<(String, String)>,
@@ -238,11 +290,11 @@ pub(crate) async fn get_thread(
     };
     let caller = workspace_caller(&caller);
     match state
-        .docs_comments_service()
+        .comments_service(S::KIND)
         .get_thread(&caller, asset_id, thread_id)
         .await
     {
-        Ok(thread) => (StatusCode::OK, Json(ThreadResponse::from(thread))).into_response(),
+        Ok(thread) => thread_response::<S>(StatusCode::OK, thread),
         Err(err) => ApiError::from(err).into_response(),
     }
 }
@@ -267,6 +319,16 @@ pub(crate) async fn get_thread(
     )
 )]
 pub(crate) async fn resolve_thread(
+    state: State<OrgState>,
+    caller: OrgCaller,
+    path: Path<(String, String)>,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    resolve_thread_on::<Docs>(state, caller, path, headers, body).await
+}
+
+pub(super) async fn resolve_thread_on<S: Surface>(
     State(state): State<OrgState>,
     OrgCaller(caller): OrgCaller,
     Path((raw_asset_id, raw_thread_id)): Path<(String, String)>,
@@ -287,11 +349,11 @@ pub(crate) async fn resolve_thread(
     };
     let caller = workspace_caller(&caller);
     match state
-        .docs_comments_service()
+        .comments_service(S::KIND)
         .set_thread_resolved(&caller, asset_id, thread_id, req.is_resolved)
         .await
     {
-        Ok(thread) => (StatusCode::OK, Json(ThreadResponse::from(thread))).into_response(),
+        Ok(thread) => thread_response::<S>(StatusCode::OK, thread),
         Err(err) => ApiError::from(err).into_response(),
     }
 }
@@ -316,6 +378,15 @@ pub(crate) async fn resolve_thread(
     )
 )]
 pub(crate) async fn list_comments(
+    state: State<OrgState>,
+    caller: OrgCaller,
+    path: Path<(String, String)>,
+    uri: Uri,
+) -> Response {
+    list_comments_on::<Docs>(state, caller, path, uri).await
+}
+
+pub(super) async fn list_comments_on<S: Surface>(
     State(state): State<OrgState>,
     OrgCaller(caller): OrgCaller,
     Path((raw_asset_id, raw_thread_id)): Path<(String, String)>,
@@ -336,7 +407,7 @@ pub(crate) async fn list_comments(
     let cursor = query_value(&uri, "cursor");
     let caller = workspace_caller(&caller);
     match state
-        .docs_comments_service()
+        .comments_service(S::KIND)
         .list_comments(&caller, asset_id, thread_id, limit, cursor.as_deref())
         .await
     {
@@ -373,6 +444,16 @@ pub(crate) async fn list_comments(
     )
 )]
 pub(crate) async fn create_comment(
+    state: State<OrgState>,
+    caller: OrgCaller,
+    path: Path<(String, String)>,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    create_comment_on::<Docs>(state, caller, path, headers, body).await
+}
+
+pub(super) async fn create_comment_on<S: Surface>(
     State(state): State<OrgState>,
     OrgCaller(caller): OrgCaller,
     Path((raw_asset_id, raw_thread_id)): Path<(String, String)>,
@@ -398,7 +479,7 @@ pub(crate) async fn create_comment(
         mention_user_ids: req.mention_user_ids,
     };
     match state
-        .docs_comments_service()
+        .comments_service(S::KIND)
         .create_comment(&caller, asset_id, thread_id, input, key)
         .await
     {
@@ -425,6 +506,14 @@ pub(crate) async fn create_comment(
     )
 )]
 pub(crate) async fn get_comment(
+    state: State<OrgState>,
+    caller: OrgCaller,
+    path: Path<(String, String)>,
+) -> Response {
+    get_comment_on::<Docs>(state, caller, path).await
+}
+
+pub(super) async fn get_comment_on<S: Surface>(
     State(state): State<OrgState>,
     OrgCaller(caller): OrgCaller,
     Path((raw_asset_id, raw_comment_id)): Path<(String, String)>,
@@ -439,7 +528,7 @@ pub(crate) async fn get_comment(
     };
     let caller = workspace_caller(&caller);
     match state
-        .docs_comments_service()
+        .comments_service(S::KIND)
         .get_comment(&caller, asset_id, comment_id)
         .await
     {
@@ -468,6 +557,16 @@ pub(crate) async fn get_comment(
     )
 )]
 pub(crate) async fn edit_comment(
+    state: State<OrgState>,
+    caller: OrgCaller,
+    path: Path<(String, String)>,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    edit_comment_on::<Docs>(state, caller, path, headers, body).await
+}
+
+pub(super) async fn edit_comment_on<S: Surface>(
     State(state): State<OrgState>,
     OrgCaller(caller): OrgCaller,
     Path((raw_asset_id, raw_comment_id)): Path<(String, String)>,
@@ -492,7 +591,7 @@ pub(crate) async fn edit_comment(
         mention_user_ids: req.mention_user_ids,
     };
     match state
-        .docs_comments_service()
+        .comments_service(S::KIND)
         .edit_comment(&caller, asset_id, comment_id, input)
         .await
     {
@@ -520,6 +619,14 @@ pub(crate) async fn edit_comment(
     )
 )]
 pub(crate) async fn delete_comment(
+    state: State<OrgState>,
+    caller: OrgCaller,
+    path: Path<(String, String)>,
+) -> Response {
+    delete_comment_on::<Docs>(state, caller, path).await
+}
+
+pub(super) async fn delete_comment_on<S: Surface>(
     State(state): State<OrgState>,
     OrgCaller(caller): OrgCaller,
     Path((raw_asset_id, raw_comment_id)): Path<(String, String)>,
@@ -534,7 +641,7 @@ pub(crate) async fn delete_comment(
     };
     let caller = workspace_caller(&caller);
     match state
-        .docs_comments_service()
+        .comments_service(S::KIND)
         .delete_comment(&caller, asset_id, comment_id)
         .await
     {
@@ -563,6 +670,15 @@ pub(crate) async fn delete_comment(
     )
 )]
 pub(crate) async fn mention_candidates(
+    state: State<OrgState>,
+    caller: OrgCaller,
+    path: Path<String>,
+    uri: Uri,
+) -> Response {
+    mention_candidates_on::<Docs>(state, caller, path, uri).await
+}
+
+pub(super) async fn mention_candidates_on<S: Surface>(
     State(state): State<OrgState>,
     OrgCaller(caller): OrgCaller,
     Path(raw_asset_id): Path<String>,
@@ -572,7 +688,7 @@ pub(crate) async fn mention_candidates(
         Ok(id) => id,
         Err(err) => return err.into_response(),
     };
-    let scope = match parse_scope(query_value(&uri, "scope").as_deref()) {
+    let scope = match S::scope(query_value(&uri, "scope").as_deref()) {
         Ok(s) => s,
         Err(err) => return err.into_response(),
     };
@@ -580,7 +696,7 @@ pub(crate) async fn mention_candidates(
     let cursor = query_value(&uri, "cursor");
     let caller = workspace_caller(&caller);
     match state
-        .docs_comments_service()
+        .comments_service(S::KIND)
         .mention_candidates(&caller, asset_id, scope, q.as_deref(), cursor.as_deref())
         .await
     {
@@ -633,7 +749,7 @@ pub(crate) async fn notify_mentions(
     let key = extract_idempotency_header(&headers);
     let caller = workspace_caller(&caller);
     match state
-        .docs_comments_service()
+        .comments_service(AssetKind::Doc)
         .notify_mentions(&caller, asset_id, req.user_ids, key)
         .await
     {

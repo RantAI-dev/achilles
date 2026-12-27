@@ -1,11 +1,12 @@
 import React from 'react';
 import { X } from 'lucide-react';
 import { ERROR_CODES } from '../../../api/error-codes.gen';
+import type { UploadSource } from '../../../api/clients/blobs';
 import { STORAGE_OFF_MESSAGE } from '../../../api/uploadLimits';
-import { formatMutationError, isApiError } from '../../../api/errors';
 import { Button } from '../../../components/ui/button';
 import type { DriveUploadsHandle } from '../uploads/driveUploadsHook';
 import type { UploadItem } from '../uploads/useDriveUploads';
+import { DriveUploadRow } from './DriveUploadRow';
 
 interface DriveStorageLimitBannerProps {
   visible: boolean;
@@ -49,166 +50,6 @@ export const DriveStorageLimitBanner: React.FC<DriveStorageLimitBannerProps> = (
         <X className="h-4 w-4" />
       </Button>
     </div>
-  );
-};
-
-const STEP_LABELS: Record<string, string> = {
-  hashing: 'Preparing upload…',
-  starting: 'Starting upload…',
-  finishing: 'Finishing upload…',
-  attaching: 'Adding to Drive…',
-};
-
-function stepLabel(upload: UploadItem): string {
-  if (upload.cancelPending) return 'Cancelling…';
-  if (upload.versionOf && upload.status === 'attaching') return 'Saving the new version…';
-  return STEP_LABELS[upload.status] ?? 'Uploading…';
-}
-
-function errorLine(upload: UploadItem): string {
-  if (upload.message) return upload.message;
-  if (isApiError(upload.error, 'payload_too_large')) return 'This file is too large to upload.';
-  if (isApiError(upload.error) && upload.error.status === 503) {
-    return 'Uploads are unavailable right now. Try again later.';
-  }
-  return formatMutationError(upload.error);
-}
-
-interface UploadRowProps {
-  upload: UploadItem;
-  onCancel: (id: string) => void;
-  onRetry: (id: string) => void;
-  onDismiss: (id: string) => void;
-  onOpenTrash?: () => void;
-}
-
-const UploadRow: React.FC<UploadRowProps> = ({ upload: u, onCancel, onRetry, onDismiss, onOpenTrash }) => {
-  const settled = u.status === 'done' || u.status === 'failed' || u.status === 'cancelled';
-  const percent = Math.round(u.progress * 100);
-  // Settling takes Cancel/Retry out of the DOM: without this, keyboard focus falls to the page
-  // body. While focus is in the row, a cancel moves it to Dismiss, a cancel that failed (the
-  // row returns as failed) moves it back to Retry, and a retry that runs moves it to Cancel
-  // and then to Dismiss when the file lands. A sent version has no button until its answer is
-  // here, so the row itself holds the focus meanwhile.
-  const rowRef = React.useRef<HTMLLIElement>(null);
-  const cancelRef = React.useRef<HTMLButtonElement>(null);
-  const dismissRef = React.useRef<HTMLButtonElement>(null);
-  const retryRef = React.useRef<HTMLButtonElement>(null);
-  const rowHadFocusRef = React.useRef(false);
-  const prevStatusRef = React.useRef(u.status);
-  React.useEffect(() => {
-    const prev = prevStatusRef.current;
-    prevStatusRef.current = u.status;
-    if (!rowHadFocusRef.current) return;
-    if (prev === 'failed' && u.status === 'cancelled') dismissRef.current?.focus();
-    if (prev === 'cancelled' && u.status === 'failed') retryRef.current?.focus();
-    if (prev === 'failed' && u.status === 'attaching') cancelRef.current?.focus();
-    if (prev === 'attaching' && u.status === 'done') dismissRef.current?.focus();
-    if (u.status === 'attaching' && u.noCancel) rowRef.current?.focus();
-    if (prev === 'attaching' && u.status === 'failed' && u.noCancel) (retryRef.current ?? dismissRef.current)?.focus();
-  }, [u.status, u.noCancel]);
-  return (
-    <li
-      ref={rowRef}
-      tabIndex={u.versionOf ? -1 : undefined}
-      data-upload-id={u.id}
-      className="rounded-lg border border-border bg-card px-4 py-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
-      onFocus={() => {
-        rowHadFocusRef.current = true;
-      }}
-      onBlur={(event) => {
-        // A null relatedTarget here is the focused button unmounting, not focus leaving the
-        // row: keep the flag so the settle effect above can still move focus inside the row.
-        if (
-          event.relatedTarget instanceof Node &&
-          !event.currentTarget.contains(event.relatedTarget)
-        ) {
-          rowHadFocusRef.current = false;
-        }
-      }}
-    >
-      <div className="flex items-center justify-between gap-3">
-        <p className="min-w-0 truncate text-sm font-medium text-foreground">{u.name}</p>
-        <div className="flex shrink-0 items-center gap-2">
-          {!u.noCancel && ((!settled && u.assetId === null && !u.cancelPending) || u.status === 'failed') && (
-            <Button
-              ref={cancelRef}
-              type="button"
-              variant="outline"
-              size="sm"
-              aria-label={`Cancel upload of ${u.name}`}
-              onClick={() => onCancel(u.id)}
-            >
-              Cancel
-            </Button>
-          )}
-          {u.status === 'failed' && u.retryable && (
-            <Button
-              ref={retryRef}
-              type="button"
-              variant="outline"
-              size="sm"
-              aria-label={`Retry upload of ${u.name}`}
-              onClick={() => onRetry(u.id)}
-            >
-              Retry
-            </Button>
-          )}
-          {settled && (
-            <Button
-              ref={dismissRef}
-              type="button"
-              variant="ghost"
-              size="sm"
-              aria-label={`Dismiss upload of ${u.name}`}
-              onClick={() => onDismiss(u.id)}
-            >
-              Dismiss
-            </Button>
-          )}
-        </div>
-      </div>
-      {u.status === 'uploading' && (
-        <div
-          role="progressbar"
-          aria-label={`Uploading ${u.name}`}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={percent}
-          className="mt-2 h-2 overflow-hidden rounded-full bg-muted"
-        >
-          <div
-            className="h-full rounded-full bg-primary transition-[width] duration-150"
-            style={{ width: `${percent}%` }}
-          />
-        </div>
-      )}
-      {u.status === 'failed' ? (
-        <p className="mt-1 text-sm text-destructive">
-          {errorLine(u)}{' '}
-          {u.offersTrash && onOpenTrash && (
-            <button
-              type="button"
-              onClick={onOpenTrash}
-              className="font-medium text-primary underline underline-offset-2 cursor-pointer"
-            >
-              Open Trash
-            </button>
-          )}
-        </p>
-      ) : u.status === 'done' ? (
-        <p className="mt-1 text-sm text-muted-foreground">
-          {u.versionOf ? 'New version saved' : 'Added to Drive'}
-          {u.note ? `. ${u.note}` : ''}
-        </p>
-      ) : u.status === 'cancelled' ? (
-        <p className="mt-1 text-sm text-muted-foreground">Upload cancelled</p>
-      ) : (
-        <p className="mt-1 text-sm text-muted-foreground">
-          {stepLabel(u)}
-        </p>
-      )}
-    </li>
   );
 };
 
@@ -289,6 +130,7 @@ interface DriveUploadsPanelProps {
   onRetry: (id: string) => void;
   onDismiss: (id: string) => void;
   onOpenTrash?: () => void;
+  onResume?: (id: string, file: UploadSource) => void;
 }
 
 /** One row per queued file: name, progress, and the cancel / retry / dismiss its state allows. */
@@ -298,6 +140,7 @@ export const DriveUploadsPanel: React.FC<DriveUploadsPanelProps> = ({
   onRetry,
   onDismiss,
   onOpenTrash,
+  onResume,
 }) => {
   const listRef = React.useRef<HTMLUListElement>(null);
   const pendingFocusRef = React.useRef<DismissFocusPlan | null>(null);
@@ -353,13 +196,14 @@ export const DriveUploadsPanel: React.FC<DriveUploadsPanelProps> = ({
   return (
     <ul ref={listRef} aria-label="Uploads" className="mb-3 space-y-2">
       {uploads.map((upload) => (
-        <UploadRow
+        <DriveUploadRow
           key={upload.id}
           upload={upload}
           onCancel={onCancel}
           onRetry={onRetry}
           onDismiss={handleDismiss}
           onOpenTrash={onOpenTrash}
+          onResume={onResume}
         />
       ))}
     </ul>
@@ -388,6 +232,7 @@ export const DriveUploadsFeedback: React.FC<{
       onRetry={driveUploads.retry}
       onDismiss={driveUploads.dismiss}
       onOpenTrash={onOpenTrash}
+      onResume={driveUploads.resume}
     />
   </>
 );

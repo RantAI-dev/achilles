@@ -1,0 +1,10 @@
+{
+  "profile": {
+    "content_settings": {
+      "exceptions": {
+        "media_stream_mic": { "http://localhost:8000,*": { "setting": 1 } },
+        "media_stream_camera": { "http://localhost:8000,*": { "setting": 1 } }
+      }
+    }
+  }
+}

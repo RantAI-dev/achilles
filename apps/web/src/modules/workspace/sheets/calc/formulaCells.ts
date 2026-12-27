@@ -23,7 +23,7 @@ function anyGone(before: Axis, after: Axis): boolean {
   return false;
 }
 
-const listed = (axis: Axis, id: string) => !axis.deleted.has(id) && (axis.ids.size === 0 || axis.ids.has(id));
+const listed = (axis: Axis, id: string) => !axis.deleted.has(id) && axis.ids.has(id);
 
 /** Whether the cell's row and column are there. A formula in a removed one does not count until it is back. */
 function there(shape: Shape | undefined, key: string): boolean {

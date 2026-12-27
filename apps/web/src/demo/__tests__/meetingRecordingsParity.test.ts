@@ -236,3 +236,52 @@ describe('duplicate finishRecording guard', () => {
     expect(t.store.chat.blobs.get(newBlobs[0])?.finalBytes).toEqual(first);
   });
 });
+
+describe('recording answer flags', () => {
+  const flags = (isDeletable: boolean) => ({
+    isDeletable,
+    isDelayed: false,
+    expectedReadyAt: null,
+    hasMissingPeople: false,
+    hasMissingPictures: false,
+  });
+
+  it('says on every answer and frame whether it may be deleted, and delete refuses the rest', async () => {
+    const t = setup();
+    const host = await t.person();
+    const peer = await t.person();
+    const meetingId = await t.liveMeeting(host, [peer.userId]);
+    const changed: unknown[] = [];
+    t.store.eventBus.subscribeUser(host.orgId, host.userId, (frame) => {
+      if (frame.type === 'event' && frame.event.type === 'meeting.recording_changed') {
+        changed.push((frame.event.data as { isDeletable?: unknown }).isDeletable);
+      }
+    });
+    const base = `/v1/meetings/${meetingId}/recordings`;
+    const listed = async () => ((await (await t.call(host, 'GET', base)).json()) as { data: unknown[] }).data[0];
+
+    const started = await t.startOk(host, meetingId);
+    expect(started).toMatchObject(flags(false));
+    const stopped = await t.call(host, 'POST', `${base}/${started.id}/stop`, {});
+    expect(await stopped.json()).toMatchObject(flags(false));
+
+    const record = t.store.meetings.findRecording(meetingId, started.id)!;
+    for (const status of ['starting', 'recording', 'stopping', 'processing'] as const) {
+      record.status = status;
+      expect(await listed()).toMatchObject(flags(false));
+      const refused = await t.call(host, 'DELETE', `${base}/${started.id}`);
+      expect(refused.status).toBe(409);
+      expect(await codeOf(refused)).toBe('conflict');
+    }
+
+    finalizeRecordingToReady(t.store, started.id);
+    expect(await listed()).toMatchObject(flags(true));
+    const download = await t.call(host, 'GET', `${base}/${started.id}/download`);
+    expect(((await download.json()) as { recording: unknown }).recording).toMatchObject(flags(true));
+    expect(changed).toEqual([false, false, true]);
+
+    record.status = 'failed';
+    expect(await listed()).toMatchObject(flags(true));
+    expect((await t.call(host, 'DELETE', `${base}/${started.id}`)).status).toBe(204);
+  });
+});

@@ -1,3 +1,4 @@
+import { loadCalcEngine } from './engine';
 import type { ToWorker, WorkerPort } from './protocol';
 import { runWorkerProgram } from './workerProgram';
 
@@ -8,5 +9,4 @@ const port: WorkerPort = {
   },
 };
 
-// The engine is not part of the app yet, so until it is every calculation fails.
-runWorkerProgram(port, () => Promise.reject(new Error('the calculation engine is not part of the app yet')));
+runWorkerProgram(port, loadCalcEngine);

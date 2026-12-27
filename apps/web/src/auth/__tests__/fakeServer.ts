@@ -12,6 +12,7 @@ export const ME: MeResponse = {
   organization: { id: '0193b2c4-0000-7000-8000-000000000001', name: 'Analytical Engines', role: 'owner' },
   capabilities: ['chat'],
   maxUploadBytes: 26_214_400,
+  maxMultipartUploadBytes: 1_073_741_824,
   isStorageConfigured: true,
 };
 

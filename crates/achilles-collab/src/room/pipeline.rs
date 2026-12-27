@@ -197,14 +197,13 @@ impl Room {
             // !Send. A timeout is `Unavailable`, which is not a refusal of the content.
             let handler = Arc::clone(&self.handler);
             let org_id = self.org_id;
+            let asset_id = self.asset_id;
             let limit = self.shared.config.store_timeout;
             let ids = fresh.clone();
-            let answer =
-                tokio::time::timeout(
-                    limit,
-                    async move { handler.check_blobs(org_id, &ids).await },
-                )
-                .await;
+            let answer = tokio::time::timeout(limit, async move {
+                handler.check_asset_blobs(org_id, asset_id, &ids).await
+            })
+            .await;
             let checked = match answer {
                 Ok(answer) => answer,
                 Err(_) => Err(BlobCheckError::Unavailable),

@@ -4,8 +4,9 @@
 //! updates or deletes a row, never touches `outbox_consumers`, and never waits on the shared
 //! outbox wake, whose `notify_one` belongs to the dispatcher. The cursor, seen set, mapping and
 //! coalescing live in `achilles-collab::revocation`; the SQL and the frontier live here.
+//! Requests of this process ask for a recheck through [`AskedRechecks`], for what writes no row.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use achilles_collab::manager::{RecheckScope, RoomManager};
@@ -43,6 +44,31 @@ const FETCH_PAGE_SQL: &str = "WITH snap AS MATERIALIZED ( \
      SELECT s.frontier, b.tx_id, b.id, b.org_id, b.payload \
      FROM snap s LEFT JOIN batch b ON true \
      ORDER BY b.tx_id::xid8 ASC, b.id ASC";
+
+/// Rechecks that requests of this process asked for, taken by the next poll. A raise removes no
+/// permission, so no `permission.revoked` row asks for one. A request does not recheck by itself:
+/// each recheck makes the joins under way start over, and the tailer runs at most one a second.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct AskedRechecks(Arc<Mutex<Vec<RecheckScope>>>);
+
+impl AskedRechecks {
+    /// Ask after the change committed, or the check may read the old role. Never waits.
+    pub(crate) fn ask(&self, scope: RecheckScope) {
+        let mut asked = self.lock();
+        if !asked.contains(&scope) {
+            asked.push(scope);
+            *asked = bound_owed(std::mem::take(&mut *asked));
+        }
+    }
+
+    fn take(&self) -> Vec<RecheckScope> {
+        std::mem::take(&mut *self.lock())
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Vec<RecheckScope>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
 
 #[derive(Debug, thiserror::Error)]
 enum TailerError {
@@ -84,6 +110,7 @@ type WatermarkFn = Box<dyn FnMut() -> WatermarkFuture + Send>;
 pub(crate) async fn run_revocation_tailer(
     pool: PgPool,
     manager: Arc<RoomManager>,
+    asked: AskedRechecks,
     shutdown: watch::Receiver<bool>,
 ) {
     let poll_pool = pool.clone();
@@ -94,7 +121,7 @@ pub(crate) async fn run_revocation_tailer(
         Box::pin(poll_once(pool, manager, progress, owed))
     });
     let watermark: WatermarkFn = Box::new(move || Box::pin(read_frontier_once(pool.clone())));
-    run_tailer_loop(poll, watermark, POLL_INTERVAL, shutdown).await;
+    run_tailer_loop(poll, watermark, asked, POLL_INTERVAL, shutdown).await;
 }
 
 /// The loop itself, over a poll function and a watermark attempt function so tests can
@@ -110,6 +137,7 @@ pub(crate) async fn run_revocation_tailer(
 async fn run_tailer_loop(
     mut poll: PollFn,
     mut watermark: WatermarkFn,
+    asked: AskedRechecks,
     poll_interval: Duration,
     mut shutdown: watch::Receiver<bool>,
 ) {
@@ -125,6 +153,13 @@ async fn run_tailer_loop(
         if *shutdown.borrow() {
             return;
         }
+        // Owed from here on, so a poll that fails or panics keeps what was asked.
+        for scope in asked.take() {
+            if !owed.contains(&scope) {
+                owed.push(scope);
+            }
+        }
+        owed = bound_owed(owed);
         // The first poll runs at once; the interval wait sits between polls, below.
         let mut handle = tokio::spawn(poll(progress.clone(), owed.clone()));
         tokio::select! {
@@ -388,6 +423,7 @@ mod tests {
         let handle = tokio::spawn(run_tailer_loop(
             poll,
             watermark,
+            AskedRechecks::default(),
             Duration::from_millis(5),
             shutdown_rx,
         ));
@@ -444,6 +480,7 @@ mod tests {
         let handle = tokio::spawn(run_tailer_loop(
             poll,
             watermark,
+            AskedRechecks::default(),
             Duration::from_millis(5),
             shutdown_rx,
         ));
@@ -491,6 +528,7 @@ mod tests {
         let handle = tokio::spawn(run_tailer_loop(
             poll,
             watermark,
+            AskedRechecks::default(),
             Duration::from_millis(5),
             shutdown_rx,
         ));
@@ -536,6 +574,7 @@ mod tests {
         let handle = tokio::spawn(run_tailer_loop(
             poll,
             watermark,
+            AskedRechecks::default(),
             Duration::from_millis(5),
             shutdown_rx,
         ));
@@ -554,6 +593,143 @@ mod tests {
             0,
             "no poll ran: shutdown came during the watermark read"
         );
+    }
+
+    fn asset(n: u128) -> RecheckScope {
+        RecheckScope::Asset {
+            asset_id: Uuid::from_u128(n),
+        }
+    }
+
+    /// Runs the loop with `answer` as its poll, over `asked`, until `polls` polls began. Returns
+    /// the owed set of each.
+    async fn owed_per_poll(
+        asked: AskedRechecks,
+        polls: usize,
+        mut answer: impl FnMut(usize, RevocationProgress, Vec<RecheckScope>) -> PollFuture
+        + Send
+        + 'static,
+    ) -> Vec<Vec<RecheckScope>> {
+        let (seen_tx, mut seen_rx) = watch::channel(Vec::<Vec<RecheckScope>>::new());
+        let mut step = 0_usize;
+        let poll: PollFn = Box::new(move |progress, owed| {
+            seen_tx.send_modify(|seen| seen.push(owed.clone()));
+            step += 1;
+            answer(step - 1, progress, owed)
+        });
+        let watermark: WatermarkFn = Box::new(|| Box::pin(async { Ok(100) }));
+        let (shutdown_tx, shutdown_rx) = watch::channel(false);
+        let handle = tokio::spawn(run_tailer_loop(
+            poll,
+            watermark,
+            asked,
+            Duration::from_millis(5),
+            shutdown_rx,
+        ));
+        let seen = tokio::time::timeout(
+            Duration::from_secs(10),
+            seen_rx.wait_for(|s| s.len() >= polls),
+        )
+        .await
+        .expect("the scripted polls arrive within the bound")
+        .unwrap()
+        .clone();
+        let _ = shutdown_tx.send(true);
+        tokio::time::timeout(Duration::from_secs(10), handle)
+            .await
+            .expect("the tailer ends after shutdown")
+            .unwrap();
+        seen
+    }
+
+    #[tokio::test]
+    async fn an_asked_scope_is_in_the_next_poll_and_stays_owed_after_a_failed_one() {
+        let asked = AskedRechecks::default();
+        let during = asked.clone();
+        let seen = owed_per_poll(asked, 4, move |step, progress, _owed| {
+            if step == 0 {
+                during.ask(asset(1));
+            }
+            Box::pin(async move {
+                match step {
+                    1 => Err(TailerError::BadXid),
+                    _ => Ok((progress, Vec::new())),
+                }
+            })
+        })
+        .await;
+        assert_eq!(seen[1], vec![asset(1)], "the next poll rechecks it");
+        assert_eq!(seen[2], vec![asset(1)], "a failed poll keeps it owed");
+        assert_eq!(seen[3], Vec::new(), "a finished poll pays it");
+    }
+
+    #[tokio::test]
+    async fn a_scope_asked_many_times_is_rechecked_once() {
+        let asked = AskedRechecks::default();
+        let during = asked.clone();
+        let seen = owed_per_poll(asked, 3, move |step, progress, owed| {
+            if step == 0 {
+                for _ in 0..50 {
+                    during.ask(asset(1));
+                }
+            }
+            // The second poll leaves it owed and it is asked again.
+            if step == 1 {
+                during.ask(asset(1));
+            }
+            Box::pin(async move { Ok((progress, if step == 0 { Vec::new() } else { owed })) })
+        })
+        .await;
+        assert_eq!(seen[1], vec![asset(1)]);
+        assert_eq!(seen[2], vec![asset(1)], "owed and asked again is one scope");
+    }
+
+    #[test]
+    fn many_different_asked_scopes_stay_bounded() {
+        let asked = AskedRechecks::default();
+        for n in 0..2_500 {
+            asked.ask(asset(n));
+        }
+        let taken = asked.take();
+        assert!(taken.len() <= 1_000, "{} scopes", taken.len());
+        assert!(taken.contains(&RecheckScope::All));
+        assert!(asked.take().is_empty());
+    }
+
+    #[tokio::test]
+    async fn asking_returns_while_a_poll_hangs() {
+        let asked = AskedRechecks::default();
+        let during = asked.clone();
+        let (hung_tx, mut hung_rx) = watch::channel(false);
+        let loop_side = asked.clone();
+        let watermark: WatermarkFn = Box::new(|| Box::pin(async { Ok(100) }));
+        let poll: PollFn = Box::new(move |_progress, _owed| {
+            let _ = hung_tx.send(true);
+            Box::pin(std::future::pending())
+        });
+        let (shutdown_tx, shutdown_rx) = watch::channel(false);
+        let handle = tokio::spawn(run_tailer_loop(
+            poll,
+            watermark,
+            loop_side,
+            Duration::from_millis(5),
+            shutdown_rx,
+        ));
+        tokio::time::timeout(Duration::from_secs(10), hung_rx.wait_for(|hung| *hung))
+            .await
+            .expect("the hung poll starts within the bound")
+            .unwrap();
+        let asking = tokio::task::spawn_blocking(move || during.ask(asset(1)));
+        tokio::time::timeout(Duration::from_secs(10), asking)
+            .await
+            .expect("asking does not wait for the poll")
+            .unwrap();
+        assert_eq!(asked.take(), vec![asset(1)], "kept for the next poll");
+        let _ = shutdown_tx.send(true);
+        tokio::time::timeout(Duration::from_secs(10), handle)
+            .await
+            .expect("the tailer ends after shutdown")
+            .unwrap();
     }
 
     #[test]

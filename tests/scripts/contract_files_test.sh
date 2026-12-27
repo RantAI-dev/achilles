@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Tests for scripts/lib/contract-files.sh: which contract files run alone, and the failure count
-# when a log is missing.
+# Tests for scripts/lib/contract-files.sh: which contract files run alone, the failure count when a
+# log is missing, and which PostgreSQL tests the contract runner finds and builds.
 #
 #   tests/scripts/contract_files_test.sh      exit 0 when every case passes
 set -uo pipefail
@@ -34,19 +34,27 @@ check "chat-seed file" solo "$(contract_is_solo "$root/tests/contract/chat-seed.
 [ -f "$root/tests/contract/auth.contract.test.ts" ] || { echo "FAIL [auth file] missing"; failures=$((failures + 1)); }
 check "auth file" pool "$(contract_is_solo "$root/tests/contract/auth.contract.test.ts" && echo solo || echo pool)"
 
-# The PostgreSQL test binaries come from cargo's JSON lines: test targets only, with their package
-# directory, and never a build script or a library.
+# The PostgreSQL test binaries come from cargo's JSON lines: the test targets, and the library test
+# binary of each package directory given, never another library's, a build script or a plain build.
 cat > "$work/build.json" <<'JSON'
-{"reason":"compiler-artifact","manifest_path":"/r/crates/a/Cargo.toml","profile":{"test":false},"executable":null}
-{"reason":"compiler-artifact","manifest_path":"/r/crates/a/Cargo.toml","profile":{"test":true},"executable":"/t/debug/deps/postgres-11"}
-{"reason":"compiler-artifact","manifest_path":"/r/crates/s/Cargo.toml","profile":{"test":false},"executable":"/t/debug/s"}
+{"reason":"compiler-artifact","manifest_path":"/r/crates/a/Cargo.toml","target":{"kind":["lib"]},"profile":{"test":false},"executable":null}
+{"reason":"compiler-artifact","manifest_path":"/r/crates/a/Cargo.toml","target":{"kind":["lib"]},"profile":{"test":true},"executable":"/t/debug/deps/a-00"}
+{"reason":"compiler-artifact","manifest_path":"/r/crates/a/Cargo.toml","target":{"kind":["test"]},"profile":{"test":true},"executable":"/t/debug/deps/postgres-11"}
+{"reason":"compiler-artifact","manifest_path":"/r/crates/s/Cargo.toml","target":{"kind":["bin"]},"profile":{"test":false},"executable":"/t/debug/s"}
 {"reason":"compiler-message","message":{"rendered":"warning"}}
-{"reason":"compiler-artifact","manifest_path":"/r/crates/s/Cargo.toml","profile":{"test":true},"executable":"/t/debug/deps/seed_pg-22"}
+{"reason":"compiler-artifact","manifest_path":"/r/crates/s/Cargo.toml","target":{"kind":["test"]},"profile":{"test":true},"executable":"/t/debug/deps/seed_pg-22"}
+{"reason":"compiler-artifact","manifest_path":"/r/crates/s/Cargo.toml","target":{"kind":["lib"]},"profile":{"test":true},"executable":"/t/debug/deps/s-33"}
 {"reason":"build-finished","success":true}
 JSON
 check "pg binaries" "$(printf '/r/crates/a\t/t/debug/deps/postgres-11\n/r/crates/s\t/t/debug/deps/seed_pg-22')" \
   "$(contract_pg_binaries "$work/build.json")"
+check "pg binaries with a library" \
+  "$(printf '/r/crates/a\t/t/debug/deps/postgres-11\n/r/crates/s\t/t/debug/deps/seed_pg-22\n/r/crates/s\t/t/debug/deps/s-33')" \
+  "$(contract_pg_binaries "$work/build.json" /r/crates/s)"
 check "runner lists binaries with the helper" 1 "$(grep -c 'contract_pg_binaries "\$pg_tmp/build.json"' "$root/scripts/contract.sh")"
+
+check "library dependency files" /t/debug/deps/s-33.d "$(contract_pg_lib_deps "$work/build.json" /r/crates/s)"
+check "no library dependency files without a directory" "" "$(contract_pg_lib_deps "$work/build.json")"
 
 # The PostgreSQL targets come from cargo metadata: every test target whose required-features name
 # pg-tests, in any package; a target that gates on the feature without declaring it is reported.
@@ -72,6 +80,36 @@ check "runner lists targets with the helper" 1 "$(grep -c 'contract_pg_targets "
 check "runner fails on unmarked targets" 1 "$(grep -c 'contract_pg_unmarked "\$pg_tmp/metadata.json"' "$root/scripts/contract.sh")"
 # A hand list of targets in contract.sh is how seed_dev_calendar_pg was left out.
 check "runner names no test target by hand" 0 "$(grep -Ec -- '--test [a-z_]+' "$root/scripts/contract.sh")"
+
+# Library unit tests gated on pg-tests are found by their text under each package's src/, and every
+# such file must be in the dependency file of a library test binary that this step runs.
+ws="$work/ws"
+mkdir -p "$ws/crates/s/src/sub" "$ws/crates/nolib/src" "$ws/crates/nofeature/src" "$ws/crates/plain/src"
+printf '#[cfg(all(test, feature = "pg-tests"))]\nmod pg_tests;\n' > "$ws/crates/s/src/sub/gate.rs"
+printf '#![cfg(feature="pg-tests")]\n' > "$ws/crates/s/src/inner.rs"
+printf '#[cfg(feature = "pg-tests")]\nmod pg {}\n' > "$ws/crates/nolib/src/main.rs"
+printf '#[cfg(feature = "pg-tests")]\nmod pg {}\n' > "$ws/crates/nofeature/src/lib.rs"
+printf '// pg-tests are elsewhere\n' > "$ws/crates/plain/src/lib.rs"
+package() { # package <name> <features json> <kind>
+  printf '{"name":"%s","manifest_path":"%s/crates/%s/Cargo.toml","features":%s,"targets":[{"kind":["%s"],"name":"%s"}]}' \
+    "$1" "$ws" "$1" "$2" "$3" "$1"
+}
+printf '{"workspace_root":"%s","packages":[%s,%s,%s,%s]}\n' "$ws" \
+  "$(package s '{"pg-tests":[]}' lib)" "$(package nolib '{"pg-tests":[]}' bin)" \
+  "$(package nofeature '{}' lib)" "$(package plain '{"pg-tests":[]}' lib)" > "$work/ws.json"
+check "pg source files" \
+  "$(printf 'nofeature\tcrates/nofeature/src/lib.rs\nnolib\tcrates/nolib/src/main.rs\ns\tcrates/s/src/inner.rs\ns\tcrates/s/src/sub/gate.rs')" \
+  "$(contract_pg_src_files "$work/ws.json")"
+check "packages whose library tests run" s "$(contract_pg_lib_packages "$work/ws.json")"
+# rustc writes one "<file>:" line per source file it read.
+printf 'out: crates/s/src/sub/gate.rs crates/s/src/inner.rs.bak\n\ncrates/s/src/sub/gate.rs:\ncrates/s/src/inner.rs.bak:\n' > "$work/s.d"
+check "pg source files no library test binary holds" \
+  "$(printf 'crates/nofeature/src/lib.rs\ncrates/nolib/src/main.rs\ncrates/s/src/inner.rs')" \
+  "$(contract_pg_src_unrun "$work/ws.json" "$work/s.d")"
+check "without a library test binary every file is unrun" 4 "$(contract_pg_src_unrun "$work/ws.json" </dev/null | wc -l | tr -d ' ')"
+check "runner builds library tests" 1 "$(grep -c 'contract_pg_lib_packages "\$pg_tmp/metadata.json"' "$root/scripts/contract.sh")"
+check "runner reads the library dependency files" 1 "$(grep -c 'contract_pg_lib_deps "\$pg_tmp/build.json"' "$root/scripts/contract.sh")"
+check "runner fails on unrun library tests" 1 "$(grep -c 'contract_pg_src_unrun "\$pg_tmp/metadata.json"' "$root/scripts/contract.sh")"
 
 # contract.sh must use the helpers, so a revert to an inline grep fails here.
 check "runner classifies with the helper" 1 "$(grep -c 'if contract_is_solo "\$f"' "$root/scripts/contract.sh")"

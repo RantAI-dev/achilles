@@ -9,6 +9,10 @@ use crate::ooxml::relationship::{Relationship, Target};
 use crate::ooxml::xml_in::{Element, Node, XmlReader, namespace};
 
 const CONTENT_TYPES_PART: &str = "/[Content_Types].xml";
+/// The most entries of one content types or relationships part.
+const MAX_ENTRIES: usize = 65_536;
+/// The most attributes those entries may carry together.
+const MAX_ENTRY_ATTRIBUTES: usize = 500_000;
 
 /// The parts of one package. Following relationships is left to the caller, so a cycle
 /// between parts is never walked here.
@@ -153,6 +157,7 @@ fn required(element: &Element, name: &str) -> Result<String, OfficeError> {
 fn children(bytes: &[u8], space: &str, root: &str) -> Result<Vec<Element>, OfficeError> {
     let mut reader = XmlReader::new(bytes, &[])?;
     let mut children = Vec::new();
+    let mut attributes = 0;
     let mut inside = false;
     loop {
         match reader.next_node()? {
@@ -163,6 +168,10 @@ fn children(bytes: &[u8], space: &str, root: &str) -> Result<Vec<Element>, Offic
                 inside = true;
             }
             Node::Start(element) => {
+                attributes += element.attributes().count();
+                if children.len() >= MAX_ENTRIES || attributes > MAX_ENTRY_ATTRIBUTES {
+                    return Err(OfficeError::PayloadTooLarge);
+                }
                 children.push(element);
                 reader.skip()?;
             }

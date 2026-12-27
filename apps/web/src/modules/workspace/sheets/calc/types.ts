@@ -1,3 +1,5 @@
+import type { FilterCell, FilterCondition } from '../model/filterTypes';
+
 /** The style table's value, docs/sheets.md "Styles". Flags are only ever `true`. */
 export interface SheetStyle {
   numFmt?: string; font?: string; size?: number;
@@ -39,6 +41,33 @@ export interface CalcEngine {
   apply(changes: CalcChange[]): void;
   /** `careful` leaves out functions known to stop the engine. Values by sheet id, then `rowId:colId`. */
   calculate(careful: boolean): Map<string, Map<string, CalcValue>>;
+}
+
+/** What the text functions need to know: order, names and axes, never cells. */
+export interface SheetStructure {
+  book: CalcBook;
+  sheets: [id: string, sheet: Omit<CalcSheet, 'cells' | 'cellStyles'>][];
+}
+
+/** The text of formulas, on the page. */
+export interface SheetText {
+  /** While it loads or after it failed, formulas cannot be edited, everything else can. */
+  getSnapshot(): 'loading' | 'ready' | 'failed';
+  subscribe(run: () => void): () => void;
+  retry(): void;
+  setStructure(structure: SheetStructure): void;
+  /** Sheet id to the name it shows under, equal ones made unique, of the structure set last. */
+  shownNames(): ReadonlyMap<string, string>;
+  /** `=A1+1` typed in a sheet to the stored form with ids. An error is a formula that cannot be read. */
+  toStable(text: string, sheet: string): { ok: string } | { error: 'syntax' | 'tooLong' };
+  toA1(stored: string, sheet: string): string;
+  /**
+   * Called with the new structure while the old one is still set: the typed text, finished or not, with its references moved.
+   * One reference alone comes back as exactly one, `#REF!` included: held structure changes are applied that way.
+   */
+  retarget(text: string, sheet: string, caret: number, next: SheetStructure): { text: string; caret: number };
+  /** Whether each cell passes; null while there is no instance to ask. */
+  filterCells(condition: FilterCondition, cells: readonly FilterCell[]): boolean[] | null;
 }
 
 export interface CalcSnapshot {

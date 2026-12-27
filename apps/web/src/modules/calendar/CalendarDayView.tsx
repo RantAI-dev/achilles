@@ -12,6 +12,7 @@ import type { FocusRequest } from './useGridScroll';
 import { useSlotKeys } from './useSlotKeys';
 import { HourLabels, HourSlots } from './CalendarHourGrid';
 import { openNowHour, type FoldEdge } from './hourScale';
+import { QuickCreateDraft, startQuickDraft, useDropQuickDraftOnLeave, type QuickCreateContext } from './QuickCreateDraft';
 import { useHourGrid } from './useHourGrid';
 import type { CreateEventPrefill } from '../../store/calendarUiStore';
 import type { CompanyHoliday } from '../../types/achilles';
@@ -31,6 +32,7 @@ import { EventPopoverBody } from './EventPopoverContent';
 import { CancelledEventBadge } from './CancelledEventBadge';
 import { CANCELLED_CHIP_CLASS, isCancelledEvent } from './cancelledEvent';
 import { DayHead, HolidayChip, NowLine } from './CalendarDayHead';
+import { EVENT_POPOVER_SURFACE } from './eventPopoverSurface';
 
 interface CalendarDayViewProps {
   selectedDate: string;
@@ -58,6 +60,8 @@ interface CalendarDayViewProps {
   onPrimaryTimezoneChange: (tz: TimezoneId) => void;
   onSecondaryTimezoneChange: (tz: SecondaryTimezoneId) => void;
   onOpenCreateModal: (prefill?: CreateEventPrefill) => void;
+  /** Set where a slot click drafts an event in place instead of opening the full form. */
+  quickCreate?: QuickCreateContext;
   onEditEvent: (ev: CalendarViewEvent) => void;
 }
 
@@ -86,8 +90,10 @@ export const CalendarDayView: React.FC<CalendarDayViewProps> = ({
   onPrimaryTimezoneChange,
   onSecondaryTimezoneChange,
   onOpenCreateModal,
+  quickCreate,
   onEditEvent,
 }) => {
+  useDropQuickDraftOnLeave();
   const { gridScroll, scale, toggleFold } = useHourGrid({
     workStartHour,
     workEndHour,
@@ -164,7 +170,7 @@ export const CalendarDayView: React.FC<CalendarDayViewProps> = ({
                     </Popover.Trigger>
                     <Popover.Portal>
                       <Popover.Positioner side="bottom" sideOffset={6} align="start" className="z-40">
-                        <Popover.Popup className="w-80 rounded-lg border border-border bg-popover text-popover-foreground shadow-lg p-4 outline-none">
+                        <Popover.Popup className={EVENT_POPOVER_SURFACE}>
                           <EventPopoverBody
                             event={ev}
                             roomById={roomById}
@@ -204,7 +210,7 @@ export const CalendarDayView: React.FC<CalendarDayViewProps> = ({
             dateIso={selectedDate}
             variant="day"
             slotKeys={slotKeys}
-            onCreate={(date, hour) => onOpenCreateModal({ date, startHour: hour })}
+            onCreate={(date, hour) => (quickCreate ? startQuickDraft(date, hour) : onOpenCreateModal({ date, startHour: hour }))}
             onToggleFold={toggleFold}
           />
 
@@ -224,6 +230,7 @@ export const CalendarDayView: React.FC<CalendarDayViewProps> = ({
             onToggleFold={toggleFold}
             nowHour={shownNow}
           />
+          {quickCreate && <QuickCreateDraft dateIso={selectedDate} scale={scale} {...quickCreate} />}
         </div>
       </div>
     </div>

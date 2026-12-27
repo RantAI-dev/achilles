@@ -34,6 +34,7 @@ import { json, type Person, person } from "./org-fixtures.ts";
 import { logout, openWith, type Socket, ticketFor } from "./ws-fixtures.ts";
 
 export const COMMENTS = 0x07;
+export const ROLE = 0x08;
 /** The server's `max_document_sockets_per_user`. */
 export const PLACES = 32;
 

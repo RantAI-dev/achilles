@@ -1,7 +1,7 @@
 // The document socket's bytes, written a second time on purpose: the fake and the tests must not
 // share the client's own encoder, or a shared mistake would hide.
 
-export const TAG = { hello: 1, sync: 2, update: 3, ack: 4, awareness: 5, error: 6, comments: 7 } as const;
+export const TAG = { hello: 1, sync: 2, update: 3, ack: 4, awareness: 5, error: 6, comments: 7, role: 8 } as const;
 export const ROLE_BYTES = { viewer: 0, commenter: 1, editor: 2 } as const;
 
 const utf8 = new TextEncoder();
@@ -46,6 +46,7 @@ export const helloFrame = (generation: number, stateVector: Uint8Array) => bytes
 export const updateFrame = (generation: number, update: Uint8Array) => bytesOf([TAG.update], varuint(generation), update);
 export const ackFrame = (generation: number, seq: number) => bytesOf([TAG.ack], varuint(generation), varuint(seq));
 export const jsonFrame = (tag: number, body: unknown) => bytesOf([tag], toUtf8(JSON.stringify(body)));
+export const roleFrame = (role: number) => bytesOf([TAG.role], [role]);
 
 export function syncFrame(generation: number, role: number, stateVector: Uint8Array, diff: Uint8Array): Uint8Array {
   return bytesOf([TAG.sync], varuint(generation), [role], varuint(stateVector.length), stateVector, diff);

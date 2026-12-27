@@ -1,4 +1,5 @@
-// The demo door of the thread and comment routes (crates/achilles-docs/src/comments/service.rs).
+// The demo door of the thread and comment routes (crates/achilles-docs/src/comments/service.rs),
+// of a Doc and of a deck: one set of handlers, told the family by the route.
 
 import { randomUuid } from '../../lib/randomUuid';
 import { canDeleteComment, canEditComment, canResolveThread, readDoc, toCommentResponse, toThreadResponse, writeDoc } from '../docCommentsAccess';
@@ -11,7 +12,6 @@ import {
   commentShape,
   mentionRefusal,
   resolveShape,
-  threadShape,
 } from '../docCommentsValues';
 import { errorResponse, type FieldError, fieldError, jsonResponse, noContentResponse } from '../http';
 import {
@@ -23,7 +23,15 @@ import {
   parseWorkspaceLimit,
 } from '../workspaceLists';
 import type { RequestContext } from './auth';
-import { claimKey, openRequest, queryValue, readShaped } from './docCommentsRequest';
+import {
+  claimKey,
+  type CommentFamily,
+  DOC_FAMILY,
+  openRequest,
+  queryValue,
+  readShaped,
+  SLIDE_FAMILY,
+} from './docCommentsRequest';
 import { handleExportMarkdown } from './docExportRoutes';
 import { handleListMentionCandidates, handleNotifyMentions } from './docMentionRoutes';
 import { IDEMPOTENCY_KEY_MESSAGE, readOptionalIdempotencyKey } from './idempotencyKey';
@@ -65,7 +73,7 @@ function idempotencyKey(ctx: RequestContext, errors: FieldError[]): string | nul
   return read.status === 'valid' ? read.key : null;
 }
 
-function handleListThreads(ctx: RequestContext): Response {
+function handleListThreads(ctx: RequestContext, family: CommentFamily): Response {
   const open = openRequest(ctx, 'assetId');
   if (!open.ok) return open.response;
   const [assetId] = open.ids;
@@ -75,7 +83,7 @@ function handleListThreads(ctx: RequestContext): Response {
   }
   const limit = parseWorkspaceLimit(queryValue(ctx, 'limit') ?? undefined);
   if (!limit.ok) return invalid(ctx, [limit.error]);
-  const gate = readDoc(ctx.store, open.caller, assetId, 'commenter', ctx.requestId);
+  const gate = readDoc(ctx.store, open.caller, assetId, 'commenter', ctx.requestId, family.kind);
   if (!gate.ok) return gate.response;
   const rows = [...ctx.store.docComments.threads.values()]
     .filter((t) => t.assetId === assetId && (status === 'all' || (t.resolvedAt !== null) === (status === 'resolved')))
@@ -86,14 +94,14 @@ function handleListThreads(ctx: RequestContext): Response {
   return jsonResponse({ data, nextCursor: page.nextCursor }, 200, ctx.requestId);
 }
 
-async function handleCreateThread(ctx: RequestContext): Promise<Response> {
+async function handleCreateThread(ctx: RequestContext, family: CommentFamily): Promise<Response> {
   const open = openRequest(ctx, 'assetId');
   if (!open.ok) return open.response;
   const [assetId] = open.ids;
   const { caller } = open;
-  const read = await readShaped(ctx, threadShape);
+  const read = await readShaped(ctx, family.threadShape);
   if (!read.ok) return read.response;
-  const gate = writeDoc(ctx.store, caller, assetId, 'commenter', ctx.requestId);
+  const gate = writeDoc(ctx.store, caller, assetId, 'commenter', ctx.requestId, family.kind);
   if (!gate.ok) return gate.response;
   const shape = read.value;
   const errors: FieldError[] = [];
@@ -104,9 +112,12 @@ async function handleCreateThread(ctx: RequestContext): Promise<Response> {
   if (errors.length > 0) return invalid(ctx, errors);
   const answer = (thread: DocThreadRecord) =>
     jsonResponse(toThreadResponse(ctx.store, thread, caller.userId, gate.role), 201, ctx.requestId);
-  const claim = claimKey(ctx, caller, 'doc_comment_thread_create', key, [
-    assetId, shape.anchorStart, shape.anchorEnd, shape.generation, shape.quotedText, body, [...mentions].sort(),
-  ]);
+  const { anchor } = shape;
+  // Docs and decks share this scope, so one key used on both is a conflict.
+  const request = anchor.kind === 'text'
+    ? [anchor.start, anchor.end, anchor.generation, anchor.quotedText]
+    : ['slide', anchor.pageId, anchor.elementId, anchor.quotedText];
+  const claim = claimKey(ctx, caller, 'doc_comment_thread_create', key, [assetId, ...request, body, [...mentions].sort()]);
   if (claim.kind === 'mismatch') return claim.response;
   const store = ctx.store.docComments;
   if (claim.kind === 'replay') {
@@ -131,10 +142,7 @@ async function handleCreateThread(ctx: RequestContext): Promise<Response> {
   const thread: DocThreadRecord = {
     ...at,
     id: root.threadId,
-    anchorStart: shape.anchorStart,
-    anchorEnd: shape.anchorEnd,
-    generation: shape.generation,
-    quotedText: shape.quotedText,
+    anchor,
     createdBy: caller.userId,
     rootCommentId: root.id,
     resolvedAt: null,
@@ -149,25 +157,25 @@ async function handleCreateThread(ctx: RequestContext): Promise<Response> {
   return answer(thread);
 }
 
-function handleGetThread(ctx: RequestContext): Response {
+function handleGetThread(ctx: RequestContext, family: CommentFamily): Response {
   const open = openRequest(ctx, 'assetId', 'threadId');
   if (!open.ok) return open.response;
   const [assetId, threadId] = open.ids;
-  const gate = readDoc(ctx.store, open.caller, assetId, 'commenter', ctx.requestId);
+  const gate = readDoc(ctx.store, open.caller, assetId, 'commenter', ctx.requestId, family.kind);
   if (!gate.ok) return gate.response;
   const thread = ctx.store.docComments.threadOn(assetId, threadId);
   if (!thread) return notFound(ctx);
   return jsonResponse(toThreadResponse(ctx.store, thread, open.caller.userId, gate.role), 200, ctx.requestId);
 }
 
-async function handleResolveThread(ctx: RequestContext): Promise<Response> {
+async function handleResolveThread(ctx: RequestContext, family: CommentFamily): Promise<Response> {
   const open = openRequest(ctx, 'assetId', 'threadId');
   if (!open.ok) return open.response;
   const [assetId, threadId] = open.ids;
   const { userId } = open.caller;
   const read = await readShaped(ctx, resolveShape);
   if (!read.ok) return read.response;
-  const gate = writeDoc(ctx.store, open.caller, assetId, 'commenter', ctx.requestId);
+  const gate = writeDoc(ctx.store, open.caller, assetId, 'commenter', ctx.requestId, family.kind);
   if (!gate.ok) return gate.response;
   const thread = ctx.store.docComments.threadOn(assetId, threadId);
   if (!thread) return notFound(ctx);
@@ -182,13 +190,13 @@ async function handleResolveThread(ctx: RequestContext): Promise<Response> {
   return jsonResponse(toThreadResponse(ctx.store, thread, userId, gate.role), 200, ctx.requestId);
 }
 
-function handleListComments(ctx: RequestContext): Response {
+function handleListComments(ctx: RequestContext, family: CommentFamily): Response {
   const open = openRequest(ctx, 'assetId', 'threadId');
   if (!open.ok) return open.response;
   const [assetId, threadId] = open.ids;
   const limit = parseWorkspaceLimit(queryValue(ctx, 'limit') ?? undefined);
   if (!limit.ok) return invalid(ctx, [limit.error]);
-  const gate = readDoc(ctx.store, open.caller, assetId, 'commenter', ctx.requestId);
+  const gate = readDoc(ctx.store, open.caller, assetId, 'commenter', ctx.requestId, family.kind);
   if (!gate.ok) return gate.response;
   if (!ctx.store.docComments.threadOn(assetId, threadId)) return notFound(ctx);
   const rows = ctx.store.docComments.commentsOf(threadId).map(place);
@@ -198,14 +206,14 @@ function handleListComments(ctx: RequestContext): Response {
   return jsonResponse({ data, nextCursor: page.nextCursor }, 200, ctx.requestId);
 }
 
-async function handleCreateComment(ctx: RequestContext): Promise<Response> {
+async function handleCreateComment(ctx: RequestContext, family: CommentFamily): Promise<Response> {
   const open = openRequest(ctx, 'assetId', 'threadId');
   if (!open.ok) return open.response;
   const [assetId, threadId] = open.ids;
   const { caller } = open;
   const read = await readShaped(ctx, commentShape);
   if (!read.ok) return read.response;
-  const gate = writeDoc(ctx.store, caller, assetId, 'commenter', ctx.requestId);
+  const gate = writeDoc(ctx.store, caller, assetId, 'commenter', ctx.requestId, family.kind);
   if (!gate.ok) return gate.response;
   const store = ctx.store.docComments;
   const thread = store.threadOn(assetId, threadId);
@@ -252,25 +260,25 @@ async function handleCreateComment(ctx: RequestContext): Promise<Response> {
   return answer(comment);
 }
 
-function handleGetComment(ctx: RequestContext): Response {
+function handleGetComment(ctx: RequestContext, family: CommentFamily): Response {
   const open = openRequest(ctx, 'assetId', 'commentId');
   if (!open.ok) return open.response;
   const [assetId, commentId] = open.ids;
-  const gate = readDoc(ctx.store, open.caller, assetId, 'commenter', ctx.requestId);
+  const gate = readDoc(ctx.store, open.caller, assetId, 'commenter', ctx.requestId, family.kind);
   if (!gate.ok) return gate.response;
   const comment = ctx.store.docComments.commentOn(assetId, commentId);
   if (!comment) return notFound(ctx);
   return jsonResponse(toCommentResponse(ctx.store, comment, open.caller.userId, gate.role), 200, ctx.requestId);
 }
 
-async function handleEditComment(ctx: RequestContext): Promise<Response> {
+async function handleEditComment(ctx: RequestContext, family: CommentFamily): Promise<Response> {
   const open = openRequest(ctx, 'assetId', 'commentId');
   if (!open.ok) return open.response;
   const [assetId, commentId] = open.ids;
   const { caller } = open;
   const read = await readShaped(ctx, commentShape);
   if (!read.ok) return read.response;
-  const gate = writeDoc(ctx.store, caller, assetId, 'commenter', ctx.requestId);
+  const gate = writeDoc(ctx.store, caller, assetId, 'commenter', ctx.requestId, family.kind);
   if (!gate.ok) return gate.response;
   const comment = ctx.store.docComments.commentOn(assetId, commentId);
   if (!comment) return notFound(ctx);
@@ -293,12 +301,12 @@ async function handleEditComment(ctx: RequestContext): Promise<Response> {
   return jsonResponse(toCommentResponse(ctx.store, comment, caller.userId, gate.role), 200, ctx.requestId);
 }
 
-function handleDeleteComment(ctx: RequestContext): Response {
+function handleDeleteComment(ctx: RequestContext, family: CommentFamily): Response {
   const open = openRequest(ctx, 'assetId', 'commentId');
   if (!open.ok) return open.response;
   const [assetId, commentId] = open.ids;
   const { orgId, userId } = open.caller;
-  const gate = writeDoc(ctx.store, open.caller, assetId, 'commenter', ctx.requestId);
+  const gate = writeDoc(ctx.store, open.caller, assetId, 'commenter', ctx.requestId, family.kind);
   if (!gate.ok) return gate.response;
   const store = ctx.store.docComments;
   const comment = store.commentOn(assetId, commentId);
@@ -324,18 +332,29 @@ function handleDeleteComment(ctx: RequestContext): Response {
 }
 
 type RouteHandler = (ctx: RequestContext) => Response | Promise<Response>;
+type RouteRow = [string, boolean, Record<string, RouteHandler>];
+
+function commentRoutes(family: CommentFamily): RouteRow[] {
+  const on = (handle: (ctx: RequestContext, family: CommentFamily) => Response | Promise<Response>): RouteHandler =>
+    (ctx) => handle(ctx, family);
+  const base = `/v1/${family.root}/:assetId`;
+  return [
+    [`${base}/comment-threads`, true, { GET: on(handleListThreads), POST: on(handleCreateThread) }],
+    [`${base}/comment-threads/:threadId`, true, { GET: on(handleGetThread), PATCH: on(handleResolveThread) }],
+    [`${base}/comment-threads/:threadId/comments`, true, { GET: on(handleListComments), POST: on(handleCreateComment) }],
+    [
+      `${base}/comments/:commentId`,
+      true,
+      { GET: on(handleGetComment), PATCH: on(handleEditComment), DELETE: on(handleDeleteComment) },
+    ],
+    [`${base}/mention-candidates`, true, { GET: on(handleListMentionCandidates) }],
+  ];
+}
 
 /** The rows `transport.ts` turns into routes, read with the workspace ones. */
-export const DOC_COMMENT_ROUTE_SPECS: [string, boolean, Record<string, RouteHandler>][] = [
-  ['/v1/docs/:assetId/comment-threads', true, { GET: handleListThreads, POST: handleCreateThread }],
-  ['/v1/docs/:assetId/comment-threads/:threadId', true, { GET: handleGetThread, PATCH: handleResolveThread }],
-  ['/v1/docs/:assetId/comment-threads/:threadId/comments', true, { GET: handleListComments, POST: handleCreateComment }],
-  [
-    '/v1/docs/:assetId/comments/:commentId',
-    true,
-    { GET: handleGetComment, PATCH: handleEditComment, DELETE: handleDeleteComment },
-  ],
-  ['/v1/docs/:assetId/mention-candidates', true, { GET: handleListMentionCandidates }],
+export const DOC_COMMENT_ROUTE_SPECS: RouteRow[] = [
+  ...commentRoutes(DOC_FAMILY),
   ['/v1/docs/:assetId/mentions', true, { POST: handleNotifyMentions }],
   ['/v1/docs/:assetId/markdown', true, { GET: handleExportMarkdown }],
+  ...commentRoutes(SLIDE_FAMILY),
 ];

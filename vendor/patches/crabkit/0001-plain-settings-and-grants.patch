@@ -1,0 +1,2863 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 6bfa90f..6d74e69 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -23,6 +23,20 @@ dependencies = [
+  "cpufeatures",
+ ]
+ 
++[[package]]
++name = "aes-gcm"
++version = "0.11.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "7f2b8006a0c83f52b62ba44a97b58bf76fe2f70a329e588f67f89691d93d498f"
++dependencies = [
++ "aead",
++ "aes",
++ "cipher",
++ "ctr",
++ "ctutils",
++ "ghash",
++]
++
+ [[package]]
+ name = "ahash"
+ version = "0.8.14"
+@@ -46,137 +60,36 @@ dependencies = [
+  "memchr",
+ ]
+ 
+-[[package]]
+-name = "annotate-snippets"
+-version = "0.12.18"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "0258346f92c78dbc5b336b9a5b27c64447aa10643bc64e651db2edb145361564"
+-dependencies = [
+- "anstyle",
+- "memchr",
+- "unicode-width",
+-]
+-
+-[[package]]
+-name = "anstyle"
+-version = "1.0.14"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "940b3a0ca603d1eade50a4846a2afffd5ef57a9feac2c0e2ec2e14f9ead76000"
+-
+ [[package]]
+ name = "anyhow"
+ version = "1.0.105"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
+ 
+-[[package]]
+-name = "arraydeque"
+-version = "0.5.1"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "7d902e3d592a523def97af8f317b08ce16b7ab854c1985a0c671e6f15cebc236"
+-
+ [[package]]
+ name = "arrayvec"
+ version = "0.7.8"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "d3fb67a6e08acf24fdeccbac2cb6ac4305825bd1f117462e0e6f2f193345ad56"
+ 
+-[[package]]
+-name = "asn1-rs"
+-version = "0.7.2"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "b7f43a50ac4fdca5df8e885c21b835997f0a1cdee65494a6847694a98652d9d8"
+-dependencies = [
+- "asn1-rs-derive",
+- "asn1-rs-impl",
+- "displaydoc",
+- "nom 7.1.3",
+- "num-traits",
+- "rusticata-macros",
+- "thiserror",
+- "time",
+-]
+-
+-[[package]]
+-name = "asn1-rs-derive"
+-version = "0.6.0"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "3109e49b1e4909e9db6515a30c633684d68cdeaa252f215214cb4fa1a5bfee2c"
+-dependencies = [
+- "proc-macro2",
+- "quote",
+- "syn 2.0.119",
+- "synstructure",
+-]
+-
+-[[package]]
+-name = "asn1-rs-impl"
+-version = "0.2.0"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "7b18050c2cd6fe86c3a76584ef5e0baf286d038cda203eb6223df2cc413565f7"
+-dependencies = [
+- "proc-macro2",
+- "quote",
+- "syn 2.0.119",
+-]
+-
+ [[package]]
+ name = "autocfg"
+ version = "1.5.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
+ 
+-[[package]]
+-name = "aws-lc-rs"
+-version = "1.19.0"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "048006790404103c488e6c5616b3e7e702a71292aadda08e8f7698a9e0d2eb53"
+-dependencies = [
+- "aws-lc-sys",
+- "untrusted",
+- "zeroize",
+-]
+-
+-[[package]]
+-name = "aws-lc-sys"
+-version = "0.47.0"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "8bfbe32ac36b3c428696ce315464181bc4029d689fd58e3f2a4e58c252242f52"
+-dependencies = [
+- "cc",
+- "cmake",
+- "dunce",
+- "fs_extra",
+- "pkg-config",
+-]
+-
+ [[package]]
+ name = "base16ct"
+ version = "1.0.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "fd307490d624467aa6f74b0eabb77633d1f758a7b25f12bceb0b22e08d9726f6"
+ 
+-[[package]]
+-name = "base64"
+-version = "0.23.1"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
+-
+ [[package]]
+ name = "base64ct"
+ version = "1.8.3"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
+ 
+-[[package]]
+-name = "bit-vec"
+-version = "0.9.1"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "b71798fca2c1fe1086445a7258a4bc81e6e49dcd24c8d0dd9a1e57395b603f51"
+-dependencies = [
+- "serde",
+-]
+-
+ [[package]]
+ name = "bitflags"
+ version = "2.13.2"
+@@ -211,8 +124,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "02f0e023adb368345ce0ca6cdfc0f24a06554468d0e8503e14a0841de79bfa69"
+ dependencies = [
+  "find-msvc-tools",
+- "jobserver",
+- "libc",
+  "shlex",
+ ]
+ 
+@@ -247,10 +158,23 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "65c35e4b699c7e15ccbe7ee35c005e4fc0a278d22238a2857e6ce2dadeda1b06"
+ dependencies = [
+  "cfg-if",
++ "cipher",
+  "cpufeatures",
+  "rand_core 0.10.1",
+ ]
+ 
++[[package]]
++name = "chacha20poly1305"
++version = "0.11.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "9b89e1c441e926b9c82a8d023f6e1b7ae0adcfaa7d621814e4d60789bac751cb"
++dependencies = [
++ "aead",
++ "chacha20",
++ "cipher",
++ "poly1305",
++]
++
+ [[package]]
+ name = "cipher"
+ version = "0.5.2"
+@@ -262,15 +186,6 @@ dependencies = [
+  "inout",
+ ]
+ 
+-[[package]]
+-name = "cmake"
+-version = "0.1.58"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "c0f78a02292a74a88ac736019ab962ece0bc380e3f977bf72e376c5d78ff0678"
+-dependencies = [
+- "cc",
+-]
+-
+ [[package]]
+ name = "cmov"
+ version = "0.5.4"
+@@ -459,12 +374,6 @@ version = "0.10.3"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "be95d4a884358a21a199689323c29e9256b4a1b315e22f183d155422041d3a9a"
+ 
+-[[package]]
+-name = "core_detect"
+-version = "1.0.0"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "7f8f80099a98041a3d1622845c271458a2d73e688351bf3cb999266764b81d48"
+-
+ [[package]]
+ name = "cpubits"
+ version = "0.1.1"
+@@ -484,13 +393,9 @@ dependencies = [
+ name = "crabkit-auth"
+ version = "0.1.0"
+ dependencies = [
+- "aws-lc-rs",
+- "base64",
+  "crabkit-proto",
+- "fastrand",
+  "serde",
+  "sonic-rs",
+- "thiserror",
+ ]
+ 
+ [[package]]
+@@ -498,10 +403,6 @@ name = "crabkit-config"
+ version = "0.1.0"
+ dependencies = [
+  "serde",
+- "serde-saphyr",
+- "sonic-rs",
+- "thiserror",
+- "toml",
+ ]
+ 
+ [[package]]
+@@ -589,13 +490,31 @@ version = "0.1.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "d3398c18f4a17fd2b156e19256dfd20666488d5bf9a0d111d3fa8088e12b62ae"
+ 
++[[package]]
++name = "crypto-bigint"
++version = "0.7.12"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "c20ddcb723ddbfd26159cd407e040dcfd3b07b1021a0d9548a8a63d3bdd47ddd"
++dependencies = [
++ "cpubits",
++ "ctutils",
++ "getrandom 0.4.3",
++ "hybrid-array",
++ "num-traits",
++ "rand_core 0.10.1",
++ "subtle",
++ "zeroize",
++]
++
+ [[package]]
+ name = "crypto-common"
+ version = "0.2.2"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "ce6e4c961d6cd6c9a86db418387425e8bdeaf05b3c8bc1411e6dca4c252f1453"
+ dependencies = [
++ "getrandom 0.4.3",
+  "hybrid-array",
++ "rand_core 0.10.1",
+ ]
+ 
+ [[package]]
+@@ -614,6 +533,33 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "261af4dc7a06ea8a527a8717d8cbba3417530d6ea14e1edb3de6b67806be474f"
+ dependencies = [
+  "cmov",
++ "subtle",
++]
++
++[[package]]
++name = "curve25519-dalek"
++version = "5.1.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "94c1aa5a9b7626ed65ac0cf5ea9d4f1547af89017fbac20bd4de40022fff516f"
++dependencies = [
++ "cfg-if",
++ "cpufeatures",
++ "curve25519-dalek-derive",
++ "fiat-crypto",
++ "rustc_version",
++ "subtle",
++ "zeroize",
++]
++
++[[package]]
++name = "curve25519-dalek-derive"
++version = "0.1.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "f46882e17999c6cc590af592290432be3bce0428cb0d5f8b6715e4dc7b383eb3"
++dependencies = [
++ "proc-macro2",
++ "quote",
++ "syn 2.0.119",
+ ]
+ 
+ [[package]]
+@@ -650,12 +596,6 @@ dependencies = [
+  "syn 3.0.10",
+ ]
+ 
+-[[package]]
+-name = "data-encoding"
+-version = "2.11.1"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "4583a4551df46e2792f82ceeac45e850d2e2d5debba0b91f102385cda5b11f06"
+-
+ [[package]]
+ name = "der"
+ version = "0.8.3"
+@@ -669,20 +609,6 @@ dependencies = [
+  "zeroize",
+ ]
+ 
+-[[package]]
+-name = "der-parser"
+-version = "10.0.0"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "07da5016415d5a3c4dd39b11ed26f915f52fc4e0dc197d87908bc916e51bc1a6"
+-dependencies = [
+- "asn1-rs",
+- "displaydoc",
+- "nom 7.1.3",
+- "num-bigint",
+- "num-traits",
+- "rusticata-macros",
+-]
+-
+ [[package]]
+ name = "der_derive"
+ version = "0.8.0"
+@@ -700,6 +626,18 @@ version = "0.5.9"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "9e9de72ce2ad1f90dc62fa25f0f430ef85eb4b0d8fa0be4f30373bc40a21d28e"
+ 
++[[package]]
++name = "digest"
++version = "0.11.3"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "f1dd6dbb5841937940781866fa1281a1ff7bd3bf827091440879f9994983d5c2"
++dependencies = [
++ "block-buffer",
++ "const-oid",
++ "crypto-common",
++ "ctutils",
++]
++
+ [[package]]
+ name = "dimpl"
+ version = "0.9.0"
+@@ -707,41 +645,47 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "b2c7b707106416bb46237cf25b702975015079fc5fa8791232b639bc4619c2de"
+ dependencies = [
+  "aes",
++ "aes-gcm",
+  "arrayvec",
+- "aws-lc-rs",
+  "ccm",
++ "chacha20",
++ "chacha20poly1305",
+  "der",
++ "ecdsa",
++ "hkdf",
++ "hmac",
+  "log",
+- "nom 8.0.0",
++ "nom",
+  "once_cell",
++ "p256",
++ "p384",
+  "pkcs8",
+  "rand 0.10.4",
+- "rcgen",
+  "sec1",
++ "sha2",
+  "signature",
+  "spki",
+  "subtle",
+  "time",
++ "x25519-dalek",
+  "x509-cert",
+ ]
+ 
+ [[package]]
+-name = "displaydoc"
+-version = "0.2.7"
++name = "ecdsa"
++version = "0.17.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "c6232dd377dcc64799954cbd3a9bb882e9cdc1308ccd87b1c098f1fb2eaf82a8"
++checksum = "b31635845eb6b8be1cc614f7362b617641f5cac177e88da15cc759461c832d53"
+ dependencies = [
+- "proc-macro2",
+- "quote",
+- "syn 3.0.10",
++ "der",
++ "digest",
++ "elliptic-curve",
++ "rfc6979",
++ "signature",
++ "spki",
++ "zeroize",
+ ]
+ 
+-[[package]]
+-name = "dunce"
+-version = "1.0.5"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "92773504d58c093f6de2459af4af33faa518c13451eb8f2b5698ed3d36e7c813"
+-
+ [[package]]
+ name = "either"
+ version = "1.19.0"
+@@ -749,26 +693,25 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
+ 
+ [[package]]
+-name = "encoding_rs"
+-version = "0.8.44"
++name = "elliptic-curve"
++version = "0.14.3"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "89253175e704ab869b04f9db224d38630e0211a53841a79181deae0889e169f5"
++checksum = "900f37e7e18d74a2347389af6cd69e3a30d5cc9e697f40004865679aa75e9c7c"
+ dependencies = [
+- "cfg-if",
+- "core_detect",
+- "multiversion_no_op",
+- "rustversion",
+- "scopeguard",
+- "simdutf8",
+-]
+-
+-[[package]]
+-name = "encoding_rs_io"
+-version = "0.1.8"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "fba3fe847045ecff794b9c138293a80db914678c453ad63fbf0c6a9eb6e00b22"
+-dependencies = [
+- "encoding_rs",
++ "base16ct",
++ "crypto-bigint",
++ "crypto-common",
++ "digest",
++ "ff",
++ "group",
++ "hkdf",
++ "hybrid-array",
++ "pem-rfc7468",
++ "pkcs8",
++ "rand_core 0.10.1",
++ "sec1",
++ "subtle",
++ "zeroize",
+ ]
+ 
+ [[package]]
+@@ -814,6 +757,22 @@ dependencies = [
+  "simdutf8",
+ ]
+ 
++[[package]]
++name = "ff"
++version = "0.14.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "a1f686ab92a9fb0eaf188f6c6c87b89490baa6fdb0db4544ba4dc47f7942489f"
++dependencies = [
++ "rand_core 0.10.1",
++ "subtle",
++]
++
++[[package]]
++name = "fiat-crypto"
++version = "0.3.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "64cd1e32ddd350061ae6edb1b082d7c54915b5c672c389143b9a63403a109f24"
++
+ [[package]]
+ name = "find-msvc-tools"
+ version = "0.1.15"
+@@ -835,12 +794,6 @@ dependencies = [
+  "spin",
+ ]
+ 
+-[[package]]
+-name = "fs_extra"
+-version = "1.3.0"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "42703706b716c37f96a77aea830392ad231f44c9e9a67872fa5548707e11b11c"
+-
+ [[package]]
+ name = "futures-core"
+ version = "0.3.34"
+@@ -933,13 +886,23 @@ dependencies = [
+ ]
+ 
+ [[package]]
+-name = "granit-parser"
+-version = "2.2.0"
++name = "ghash"
++version = "0.6.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "9bd04d0d9c7079b416b458d2317aea4aa964c81938cb7c20f559758c4f422dc8"
++checksum = "2eecf2d5dc9b66b732b97707a0210906b1d30523eb773193ab777c0c84b3e8d5"
+ dependencies = [
+- "arraydeque",
+- "smallvec",
++ "polyval",
++]
++
++[[package]]
++name = "group"
++version = "0.14.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "7fd1a1c7a5206c5b7a3f5a0d7ccd3ff85d0c8f5133d62a02680255b0004af5f4"
++dependencies = [
++ "ff",
++ "rand_core 0.10.1",
++ "subtle",
+ ]
+ 
+ [[package]]
+@@ -954,13 +917,33 @@ version = "0.5.3"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "e17592d60ebacc7d5e169f4663c5f84f9161cc90328abcfe8456f41e4dfcb284"
+ 
++[[package]]
++name = "hkdf"
++version = "0.13.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "4aaa26c720c68b866f2c96ef5c1264b3e6f473fe5d4ce61cd44bbe913e553018"
++dependencies = [
++ "hmac",
++]
++
++[[package]]
++name = "hmac"
++version = "0.13.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "6303bc9732ae41b04cb554b844a762b4115a61bfaa81e3e83050991eeb56863f"
++dependencies = [
++ "digest",
++]
++
+ [[package]]
+ name = "hybrid-array"
+ version = "0.4.15"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "27f864f10dfb56725ce5ce5472bc52252c8f93a4ab86327122cebf62c5f59a17"
+ dependencies = [
++ "subtle",
+  "typenum",
++ "zeroize",
+ ]
+ 
+ [[package]]
+@@ -1027,16 +1010,6 @@ version = "1.0.19"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
+ 
+-[[package]]
+-name = "jobserver"
+-version = "0.1.35"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "1c00acbd29eabad4a2392fa0e921c874934dbbf4194312ad20f04a0ed67a3cb3"
+-dependencies = [
+- "getrandom 0.4.3",
+- "libc",
+-]
+-
+ [[package]]
+ name = "js-sys"
+ version = "0.3.107"
+@@ -1126,24 +1099,12 @@ version = "2.8.3"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
+ 
+-[[package]]
+-name = "minimal-lexical"
+-version = "0.2.1"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "68354c5c6bd36d73ff3feceb05efa59b6acb7626617f4962be322a825e61f79a"
+-
+ [[package]]
+ name = "mod_use"
+ version = "0.2.3"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "21909324aa58f5c284d91cac514c6d081210901dc372d7c8ea6a9d7e0406097a"
+ 
+-[[package]]
+-name = "multiversion_no_op"
+-version = "1.0.0"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "743fb55ba31b18fb1ecef6bdc9aa2743314978ac084044301a7eee33fb99a20d"
+-
+ [[package]]
+ name = "munge"
+ version = "0.4.7"
+@@ -1164,16 +1125,6 @@ dependencies = [
+  "syn 2.0.119",
+ ]
+ 
+-[[package]]
+-name = "nom"
+-version = "7.1.3"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "d273983c5a657a70a3e8f2a01329822f3b8c8172b73826411a55751e404a0a4a"
+-dependencies = [
+- "memchr",
+- "minimal-lexical",
+-]
+-
+ [[package]]
+ name = "nom"
+ version = "8.0.0"
+@@ -1192,31 +1143,12 @@ dependencies = [
+  "windows-sys",
+ ]
+ 
+-[[package]]
+-name = "num-bigint"
+-version = "0.4.8"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "c89e69e7e0f03bea5ef08013795c25018e101932225a656383bd384495ecc367"
+-dependencies = [
+- "num-integer",
+- "num-traits",
+-]
+-
+ [[package]]
+ name = "num-conv"
+ version = "0.2.2"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "521739c6d2bac4aa25192232afe6841231376b2b26d4d9fae5ecf8ca5772e441"
+ 
+-[[package]]
+-name = "num-integer"
+-version = "0.1.47"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "7ce2d95d4b3734dc35aa2f45e1aa22cd416814592a4f9d9205e11affd5b8e10b"
+-dependencies = [
+- "num-traits",
+-]
+-
+ [[package]]
+ name = "num-traits"
+ version = "0.2.19"
+@@ -1227,19 +1159,37 @@ dependencies = [
+ ]
+ 
+ [[package]]
+-name = "oid-registry"
+-version = "0.8.1"
++name = "once_cell"
++version = "1.21.4"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
++
++[[package]]
++name = "p256"
++version = "0.14.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "12f40cff3dde1b6087cc5d5f5d4d65712f34016a03ed60e9c08dcc392736b5b7"
++checksum = "d2c9239b2dbc807adbbe147e8cf72ea7450c3a0aabe62cb8e75ff4ec22e1f72a"
+ dependencies = [
+- "asn1-rs",
++ "ecdsa",
++ "elliptic-curve",
++ "primefield",
++ "primeorder",
++ "sha2",
+ ]
+ 
+ [[package]]
+-name = "once_cell"
+-version = "1.21.4"
++name = "p384"
++version = "0.14.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
++checksum = "d17b851e6b3e378ab4ecb07fa2ed23f4d15f075735f8fec9fa1e7bdce5f8301f"
++dependencies = [
++ "ecdsa",
++ "elliptic-curve",
++ "fiat-crypto",
++ "primefield",
++ "primeorder",
++ "sha2",
++]
+ 
+ [[package]]
+ name = "parking_lot"
+@@ -1294,12 +1244,6 @@ dependencies = [
+  "spki",
+ ]
+ 
+-[[package]]
+-name = "pkg-config"
+-version = "0.3.34"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
+-
+ [[package]]
+ name = "pointers"
+ version = "0.3.2"
+@@ -1320,6 +1264,27 @@ dependencies = [
+  "windows-sys",
+ ]
+ 
++[[package]]
++name = "poly1305"
++version = "0.9.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "6e2d0073b297041425c7c3df6eb4792d598a15323fe63346852b092eca02904c"
++dependencies = [
++ "cpufeatures",
++ "universal-hash",
++]
++
++[[package]]
++name = "polyval"
++version = "0.7.3"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "f0fa31d631f2b2cb2a544d0aa321ce847a94764d701ca2becc411138b93d49cd"
++dependencies = [
++ "cpubits",
++ "cpufeatures",
++ "universal-hash",
++]
++
+ [[package]]
+ name = "powerfmt"
+ version = "0.2.1"
+@@ -1335,6 +1300,33 @@ dependencies = [
+  "zerocopy",
+ ]
+ 
++[[package]]
++name = "primefield"
++version = "0.14.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "c555a6e4eb7d4e158fcb028c835c3b8642206ddc279b5c6b202ef9a8bdb592f4"
++dependencies = [
++ "crypto-bigint",
++ "crypto-common",
++ "ff",
++ "rand_core 0.10.1",
++ "subtle",
++ "zeroize",
++]
++
++[[package]]
++name = "primeorder"
++version = "0.14.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "5c9f42978c78a00e3d68f69fc03e57a234debae69da4020a4fb588fcdcd07b06"
++dependencies = [
++ "elliptic-curve",
++ "once_cell",
++ "primefield",
++ "serdect",
++ "wnaf",
++]
++
+ [[package]]
+ name = "proc-macro-crate"
+ version = "3.5.0"
+@@ -1481,19 +1473,6 @@ version = "0.10.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69"
+ 
+-[[package]]
+-name = "rcgen"
+-version = "0.14.10"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "8774e05a7d0de114588e6a28fe7e71694b82614ed569d86d8b389dfbc98b8ad8"
+-dependencies = [
+- "aws-lc-rs",
+- "rustls-pki-types",
+- "time",
+- "x509-parser",
+- "yasna",
+-]
+-
+ [[package]]
+ name = "redox_syscall"
+ version = "0.9.5"
+@@ -1546,6 +1525,16 @@ version = "0.5.4"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "663ba70707f96e871406fe10d68128412e619b06d1d47cb91c3a4c6501176240"
+ 
++[[package]]
++name = "rfc6979"
++version = "0.6.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "b4a459cddafb3fe76b31fd8f1108007566c40301feb64dc7b54656eb7388172b"
++dependencies = [
++ "crypto-bigint",
++ "hmac",
++]
++
+ [[package]]
+ name = "rkyv"
+ version = "0.8.18"
+@@ -1582,12 +1571,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "6b1e7f9a428571be2dc5bc0505c13fb6bf936822b894ec87abf8a08a4e51742d"
+ 
+ [[package]]
+-name = "rusticata-macros"
+-version = "4.1.0"
++name = "rustc_version"
++version = "0.4.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "faf0c4a6ece9950b9abdb62b1cfcf2a68b3b67a10ba445b3bb85be2a293d0632"
++checksum = "cfcb3a22ef46e85b45de6ee7e79d063319ebb6594faafcf1c225ea92ab6e9b92"
+ dependencies = [
+- "nom 7.1.3",
++ "semver",
+ ]
+ 
+ [[package]]
+@@ -1603,15 +1592,6 @@ dependencies = [
+  "windows-sys",
+ ]
+ 
+-[[package]]
+-name = "rustls-pki-types"
+-version = "1.16.0"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "102f35f7de7b06d8c61f1cff6592f5253e0dea431c74867aad5dfd70f44663fb"
+-dependencies = [
+- "zeroize",
+-]
+-
+ [[package]]
+ name = "rustversion"
+ version = "1.0.23"
+@@ -1652,11 +1632,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "d56d437c2f19203ce5f7122e507831de96f3d2d4d3be5af44a0b0a09d8a80e4d"
+ dependencies = [
+  "base16ct",
++ "ctutils",
+  "der",
+  "hybrid-array",
++ "subtle",
+  "zeroize",
+ ]
+ 
++[[package]]
++name = "semver"
++version = "1.0.28"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "8a7852d02fc848982e0c167ef163aaff9cd91dc640ba85e263cb1ce46fae51cd"
++
+ [[package]]
+ name = "serde"
+ version = "1.0.229"
+@@ -1667,20 +1655,6 @@ dependencies = [
+  "serde_derive",
+ ]
+ 
+-[[package]]
+-name = "serde-saphyr"
+-version = "2.2.0"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "969cde0349344dbbf58b5f9badbfb8f806db13969364eb8007c057ef687007d9"
+-dependencies = [
+- "annotate-snippets",
+- "encoding_rs_io",
+- "granit-parser",
+- "num-traits",
+- "serde_core",
+- "smallvec",
+-]
+-
+ [[package]]
+ name = "serde_core"
+ version = "1.0.229"
+@@ -1715,12 +1689,35 @@ dependencies = [
+ ]
+ 
+ [[package]]
+-name = "serde_spanned"
+-version = "1.1.3"
++name = "serdect"
++version = "0.4.3"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "9c187e0a369471c550af028cba56d4f4fa2a489ad28151ae95a4d340a2a8b782"
++checksum = "66cf8fedced2fcf12406bcb34223dffb92eaf34908ede12fed414c82b7f00b3e"
+ dependencies = [
+- "serde_core",
++ "base16ct",
++ "serde",
++]
++
++[[package]]
++name = "sha1"
++version = "0.11.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "aacc4cc499359472b4abe1bf11d0b12e688af9a805fa5e3016f9a386dc2d0214"
++dependencies = [
++ "cfg-if",
++ "cpufeatures",
++ "digest",
++]
++
++[[package]]
++name = "sha2"
++version = "0.11.3"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "820083d430c52864bf834423fc988cbcf61685d6f9d22a765a64e3f6cfe3521c"
++dependencies = [
++ "cfg-if",
++ "cpufeatures",
++ "digest",
+ ]
+ 
+ [[package]]
+@@ -1743,6 +1740,10 @@ name = "signature"
+ version = "3.0.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "28d567dcbaf0049cb8ac2608a76cd95ff9e4412e1899d389ee400918ca7537f5"
++dependencies = [
++ "digest",
++ "rand_core 0.10.1",
++]
+ 
+ [[package]]
+ name = "simdutf8"
+@@ -1842,8 +1843,6 @@ dependencies = [
+ [[package]]
+ name = "str0m"
+ version = "0.26.0"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "83d8ae460e1e5b327b60abc80ac8ef9c97f0ed8148d92df4c6e1294d9b8a58e0"
+ dependencies = [
+  "arrayvec",
+  "base64ct",
+@@ -1853,25 +1852,13 @@ dependencies = [
+  "is",
+  "sctp-proto",
+  "serde",
+- "str0m-aws-lc-rs",
+  "str0m-proto",
++ "str0m-rust-crypto",
+  "subtle",
+  "time",
+  "tracing",
+ ]
+ 
+-[[package]]
+-name = "str0m-aws-lc-rs"
+-version = "0.7.0"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "8ec90dfd6ceb4b82131b494e21ee555ad35d565bdf9ab4077fd67924a0e8a5fe"
+-dependencies = [
+- "aws-lc-rs",
+- "dimpl",
+- "str0m-proto",
+- "time",
+-]
+-
+ [[package]]
+ name = "str0m-proto"
+ version = "0.8.0"
+@@ -1886,6 +1873,22 @@ dependencies = [
+  "time",
+ ]
+ 
++[[package]]
++name = "str0m-rust-crypto"
++version = "0.7.0"
++dependencies = [
++ "aes",
++ "aes-gcm",
++ "ctr",
++ "dimpl",
++ "hmac",
++ "p256",
++ "sha1",
++ "sha2",
++ "str0m-proto",
++ "time",
++]
++
+ [[package]]
+ name = "strsim"
+ version = "0.11.1"
+@@ -1932,17 +1935,6 @@ dependencies = [
+  "loom",
+ ]
+ 
+-[[package]]
+-name = "synstructure"
+-version = "0.13.2"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "728a70f3dbaf5bab7f0c4b1ac8d7ae5ea60a4b5549c8a5914361c99147a709d2"
+-dependencies = [
+- "proc-macro2",
+- "quote",
+- "syn 2.0.119",
+-]
+-
+ [[package]]
+ name = "thin-cell"
+ version = "0.2.1"
+@@ -2017,21 +2009,6 @@ version = "1.13.3"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
+ 
+-[[package]]
+-name = "toml"
+-version = "1.2.3+spec-1.1.0"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "26b1f26e9485c1fa43ee89fe76e9f3fb9e2e52bb227f8594b4d687496b83d073"
+-dependencies = [
+- "indexmap",
+- "serde_core",
+- "serde_spanned",
+- "toml_datetime",
+- "toml_parser",
+- "toml_writer",
+- "winnow",
+-]
+-
+ [[package]]
+ name = "toml_datetime"
+ version = "1.1.3+spec-1.1.0"
+@@ -2062,12 +2039,6 @@ dependencies = [
+  "winnow",
+ ]
+ 
+-[[package]]
+-name = "toml_writer"
+-version = "1.2.0+spec-1.1.0"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "009dbb7700f11c55ef83aebbe4c0e9cf1f1ac0844bd8d6f00dc38f302026e13a"
+-
+ [[package]]
+ name = "tracing"
+ version = "0.1.44"
+@@ -2142,16 +2113,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
+ 
+ [[package]]
+-name = "unicode-width"
+-version = "0.2.3"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "ca718471876992059f251e33aafc334346ada08042b7661dd1fe313a9bced557"
+-
+-[[package]]
+-name = "untrusted"
+-version = "0.7.1"
++name = "universal-hash"
++version = "0.6.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "a156c684c91ea7d62626509bce3cb4e1d9ed5c4d978f7b4352658f96a4c26b4a"
++checksum = "f4987bdc12753382e0bec4a65c50738ffaabc998b9cdd1f952fb5f39b0048a96"
++dependencies = [
++ "crypto-common",
++ "ctutils",
++]
+ 
+ [[package]]
+ name = "uuid"
+@@ -2324,42 +2293,38 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
+ 
+ [[package]]
+-name = "x509-cert"
+-version = "0.3.1"
++name = "wnaf"
++version = "0.14.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "e9f58ad685a2945c7c063f5d69b5c27105d75bb85c740380d8fc64e79a098417"
++checksum = "795ca18b3fdb5e62bf982199278341ddcf7ebf7d32e25e212ad05d496e95f6fa"
+ dependencies = [
+- "const-oid",
+- "der",
+- "spki",
++ "ff",
++ "group",
++ "hybrid-array",
++ "primefield",
+ ]
+ 
+ [[package]]
+-name = "x509-parser"
+-version = "0.18.1"
++name = "x25519-dalek"
++version = "3.0.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "d43b0f71ce057da06bc0851b23ee24f3f86190b07203dd8f567d0b706a185202"
++checksum = "e7e8131a03190127fb2263afc72b322ecadae46b6ff8c6f399ff5d02f5559af6"
+ dependencies = [
+- "asn1-rs",
+- "aws-lc-rs",
+- "data-encoding",
+- "der-parser",
+- "lazy_static",
+- "nom 7.1.3",
+- "oid-registry",
+- "rusticata-macros",
+- "thiserror",
+- "time",
++ "curve25519-dalek",
++ "getrandom 0.4.3",
++ "rand_core 0.10.1",
++ "zeroize",
+ ]
+ 
+ [[package]]
+-name = "yasna"
+-version = "0.6.0"
++name = "x509-cert"
++version = "0.3.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "b5f6765e852b9b4dc8e2a76843e4d64d1cea8e79bcde0b6901aea8e7c7f08282"
++checksum = "e9f58ad685a2945c7c063f5d69b5c27105d75bb85c740380d8fc64e79a098417"
+ dependencies = [
+- "bit-vec",
+- "time",
++ "const-oid",
++ "der",
++ "spki",
+ ]
+ 
+ [[package]]
+diff --git a/Cargo.toml b/Cargo.toml
+index ba0268e..f64674f 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -24,19 +24,15 @@ serde = { version = "1", default-features = false, features = ["std", "derive"]
+ sonic-rs = "0.5"
+ bytes = "1"
+ thiserror = "2"
+-aws-lc-rs = { version = "1.19", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }
+-base64 = "0.23"
+ compio = { version = "0.19.2", default-features = false, features = ["io-uring", "macros"] }
+ crossfire = "3.1"
+-str0m = { version = "0.26", default-features = false, features = ["aws-lc-rs"] }
++str0m = { path = "../str0m", default-features = false, features = ["rust-crypto"] }
+ socket2 = { version = "0.6.5", features = ["all"] }
+ libc = "0.2"
+ rustc-hash = "2.1"
+ fastrand = "2.5"
+ futures-util = { version = "0.3", default-features = false, features = ["std", "async-await-macro"] }
+ tracing = { version = "0.1.44", features = ["release_max_level_info"] }
+-serde-saphyr = { version = "2.2", default-features = false, features = ["deserialize"] }
+-toml = { version = "1.2", default-features = false, features = ["std", "serde", "parse"] }
+ 
+ [profile.dev]
+ debug = "line-tables-only"
+@@ -45,3 +41,7 @@ split-debuginfo = "unpacked"
+ [profile.dev.package."*"]
+ opt-level = 1
+ debug = false
++
++# str0m takes this crate from the registry otherwise, where it builds a C library.
++[patch.crates-io]
++str0m-rust-crypto = { path = "../str0m-rust-crypto" }
+diff --git a/crates/auth/Cargo.toml b/crates/auth/Cargo.toml
+index e8b9f21..47e5429 100644
+--- a/crates/auth/Cargo.toml
++++ b/crates/auth/Cargo.toml
+@@ -1,19 +1,11 @@
+ [package]
+ name = "crabkit-auth"
+-description = "LiveKit-compatible access tokens (JWT HS256 / EdDSA) and grants"
++description = "LiveKit-compatible grants"
+ version.workspace = true
+ edition.workspace = true
+ license.workspace = true
+ 
+ [dependencies]
+ crabkit-proto.workspace = true
+-aws-lc-rs.workspace = true
+-base64.workspace = true
+ serde.workspace = true
+ sonic-rs.workspace = true
+-thiserror.workspace = true
+-
+-[dev-dependencies]
+-fastrand.workspace = true
+-base64.workspace = true
+-aws-lc-rs.workspace = true
+diff --git a/crates/auth/src/lib.rs b/crates/auth/src/lib.rs
+index 8f99fa2..8830db9 100644
+--- a/crates/auth/src/lib.rs
++++ b/crates/auth/src/lib.rs
+@@ -1,10 +1,5 @@
+-//! LiveKit-compatible authentication: access-token verification and grants.
++//! LiveKit-compatible grants.
+ 
+ mod grants;
+-mod token;
+ 
+ pub use grants::{AgentGrant, ClaimGrants, SipGrant, VideoGrant, source_from_str, source_to_str};
+-pub use token::{
+-    AccessToken, AuthError, Claims, KeyProvider, LEEWAY, TOKEN_TYPE_V2, UnverifiedToken,
+-    VerificationKey, Verified, verify_token,
+-};
+diff --git a/crates/auth/src/token.rs b/crates/auth/src/token.rs
+deleted file mode 100644
+index 24b9d8d..0000000
+--- a/crates/auth/src/token.rs
++++ /dev/null
+@@ -1,338 +0,0 @@
+-//! Minimal, allocation-light JWT implementation for LiveKit access tokens.
+-//!
+-//! Supports exactly what LiveKit accepts: `HS256` (v1 API keys) and `EdDSA`
+-//! (v2 keys, `typ = livekit-v2+jwt`, `kid == iss`). Crypto is aws-lc-rs.
+-
+-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+-
+-use aws_lc_rs::{hmac, signature};
+-use base64::Engine;
+-use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
+-use serde::{Deserialize, Serialize};
+-
+-use crate::grants::ClaimGrants;
+-
+-/// Clock-skew leeway applied to `exp`/`nbf`, same as LiveKit.
+-pub const LEEWAY: Duration = Duration::from_secs(60);
+-pub const TOKEN_TYPE_V2: &str = "livekit-v2+jwt";
+-const DEFAULT_TTL: Duration = Duration::from_secs(6 * 3600);
+-
+-#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+-pub enum AuthError {
+-    #[error("malformed token")]
+-    Malformed,
+-    #[error("unsupported signing algorithm")]
+-    UnsupportedAlg,
+-    #[error("api key not found")]
+-    UnknownKey,
+-    #[error("invalid signature")]
+-    BadSignature,
+-    #[error("token is expired")]
+-    Expired,
+-    #[error("token is not valid yet")]
+-    NotYetValid,
+-    #[error("token has no expiration")]
+-    MissingExpiry,
+-    #[error("key id mismatch")]
+-    KeyIdMismatch,
+-    #[error("token type mismatch")]
+-    TokenTypeMismatch,
+-}
+-
+-/// Secret material for one API key.
+-#[allow(clippy::large_enum_variant)] // built once per key / event; boxing buys nothing
+-#[derive(Clone)]
+-pub enum VerificationKey {
+-    /// v1: shared HMAC secret.
+-    Secret(hmac::Key),
+-    /// v2: Ed25519 public key.
+-    Ed25519(Box<[u8]>),
+-}
+-
+-impl VerificationKey {
+-    pub fn secret(secret: &str) -> Self {
+-        Self::Secret(hmac::Key::new(hmac::HMAC_SHA256, secret.as_bytes()))
+-    }
+-}
+-
+-impl std::fmt::Debug for VerificationKey {
+-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+-        f.write_str(match self {
+-            Self::Secret(_) => "Secret(..)",
+-            Self::Ed25519(_) => "Ed25519(..)",
+-        })
+-    }
+-}
+-
+-/// Looks up verification material by API key.
+-pub trait KeyProvider {
+-    fn key(&self, api_key: &str) -> Option<&VerificationKey>;
+-}
+-
+-impl<S: std::hash::BuildHasher> KeyProvider for std::collections::HashMap<String, VerificationKey, S> {
+-    fn key(&self, api_key: &str) -> Option<&VerificationKey> {
+-        self.get(api_key)
+-    }
+-}
+-
+-#[derive(Deserialize)]
+-struct Header<'a> {
+-    #[serde(borrow)]
+-    alg: &'a str,
+-    #[serde(default, borrow)]
+-    typ: Option<&'a str>,
+-    #[serde(default, borrow)]
+-    kid: Option<&'a str>,
+-}
+-
+-#[derive(Deserialize, Default)]
+-#[serde(default)]
+-struct Registered {
+-    iss: String,
+-    sub: String,
+-    jti: String,
+-    exp: Option<i64>,
+-    nbf: Option<i64>,
+-    iat: Option<i64>,
+-}
+-
+-/// Registered claims + LiveKit grants, flattened as in the Go `tokenClaims`.
+-#[derive(Debug, Clone, Default, Serialize)]
+-#[serde(default)]
+-pub struct Claims {
+-    #[serde(skip_serializing_if = "String::is_empty")]
+-    pub iss: String,
+-    #[serde(skip_serializing_if = "String::is_empty")]
+-    pub sub: String,
+-    #[serde(skip_serializing_if = "String::is_empty")]
+-    pub jti: String,
+-    #[serde(skip_serializing_if = "Option::is_none")]
+-    pub exp: Option<i64>,
+-    #[serde(skip_serializing_if = "Option::is_none")]
+-    pub nbf: Option<i64>,
+-    #[serde(skip_serializing_if = "Option::is_none")]
+-    pub iat: Option<i64>,
+-    #[serde(flatten)]
+-    pub grants: ClaimGrants,
+-}
+-
+-/// A verified token.
+-#[derive(Debug, Clone)]
+-pub struct Verified {
+-    pub api_key: String,
+-    pub grants: ClaimGrants,
+-    /// `exp` claim (unix seconds)
+-    pub expires_at: i64,
+-}
+-
+-fn now_secs() -> i64 {
+-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
+-}
+-
+-/// Decoded parts of a JWT before signature verification. Exposed so callers can
+-/// read the API key (issuer) to pick a key provider.
+-pub struct UnverifiedToken<'a> {
+-    signing_input: &'a str,
+-    signature: Vec<u8>,
+-    alg: Alg,
+-    typ: Option<String>,
+-    kid: Option<String>,
+-    claims: Claims,
+-}
+-
+-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+-enum Alg {
+-    Hs256,
+-    EdDsa,
+-}
+-
+-impl<'a> UnverifiedToken<'a> {
+-    pub fn parse(raw: &'a str) -> Result<Self, AuthError> {
+-        let raw = raw.trim();
+-        let (signing_input, sig_b64) = raw.rsplit_once('.').ok_or(AuthError::Malformed)?;
+-        let (header_b64, payload_b64) =
+-            signing_input.split_once('.').ok_or(AuthError::Malformed)?;
+-
+-        let header_json = B64.decode(header_b64).map_err(|_| AuthError::Malformed)?;
+-        let header: Header<'_> =
+-            sonic_rs::from_slice(&header_json).map_err(|_| AuthError::Malformed)?;
+-        let alg = match header.alg {
+-            "HS256" => Alg::Hs256,
+-            "EdDSA" => Alg::EdDsa,
+-            _ => return Err(AuthError::UnsupportedAlg),
+-        };
+-        let typ = header.typ.map(str::to_owned);
+-        let kid = header.kid.map(str::to_owned);
+-
+-        let payload = B64.decode(payload_b64).map_err(|_| AuthError::Malformed)?;
+-        // Two passes instead of `#[serde(flatten)]`: flatten buffers through serde's
+-        // `Content`, which can't carry sonic's lazy raw values (`roomConfig`).
+-        let reg: Registered = sonic_rs::from_slice(&payload).map_err(|_| AuthError::Malformed)?;
+-        let grants: ClaimGrants =
+-            sonic_rs::from_slice(&payload).map_err(|_| AuthError::Malformed)?;
+-        let mut claims = Claims {
+-            iss: reg.iss,
+-            sub: reg.sub,
+-            jti: reg.jti,
+-            exp: reg.exp,
+-            nbf: reg.nbf,
+-            iat: reg.iat,
+-            grants,
+-        };
+-        let signature = B64.decode(sig_b64).map_err(|_| AuthError::Malformed)?;
+-
+-        // identity is `sub`, falling back to `jti` (older SDKs)
+-        claims.grants.identity = if claims.sub.is_empty() {
+-            claims.jti.clone()
+-        } else {
+-            claims.sub.clone()
+-        };
+-        Ok(Self { signing_input, signature, alg, typ, kid, claims })
+-    }
+-
+-    pub fn api_key(&self) -> &str {
+-        &self.claims.iss
+-    }
+-
+-    pub fn identity(&self) -> &str {
+-        &self.claims.grants.identity
+-    }
+-
+-    /// Verify signature and time validity, consuming the token.
+-    pub fn verify(self, key: &VerificationKey) -> Result<Verified, AuthError> {
+-        self.verify_at(key, now_secs())
+-    }
+-
+-    pub fn verify_at(self, key: &VerificationKey, now: i64) -> Result<Verified, AuthError> {
+-        match (self.alg, key) {
+-            (Alg::Hs256, VerificationKey::Secret(k)) => {
+-                hmac::verify(k, self.signing_input.as_bytes(), &self.signature)
+-                    .map_err(|_| AuthError::BadSignature)?;
+-            }
+-            (Alg::EdDsa, VerificationKey::Ed25519(pk)) => {
+-                signature::UnparsedPublicKey::new(&signature::ED25519, pk)
+-                    .verify(self.signing_input.as_bytes(), &self.signature)
+-                    .map_err(|_| AuthError::BadSignature)?;
+-                if self.kid.as_deref() != Some(self.claims.iss.as_str()) {
+-                    return Err(AuthError::KeyIdMismatch);
+-                }
+-                if self.typ.as_deref() != Some(TOKEN_TYPE_V2) {
+-                    return Err(AuthError::TokenTypeMismatch);
+-                }
+-            }
+-            _ => return Err(AuthError::UnsupportedAlg),
+-        }
+-        let leeway = LEEWAY.as_secs() as i64;
+-        let exp = self.claims.exp.ok_or(AuthError::MissingExpiry)?;
+-        if now - leeway >= exp {
+-            return Err(AuthError::Expired);
+-        }
+-        if let Some(nbf) = self.claims.nbf
+-            && now + leeway < nbf
+-        {
+-            return Err(AuthError::NotYetValid);
+-        }
+-        Ok(Verified { api_key: self.claims.iss, grants: self.claims.grants, expires_at: exp })
+-    }
+-}
+-
+-/// Parse and verify in one step, looking the key up by issuer.
+-pub fn verify_token(raw: &str, keys: &impl KeyProvider) -> Result<Verified, AuthError> {
+-    let token = UnverifiedToken::parse(raw)?;
+-    let key = keys.key(token.api_key()).ok_or(AuthError::UnknownKey)?;
+-    token.verify(key)
+-}
+-
+-/// Builder for HS256 access tokens (used for webhooks, tests and tooling).
+-#[derive(Debug, Clone)]
+-pub struct AccessToken {
+-    api_key: String,
+-    secret: String,
+-    grants: ClaimGrants,
+-    ttl: Duration,
+-}
+-
+-impl AccessToken {
+-    pub fn new(api_key: impl Into<String>, secret: impl Into<String>) -> Self {
+-        Self {
+-            api_key: api_key.into(),
+-            secret: secret.into(),
+-            grants: ClaimGrants::default(),
+-            ttl: DEFAULT_TTL,
+-        }
+-    }
+-
+-    pub fn identity(mut self, identity: impl Into<String>) -> Self {
+-        self.grants.identity = identity.into();
+-        self
+-    }
+-
+-    pub fn ttl(mut self, ttl: Duration) -> Self {
+-        self.ttl = ttl;
+-        self
+-    }
+-
+-    pub fn grants(mut self, grants: ClaimGrants) -> Self {
+-        self.grants = grants;
+-        self
+-    }
+-
+-    pub fn grants_mut(&mut self) -> &mut ClaimGrants {
+-        &mut self.grants
+-    }
+-
+-    pub fn to_jwt(&self) -> String {
+-        let now = now_secs();
+-        let claims = Claims {
+-            iss: self.api_key.clone(),
+-            sub: self.grants.identity.clone(),
+-            jti: String::new(),
+-            exp: Some(now + self.ttl.as_secs() as i64),
+-            nbf: Some(now),
+-            iat: Some(now),
+-            grants: ClaimGrants { identity: String::new(), ..self.grants.clone() },
+-        };
+-        let payload = sonic_rs::to_vec(&claims).expect("claims serialize");
+-        let mut out = String::with_capacity(64 + payload.len() * 4 / 3 + 48);
+-        B64.encode_string(br#"{"alg":"HS256","typ":"JWT"}"#, &mut out);
+-        out.push('.');
+-        B64.encode_string(&payload, &mut out);
+-        let key = hmac::Key::new(hmac::HMAC_SHA256, self.secret.as_bytes());
+-        let tag = hmac::sign(&key, out.as_bytes());
+-        out.push('.');
+-        B64.encode_string(tag.as_ref(), &mut out);
+-        out
+-    }
+-}
+-
+-#[cfg(test)]
+-mod fuzz {
+-    use super::*;
+-
+-    /// Random and mutated tokens: parse and verify must fail cleanly.
+-    #[test]
+-    fn fuzz_tokens() {
+-        let iters = std::env::var("FUZZ_ITERS").ok().and_then(|v| v.parse().ok()).unwrap_or(20_000usize);
+-        let mut rng = fastrand::Rng::new();
+-        let key = VerificationKey::secret("secret");
+-        let good = AccessToken::new("key", "secret").identity("alice").to_jwt();
+-        let alphabet = b"ABCDEFabcdef0123456789-_.=+/{}\":,eyJ";
+-        for _ in 0..iters {
+-            let mut t = good.clone().into_bytes();
+-            match rng.u8(..3) {
+-                0 => {
+-                    for _ in 0..rng.usize(1..6) {
+-                        let i = rng.usize(..t.len());
+-                        t[i] = alphabet[rng.usize(..alphabet.len())];
+-                    }
+-                }
+-                1 => t.truncate(rng.usize(..=t.len())),
+-                _ => t = (0..rng.usize(..400)).map(|_| alphabet[rng.usize(..alphabet.len())]).collect(),
+-            }
+-            let s = String::from_utf8_lossy(&t);
+-            if let Ok(u) = UnverifiedToken::parse(&s) {
+-                let _ = u.verify(&key);
+-            }
+-        }
+-    }
+-}
+diff --git a/crates/auth/tests/token.rs b/crates/auth/tests/token.rs
+deleted file mode 100644
+index a876c0c..0000000
+--- a/crates/auth/tests/token.rs
++++ /dev/null
+@@ -1,50 +0,0 @@
+-use std::collections::HashMap;
+-
+-use crabkit_auth::*;
+-
+-fn keys() -> HashMap<String, VerificationKey> {
+-    HashMap::from([("devkey".to_owned(), VerificationKey::secret("secret"))])
+-}
+-
+-#[test]
+-fn roundtrip_hs256() {
+-    let mut t = AccessToken::new("devkey", "secret").identity("alice");
+-    t.grants_mut().name = "Alice".into();
+-    t.grants_mut().video = Some(VideoGrant { room_join: true, room: "r1".into(), ..Default::default() });
+-    let jwt = t.to_jwt();
+-    let v = verify_token(&jwt, &keys()).unwrap();
+-    assert_eq!(v.api_key, "devkey");
+-    assert_eq!(v.grants.identity, "alice");
+-    assert_eq!(v.grants.name, "Alice");
+-    let video = v.grants.video();
+-    assert!(video.room_join && video.room == "r1");
+-    assert!(video.can_publish() && video.can_subscribe() && video.can_publish_data());
+-    assert!(!video.can_update_own_metadata());
+-}
+-
+-#[test]
+-fn rejects_bad_signature_and_unknown_key() {
+-    let jwt = AccessToken::new("devkey", "wrong").identity("a").to_jwt();
+-    assert_eq!(verify_token(&jwt, &keys()).unwrap_err(), AuthError::BadSignature);
+-    let jwt = AccessToken::new("other", "secret").identity("a").to_jwt();
+-    assert_eq!(verify_token(&jwt, &keys()).unwrap_err(), AuthError::UnknownKey);
+-}
+-
+-/// Token produced by the Go `protocol/auth` package (`lk token create`), exp 2100.
+-#[test]
+-fn go_minted_token() {
+-    // header {"alg":"HS256","typ":"JWT"}; payload has video grant, canPublish=false
+-    let payload = r#"{"exp":4102444800,"iss":"devkey","name":"bob","nbf":1700000000,"sub":"bob","video":{"canPublish":false,"canPublishSources":["camera","screen_share"],"room":"r","roomJoin":true},"metadata":"m","roomConfig":{"name":"r","emptyTimeout":10}}"#;
+-    use base64::Engine;
+-    let b = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+-    let input = format!("{}.{}", b.encode(r#"{"alg":"HS256","typ":"JWT"}"#), b.encode(payload));
+-    let key = aws_lc_rs::hmac::Key::new(aws_lc_rs::hmac::HMAC_SHA256, b"secret");
+-    let sig = b.encode(aws_lc_rs::hmac::sign(&key, input.as_bytes()).as_ref());
+-    let v = verify_token(&format!("{input}.{sig}"), &keys()).unwrap();
+-    let video = v.grants.video();
+-    assert!(!video.can_publish());
+-    assert!(!video.can_publish_data(), "canPublishData defaults to canPublish");
+-    assert!(!video.can_publish_source(crabkit_proto::TrackSource::Camera));
+-    assert_eq!(v.grants.metadata, "m");
+-    assert!(v.grants.room_config.is_some());
+-}
+diff --git a/crates/config/Cargo.toml b/crates/config/Cargo.toml
+index 78ef59e..5954bdd 100644
+--- a/crates/config/Cargo.toml
++++ b/crates/config/Cargo.toml
+@@ -1,13 +1,9 @@
+ [package]
+ name = "crabkit-config"
+-description = "LiveKit-compatible server configuration (YAML or TOML)"
++description = "LiveKit-compatible room and limit settings"
+ version.workspace = true
+ edition.workspace = true
+ license.workspace = true
+ 
+ [dependencies]
+ serde.workspace = true
+-serde-saphyr.workspace = true
+-toml.workspace = true
+-thiserror.workspace = true
+-sonic-rs.workspace = true
+diff --git a/crates/config/src/duration.rs b/crates/config/src/duration.rs
+deleted file mode 100644
+index a7efd34..0000000
+--- a/crates/config/src/duration.rs
++++ /dev/null
+@@ -1,98 +0,0 @@
+-//! Go `time.Duration` compatible parsing (`"1h2m3.5s"`, `"300ms"`, or integer nanoseconds).
+-
+-use std::time::Duration;
+-
+-use serde::{Deserialize, Deserializer};
+-
+-/// Parse a Go duration string.
+-pub fn parse_duration(s: &str) -> Result<Duration, String> {
+-    let s = s.trim();
+-    if s == "0" || s.is_empty() {
+-        return Ok(Duration::ZERO);
+-    }
+-    if let Ok(ns) = s.parse::<u64>() {
+-        return Ok(Duration::from_nanos(ns));
+-    }
+-    let mut total = 0f64;
+-    let mut rest = s;
+-    while !rest.is_empty() {
+-        let num_end = rest
+-            .find(|c: char| !(c.is_ascii_digit() || c == '.'))
+-            .ok_or_else(|| format!("missing unit in duration {s}"))?;
+-        let value: f64 = rest[..num_end].parse().map_err(|_| format!("invalid duration {s}"))?;
+-        rest = &rest[num_end..];
+-        let unit_end = rest.find(|c: char| c.is_ascii_digit() || c == '.').unwrap_or(rest.len());
+-        let unit_ns = match &rest[..unit_end] {
+-            "ns" => 1.0,
+-            "us" | "µs" | "μs" => 1e3,
+-            "ms" => 1e6,
+-            "s" => 1e9,
+-            "m" => 60e9,
+-            "h" => 3600e9,
+-            u => return Err(format!("unknown unit {u} in duration {s}")),
+-        };
+-        total += value * unit_ns;
+-        rest = &rest[unit_end..];
+-    }
+-    Ok(Duration::from_nanos(total as u64))
+-}
+-
+-/// Format as a Go duration string (`"5s"`, `"250ms"`, `"1500ns"`).
+-pub fn format_duration(d: Duration) -> String {
+-    let ns = d.as_nanos();
+-    if ns == 0 {
+-        "0s".into()
+-    } else if ns.is_multiple_of(1_000_000_000) {
+-        format!("{}s", ns / 1_000_000_000)
+-    } else if ns.is_multiple_of(1_000_000) {
+-        format!("{}ms", ns / 1_000_000)
+-    } else if ns.is_multiple_of(1_000) {
+-        format!("{}us", ns / 1_000)
+-    } else {
+-        format!("{ns}ns")
+-    }
+-}
+-
+-pub(crate) fn ser<S: serde::Serializer>(d: &Duration, s: S) -> Result<S::Ok, S::Error> {
+-    s.serialize_str(&format_duration(*d))
+-}
+-
+-pub(crate) fn de<'de, D: Deserializer<'de>>(d: D) -> Result<Duration, D::Error> {
+-    #[derive(Deserialize)]
+-    #[serde(untagged)]
+-    enum Raw {
+-        S(String),
+-        N(u64),
+-    }
+-    match Raw::deserialize(d)? {
+-        Raw::S(s) => parse_duration(&s).map_err(serde::de::Error::custom),
+-        Raw::N(n) => Ok(Duration::from_nanos(n)),
+-    }
+-}
+-
+-pub(crate) fn ser_vec<S: serde::Serializer>(v: &[Duration], s: S) -> Result<S::Ok, S::Error> {
+-    use serde::ser::SerializeSeq;
+-    let mut seq = s.serialize_seq(Some(v.len()))?;
+-    for d in v {
+-        seq.serialize_element(&format_duration(*d))?;
+-    }
+-    seq.end()
+-}
+-
+-pub(crate) fn de_vec<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Duration>, D::Error> {
+-    #[derive(Deserialize)]
+-    struct One(#[serde(deserialize_with = "de")] Duration);
+-    Ok(Vec::<One>::deserialize(d)?.into_iter().map(|o| o.0).collect())
+-}
+-
+-#[cfg(test)]
+-mod tests {
+-    use super::*;
+-
+-    #[test]
+-    fn go_formats() {
+-        assert_eq!(parse_duration("1h2m3.5s").unwrap(), Duration::from_millis(3_723_500));
+-        assert_eq!(parse_duration("300ms").unwrap(), Duration::from_millis(300));
+-        assert_eq!(parse_duration("1000").unwrap(), Duration::from_nanos(1000));
+-    }
+-}
+diff --git a/crates/config/src/generated.rs b/crates/config/src/generated.rs
+deleted file mode 100644
+index 471e395..0000000
+--- a/crates/config/src/generated.rs
++++ /dev/null
+@@ -1,164 +0,0 @@
+-//! livekit-server's generated configuration flags: every scalar config key
+-//! is also a `--section.key` flag and a `LIVEKIT_SECTION_KEY` environment
+-//! variable (dots become underscores), and both override the YAML.
+-
+-use sonic_rs::{JsonContainerTrait, JsonValueMutTrait, JsonValueTrait, Value};
+-
+-use crate::{Config, ConfigError};
+-
+-/// Value kind of a generated key (from the default config).
+-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+-pub enum Kind {
+-    Bool,
+-    Int,
+-    Float,
+-    String,
+-    /// an optional setting without default (parsed as a YAML scalar)
+-    Any,
+-}
+-
+-#[derive(Debug, Clone)]
+-pub struct Key {
+-    /// dotted YAML path, e.g. `rtc.force_tcp`
+-    pub name: String,
+-    pub kind: Kind,
+-    /// default as text (`None` when it is empty/unset)
+-    pub default: Option<String>,
+-}
+-
+-impl Key {
+-    /// `LIVEKIT_RTC_FORCE_TCP`
+-    pub fn env_var(&self) -> String {
+-        format!("LIVEKIT_{}", self.name.replace('.', "_").to_ascii_uppercase())
+-    }
+-}
+-
+-/// Keys that are base flags in livekit-server, so no generated flag exists.
+-const BASE_FLAG_NAMES: &[&str] = &["region"];
+-
+-/// Every generated key, sorted by name.
+-pub fn generated_keys() -> Vec<Key> {
+-    let Ok(tree) = sonic_rs::to_value(&Config::default()) else { return Vec::new() };
+-    let mut out = Vec::new();
+-    walk(&tree, "", &mut out);
+-    out.retain(|k| !BASE_FLAG_NAMES.contains(&k.name.as_str()));
+-    out.sort_by(|a, b| a.name.cmp(&b.name));
+-    out
+-}
+-
+-fn walk(v: &Value, prefix: &str, out: &mut Vec<Key>) {
+-    let Some(obj) = v.as_object() else { return };
+-    for (k, child) in obj.iter() {
+-        let name = if prefix.is_empty() { k.to_owned() } else { format!("{prefix}.{k}") };
+-        if child.is_object() {
+-            walk(child, &name, out);
+-        } else if child.is_array() {
+-            // lists are not generated (as in livekit-server)
+-        } else if let Some(b) = child.as_bool() {
+-            out.push(Key { name, kind: Kind::Bool, default: Some(b.to_string()) });
+-        } else if child.is_f64() {
+-            out.push(Key { name, kind: Kind::Float, default: child.as_f64().map(|f| f.to_string()) });
+-        } else if child.is_number() {
+-            let d = child.as_i64().map(|i| i.to_string()).or_else(|| child.as_u64().map(|u| u.to_string()));
+-            out.push(Key { name, kind: Kind::Int, default: d });
+-        } else if let Some(s) = child.as_str() {
+-            out.push(Key { name, kind: Kind::String, default: (!s.is_empty()).then(|| s.to_owned()) });
+-        } else {
+-            out.push(Key { name, kind: Kind::Any, default: None });
+-        }
+-    }
+-}
+-
+-/// Go `strconv.ParseBool`.
+-pub fn parse_bool(s: &str) -> Option<bool> {
+-    match s {
+-        "1" | "t" | "T" | "TRUE" | "true" | "True" => Some(true),
+-        "0" | "f" | "F" | "FALSE" | "false" | "False" => Some(false),
+-        _ => None,
+-    }
+-}
+-
+-impl Config {
+-    /// Apply `(key, value)` overrides (generated flags and env vars).
+-    pub fn apply_overrides(&mut self, overrides: &[(String, String)]) -> Result<(), ConfigError> {
+-        if overrides.is_empty() {
+-            return Ok(());
+-        }
+-        let keys = generated_keys();
+-        let mut tree = sonic_rs::to_value(&*self).map_err(|e| ConfigError::Invalid(e.to_string()))?;
+-        for (name, raw) in overrides {
+-            let key = keys.iter().find(|k| &k.name == name).ok_or_else(|| ConfigError::Invalid(format!("unknown flag --{name}")))?;
+-            let bad = || ConfigError::Invalid(format!("invalid value {raw:?} for flag --{name}"));
+-            let value: Value = match key.kind {
+-                Kind::Bool => Value::from(parse_bool(raw).ok_or_else(bad)?),
+-                Kind::Int => {
+-                    if let Ok(i) = raw.parse::<i64>() {
+-                        Value::from(i)
+-                    } else {
+-                        Value::from(raw.parse::<u64>().map_err(|_| bad())?)
+-                    }
+-                }
+-                Kind::Float => Value::new_f64(raw.parse::<f64>().map_err(|_| bad())?).ok_or_else(bad)?,
+-                Kind::String => Value::from(raw.as_str()),
+-                Kind::Any => {
+-                    if let Some(b) = parse_bool(raw) {
+-                        Value::from(b)
+-                    } else if let Ok(i) = raw.parse::<i64>() {
+-                        Value::from(i)
+-                    } else if let Some(f) = raw.parse::<f64>().ok().and_then(Value::new_f64) {
+-                        f
+-                    } else {
+-                        Value::from(raw.as_str())
+-                    }
+-                }
+-            };
+-            let mut node = &mut tree;
+-            let parts: Vec<&str> = name.split('.').collect();
+-            for (i, part) in parts.iter().enumerate() {
+-                let obj = node.as_object_mut().ok_or_else(bad)?;
+-                if i + 1 == parts.len() {
+-                    obj.insert(part, value);
+-                    break;
+-                }
+-                node = obj.get_mut(part).ok_or_else(bad)?;
+-            }
+-        }
+-        *self = sonic_rs::from_value(&tree).map_err(|e| ConfigError::Invalid(e.to_string()))?;
+-        Ok(())
+-    }
+-}
+-
+-#[cfg(test)]
+-mod tests {
+-    use super::*;
+-
+-    #[test]
+-    fn keys_and_overrides() {
+-        let keys = generated_keys();
+-        let k = keys.iter().find(|k| k.name == "rtc.force_tcp").unwrap();
+-        assert_eq!((k.kind, k.env_var().as_str()), (Kind::Bool, "LIVEKIT_RTC_FORCE_TCP"));
+-        assert!(keys.iter().any(|k| k.name == "redis.address" && k.kind == Kind::String));
+-        assert!(keys.iter().any(|k| k.name == "room.empty_timeout" && k.kind == Kind::Int));
+-        assert!(!keys.iter().any(|k| k.name == "region"), "a base flag");
+-        // the default config survives the round trip
+-        let mut c = Config::default();
+-        let before = format!("{c:?}");
+-        c.apply_overrides(&[("rtc.force_tcp".into(), "false".into())]).unwrap();
+-        assert_eq!(format!("{c:?}"), before);
+-        c.apply_overrides(&[
+-            ("rtc.force_tcp".into(), "true".into()),
+-            ("redis.address".into(), "10.0.0.1:6379".into()),
+-            ("room.empty_timeout".into(), "42".into()),
+-            ("rtc.udp_port".into(), "9000-9010".into()),
+-            ("psrpc.timeout".into(), "7s".into()),
+-        ])
+-        .unwrap();
+-        assert!(c.rtc.force_tcp);
+-        assert_eq!(c.redis.address, "10.0.0.1:6379");
+-        assert_eq!(c.room.empty_timeout, 42);
+-        assert_eq!((c.rtc.udp_port.start, c.rtc.udp_port.end), (9000, 9010));
+-        assert_eq!(c.psrpc.timeout, std::time::Duration::from_secs(7));
+-        assert!(c.apply_overrides(&[("room.empty_timeout".into(), "x".into())]).is_err());
+-        assert!(c.apply_overrides(&[("nope.key".into(), "1".into())]).is_err());
+-    }
+-}
+diff --git a/crates/config/src/lib.rs b/crates/config/src/lib.rs
+index 5aed670..ab7bf94 100644
+--- a/crates/config/src/lib.rs
++++ b/crates/config/src/lib.rs
+@@ -1,332 +1,6 @@
+-//! Server configuration.
+-//!
+-//! The schema follows livekit-server's `config.yaml` (same keys, same defaults)
+-//! so existing deployments can switch binaries without touching their config.
+-//! Unknown keys are ignored, like LiveKit's non-strict mode. crabkit-specific
+-//! knobs live under the `crabkit:` section.
++//! The two sections of the server configuration that the engine reads.
+ 
+-use std::collections::BTreeMap;
+-use std::net::IpAddr;
+-use std::time::Duration;
+-
+-use serde::{Deserialize, Deserializer, Serialize, Serializer};
+-
+-mod duration;
+-pub mod generated;
+-
+-pub use duration::{format_duration, parse_duration};
+-
+-#[derive(Debug, thiserror::Error)]
+-pub enum ConfigError {
+-    #[error("yaml: {0}")]
+-    Yaml(#[from] serde_saphyr::Error),
+-    #[error("toml: {0}")]
+-    Toml(#[from] toml::de::Error),
+-    #[error("io: {0}")]
+-    Io(#[from] std::io::Error),
+-    #[error("{0}")]
+-    Invalid(String),
+-}
+-
+-#[derive(Debug, Clone, Deserialize, Serialize)]
+-#[serde(default)]
+-pub struct Config {
+-    pub port: u16,
+-    pub bind_addresses: Vec<String>,
+-    pub prometheus_port: u16,
+-    pub rtc: RtcConfig,
+-    pub redis: RedisConfig,
+-    pub room: RoomConfig,
+-    pub turn: TurnConfig,
+-    pub webhook: WebhookConfig,
+-    pub key_file: String,
+-    pub keys: BTreeMap<String, String>,
+-    pub region: String,
+-    pub log_level: String,
+-    pub logging: LoggingConfig,
+-    pub limit: LimitConfig,
+-    pub development: bool,
+-    pub video: VideoConfig,
+-    pub audio: AudioConfig,
+-    pub enable_data_tracks: bool,
+-    pub enable_participant_data_blob: bool,
+-    pub ingress: IngressConfig,
+-    pub psrpc: PsrpcConfig,
+-    pub signal_relay: SignalRelayConfig,
+-    pub node_stats: NodeStatsConfig,
+-    pub crabkit: CrabkitConfig,
+-}
+-
+-impl Default for Config {
+-    fn default() -> Self {
+-        Self {
+-            port: 7880,
+-            bind_addresses: Vec::new(),
+-            prometheus_port: 0,
+-            rtc: RtcConfig::default(),
+-            redis: RedisConfig::default(),
+-            room: RoomConfig::default(),
+-            turn: TurnConfig::default(),
+-            webhook: WebhookConfig::default(),
+-            key_file: String::new(),
+-            keys: BTreeMap::new(),
+-            region: String::new(),
+-            log_level: String::new(),
+-            logging: LoggingConfig::default(),
+-            limit: LimitConfig::default(),
+-            development: false,
+-            video: VideoConfig::default(),
+-            audio: AudioConfig::default(),
+-            enable_data_tracks: true,
+-            enable_participant_data_blob: false,
+-            ingress: IngressConfig::default(),
+-            psrpc: PsrpcConfig::default(),
+-            signal_relay: SignalRelayConfig::default(),
+-            node_stats: NodeStatsConfig::default(),
+-            crabkit: CrabkitConfig::default(),
+-        }
+-    }
+-}
+-
+-/// `rtc:` section (includes mediatransportutil's inlined `RTCConfig`).
+-#[derive(Debug, Clone, Deserialize, Serialize)]
+-#[serde(default)]
+-pub struct RtcConfig {
+-    pub udp_port: PortRange,
+-    pub tcp_port: u16,
+-    pub port_range_start: u16,
+-    pub port_range_end: u16,
+-    pub node_ip: NodeIp,
+-    pub stun_servers: Vec<String>,
+-    pub use_external_ip: bool,
+-    pub use_ice_lite: bool,
+-    /// advertise only ICE-TCP candidates (testing / UDP-hostile networks)
+-    pub force_tcp: bool,
+-    pub interfaces: FilterList,
+-    pub ips: FilterList,
+-    pub enable_loopback_candidate: bool,
+-    pub use_mdns: bool,
+-    pub turn_servers: Vec<TurnServer>,
+-    pub packet_buffer_size: u32,
+-    pub packet_buffer_size_video: u32,
+-    pub packet_buffer_size_audio: u32,
+-    pub pli_throttle: PliThrottle,
+-    pub congestion_control: CongestionControl,
+-    pub allow_tcp_fallback: Option<bool>,
+-    pub reconnect_on_publication_error: Option<bool>,
+-    pub reconnect_on_subscription_error: Option<bool>,
+-    pub reconnect_on_data_channel_error: Option<bool>,
+-    pub data_channel_max_buffered_amount: u64,
+-}
+-
+-impl Default for RtcConfig {
+-    fn default() -> Self {
+-        Self {
+-            udp_port: PortRange::default(),
+-            tcp_port: 7881,
+-            port_range_start: 0,
+-            port_range_end: 0,
+-            node_ip: NodeIp::default(),
+-            stun_servers: Vec::new(),
+-            use_external_ip: false,
+-            use_ice_lite: false,
+-            force_tcp: false,
+-            interfaces: FilterList::default(),
+-            ips: FilterList::default(),
+-            enable_loopback_candidate: false,
+-            use_mdns: false,
+-            turn_servers: Vec::new(),
+-            packet_buffer_size: 500,
+-            packet_buffer_size_video: 500,
+-            packet_buffer_size_audio: 200,
+-            pli_throttle: PliThrottle::default(),
+-            congestion_control: CongestionControl::default(),
+-            allow_tcp_fallback: None,
+-            reconnect_on_publication_error: None,
+-            reconnect_on_subscription_error: None,
+-            reconnect_on_data_channel_error: None,
+-            data_channel_max_buffered_amount: 0,
+-        }
+-    }
+-}
+-
+-/// `udp_port: 7882` or `udp_port: "7882-7892"`.
+-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+-pub struct PortRange {
+-    pub start: u16,
+-    pub end: u16,
+-}
+-
+-impl PortRange {
+-    pub fn is_set(&self) -> bool {
+-        self.start != 0
+-    }
+-
+-    pub fn parse(s: &str) -> Result<Self, String> {
+-        let s = s.trim();
+-        if s.is_empty() {
+-            return Ok(Self::default());
+-        }
+-        let p = |v: &str| v.trim().parse::<u16>().map_err(|e| format!("invalid port {v}: {e}"));
+-        match s.split_once('-') {
+-            Some((a, b)) => {
+-                let (start, end) = (p(a)?, p(b)?);
+-                if end <= start {
+-                    return Err(format!("end port {end} must be greater than start port {start}"));
+-                }
+-                Ok(Self { start, end })
+-            }
+-            None => {
+-                let v = p(s)?;
+-                Ok(Self { start: v, end: v })
+-            }
+-        }
+-    }
+-}
+-
+-impl Serialize for PortRange {
+-    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+-        if !self.is_set() {
+-            s.serialize_str("")
+-        } else if self.start == self.end {
+-            s.serialize_str(&self.start.to_string())
+-        } else {
+-            s.serialize_str(&format!("{}-{}", self.start, self.end))
+-        }
+-    }
+-}
+-
+-impl<'de> Deserialize<'de> for PortRange {
+-    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+-        let s = scalar_string(d)?;
+-        PortRange::parse(&s).map_err(serde::de::Error::custom)
+-    }
+-}
+-
+-/// `node_ip: "1.2.3.4"` or `"1.2.3.4,::1"`.
+-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+-pub struct NodeIp {
+-    pub v4: Option<IpAddr>,
+-    pub v6: Option<IpAddr>,
+-}
+-
+-impl NodeIp {
+-    pub fn parse(s: &str) -> Result<Self, String> {
+-        let mut out = Self::default();
+-        for part in s.split(',').map(str::trim).filter(|p| !p.is_empty()) {
+-            let ip: IpAddr = part.parse().map_err(|_| format!("invalid ip {part}"))?;
+-            let slot = if ip.is_ipv4() { &mut out.v4 } else { &mut out.v6 };
+-            if slot.replace(ip).is_some() {
+-                return Err(format!("multiple addresses of the same family in {s}"));
+-            }
+-        }
+-        Ok(out)
+-    }
+-}
+-
+-impl Serialize for NodeIp {
+-    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+-        let parts: Vec<String> = self.v4.iter().chain(self.v6.iter()).map(ToString::to_string).collect();
+-        s.serialize_str(&parts.join(","))
+-    }
+-}
+-
+-impl<'de> Deserialize<'de> for NodeIp {
+-    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+-        let s = scalar_string(d)?;
+-        NodeIp::parse(&s).map_err(serde::de::Error::custom)
+-    }
+-}
+-
+-/// Accepts a YAML string or number and yields its text.
+-fn scalar_string<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+-    #[derive(Deserialize)]
+-    #[serde(untagged)]
+-    enum Scalar {
+-        S(String),
+-        U(u64),
+-    }
+-    Ok(match Scalar::deserialize(d)? {
+-        Scalar::S(s) => s,
+-        Scalar::U(u) => u.to_string(),
+-    })
+-}
+-
+-#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+-#[serde(default)]
+-pub struct FilterList {
+-    pub includes: Vec<String>,
+-    pub excludes: Vec<String>,
+-}
+-
+-#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+-#[serde(default)]
+-pub struct TurnServer {
+-    pub host: String,
+-    pub port: u16,
+-    pub protocol: String,
+-    pub username: String,
+-    pub credential: String,
+-    pub secret: String,
+-    pub ttl: u32,
+-}
+-
+-#[derive(Debug, Clone, Deserialize, Serialize)]
+-#[serde(default)]
+-pub struct PliThrottle {
+-    #[serde(deserialize_with = "duration::de", serialize_with = "duration::ser")]
+-    pub low_quality: Duration,
+-    #[serde(deserialize_with = "duration::de", serialize_with = "duration::ser")]
+-    pub mid_quality: Duration,
+-    #[serde(deserialize_with = "duration::de", serialize_with = "duration::ser")]
+-    pub high_quality: Duration,
+-}
+-
+-impl Default for PliThrottle {
+-    fn default() -> Self {
+-        // sfu.DefaultPLIThrottleConfig
+-        Self {
+-            low_quality: Duration::from_millis(500),
+-            mid_quality: Duration::from_secs(1),
+-            high_quality: Duration::from_secs(1),
+-        }
+-    }
+-}
+-
+-#[derive(Debug, Clone, Deserialize, Serialize)]
+-#[serde(default)]
+-pub struct CongestionControl {
+-    pub enabled: bool,
+-    pub allow_pause: bool,
+-    pub use_send_side_bwe: bool,
+-}
+-
+-impl Default for CongestionControl {
+-    fn default() -> Self {
+-        Self { enabled: true, allow_pause: false, use_send_side_bwe: false }
+-    }
+-}
+-
+-#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+-#[serde(default)]
+-pub struct RedisConfig {
+-    pub address: String,
+-    pub username: String,
+-    pub password: String,
+-    pub db: u32,
+-    pub use_tls: bool,
+-    pub sentinel_master_name: String,
+-    pub sentinel_addresses: Vec<String>,
+-    pub cluster_addresses: Vec<String>,
+-}
+-
+-impl RedisConfig {
+-    pub fn is_configured(&self) -> bool {
+-        !self.address.is_empty()
+-            || !self.sentinel_addresses.is_empty()
+-            || !self.cluster_addresses.is_empty()
+-    }
+-}
++use serde::{Deserialize, Serialize};
+ 
+ #[derive(Debug, Clone, Deserialize, Serialize)]
+ #[serde(default)]
+@@ -394,55 +68,6 @@ pub struct PlayoutDelay {
+     pub max: u32,
+ }
+ 
+-#[derive(Debug, Clone, Deserialize, Serialize)]
+-#[serde(default)]
+-pub struct TurnConfig {
+-    pub enabled: bool,
+-    pub domain: String,
+-    pub cert_file: String,
+-    pub key_file: String,
+-    pub tls_port: u16,
+-    pub udp_port: u16,
+-    pub relay_range_start: u16,
+-    pub relay_range_end: u16,
+-    pub external_tls: bool,
+-    pub bind_addresses: Vec<String>,
+-    pub ttl_seconds: u32,
+-}
+-
+-impl Default for TurnConfig {
+-    fn default() -> Self {
+-        Self {
+-            enabled: false,
+-            domain: String::new(),
+-            cert_file: String::new(),
+-            key_file: String::new(),
+-            tls_port: 0,
+-            udp_port: 0,
+-            relay_range_start: 0,
+-            relay_range_end: 0,
+-            external_tls: false,
+-            bind_addresses: vec!["0.0.0.0".into()],
+-            ttl_seconds: 0,
+-        }
+-    }
+-}
+-
+-#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+-#[serde(default)]
+-pub struct WebhookConfig {
+-    pub urls: Vec<String>,
+-    pub api_key: String,
+-}
+-
+-#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+-#[serde(default)]
+-pub struct LoggingConfig {
+-    pub level: String,
+-    pub json: bool,
+-    pub pion_level: String,
+-}
+-
+ #[derive(Debug, Clone, Deserialize, Serialize)]
+ #[serde(default)]
+ pub struct LimitConfig {
+@@ -482,553 +107,3 @@ impl Default for LimitConfig {
+         }
+     }
+ }
+-
+-#[derive(Debug, Clone, Deserialize, Serialize)]
+-#[serde(default)]
+-pub struct VideoConfig {
+-    #[serde(deserialize_with = "duration::de", serialize_with = "duration::ser")]
+-    pub dynacast_pause_delay: Duration,
+-}
+-
+-impl Default for VideoConfig {
+-    fn default() -> Self {
+-        Self { dynacast_pause_delay: Duration::from_secs(5) }
+-    }
+-}
+-
+-#[derive(Debug, Clone, Deserialize, Serialize)]
+-#[serde(default)]
+-pub struct AudioConfig {
+-    /// dBov threshold (0..127, lower is louder) for active speaker detection
+-    pub active_level: u8,
+-    /// percentile of packets above level to be considered speaking
+-    pub min_percentile: u8,
+-    /// ms between speaker updates
+-    pub update_interval: u32,
+-    pub smooth_intervals: u32,
+-}
+-
+-impl Default for AudioConfig {
+-    fn default() -> Self {
+-        // sfu.DefaultAudioConfig
+-        Self { active_level: 35, min_percentile: 40, update_interval: 400, smooth_intervals: 2 }
+-    }
+-}
+-
+-/// `ingress:` section (URLs handed out for RTMP/WHIP ingresses).
+-#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+-#[serde(default)]
+-pub struct IngressConfig {
+-    pub rtmp_base_url: String,
+-    pub whip_base_url: String,
+-    /// allow `udp://` URL-pull ingresses (trusted deployments only)
+-    pub enable_udp_url_pull: bool,
+-}
+-
+-/// `psrpc:` section (LiveKit `rpc.PSRPCConfig`).
+-#[derive(Debug, Clone, Deserialize, Serialize)]
+-#[serde(default)]
+-pub struct PsrpcConfig {
+-    pub max_attempts: u32,
+-    #[serde(deserialize_with = "duration::de", serialize_with = "duration::ser")]
+-    pub timeout: Duration,
+-    #[serde(deserialize_with = "duration::de", serialize_with = "duration::ser")]
+-    pub backoff: Duration,
+-    pub buffer_size: u32,
+-    pub compression: PsrpcCompression,
+-}
+-
+-impl Default for PsrpcConfig {
+-    fn default() -> Self {
+-        Self {
+-            max_attempts: 3,
+-            timeout: Duration::from_secs(3),
+-            backoff: Duration::from_secs(2),
+-            buffer_size: 1000,
+-            compression: PsrpcCompression::default(),
+-        }
+-    }
+-}
+-
+-/// `signal_relay:` section: signalling relayed to/from livekit-server nodes
+-/// (LiveKit `SignalRelayConfig`).
+-#[derive(Debug, Clone, Deserialize, Serialize)]
+-#[serde(default)]
+-pub struct SignalRelayConfig {
+-    #[serde(deserialize_with = "duration::de", serialize_with = "duration::ser")]
+-    pub retry_timeout: Duration,
+-    #[serde(deserialize_with = "duration::de", serialize_with = "duration::ser")]
+-    pub min_retry_interval: Duration,
+-    #[serde(deserialize_with = "duration::de", serialize_with = "duration::ser")]
+-    pub max_retry_interval: Duration,
+-    pub stream_buffer_size: u32,
+-    pub connect_attempts: u32,
+-}
+-
+-impl Default for SignalRelayConfig {
+-    fn default() -> Self {
+-        Self {
+-            retry_timeout: Duration::from_millis(7500),
+-            min_retry_interval: Duration::from_millis(500),
+-            max_retry_interval: Duration::from_secs(4),
+-            stream_buffer_size: 1000,
+-            connect_attempts: 3,
+-        }
+-    }
+-}
+-
+-/// `node_stats:` section (LiveKit `NodeStatsConfig`): how often the node
+-/// reports itself to the cluster and over which windows rates are computed.
+-#[derive(Debug, Clone, Deserialize, Serialize)]
+-#[serde(default)]
+-pub struct NodeStatsConfig {
+-    #[serde(deserialize_with = "duration::de", serialize_with = "duration::ser")]
+-    pub stats_update_interval: Duration,
+-    #[serde(deserialize_with = "duration::de_vec", serialize_with = "duration::ser_vec")]
+-    pub stats_rate_measurement_intervals: Vec<Duration>,
+-    #[serde(deserialize_with = "duration::de", serialize_with = "duration::ser")]
+-    pub stats_max_delay: Duration,
+-}
+-
+-impl Default for NodeStatsConfig {
+-    fn default() -> Self {
+-        Self {
+-            stats_update_interval: Duration::from_secs(2),
+-            stats_rate_measurement_intervals: vec![Duration::from_secs(10)],
+-            stats_max_delay: Duration::from_secs(30),
+-        }
+-    }
+-}
+-
+-/// psrpc message compression (`quality: 0` disables it).
+-#[derive(Debug, Clone, Deserialize, Serialize)]
+-#[serde(default)]
+-pub struct PsrpcCompression {
+-    pub quality: u32,
+-    pub threshold: usize,
+-    pub max_decompressed_size: usize,
+-}
+-
+-impl Default for PsrpcCompression {
+-    fn default() -> Self {
+-        Self { quality: 0, threshold: 1024, max_decompressed_size: 0 }
+-    }
+-}
+-
+-/// crabkit-only settings.
+-#[derive(Debug, Clone, Deserialize, Serialize)]
+-#[serde(default)]
+-pub struct CrabkitConfig {
+-    /// Number of shard threads (one per core). 0 = all available cores.
+-    pub threads: usize,
+-    /// Pin each shard to a CPU core.
+-    pub pin_threads: Option<bool>,
+-    /// Subscribers of one room served by the room's own core before new
+-    /// subscriber sessions are spread across the least-loaded cores.
+-    pub fanout_threshold: usize,
+-    /// How requests reach a room on another crabkit node.
+-    pub cluster_forwarding: ClusterForwarding,
+-    /// `host:port` other crabkit nodes connect to for direct forwarding
+-    /// (empty = the bind address or node IP, and `port`).
+-    pub advertise_address: String,
+-    /// Open TCP connections (HTTP/WebSocket, ICE-TCP, TURN-TLS) one shard
+-    /// accepts before refusing new ones. 0 = derived from the file
+-    /// descriptor limit (90% of it, split across shards).
+-    pub max_connections_per_shard: usize,
+-    /// Open TCP connections from one IP address, per shard. 0 = unlimited.
+-    /// Clients behind carrier-grade NAT share addresses, so keep it generous.
+-    pub max_connections_per_ip: usize,
+-    /// Keep-alive HTTP connections idle longer than this are closed.
+-    #[serde(deserialize_with = "duration::de", serialize_with = "duration::ser")]
+-    pub http_idle_timeout: Duration,
+-    /// A request's head and body must arrive within this (slowloris guard).
+-    #[serde(deserialize_with = "duration::de", serialize_with = "duration::ser")]
+-    pub http_request_timeout: Duration,
+-    /// Longest graceful drain on the first SIGTERM before rooms are closed
+-    /// (0 = wait for every participant to leave). Keep it below the
+-    /// orchestrator's grace period (Kubernetes `terminationGracePeriodSeconds`).
+-    #[serde(deserialize_with = "duration::de", serialize_with = "duration::ser")]
+-    pub max_drain_time: Duration,
+-    /// A node whose heartbeat is older than this is dead and its rooms are
+-    /// reassigned (at least 3 heartbeat intervals).
+-    #[serde(deserialize_with = "duration::de", serialize_with = "duration::ser")]
+-    pub node_dead_after: Duration,
+-    /// New rooms are not placed on nodes above this CPU load (0..1; 0 = no limit).
+-    pub node_cpu_limit: f32,
+-    /// Redis layout for cluster state: `livekit` (shared with livekit-server
+-    /// nodes) or `native` (crabkit-only, scales across Redis Cluster shards).
+-    pub cluster_keyspace: ClusterKeyspace,
+-}
+-
+-/// Where cluster state lives in Redis.
+-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
+-#[serde(rename_all = "lowercase")]
+-pub enum ClusterKeyspace {
+-    /// livekit-server's keys (`nodes`, `room_node_map`, `rooms`): crabkit and
+-    /// livekit-server nodes can share the cluster.
+-    #[default]
+-    Livekit,
+-    /// crabkit-only keys: per-room ownership, node leases, sampled placement,
+-    /// node-addressed RPC and sharded pub/sub. Every node of the cluster must
+-    /// use it, and no livekit-server node may join.
+-    Native,
+-}
+-
+-/// Forwarding between crabkit nodes.
+-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
+-#[serde(rename_all = "lowercase")]
+-pub enum ClusterForwarding {
+-    /// Splice WebSockets and forward Twirp calls straight to the owner's
+-    /// HTTP port; fall back to psrpc while that port cannot be reached.
+-    #[default]
+-    Direct,
+-    /// Always go through Redis (psrpc), like livekit-server: nodes only
+-    /// need to reach Redis, not each other.
+-    Psrpc,
+-}
+-
+-impl Default for CrabkitConfig {
+-    fn default() -> Self {
+-        Self {
+-            threads: 0,
+-            pin_threads: None,
+-            fanout_threshold: 16,
+-            cluster_forwarding: ClusterForwarding::Direct,
+-            advertise_address: String::new(),
+-            max_connections_per_shard: 0,
+-            max_connections_per_ip: 0,
+-            http_idle_timeout: Duration::from_secs(120),
+-            http_request_timeout: Duration::from_secs(30),
+-            max_drain_time: Duration::ZERO,
+-            node_dead_after: Duration::from_secs(10),
+-            node_cpu_limit: 0.9,
+-            cluster_keyspace: ClusterKeyspace::Livekit,
+-        }
+-    }
+-}
+-
+-/// Config file syntax.
+-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+-pub enum ConfigFormat {
+-    Yaml,
+-    Toml,
+-}
+-
+-impl ConfigFormat {
+-    /// `.toml` files are TOML, other files YAML. A body without a path
+-    /// (`--config-body`, `LIVEKIT_CONFIG`) is TOML if its first line has the
+-    /// shape of TOML (a `[table]` header or `key = value`) and it parses as
+-    /// TOML; anything else is YAML.
+-    pub fn detect(body: &str, path: Option<&str>) -> Self {
+-        if let Some(p) = path {
+-            let toml = p.rsplit('.').next().is_some_and(|e| e.eq_ignore_ascii_case("toml"));
+-            return if toml { Self::Toml } else { Self::Yaml };
+-        }
+-        let first = body.lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with('#'));
+-        let tomlish = first.is_some_and(|l| {
+-            (l.starts_with('[') && l.ends_with(']') && !l.contains(','))
+-                || l.split_once('=').is_some_and(|(k, _)| {
+-                    let k = k.trim().trim_matches('"');
+-                    !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || "_-.".contains(c))
+-                })
+-        });
+-        if tomlish && toml::from_str::<toml::Table>(body).is_ok() { Self::Toml } else { Self::Yaml }
+-    }
+-}
+-
+-impl Config {
+-    pub fn from_yaml(body: &str) -> Result<Self, ConfigError> {
+-        if body.trim().is_empty() {
+-            return Ok(Self::default());
+-        }
+-        Ok(serde_saphyr::from_str(body)?)
+-    }
+-
+-    pub fn from_toml(body: &str) -> Result<Self, ConfigError> {
+-        if body.trim().is_empty() {
+-            return Ok(Self::default());
+-        }
+-        Ok(toml::from_str(body)?)
+-    }
+-
+-    /// Parse a config in either format. `path` (if any) decides by its
+-    /// extension (`.toml`; anything else is YAML, as for livekit-server);
+-    /// without one, the body's shape decides (see [`ConfigFormat::detect`]).
+-    pub fn parse(body: &str, path: Option<&str>) -> Result<Self, ConfigError> {
+-        match ConfigFormat::detect(body, path) {
+-            ConfigFormat::Toml => Self::from_toml(body),
+-            ConfigFormat::Yaml => Self::from_yaml(body),
+-        }
+-    }
+-
+-    /// Dev mode as in `livekit-server --dev`.
+-    pub fn apply_dev_mode(&mut self) {
+-        self.development = true;
+-        if self.keys.is_empty() {
+-            self.keys.insert("devkey".into(), "secret".into());
+-        }
+-        if self.bind_addresses.is_empty() {
+-            self.bind_addresses = vec!["127.0.0.1".into(), "::1".into()];
+-        }
+-        if self.log_level.is_empty() && self.logging.level.is_empty() {
+-            self.logging.level = "debug".into();
+-        }
+-        if !self.rtc.udp_port.is_set() && self.rtc.port_range_start == 0 {
+-            self.rtc.udp_port = PortRange { start: 7882, end: 7882 };
+-        }
+-        self.rtc.enable_loopback_candidate = true;
+-    }
+-
+-    /// Parse `LIVEKIT_KEYS`-style `"key1: secret1\nkey2: secret2"` (also `,`-separated).
+-    pub fn parse_keys(s: &str) -> Result<BTreeMap<String, String>, ConfigError> {
+-        let mut out = BTreeMap::new();
+-        for line in s.split(['\n', ',']).map(str::trim).filter(|l| !l.is_empty()) {
+-            let (k, v) = line
+-                .split_once(':')
+-                .ok_or_else(|| ConfigError::Invalid(format!("invalid key line: {line}")))?;
+-            out.insert(k.trim().to_owned(), v.trim().to_owned());
+-        }
+-        Ok(out)
+-    }
+-
+-    pub fn validate(&mut self) -> Result<(), ConfigError> {
+-        if !self.key_file.is_empty() {
+-            let body = std::fs::read_to_string(&self.key_file)?;
+-            let keys: BTreeMap<String, String> = match ConfigFormat::detect(&body, Some(&self.key_file)) {
+-                ConfigFormat::Toml => toml::from_str(&body)?,
+-                ConfigFormat::Yaml => serde_saphyr::from_str(&body)?,
+-            };
+-            self.keys.extend(keys);
+-        }
+-        if self.keys.is_empty() {
+-            return Err(ConfigError::Invalid(
+-                "one of key_file or keys must be provided".into(),
+-            ));
+-        }
+-        for (k, v) in &self.keys {
+-            if v.len() < 32 && !self.development {
+-                tracing_free_warn(&format!(
+-                    "secret for key {k} is shorter than 32 bytes; this is insecure"
+-                ));
+-            }
+-        }
+-        if self.rtc.port_range_start != 0 && self.rtc.port_range_end <= self.rtc.port_range_start {
+-            return Err(ConfigError::Invalid("rtc.port_range_end must be > port_range_start".into()));
+-        }
+-        // a node must miss several heartbeats before others take its rooms
+-        let min_dead = self.node_stats.stats_update_interval.max(Duration::from_millis(500)) * 3;
+-        if self.crabkit.node_dead_after < min_dead {
+-            tracing_free_warn(&format!(
+-                "crabkit.node_dead_after is below 3 heartbeat intervals; using {}s",
+-                min_dead.as_secs_f32()
+-            ));
+-            self.crabkit.node_dead_after = min_dead;
+-        }
+-        if !(0.0..=1.0).contains(&self.crabkit.node_cpu_limit) {
+-            return Err(ConfigError::Invalid("crabkit.node_cpu_limit must be between 0 and 1".into()));
+-        }
+-        Ok(())
+-    }
+-
+-    pub fn effective_log_level(&self) -> &str {
+-        if !self.logging.level.is_empty() {
+-            &self.logging.level
+-        } else if !self.log_level.is_empty() {
+-            &self.log_level
+-        } else {
+-            "info"
+-        }
+-    }
+-}
+-
+-fn tracing_free_warn(msg: &str) {
+-    eprintln!("WARN config: {msg}");
+-}
+-
+-#[cfg(test)]
+-mod tests {
+-    use super::*;
+-
+-    #[test]
+-    fn parses_livekit_sample() {
+-        let y = r#"
+-port: 7880
+-rtc:
+-  udp_port: 7882
+-  tcp_port: 7881
+-  use_external_ip: false
+-  node_ip: "10.0.0.1"
+-  port_range_start: 50000
+-  port_range_end: 60000
+-redis:
+-  address: localhost:6379
+-keys:
+-  APIabc: supersecret
+-room:
+-  empty_timeout: 300
+-  enabled_codecs:
+-    - mime: audio/opus
+-    - mime: video/vp8
+-video:
+-  dynacast_pause_delay: 2s
+-webhook:
+-  api_key: APIabc
+-  urls: [ "http://localhost:9000" ]
+-unknown_section:
+-  foo: bar
+-"#;
+-        let c = Config::from_yaml(y).unwrap();
+-        assert_eq!(c.rtc.udp_port, PortRange { start: 7882, end: 7882 });
+-        assert_eq!(c.rtc.node_ip.v4, Some("10.0.0.1".parse().unwrap()));
+-        assert_eq!(c.room.enabled_codecs.len(), 2);
+-        assert_eq!(c.room.departure_timeout, 20, "defaults kept for missing keys");
+-        assert_eq!(c.video.dynacast_pause_delay, Duration::from_secs(2));
+-        assert_eq!(c.keys["APIabc"], "supersecret");
+-        assert!(c.redis.is_configured());
+-    }
+-
+-    #[test]
+-    fn port_range_string() {
+-        assert_eq!(PortRange::parse("7882-7892").unwrap(), PortRange { start: 7882, end: 7892 });
+-        assert!(PortRange::parse("10-5").is_err());
+-    }
+-
+-    #[test]
+-    fn keys_env() {
+-        let k = Config::parse_keys("a: b\nc: d").unwrap();
+-        assert_eq!(k.len(), 2);
+-    }
+-}
+-
+-#[cfg(test)]
+-mod io_config_tests {
+-    use super::*;
+-
+-    #[test]
+-    fn ingress_and_psrpc_sections() {
+-        let c = Config::from_yaml(
+-            "redis: {address: \"127.0.0.1:6379\"}\ningress:\n  rtmp_base_url: rtmp://127.0.0.1:1935/x\n  whip_base_url: http://h/w\npsrpc:\n  timeout: 5s\n  compression: {quality: 3}\n",
+-        )
+-        .unwrap();
+-        assert_eq!(c.ingress.rtmp_base_url, "rtmp://127.0.0.1:1935/x");
+-        assert_eq!(c.ingress.whip_base_url, "http://h/w");
+-        assert_eq!(c.psrpc.timeout, Duration::from_secs(5));
+-        assert_eq!(c.psrpc.compression.quality, 3);
+-        assert_eq!(c.psrpc.max_attempts, 3);
+-    }
+-}
+-
+-#[cfg(test)]
+-mod toml_tests {
+-    use super::*;
+-
+-    const YAML: &str = r#"
+-port: 7880
+-prometheus_port: 6789
+-log_level: info
+-region: eu-west
+-keys:
+-  APIkey1: secret-of-at-least-thirty-two-chars-1
+-rtc:
+-  udp_port: 7882
+-  tcp_port: 7881
+-  node_ip: 10.0.0.5
+-  use_external_ip: false
+-redis:
+-  address: redis:6379
+-  cluster_addresses: [a:6379, b:6379]
+-room:
+-  empty_timeout: 300
+-  enabled_codecs:
+-    - mime: audio/opus
+-    - mime: video/vp8
+-webhook:
+-  api_key: APIkey1
+-  urls: [https://example.com/hook]
+-node_stats:
+-  stats_update_interval: 2s
+-  stats_rate_measurement_intervals: [10s, 1m]
+-logging:
+-  json: true
+-crabkit:
+-  threads: 8
+-  max_drain_time: 30m
+-  node_cpu_limit: 0.8
+-  cluster_keyspace: native
+-  cluster_forwarding: psrpc
+-"#;
+-
+-    const TOML: &str = r#"
+-port = 7880
+-prometheus_port = 6789
+-log_level = "info"
+-region = "eu-west"
+-
+-[keys]
+-APIkey1 = "secret-of-at-least-thirty-two-chars-1"
+-
+-[rtc]
+-udp_port = 7882
+-tcp_port = 7881
+-node_ip = "10.0.0.5"
+-use_external_ip = false
+-
+-[redis]
+-address = "redis:6379"
+-cluster_addresses = ["a:6379", "b:6379"]
+-
+-[room]
+-empty_timeout = 300
+-enabled_codecs = [{ mime = "audio/opus" }, { mime = "video/vp8" }]
+-
+-[webhook]
+-api_key = "APIkey1"
+-urls = ["https://example.com/hook"]
+-
+-[node_stats]
+-stats_update_interval = "2s"
+-stats_rate_measurement_intervals = ["10s", "1m"]
+-
+-[logging]
+-json = true
+-
+-[crabkit]
+-threads = 8
+-max_drain_time = "30m"
+-node_cpu_limit = 0.8
+-cluster_keyspace = "native"
+-cluster_forwarding = "psrpc"
+-"#;
+-
+-    #[test]
+-    fn toml_and_yaml_give_the_same_config() {
+-        let y = Config::from_yaml(YAML).unwrap();
+-        let t = Config::from_toml(TOML).unwrap();
+-        // every field, compared through its serialized form
+-        assert_eq!(sonic_rs::to_string(&y).unwrap(), sonic_rs::to_string(&t).unwrap());
+-        assert_eq!(t.crabkit.max_drain_time, Duration::from_secs(1800));
+-        assert_eq!(t.crabkit.cluster_keyspace, ClusterKeyspace::Native);
+-        assert_eq!(t.redis.cluster_addresses.len(), 2);
+-    }
+-
+-    #[test]
+-    fn detects_the_format() {
+-        assert_eq!(ConfigFormat::detect(TOML, None), ConfigFormat::Toml);
+-        assert_eq!(ConfigFormat::detect(YAML, None), ConfigFormat::Yaml);
+-        assert_eq!(ConfigFormat::detect("port: 7880", None), ConfigFormat::Yaml);
+-        assert_eq!(ConfigFormat::detect("# comment\nport = 7880", None), ConfigFormat::Toml);
+-        // YAML flow sequence and a YAML value containing '=' stay YAML
+-        assert_eq!(ConfigFormat::detect("[a, b]", None), ConfigFormat::Yaml);
+-        assert_eq!(ConfigFormat::detect("key_file: a=b.yaml", None), ConfigFormat::Yaml);
+-        assert_eq!(ConfigFormat::detect("", Some("livekit.toml")), ConfigFormat::Toml);
+-        assert_eq!(ConfigFormat::detect("port = 1", Some("livekit.yaml")), ConfigFormat::Yaml);
+-        let c = Config::parse(TOML, None).unwrap();
+-        assert_eq!(c.port, 7880);
+-    }
+-
+-    #[test]
+-    fn toml_errors_are_reported() {
+-        let e = Config::from_toml("port = \"not a number\"").unwrap_err();
+-        assert!(e.to_string().starts_with("toml:"), "{e}");
+-    }
+-}

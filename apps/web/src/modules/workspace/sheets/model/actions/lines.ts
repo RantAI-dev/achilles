@@ -5,8 +5,9 @@ import { MAX_SHEET_COLS, MAX_SHEET_ROWS, MAX_SIZE_PX, TRANSACTION_ITEMS } from '
 import type { Step, Write } from '../plan';
 import { type Adds, full } from '../room';
 import type { SheetMirror } from '../sheetMirror';
-import type { AxisProps } from '../types';
+import type { Area, AxisProps } from '../types';
 import { insertIds } from './axis';
+import { validArea } from './format';
 import { type Context, type Planned, type Prepared, refused, within } from './plan';
 
 export type Axis = 'rows' | 'cols';
@@ -67,7 +68,20 @@ export function deleteLines(context: Context, sheetId: string, axis: Axis, from:
   const sheet = context.book.sheet(sheetId);
   if (!sheet) return refused('sheet');
   const ids = lineIds(sheet, axis, from, to);
-  if (!ids) return refused('area');
+  return ids ? deletion(context, sheetId, axis, ids) : refused('area');
+}
+
+/** The rows of every area, a row that several hold once. */
+export function deleteRowAreas(context: Context, sheetId: string, areas: readonly Area[]): Prepared {
+  const sheet = context.book.sheet(sheetId);
+  if (!sheet) return refused('sheet');
+  if (!areas.every((area) => validArea(sheet, area))) return refused('area');
+  const ids = new Set<string>();
+  for (const { top, bottom } of areas) for (let row = top; row <= bottom; row += 1) ids.add(sheet.rows.at(row) as string);
+  return deletion(context, sheetId, 'rows', [...ids]);
+}
+
+function deletion(context: Context, sheetId: string, axis: Axis, ids: readonly string[]): Prepared {
   return {
     plan(): Planned {
       const target = context.book.sheet(sheetId);

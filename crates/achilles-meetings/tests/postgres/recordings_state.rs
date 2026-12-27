@@ -27,12 +27,12 @@ use crate::recordings_support::{
 use crate::support::{caller, insert_member, insert_org};
 
 #[derive(Default, Clone)]
-struct TestFanout {
+pub(crate) struct TestFanout {
     events: Arc<Mutex<Vec<(Uuid, Uuid, RealtimeEvent)>>>,
 }
 
 impl TestFanout {
-    fn take(&self) -> Vec<(Uuid, Uuid, RealtimeEvent)> {
+    pub(crate) fn take(&self) -> Vec<(Uuid, Uuid, RealtimeEvent)> {
         std::mem::take(&mut *self.events.lock().unwrap())
     }
 }
@@ -112,7 +112,7 @@ async fn transition_matrix_allows_only_valid_edges_and_emits_events_only_on_chan
 
             let mut tx = db.pool.begin().await.unwrap();
             let changed = match to {
-                RecordingStatus::Starting => unreachable!(),
+                RecordingStatus::Starting | RecordingStatus::Composing => unreachable!(),
                 RecordingStatus::Recording => to_recording(&mut tx, rec_id).await.unwrap(),
                 RecordingStatus::Stopping => {
                     to_stopping(&mut tx, rec_id, RecordingEndReason::HostStopped)
@@ -641,6 +641,8 @@ async fn recording_changed_receivers_and_exact_payload_keys() {
         "recordingId",
         "sessionNumber",
         "status",
+        "isDeletable",
+        "isConsentEnforced",
         "startedBy",
         "startedAt",
         "endedAt",

@@ -71,7 +71,8 @@ socket above. It speaks binary frames: `[u8 tag][payload]`, every integer a Yjs 
 only the auth frame. The largest frame is `ACHILLES_CRDT_MAX_FRAME_BYTES` (default 1048576, range
 65536 to 16777216); a longer message closes the socket with `1009`.
 
-A Sheet uses this socket too; its document rules are in [sheets.md](sheets.md).
+A Sheet and a Slides deck use this socket too; their document rules are in [sheets.md](sheets.md)
+and [slides.md](slides.md).
 
 Opening one:
 
@@ -103,7 +104,14 @@ for your own, after the commit; `0x05` AWARENESS `[JSON]` with the sender's `con
 `displayName` and `role` from its session (never from its payload) and its `state`, which is
 `null` when it leaves or clears; `0x06` ERROR `[JSON {"code"}]`, sent just before every `44xx`
 close; `0x07` COMMENTS `[JSON {"threadId","change"}]` when a comment thread changed, `change` being
-`created`, `updated` or `deleted`.
+`created`, `updated` or `deleted`; `0x08` ROLE `[role byte]` when your own role changed while the
+socket stays open. Ignore a tag you do not know.
+
+ROLE follows a recheck that finds a raised role, or a commenter lowered to viewer. Take the role over
+in place and keep the socket, the document and the queue. It is not sent when the role is the same,
+and an editor who is lowered gets a `4403` close instead. A ROLE still queued when that close comes
+is dropped, so the lowering wins. A client that ignores ROLE keeps the role of its SYNC until it joins
+again. The role is only for the screen: the server judges every UPDATE by the role the room holds.
 
 COMMENTS goes only to members whose role is commenter or editor, as the room holds it after its
 last recheck, so a commenter just lowered to viewer may still get one. It holds no comment text:
@@ -160,6 +168,14 @@ frame. Members who keep their access stay connected. At boot the tailer rechecks
 room once, covering sockets accepted while it starts. If an access check cannot answer, that
 recheck stays owed and is retried on the next poll, about a second later, until it does. The
 periodic revalidation remains as a backstop.
+
+A raise deletes no permission, so it writes no such row. After a direct grant is created or changed,
+the process that served the request hands that document to its tailer, which rechecks its sockets
+within about a second. A grant to a person or a guest covers that person's sockets on the document,
+and a grant to a group or a conversation covers every socket on it. It reaches one document per
+request. A grant saved with the role it already had asks for nothing. A role that comes from a
+folder, a Space, a team, a department or a share link, or a change served by another server process,
+waits for the periodic revalidation, once a minute.
 
 The same rows also frame the affected people on their gateway socket (`permission.revoked`,
 or `asset.trashed` when a file is trashed, which deletes no tuple), and the web re-reads its

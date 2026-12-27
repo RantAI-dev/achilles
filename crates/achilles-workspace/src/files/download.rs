@@ -20,6 +20,22 @@ pub enum DownloadVariant {
     Thumbnail,
 }
 
+impl DownloadVariant {
+    /// The blob this variant hands out of a version, with the name to sign: the version's own
+    /// for its file, the blob's for a thumbnail. `None` where the version has no such blob.
+    pub(crate) fn pick(
+        self,
+        blob_id: Option<Uuid>,
+        thumbnail_blob_id: Option<Uuid>,
+        filename: Option<String>,
+    ) -> Option<(Uuid, Option<String>)> {
+        match self {
+            Self::File => blob_id.map(|blob_id| (blob_id, filename)),
+            Self::Thumbnail => thumbnail_blob_id.map(|blob_id| (blob_id, None)),
+        }
+    }
+}
+
 /// How a share-link download names its link: the raw token on the first open, the link id
 /// on later calls.
 #[derive(Clone, PartialEq, Eq)]
@@ -177,18 +193,14 @@ where
             "This file has no uploaded content yet.",
         ));
     }
-    match variant {
-        DownloadVariant::File => {
-            blob_id
-                .map(|blob_id| (blob_id, filename))
-                .ok_or(WorkspaceError::Conflict(
-                    "This file has no uploaded content yet.",
-                ))
-        }
-        DownloadVariant::Thumbnail => thumbnail_blob_id
-            .map(|blob_id| (blob_id, None))
-            .ok_or(WorkspaceError::NotFound),
-    }
+    variant
+        .pick(blob_id, thumbnail_blob_id, filename)
+        .ok_or(match variant {
+            DownloadVariant::File => {
+                WorkspaceError::Conflict("This file has no uploaded content yet.")
+            }
+            DownloadVariant::Thumbnail => WorkspaceError::NotFound,
+        })
 }
 
 #[cfg(test)]

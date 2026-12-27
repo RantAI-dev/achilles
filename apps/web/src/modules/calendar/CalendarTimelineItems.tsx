@@ -3,7 +3,8 @@ import { Popover } from '@base-ui/react/popover';
 import { occurrenceKey } from './calendarOccurrence';
 import type { RoomResponse } from '../../api/clients/calendar';
 import { formatInstantRange, type CalendarBusyBlock, type CalendarViewEvent } from './calendarMappers';
-import { BusyPopoverBody, EventPopoverBody } from './EventPopoverContent';
+import { BusyPopoverBody } from './BusyPopoverBody';
+import { EventPopoverBody } from './EventPopoverContent';
 import { COLOR_BAR, COLOR_STYLES, TONE_BLOCK, TONE_BLOCK_NOW, toneClass } from '../../lib/calendarTone';
 import {
   layoutSegments,
@@ -19,6 +20,7 @@ import { CANCELLED_CHIP_CLASS, isCancelledEvent } from './cancelledEvent';
 import { ONE_LINE_BELOW_PX, TimelineCardBody } from './TimelineCardBody';
 import { foldCountText, foldLabel, stackedBoxes, type FoldEdge, type HourScale } from './hourScale';
 import { escapedAttributeValue } from './useGridScroll';
+import { EVENT_POPOVER_SURFACE } from './eventPopoverSurface';
 
 export { COLOR_BAR, COLOR_STYLES };
 
@@ -260,9 +262,9 @@ export const CalendarTimelineItems: React.FC<CalendarTimelineItemsProps> = ({
 
             <Popover.Portal>
               <Popover.Positioner side="right" sideOffset={8} align="start" className="z-40">
-                <Popover.Popup className="w-80 rounded-lg border border-border bg-popover text-popover-foreground shadow-lg p-4 outline-none origin-[var(--transform-origin)] transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] data-[starting-style]:opacity-0 data-[starting-style]:scale-[0.96] data-[ending-style]:opacity-0 data-[ending-style]:scale-[0.96]">
+                <Popover.Popup className={EVENT_POPOVER_SURFACE}>
                   {busy ? (
-                    <BusyPopoverBody busy={busy} viewerTimeZone={timeZone} />
+                    <BusyPopoverBody busy={busy} viewerTimeZone={timeZone} onClose={() => onSelectEventKey(null)} />
                   ) : (
                     <EventPopoverBody
                       event={ev!}

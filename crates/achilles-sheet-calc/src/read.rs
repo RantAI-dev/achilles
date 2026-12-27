@@ -9,6 +9,7 @@ use ironcalc_base::locale::get_locale;
 use ironcalc_base::number_format::format_number;
 use ironcalc_base::types::CellType;
 
+use crate::general::{is_general, shown_number};
 use crate::{CellValue, SheetValues, Value, Values};
 
 /// The errors a spreadsheet shows, and the one for a cycle. The engine has others for what it
@@ -54,7 +55,11 @@ pub(crate) fn read(workbook: &Workbook, model: &Model<'_>) -> Result<Values, Str
                 let format = formats
                     .get(index)
                     .map_or("general", |sheet| sheet.of(workbook, at));
-                format_number(*number, format, locale).text
+                if is_general(format) {
+                    shown_number(*number, workbook.locale.as_deref())
+                } else {
+                    format_number(*number, format, locale).text
+                }
             }
             Value::Bool(flag) => if *flag { "TRUE" } else { "FALSE" }.to_owned(),
             Value::Text(text) => text.clone(),
@@ -89,14 +94,14 @@ fn locale(asked: Option<&str>) -> &str {
 }
 
 /// Where the number format of a cell of one sheet comes from.
-struct Formats<'a> {
+pub(crate) struct Formats<'a> {
     sheet: &'a Sheet,
     rows: Vec<&'a str>,
     cols: Vec<&'a str>,
 }
 
 impl<'a> Formats<'a> {
-    fn new(sheet: &'a Sheet) -> Self {
+    pub(crate) fn new(sheet: &'a Sheet) -> Self {
         let live = |axis: &'a [Axis]| {
             axis.iter()
                 .filter(|one| one.live)
@@ -111,7 +116,7 @@ impl<'a> Formats<'a> {
     }
 
     /// The format of the cell's own style, else of its row's, else of its column's.
-    fn of<'w>(&self, workbook: &'w Workbook, at: Pos) -> &'w str {
+    pub(crate) fn of<'w>(&self, workbook: &'w Workbook, at: Pos) -> &'w str {
         let of_axis = |ids: &[&str], number: u32, props: &'a BTreeMap<_, _>| {
             let id = *ids.get(usize::try_from(number).ok()?.checked_sub(1)?)?;
             let props: &achilles_sheet_codec::Props = props.get(id)?;

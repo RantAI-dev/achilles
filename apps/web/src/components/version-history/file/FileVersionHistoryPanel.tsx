@@ -22,13 +22,13 @@ export interface FileVersionHistoryPanelProps {
   finalFocus?: React.RefObject<HTMLElement | null>;
 }
 
-interface BodyProps extends Pick<FileVersionHistoryPanelProps, 'assetId' | 'open' | 'renderPreview' | 'onStopped'> {
+interface BodyProps extends Pick<FileVersionHistoryPanelProps, 'assetId' | 'title' | 'open' | 'renderPreview' | 'onStopped'> {
   wide: boolean;
   onClose: () => void;
 }
 
 /** What is inside the open panel. It mounts with each opening, so each one starts afresh. */
-const Body: React.FC<BodyProps> = ({ assetId, open, wide, renderPreview, onStopped, onClose }) => {
+const Body: React.FC<BodyProps> = ({ assetId, title, open, wide, renderPreview, onStopped, onClose }) => {
   const [root, focus] = usePanelFocus();
   const history = useFileVersionHistory({ assetId, wide, focus, onStopped });
   const isPhone = useIsPhone();
@@ -38,6 +38,12 @@ const Body: React.FC<BodyProps> = ({ assetId, open, wide, renderPreview, onStopp
 
   return (
     <div ref={root} className="flex min-h-0 flex-1 flex-col">
+      {/* The sheet's header only tells a screen reader whose history this is; the dialog shows it. */}
+      {isPhone && (
+        <p aria-hidden data-testid="version-subject" className="shrink-0 truncate px-4 pb-2 text-center text-xs text-muted-foreground">
+          {title}
+        </p>
+      )}
       {history.stopped ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center">
           <p role="alert" className="text-sm font-medium text-foreground">
@@ -84,6 +90,7 @@ export const FileVersionHistoryPanel: React.FC<FileVersionHistoryPanelProps> = (
       <Body
         key={assetId}
         assetId={assetId}
+        title={title}
         open={open}
         wide={wide}
         renderPreview={renderPreview}

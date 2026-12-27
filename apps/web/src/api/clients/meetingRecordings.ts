@@ -8,6 +8,9 @@ export type ActiveRecordingResponse = components['schemas']['ActiveRecordingResp
 export type DownloadRecordingResponse = components['schemas']['DownloadRecordingResponse'];
 export type MeetingRecordingPageResponse = components['schemas']['MeetingRecordingPageResponse'];
 export type MeetingRecordingResponse = components['schemas']['MeetingRecordingResponse'];
+export type PutRecordingConsentRequest = components['schemas']['PutRecordingConsentRequest'];
+export type RecordingConsentDecision = components['schemas']['RecordingConsentDecision'];
+export type RecordingConsentResponse = components['schemas']['RecordingConsentResponse'];
 export type RecordingEndReason = components['schemas']['RecordingEndReason'];
 export type RecordingStatus = components['schemas']['RecordingStatus'];
 export type RecordingDisposition = 'inline' | 'attachment';
@@ -27,11 +30,42 @@ function recordingPath(meetingId: string, recordingId: string): string {
   return `${recordingsBase(meetingId)}/${encodeURIComponent(recordingId)}`;
 }
 
-export function startRecording(t: Transport, meetingId: string): Promise<MeetingRecordingResponse> {
+/**
+ * Whether a `processing` recording is still being prepared. Only such a one can be deleted, has an
+ * expected time, or takes longer than usual.
+ */
+export function isPreparingRecording(recording: MeetingRecordingResponse): boolean {
+  return (
+    recording.status === 'processing' &&
+    Boolean(recording.isDeletable || recording.isDelayed || recording.expectedReadyAt)
+  );
+}
+
+/** `connectionId` is the host's own media connection; with it the server stores that the host stays. */
+export function startRecording(
+  t: Transport,
+  meetingId: string,
+  connectionId?: string
+): Promise<MeetingRecordingResponse> {
   return t.request<MeetingRecordingResponse>({
     method: 'POST',
     path: recordingsBase(meetingId),
-    body: {},
+    body: connectionId ? { connectionId } : {},
+  });
+}
+
+export function putRecordingConsent(
+  t: Transport,
+  meetingId: string,
+  recordingId: string,
+  body: PutRecordingConsentRequest,
+  signal?: AbortSignal
+): Promise<RecordingConsentResponse> {
+  return t.request<RecordingConsentResponse>({
+    method: 'PUT',
+    path: `${recordingPath(meetingId, recordingId)}/consent`,
+    body,
+    signal,
   });
 }
 
@@ -98,7 +132,8 @@ export function isDemoDownloadUrl(url: string): boolean {
 export async function resolveRecordingPlaybackSrc(
   externalFetch: FetchLike,
   url: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  contentType = 'video/mp4'
 ): Promise<{ src: string; revoke: () => void }> {
   if (!isDemoDownloadUrl(url)) {
     return { src: url, revoke: () => {} };
@@ -112,7 +147,7 @@ export async function resolveRecordingPlaybackSrc(
     });
   }
   const blob = await res.blob();
-  const src = createMediaObjectUrl(blob, 'video/mp4');
+  const src = createMediaObjectUrl(blob, contentType);
   const revoke = holdObjectUrl(src);
   return { src, revoke };
 }
@@ -121,7 +156,8 @@ export async function resolveRecordingPlaybackSrc(
 export async function triggerRecordingDownload(
   externalFetch: FetchLike,
   url: string,
-  filename: string
+  filename: string,
+  contentType = 'video/mp4'
 ): Promise<void> {
-  return triggerTypedFileDownload(externalFetch, url, filename, 'video/mp4');
+  return triggerTypedFileDownload(externalFetch, url, filename, contentType);
 }

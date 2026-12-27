@@ -1362,6 +1362,499 @@
         }
       }
     },
+    "/v1/blobs/multipart/{id}": {
+      "get": {
+        "tags": [
+          "crate::blobs::multipart"
+        ],
+        "summary": "One upload, with the parts storage has while it is open.",
+        "operationId": "get_multipart_upload",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Blob ID (UUID)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The upload",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "no-store"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MultipartUploadResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Path id is not a valid UUID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not the caller's upload",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Object store error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Blob storage is not configured",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Object store timed out",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "crate::blobs::multipart"
+        ],
+        "summary": "Ends an open upload; its reservation is released at once.",
+        "operationId": "abort_multipart_upload",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Blob ID (UUID)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Aborted, now or before"
+          },
+          "400": {
+            "description": "Path id is not a valid UUID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Request origin is not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not the caller's upload",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The upload is being checked or has ended",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Blob storage is not configured",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/blobs/multipart/{id}/complete": {
+      "post": {
+        "tags": [
+          "crate::blobs::multipart"
+        ],
+        "summary": "Accepts the parts of an open upload; the file is checked in the background.",
+        "operationId": "complete_multipart_upload",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Blob ID (UUID)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CompleteMultipartRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The file is already ready",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "no-store"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MultipartUploadResponse"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "The file is being joined or checked",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "no-store"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MultipartUploadResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid id, body, part numbers or ETag",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Request origin is not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not the caller's upload",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A part is missing or differs in storage, or the upload has expired, failed or been aborted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 131072 bytes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Object store error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Blob storage is not configured",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Object store timed out",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/blobs/multipart/{id}/parts": {
+      "post": {
+        "tags": [
+          "crate::blobs::multipart"
+        ],
+        "summary": "URLs to `PUT` parts of an open upload to.",
+        "operationId": "multipart_part_urls",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Blob ID (UUID)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PartUrlsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "One URL per asked part",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "no-store"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PartUrlsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid id, body or part numbers",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Request origin is not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not the caller's upload",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The upload is not open or has expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds 16384 bytes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Blob storage is not configured",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/blobs/{id}": {
       "get": {
         "tags": [
@@ -9899,6 +10392,142 @@
         }
       }
     },
+    "/v1/docs/{assetId}/exports": {
+      "post": {
+        "tags": [],
+        "summary": "Writes a Doc as a Word file and answers where to fetch it for 300 seconds. What the file does\nnot hold is in `dropped`: `comments`, `images`, `internalLinks`.",
+        "operationId": "export_docx",
+        "parameters": [
+          {
+            "name": "assetId",
+            "in": "path",
+            "description": "Document asset ID (UUID)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DocExportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "The stored file",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OfficeExportView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Path assetId is not a UUID, `format` is not `docx` or the body has another field",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller was deactivated, or the request origin is not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not a Doc, or missing, foreign, trashed or not viewable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The document with its pictures is over 100 MiB",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The body is not JSON",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many exports",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "No job slot free, object storage not answering, or no export on this server",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/docs/{assetId}/markdown": {
       "get": {
         "tags": [],
@@ -12489,7 +13118,7 @@
                     "type": "null"
                   },
                   {
-                    "$ref": "#/components/schemas/JoinMeetingRequest"
+                    "$ref": "#/components/schemas/StartRecordingRequest"
                   }
                 ]
               }
@@ -12568,7 +13197,7 @@
             }
           },
           "503": {
-            "description": "Recording unavailable or server busy",
+            "description": "Recording unavailable, earlier recordings still being prepared, or server busy",
             "headers": {
               "Retry-After": {
                 "schema": {
@@ -12679,6 +13308,125 @@
           },
           "503": {
             "description": "Media plane not configured",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/meetings/{id}/recordings/{recordingId}/consent": {
+      "put": {
+        "tags": [
+          "super::recording_consent"
+        ],
+        "summary": "Stores the caller's own answer to a recording for one of their connections.",
+        "operationId": "put_recording_consent",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Meeting id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "recordingId",
+            "in": "path",
+            "description": "Recording id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PutRecordingConsentRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The answer that holds for that connection",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordingConsentResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed id or invalid body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Origin disallowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Meeting or recording not found, or the caller is not admitted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Call conflict, recording not active, withdrawal not supported, or too many answers",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Media plane not configured or server busy",
             "headers": {
               "Retry-After": {
                 "schema": {
@@ -17002,6 +17750,1074 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/WorkRequest"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/sheets/{assetId}/exports": {
+      "post": {
+        "tags": [],
+        "summary": "Makes a file from a stored sheet and answers where to download it for 300 seconds.",
+        "operationId": "create_sheet_export",
+        "parameters": [
+          {
+            "name": "assetId",
+            "in": "path",
+            "description": "Sheet asset ID (UUID)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateSheetExportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "The stored file and its download URL",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OfficeExportView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Wrong assetId or body, or no sheet with that id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Request origin is not allowed, or the caller was deactivated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not a Sheet, or missing, foreign, trashed or not viewable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The file is too large, or takes too much to make",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The body is not JSON",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The caller has another export running, of any format",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The server is busy or has no exports",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/slides/{assetId}/comment-threads": {
+      "get": {
+        "tags": [],
+        "summary": "Lists comment threads on a deck, newest first.",
+        "operationId": "list_slide_threads",
+        "parameters": [
+          {
+            "name": "assetId",
+            "in": "path",
+            "description": "Deck asset ID (UUID)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "Filter: open (default), resolved, or all",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size (default 50, max 100)",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Opaque cursor from a previous page",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Page of comment threads",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SlideThreadPageResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid assetId, status, limit, or cursor",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Viewer cannot read deck comments",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Deck not found, trashed, or not viewable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [],
+        "summary": "Creates a comment thread on a slide or an object of a deck.",
+        "operationId": "create_slide_thread",
+        "parameters": [
+          {
+            "name": "assetId",
+            "in": "path",
+            "description": "Deck asset ID (UUID)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "Optional; 1-128 chars of [A-Za-z0-9._-], not starting with sys.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateSlideThreadRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Comment thread created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SlideThreadResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid path, body, anchor, or mentions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller is not a commenter or is deactivated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Deck not found or not viewable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Deck is trashed or Idempotency-Key conflicts",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/slides/{assetId}/comment-threads/{threadId}": {
+      "get": {
+        "tags": [],
+        "summary": "Reads one comment thread on a deck.",
+        "operationId": "get_slide_thread",
+        "parameters": [
+          {
+            "name": "assetId",
+            "in": "path",
+            "description": "Deck asset ID (UUID)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "threadId",
+            "in": "path",
+            "description": "Thread ID (UUID)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Comment thread",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SlideThreadResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid assetId or threadId",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Viewer cannot read deck comments",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Deck or thread not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [],
+        "summary": "Resolves or reopens a comment thread of a deck idempotently.",
+        "operationId": "resolve_slide_thread",
+        "parameters": [
+          {
+            "name": "assetId",
+            "in": "path",
+            "description": "Deck asset ID (UUID)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "threadId",
+            "in": "path",
+            "description": "Thread ID (UUID)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResolveThreadRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Updated comment thread",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SlideThreadResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid path or body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller may not resolve this thread",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Deck or thread not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Deck is trashed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/slides/{assetId}/comment-threads/{threadId}/comments": {
+      "get": {
+        "tags": [],
+        "summary": "Lists comments in a thread of a deck, oldest first (root comment included).",
+        "operationId": "list_slide_comments",
+        "parameters": [
+          {
+            "name": "assetId",
+            "in": "path",
+            "description": "Deck asset ID (UUID)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "threadId",
+            "in": "path",
+            "description": "Thread ID (UUID)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size (default 50, max 100)",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Opaque cursor from a previous page",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Page of comments",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommentPageResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid path, limit, or cursor",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Viewer cannot read deck comments",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Deck or thread not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [],
+        "summary": "Posts a reply comment in a thread of a deck, reopening the thread if resolved.",
+        "operationId": "create_slide_comment",
+        "parameters": [
+          {
+            "name": "assetId",
+            "in": "path",
+            "description": "Deck asset ID (UUID)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "threadId",
+            "in": "path",
+            "description": "Thread ID (UUID)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "Optional; 1-128 chars of [A-Za-z0-9._-], not starting with sys.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateCommentRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Reply comment created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommentResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid path, body, or mentions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller is not a commenter or is deactivated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Deck or thread not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Deck is trashed or Idempotency-Key conflicts",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/slides/{assetId}/comments/{commentId}": {
+      "get": {
+        "tags": [],
+        "summary": "Reads one comment on a deck.",
+        "operationId": "get_slide_comment",
+        "parameters": [
+          {
+            "name": "assetId",
+            "in": "path",
+            "description": "Deck asset ID (UUID)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "commentId",
+            "in": "path",
+            "description": "Comment ID (UUID)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Comment details",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommentResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid assetId or commentId",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Viewer cannot read deck comments",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Deck or comment not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [],
+        "summary": "Hard-deletes a reply comment, or deletes the entire thread when given its root comment.",
+        "operationId": "delete_slide_comment",
+        "parameters": [
+          {
+            "name": "assetId",
+            "in": "path",
+            "description": "Deck asset ID (UUID)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "commentId",
+            "in": "path",
+            "description": "Comment ID (UUID)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Comment or thread deleted"
+          },
+          "400": {
+            "description": "Invalid assetId or commentId",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller may not delete this comment",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Deck or comment not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Deck is trashed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [],
+        "summary": "Edits a comment's body and optionally replaces its mentions (author only).",
+        "operationId": "edit_slide_comment",
+        "parameters": [
+          {
+            "name": "assetId",
+            "in": "path",
+            "description": "Deck asset ID (UUID)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "commentId",
+            "in": "path",
+            "description": "Comment ID (UUID)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatchCommentRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Updated comment",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommentResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid path, body, or mentions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller may not edit this comment",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Deck or comment not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Deck is trashed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/slides/{assetId}/mention-candidates": {
+      "get": {
+        "tags": [],
+        "summary": "Lists who may be mentioned on a deck, in display name order (up to 10 per page).",
+        "operationId": "slide_mention_candidates",
+        "parameters": [
+          {
+            "name": "assetId",
+            "in": "path",
+            "description": "Deck asset ID (UUID)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "comments, the default and only scope",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Case-insensitive display name substring",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Opaque cursor from a previous page",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Page of mention candidates",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CandidatePageResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid assetId, scope, q, or cursor",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Viewer cannot comment on the deck",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Deck not found, trashed, or not viewable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             }
@@ -24469,6 +26285,103 @@
       }
     },
     "/v1/workspace/assets/{assetId}/versions": {
+      "get": {
+        "tags": [],
+        "summary": "Lists the versions of a file.",
+        "operationId": "list_file_versions",
+        "parameters": [
+          {
+            "name": "assetId",
+            "in": "path",
+            "description": "Asset id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "1 or more, 50 by default, at most 100",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "nextCursor of the page before",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of versions, newest first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileVersionListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid asset id, limit or cursor",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller may not edit this file",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Asset not found or not viewable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Not a file, or the file is in Trash",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      },
       "post": {
         "tags": [],
         "summary": "Makes a completed upload the next version of the file. The same POST again answers 200 with\nthe version it made.",
@@ -24701,6 +26614,337 @@
                 "description": "Seconds to wait before retrying"
               }
             },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspace/assets/{assetId}/versions/{versionId}": {
+      "patch": {
+        "tags": [],
+        "summary": "Keeps one version forever, or lets the retention rule have it again. The same value again\nchanges nothing.",
+        "operationId": "pin_file_version",
+        "parameters": [
+          {
+            "name": "assetId",
+            "in": "path",
+            "description": "Asset id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "versionId",
+            "in": "path",
+            "description": "Version id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PinVersionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The version and the file's pin count",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileVersionPinResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid id or body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller may not edit this file",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Asset or version not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Not a file, the file is in Trash, or no more versions can be pinned",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspace/assets/{assetId}/versions/{versionId}/download": {
+      "get": {
+        "tags": [],
+        "summary": "Downloads one version of a file: a presigned JSON answer, like the file's own download.",
+        "operationId": "download_file_version",
+        "parameters": [
+          {
+            "name": "assetId",
+            "in": "path",
+            "description": "Asset id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "versionId",
+            "in": "path",
+            "description": "Version id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "variant",
+            "in": "query",
+            "description": "file (default) or thumbnail",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "disposition",
+            "in": "query",
+            "description": "attachment (default) or inline",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Presigned download URL",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "no-store"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileDownloadResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid id, variant or disposition",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller may not edit this file",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Asset or version not found, or the version has no thumbnail",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Not a file, or the file is in Trash",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Blob storage is not configured",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspace/assets/{assetId}/versions/{versionId}/restore": {
+      "post": {
+        "tags": [],
+        "summary": "Makes an older version's content the current one, as a new version. It adds no bytes.",
+        "operationId": "restore_file_version",
+        "parameters": [
+          {
+            "name": "assetId",
+            "in": "path",
+            "description": "Asset id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "versionId",
+            "in": "path",
+            "description": "The version to restore",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RestoreVersionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "A new current version",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileVersionResultResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid id or body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller may not edit this file",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Asset or version not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Not a file, the file is in Trash, the version is the current one, or the file has changed",
             "content": {
               "application/json": {
                 "schema": {
@@ -26206,6 +28450,149 @@
         }
       }
     },
+    "/v1/workspace/uploads/multipart": {
+      "post": {
+        "tags": [],
+        "summary": "Starts an upload in parts: judges the target first, then reserves the whole size.",
+        "operationId": "start_multipart_upload",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartMultipartUploadRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Upload started",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "no-store"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MultipartUploadResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid body or field validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller may not upload there",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Space not found or not viewable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The org quota is full",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Declared size exceeds the limit for uploads in parts",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The caller has 20 uploads open",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Object store error; nothing is kept",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Blob storage is not configured",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/ws-ticket": {
       "post": {
         "tags": [
@@ -26402,11 +28789,16 @@
           "status",
           "startedBy",
           "startedAt",
-          "updatedAt"
+          "updatedAt",
+          "isConsentEnforced"
         ],
         "properties": {
           "id": {
             "type": "string"
+          },
+          "isConsentEnforced": {
+            "type": "boolean",
+            "description": "Whether the recorder supports taking consent back during the recording."
           },
           "sessionNumber": {
             "type": "integer",
@@ -28172,6 +30564,42 @@
           }
         }
       },
+      "CompleteMultipartRequest": {
+        "type": "object",
+        "description": "Request body for `POST /v1/blobs/multipart/{id}/complete`.",
+        "required": [
+          "parts"
+        ],
+        "properties": {
+          "parts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CompletedPart"
+            },
+            "description": "Every part of the upload, in order."
+          }
+        },
+        "additionalProperties": false
+      },
+      "CompletedPart": {
+        "type": "object",
+        "description": "One part named to finish an upload, with the ETag storage answered its `PUT` with.",
+        "required": [
+          "partNumber",
+          "etag"
+        ],
+        "properties": {
+          "etag": {
+            "type": "string"
+          },
+          "partNumber": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
       "ConfirmPasswordResetRequest": {
         "type": "object",
         "description": "The password-reset confirmation body.",
@@ -29123,6 +31551,58 @@
         },
         "additionalProperties": false
       },
+      "CreateSheetExportRequest": {
+        "type": "object",
+        "required": [
+          "format"
+        ],
+        "properties": {
+          "format": {
+            "type": "string",
+            "description": "`csv`. `xlsx` is not offered yet."
+          },
+          "sheetId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The sheet a `csv` holds: required for it, and refused for `xlsx`."
+          }
+        },
+        "additionalProperties": false
+      },
+      "CreateSlideThreadRequest": {
+        "type": "object",
+        "description": "Request body for creating a comment thread on a deck.",
+        "required": [
+          "anchor",
+          "body"
+        ],
+        "properties": {
+          "anchor": {
+            "$ref": "#/components/schemas/SlideAnchorRequest"
+          },
+          "body": {
+            "type": "string"
+          },
+          "mentionUserIds": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "quotedText": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
       "CreateSpaceRequest": {
         "type": "object",
         "description": "Request body to create a Space. Values stay strings so a bad one names its field.",
@@ -29729,6 +32209,19 @@
           }
         }
       },
+      "DocExportRequest": {
+        "type": "object",
+        "required": [
+          "format"
+        ],
+        "properties": {
+          "format": {
+            "type": "string",
+            "description": "`docx`."
+          }
+        },
+        "additionalProperties": false
+      },
       "DocumentVersion": {
         "type": "object",
         "required": [
@@ -29866,6 +32359,24 @@
             "type": "string"
           },
           "url": {
+            "type": "string"
+          }
+        }
+      },
+      "DroppedFeature": {
+        "type": "object",
+        "description": "Something the source holds that the exported file does not.",
+        "required": [
+          "feature",
+          "count"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "feature": {
             "type": "string"
           }
         }
@@ -30673,6 +33184,62 @@
           }
         }
       },
+      "FileVersionListResponse": {
+        "type": "object",
+        "description": "One page of versions, newest first.",
+        "required": [
+          "data",
+          "nextCursor",
+          "pinnedCount",
+          "pinLimit"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FileVersionResponse"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "pinLimit": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "pinnedCount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The pinned versions of the whole file."
+          }
+        }
+      },
+      "FileVersionPinResponse": {
+        "type": "object",
+        "description": "The version as the request left it.",
+        "required": [
+          "version",
+          "pinnedCount",
+          "pinLimit"
+        ],
+        "properties": {
+          "pinLimit": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "pinnedCount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The pinned versions of the whole file."
+          },
+          "version": {
+            "$ref": "#/components/schemas/FileVersionResponse"
+          }
+        }
+      },
       "FileVersionResponse": {
         "type": "object",
         "description": "One version of a Drive file.",
@@ -31388,7 +33955,8 @@
           "roomName",
           "identity",
           "expiresAt",
-          "activeRecording"
+          "activeRecording",
+          "isDeviceHoldRequired"
         ],
         "properties": {
           "activeRecording": {
@@ -31406,6 +33974,10 @@
           },
           "identity": {
             "type": "string"
+          },
+          "isDeviceHoldRequired": {
+            "type": "boolean",
+            "description": "Whether the page keeps its devices off after a reconnect until it has asked again."
           },
           "roomName": {
             "type": "string"
@@ -31539,12 +34111,13 @@
       },
       "MeResponse": {
         "type": "object",
-        "description": "The body of sign-in, invite acceptance and `/me`: the person, their organization and the\nmodules the server backs. `maxUploadBytes` is the blob size limit the server enforces\n(`null` when object storage is not configured) and `isStorageConfigured` says whether\nuploads can reach storage at all; no storage detail beyond that.",
+        "description": "The body of sign-in, invite acceptance and `/me`: the person, their organization and the\nmodules the server backs. `maxUploadBytes` is the blob size limit the server enforces and\n`maxMultipartUploadBytes` the limit of an upload in parts (both `null` when object storage\nis not configured), and `isStorageConfigured` says whether uploads can reach storage at all;\nno storage detail beyond that.",
         "required": [
           "user",
           "organization",
           "capabilities",
           "maxUploadBytes",
+          "maxMultipartUploadBytes",
           "isStorageConfigured"
         ],
         "properties": {
@@ -31556,6 +34129,14 @@
           },
           "isStorageConfigured": {
             "type": "boolean"
+          },
+          "maxMultipartUploadBytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
           },
           "maxUploadBytes": {
             "type": [
@@ -31611,6 +34192,7 @@
           "endedAt",
           "endReason",
           "activeRecording",
+          "isDeviceHoldRequired",
           "createdAt",
           "updatedAt",
           "participants"
@@ -31671,6 +34253,10 @@
           },
           "isChatEnabled": {
             "type": "boolean"
+          },
+          "isDeviceHoldRequired": {
+            "type": "boolean",
+            "description": "Whether the page keeps its devices off after a reconnect until it has asked again."
           },
           "isLobbyEnabled": {
             "type": "boolean"
@@ -31870,6 +34456,11 @@
           "durationSeconds",
           "sizeBytes",
           "contentType",
+          "isDeletable",
+          "isDelayed",
+          "expectedReadyAt",
+          "hasMissingPeople",
+          "hasMissingPictures",
           "createdAt",
           "updatedAt"
         ],
@@ -31903,8 +34494,31 @@
               "null"
             ]
           },
+          "expectedReadyAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When the file is expected, if that is known."
+          },
+          "hasMissingPeople": {
+            "type": "boolean",
+            "description": "Whether the recorder had to leave somebody out of the file."
+          },
+          "hasMissingPictures": {
+            "type": "boolean",
+            "description": "Whether the recorder had to leave somebody's picture out of the file."
+          },
           "id": {
             "type": "string"
+          },
+          "isDelayed": {
+            "type": "boolean",
+            "description": "Whether making the file failed once, so it takes longer than usual."
+          },
+          "isDeletable": {
+            "type": "boolean",
+            "description": "Whether the host may delete the recording now."
           },
           "meetingId": {
             "type": "string"
@@ -32666,6 +35280,86 @@
           }
         },
         "additionalProperties": false
+      },
+      "MultipartUpload": {
+        "type": "object",
+        "description": "An upload in parts as the person who started it sees it.",
+        "required": [
+          "blobId",
+          "filename",
+          "contentType",
+          "sizeBytes",
+          "state",
+          "partSizeBytes",
+          "partCount",
+          "uploadedParts",
+          "createdAt",
+          "expiresAt"
+        ],
+        "properties": {
+          "blobId": {
+            "type": "string"
+          },
+          "contentType": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "expiresAt": {
+            "type": "string"
+          },
+          "filename": {
+            "type": "string"
+          },
+          "partCount": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "partSizeBytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "sizeBytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "state": {
+            "$ref": "#/components/schemas/MultipartUploadState"
+          },
+          "uploadedParts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UploadedPart"
+            },
+            "description": "What storage has, only while `open`; empty otherwise."
+          }
+        }
+      },
+      "MultipartUploadResponse": {
+        "type": "object",
+        "description": "The answer that carries one upload.",
+        "required": [
+          "upload"
+        ],
+        "properties": {
+          "upload": {
+            "$ref": "#/components/schemas/MultipartUpload"
+          }
+        }
+      },
+      "MultipartUploadState": {
+        "type": "string",
+        "description": "Where an upload in parts stands.",
+        "enum": [
+          "open",
+          "completing",
+          "verifying",
+          "ready",
+          "failed",
+          "aborted"
+        ]
       },
       "NameVersionRequest": {
         "type": "object",
@@ -33998,6 +36692,41 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "OfficeExportView": {
+        "type": "object",
+        "description": "A stored export and where to fetch it, for 300 seconds.",
+        "required": [
+          "id",
+          "format",
+          "filename",
+          "url",
+          "urlExpiresAt"
+        ],
+        "properties": {
+          "dropped": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DroppedFeature"
+            },
+            "description": "Left out when nothing was dropped."
+          },
+          "filename": {
+            "type": "string"
+          },
+          "format": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "urlExpiresAt": {
+            "type": "string"
           }
         }
       },
@@ -37200,6 +39929,69 @@
           }
         }
       },
+      "PartUrl": {
+        "type": "object",
+        "description": "Where to `PUT` one part, and the exact number of bytes it takes.",
+        "required": [
+          "partNumber",
+          "url",
+          "sizeBytes"
+        ],
+        "properties": {
+          "partNumber": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "sizeBytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "url": {
+            "type": "string"
+          }
+        }
+      },
+      "PartUrlsRequest": {
+        "type": "object",
+        "description": "Request body for `POST /v1/blobs/multipart/{id}/parts`.",
+        "required": [
+          "partNumbers"
+        ],
+        "properties": {
+          "partNumbers": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            },
+            "description": "1 to 100 different part numbers of this upload."
+          }
+        },
+        "additionalProperties": false
+      },
+      "PartUrlsResponse": {
+        "type": "object",
+        "description": "Response body for `POST /v1/blobs/multipart/{id}/parts`, in the asked order.",
+        "required": [
+          "parts",
+          "expiresAt"
+        ],
+        "properties": {
+          "expiresAt": {
+            "type": "string",
+            "description": "When every URL stops working."
+          },
+          "parts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PartUrl"
+            }
+          }
+        }
+      },
       "ParticipantRoleResponse": {
         "type": "string",
         "description": "Role of a participant in a meeting.",
@@ -38096,6 +40888,20 @@
           }
         }
       },
+      "PinVersionRequest": {
+        "type": "object",
+        "description": "Request body for the pin of one version.",
+        "required": [
+          "isPinned"
+        ],
+        "properties": {
+          "isPinned": {
+            "type": "boolean",
+            "description": "`true` keeps the version forever."
+          }
+        },
+        "additionalProperties": false
+      },
       "ProductArea": {
         "type": "object",
         "required": [
@@ -38717,6 +41523,34 @@
         },
         "additionalProperties": false
       },
+      "PutRecordingConsentRequest": {
+        "type": "object",
+        "description": "Request body for `PUT /v1/meetings/{id}/recordings/{recordingId}/consent`.",
+        "required": [
+          "connectionId",
+          "decision",
+          "revision"
+        ],
+        "properties": {
+          "connectionId": {
+            "type": "string",
+            "description": "The media session id of the caller's connection.",
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "decision": {
+            "$ref": "#/components/schemas/RecordingConsentDecision"
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Counted by the client for each connection, starting at 1. A `stay` may use at most\n1000000, so a higher one is always left for a `withdraw`.",
+            "minimum": 1
+          }
+        },
+        "additionalProperties": false
+      },
       "QuotedAttachmentKind": {
         "type": "string",
         "description": "Whether a quoted message's attachments are all images (W2-17).",
@@ -38938,6 +41772,39 @@
           }
         },
         "additionalProperties": false
+      },
+      "RecordingConsentDecision": {
+        "type": "string",
+        "description": "A person's answer to being recorded.",
+        "enum": [
+          "stay",
+          "withdraw"
+        ]
+      },
+      "RecordingConsentResponse": {
+        "type": "object",
+        "description": "The answer that holds for one connection.",
+        "required": [
+          "connectionId",
+          "decision",
+          "revision",
+          "decidedAt"
+        ],
+        "properties": {
+          "connectionId": {
+            "type": "string"
+          },
+          "decidedAt": {
+            "type": "string"
+          },
+          "decision": {
+            "$ref": "#/components/schemas/RecordingConsentDecision"
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
       },
       "RecordingEndReason": {
         "type": "string",
@@ -40434,6 +43301,137 @@
           }
         }
       },
+      "SlideAnchorRequest": {
+        "type": "object",
+        "description": "A slide, or one object on it, by the ids the deck gives them.",
+        "required": [
+          "pageId"
+        ],
+        "properties": {
+          "elementId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "pageId": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "SlideAnchorResponse": {
+        "type": "object",
+        "description": "The anchor of a deck's thread; `elementId` is null when the thread is on the slide itself.",
+        "required": [
+          "pageId"
+        ],
+        "properties": {
+          "elementId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "pageId": {
+            "type": "string"
+          }
+        }
+      },
+      "SlideThreadPageResponse": {
+        "type": "object",
+        "description": "Page of a deck's comment threads.",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SlideThreadResponse"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "SlideThreadResponse": {
+        "type": "object",
+        "description": "One comment thread on a slide of a deck or one object of it.",
+        "required": [
+          "id",
+          "assetId",
+          "anchor",
+          "isResolved",
+          "rootComment",
+          "replyCount",
+          "createdAt",
+          "updatedAt",
+          "access"
+        ],
+        "properties": {
+          "access": {
+            "$ref": "#/components/schemas/ThreadAccessResponse"
+          },
+          "anchor": {
+            "$ref": "#/components/schemas/SlideAnchorResponse"
+          },
+          "assetId": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "isResolved": {
+            "type": "boolean"
+          },
+          "lastReplyAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "quotedText": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "replyCount": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "resolvedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "resolvedBy": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PersonRefResponse"
+              }
+            ]
+          },
+          "rootComment": {
+            "$ref": "#/components/schemas/CommentResponse"
+          },
+          "updatedAt": {
+            "type": "string"
+          }
+        }
+      },
       "SpaceAccessResponse": {
         "type": "object",
         "description": "The caller's standing on one Space, as the API shows it.",
@@ -40707,6 +43705,51 @@
               "null"
             ],
             "description": "Without it the file's name without its ending."
+          }
+        },
+        "additionalProperties": false
+      },
+      "StartMultipartUploadRequest": {
+        "type": "object",
+        "description": "Request body for `POST /v1/workspace/uploads/multipart`.",
+        "required": [
+          "filename",
+          "contentType",
+          "sizeBytes"
+        ],
+        "properties": {
+          "contentType": {
+            "type": "string"
+          },
+          "filename": {
+            "type": "string"
+          },
+          "sizeBytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "spaceId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "StartRecordingRequest": {
+        "type": "object",
+        "description": "Request body for `POST /v1/meetings/{id}/recordings`.",
+        "properties": {
+          "connectionId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The media session id of the host's own connection. With it, the start stores that the\nhost stays.",
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]+$"
           }
         },
         "additionalProperties": false
@@ -41888,6 +44931,30 @@
           },
           "url": {
             "type": "string"
+          }
+        }
+      },
+      "UploadedPart": {
+        "type": "object",
+        "description": "One part storage holds.",
+        "required": [
+          "partNumber",
+          "sizeBytes",
+          "etag"
+        ],
+        "properties": {
+          "etag": {
+            "type": "string"
+          },
+          "partNumber": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "sizeBytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
           }
         }
       },

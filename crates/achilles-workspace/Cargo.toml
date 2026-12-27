@@ -106,6 +106,12 @@ name = "purge_compaction_race_pg"
 path = "tests/purge_compaction_race_pg.rs"
 required-features = ["pg-tests"]
 
+# The lock order of a permanent purge against blob reclaims and version writes.
+[[test]]
+name = "purge_lock_order_pg"
+path = "tests/purge_lock_order_pg.rs"
+required-features = ["pg-tests"]
+
 # The Trash flags an asset view offers a Space editor and manager, against the
 # restore and delete-forever calls those people actually make.
 [[test]]
@@ -160,6 +166,12 @@ name = "file_version_ledger_pg"
 path = "tests/file_version_ledger_pg.rs"
 required-features = ["pg-tests"]
 
+# How long a file version thinning pass holds its locks, against PostgreSQL.
+[[test]]
+name = "file_version_thinning_pg"
+path = "tests/file_version_thinning_pg.rs"
+required-features = ["pg-tests"]
+
 # Authorization rechecked under the asset row lock, and the demoted-guest My Drive offer.
 [[test]]
 name = "asset_lock_auth_pg"
@@ -170,6 +182,24 @@ required-features = ["pg-tests"]
 [[test]]
 name = "unready_blobs_pg"
 path = "tests/unready_blobs_pg.rs"
+required-features = ["pg-tests"]
+
+# Uploads in parts against the real quota guard.
+[[test]]
+name = "multipart_upload_pg"
+path = "tests/multipart_upload_pg.rs"
+required-features = ["pg-tests"]
+
+# Completing and verifying uploads in parts against the real quota guard.
+[[test]]
+name = "multipart_verify_pg"
+path = "tests/multipart_verify_pg.rs"
+required-features = ["pg-tests"]
+
+# The listener for direct grants hears only a role that changed, against PostgreSQL.
+[[test]]
+name = "grant_listener_pg"
+path = "tests/grant_listener_pg.rs"
 required-features = ["pg-tests"]
 
 [lints]

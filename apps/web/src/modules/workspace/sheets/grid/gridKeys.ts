@@ -71,6 +71,7 @@ export type KeyAction =
   | { type: 'newline' }
   | { type: 'clear'; area: Area }
   | { type: 'format'; name: GridShortcut }
+  | { type: 'fill'; direction: 'down' | 'right' }
   | { type: 'undo' }
   | { type: 'redo' }
   | { type: 'menu' }
@@ -78,6 +79,7 @@ export type KeyAction =
 
 const ARROWS: Record<string, Direction> = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' };
 const SHORTCUTS: Record<string, GridShortcut> = { b: 'bold', i: 'italic', u: 'underline' };
+const FILLS: Record<string, 'down' | 'right'> = { d: 'down', r: 'right' };
 
 /** Where a movement starts: the cell a merge was entered by, when it still lies in the active one. */
 function cursor({ sheet, selection, memory }: KeyState): Pos {
@@ -232,6 +234,8 @@ function editingKey(state: KeyState, edit: NonNullable<KeyState['edit']>, press:
   }
   const name = mod ? SHORTCUTS[key.toLowerCase()] : undefined;
   if (name) return { type: 'format', name };
+  // Not the browser's bookmark or reload while an edit is open either.
+  if (mod && !shiftKey && FILLS[key.toLowerCase()]) return { type: 'swallow' };
   return !mod && key.length === 1 ? { type: 'input' } : { type: 'ignore' };
 }
 
@@ -278,6 +282,9 @@ export function keyAction(state: KeyState, press: KeyPress): KeyAction {
     if (lower === 'a') return select(selectAll(sheet, selection.active));
     if (lower === 'z') return write({ type: shiftKey ? 'redo' : 'undo' });
     if (lower === 'y') return write({ type: 'redo' });
+    const toward = shiftKey ? undefined : FILLS[lower];
+    // A reader keeps the browser's own keys.
+    if (toward) return readOnly ? { type: 'ignore' } : { type: 'fill', direction: toward };
     const name = SHORTCUTS[lower];
     return name ? write({ type: 'format', name }) : { type: 'ignore' };
   }

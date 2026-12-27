@@ -248,6 +248,10 @@ describe('the role after access was lowered', () => {
     h.room.nextUpdate({ refuse: 4403 });
     append(doc, 0, ' refused');
     await h.settle();
+    for (let more = 0; more < 3; more += 1) {
+      h.room.end(h.room.last(), 4403);
+      await h.settle();
+    }
     expect(session.getSnapshot().role).toBeNull();
     session.continueEditing();
     await h.settle();

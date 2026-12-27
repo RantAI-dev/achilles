@@ -1,5 +1,5 @@
-//! Boot wiring of the document sync: one store with the Docs and Sheets handlers, one room
-//! manager over it, the compaction worker on its own shutdown signal, and the revocation tailer
+//! Boot wiring of the document sync: one store with the Docs, Sheets and Slides handlers, one
+//! room manager over it, the compaction worker on its own shutdown signal, and the revocation tailer
 //! that rechecks sockets after a permission delete. Shutdown runs in order: the tailer
 //! is signalled first (in `drain_and_join_workers`), the gateway drains its sockets,
 //! the tailer is joined, the rooms drain and checkpoint, and only then does the
@@ -20,6 +20,7 @@ use achilles_docs::DocsHandler;
 use achilles_realtime::gateway::Gateway;
 use achilles_realtime::ticket::TicketStore;
 use achilles_sheets::SheetsHandler;
+use achilles_slides::SlidesHandler;
 use achilles_workspace::{WorkspaceHooks, WorkspaceService};
 use sqlx::PgPool;
 use tokio::sync::{Notify, watch};
@@ -28,6 +29,7 @@ use tokio::task::JoinHandle;
 use crate::auth::AuthState;
 use crate::crdt::CrdtState;
 use crate::crdt::access::WorkspaceAccessCheck;
+use crate::crdt::revocation::AskedRechecks;
 use crate::serve::ServerError;
 
 /// The wired document sync: the route state, plus the compaction worker's own shutdown
@@ -36,6 +38,8 @@ pub struct CrdtBoot {
     pub state: CrdtState,
     /// The largest document a room of each kind takes, for what writes a document whole.
     pub(crate) document_limits: HashMap<AssetKind, usize>,
+    /// What requests ask the revocation tailer to recheck.
+    pub(crate) asked_rechecks: AskedRechecks,
     compaction_shutdown: watch::Sender<bool>,
     compaction_receiver: Mutex<Option<watch::Receiver<bool>>>,
     compaction_store: Arc<CrdtStore>,
@@ -67,6 +71,7 @@ impl CrdtBoot {
             let worker = tokio::spawn(crate::crdt::revocation::run_revocation_tailer(
                 self.revocation_pool.clone(),
                 Arc::clone(&self.state.manager),
+                self.asked_rechecks.clone(),
                 receiver,
             ));
             *lock(&self.revocation_worker) = Some(worker);
@@ -193,9 +198,11 @@ pub fn build(
 ) -> Result<CrdtBoot, ServerError> {
     let docs = Arc::new(DocsHandler::new(pool.clone()));
     let sheets = Arc::new(SheetsHandler::new());
+    let slides = Arc::new(SlidesHandler::with_database(pool.clone()));
     let handlers: HashMap<AssetKind, Arc<dyn CrdtAssetHandler>> = HashMap::from([
         (AssetKind::Doc, docs.clone() as Arc<dyn CrdtAssetHandler>),
         (AssetKind::Sheet, sheets.clone()),
+        (AssetKind::Slide, slides.clone()),
     ]);
     let store_config = CrdtConfig::default();
     check_handler_limits(&handlers, &store_config)?;
@@ -206,6 +213,7 @@ pub fn build(
             .with_config(store_config)
             .with_extractor(docs)
             .with_extractor(sheets)
+            .with_extractor(slides)
             .with_outbox_wake(notify)
             .with_reservation_releaser(hooks.reservation_releaser().clone()),
     );
@@ -229,6 +237,7 @@ pub fn build(
         .collect();
     Ok(CrdtBoot {
         document_limits,
+        asked_rechecks: AskedRechecks::default(),
         state: CrdtState::new(
             auth,
             workspace,
@@ -258,8 +267,11 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
 
     use achilles_core::config::{DbConfig, WebConfig};
+    use achilles_crdt::WireUpdate;
     use achilles_db::Db;
     use uuid::Uuid;
+    use yrs::updates::decoder::Decode;
+    use yrs::{Map, Out, ReadTxn, Transact, Update, XmlFragment, XmlOut, XmlTextPrelim};
 
     use super::*;
 
@@ -436,12 +448,54 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn docs_and_sheets_are_registered() {
+    async fn docs_sheets_and_slides_are_registered() {
         let boot = test_boot();
         assert_eq!(
             boot.state.handler_kinds,
-            HashSet::from([AssetKind::Doc, AssetKind::Sheet])
+            HashSet::from([AssetKind::Doc, AssetKind::Sheet, AssetKind::Slide])
         );
+    }
+
+    /// The room makes an update that costs much to apply wait for one of the server's slots. A
+    /// handler that does not count its updates would put every edit of a deck in that line.
+    #[tokio::test]
+    async fn an_ordinary_edit_of_a_deck_is_not_a_heavy_update() {
+        let seeded = || {
+            let doc = achilles_crdt::new_document();
+            let seed = Update::decode_v1(achilles_slides::SEED).unwrap();
+            doc.transact_mut().apply_update(seed).unwrap();
+            doc
+        };
+        // What a client sends when a person types into the title of the first slide.
+        let client = seeded();
+        let pages = client.get_or_insert_map("pages");
+        let typed = {
+            let mut txn = client.transact_mut();
+            let before = txn.state_vector();
+            let title = ["s1", "elements", "title"].iter().fold(pages, |map, key| {
+                let Some(Out::YMap(child)) = map.get(&txn, key) else {
+                    panic!("the seed has no {key}");
+                };
+                child
+            });
+            let Some(Out::YXmlFragment(body)) = title.get(&txn, "body") else {
+                panic!("the title has no body");
+            };
+            let Some(XmlOut::Element(paragraph)) = body.get(&txn, 0) else {
+                panic!("the body has no paragraph");
+            };
+            paragraph.push_back(&mut txn, XmlTextPrelim::new("Quarterly review"));
+            txn.encode_state_as_update_v1(&before)
+        };
+
+        // A handler with a database, made here the way `build` makes the one it registers.
+        let handler = SlidesHandler::with_database(test_boot().revocation_pool.clone());
+        let stored = seeded();
+        let mut room = handler.room_state(&stored);
+        let update = WireUpdate::decode(&typed).unwrap();
+        let cost = handler.check_update(&stored, &update, &mut *room).unwrap();
+        assert!(cost > 0, "the handler did not count the update");
+        assert!(cost < achilles_collab::HEAVY_UPDATE_COST, "cost {cost}");
     }
 
     #[tokio::test]
@@ -617,12 +671,12 @@ mod tests {
 
         let mut gates = Vec::new();
         let mut handles = Vec::new();
-        for _ in 0..8 {
+        for _ in 0..9 {
             let (gate, handle) = gated_worker();
             gates.push(gate);
             handles.push(handle);
         }
-        let [h1, h2, h3, h4, h5, h6, h7, h8]: [JoinHandle<()>; 8] = handles.try_into().unwrap();
+        let [h1, h2, h3, h4, h5, h6, h7, h8, h9]: [JoinHandle<()>; 9] = handles.try_into().unwrap();
 
         // Real recording workers over an unreachable pool: only the storage
         // reconcile loop is spawned, sleeping until its shutdown signal. The
@@ -657,6 +711,7 @@ mod tests {
             h6,
             h7,
             h8,
+            h9,
             recording_workers,
         ));
         let last_handle = match last {
@@ -670,8 +725,9 @@ mod tests {
             LastBlocker::Handle(3) => "the recovery handle was released",
             LastBlocker::Handle(4) => "the purge trash handle was released",
             LastBlocker::Handle(5) => "the version thinning handle was released",
-            LastBlocker::Handle(6) => "the session repair handle was released",
-            LastBlocker::Handle(7) => "the leftover repair handle was released",
+            LastBlocker::Handle(6) => "the file version thinning handle was released",
+            LastBlocker::Handle(7) => "the session repair handle was released",
+            LastBlocker::Handle(8) => "the leftover repair handle was released",
             LastBlocker::Handle(_) => "a worker handle was released",
             LastBlocker::Recording => "the recording workers stopped",
             LastBlocker::Compaction => "the compaction worker was released",
@@ -815,6 +871,7 @@ mod tests {
             LastBlocker::Handle(5),
             LastBlocker::Handle(6),
             LastBlocker::Handle(7),
+            LastBlocker::Handle(8),
             LastBlocker::Recording,
             LastBlocker::Compaction,
             LastBlocker::Tailer,

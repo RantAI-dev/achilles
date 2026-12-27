@@ -101,6 +101,7 @@ once a lint rule or a test catches it.
 - Several prototype files (`AchillesContext.tsx`, `seedData.ts`, module views) are already > 600 lines and frozen in `.agents/size-baseline.tsv`; extract new code into focused files instead of appending.
 - Never add `Co-Authored-By:` or AI tool attribution lines to commits or PRs; `.githooks/commit-msg` rejects them.
 - Two gates or workers sharing one `CARGO_TARGET_DIR` run each other's stale test binaries; give each lead and worker its own target dir and touch `CARGO_MANIFEST_DIR` users before the gate.
+- `yjs` is pinned and patched in `apps/web/patches/`; updating it without dropping or renewing that patch loses letters on undo, so read the head of the patch file first.
 
 ## Roles
 

@@ -90,7 +90,7 @@ export function createRefusalHandlers(core: SessionCore) {
   function refuse(notice: DocNotice, then: 'join' | 'readOnly'): void {
     core.cancelActiveWork();
     state.markStale(then, notice);
-    if (notice.kind === 'accessLost' && then === 'readOnly') state.role = null;
+    if (notice.kind === 'accessLost') state.role = null;
     state.goTo('loading');
     state.say(notice);
     core.emit();

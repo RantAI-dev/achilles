@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { useAccess } from '../../api/AccessProvider';
-import { workspaceKindKey } from '../../api/access';
 import type { AssetResponse, SpaceResponse } from '../../api/clients/workspace';
 import { getAsset, listSpaces } from '../../api/clients/workspace';
 import { formatMutationError } from '../../api/errors';
@@ -13,7 +12,7 @@ import { getAssetContent, setAssetContent } from '../../store/assetContent';
 import { readCachedWorkspaceRows } from '../../store/cachedWorkspaceRows';
 import { getLiveSession } from '../../store/liveSession';
 import type { BaseTemplateId, WorkspaceAssetType } from '../../types/achilles';
-import { CREATE_FILE_META } from './createKinds';
+import { CREATE_FILE_META, useCanCreate } from './createKinds';
 
 /** What creating one file needs beyond its kind. */
 export interface CreateFileOptions {
@@ -74,6 +73,7 @@ export function useCreateFile() {
     showToast,
   } = useAchilles();
   const { canAccess } = useAccess();
+  const canCreate = useCanCreate();
   const epoch = useSessionEpoch();
   const transport = useFeatureTransport('workspace');
   const queryClient = useWorkspaceQueryClient();
@@ -103,7 +103,7 @@ export function useCreateFile() {
       return { ok: false, error: failure };
     };
 
-    if (!canAccess('workspace') || !canAccess(workspaceKindKey(kind))) {
+    if (!canAccess('workspace') || !canCreate(kind)) {
       return fail('Could not create file', 'You do not have access to create this file.');
     }
 

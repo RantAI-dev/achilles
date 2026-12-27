@@ -38,6 +38,7 @@ export const ERROR_CODES = {
   recording_busy: { status: 503, message: "Another meeting is being recorded right now. Try again in a few minutes." },
   recording_storage_limit_reached: { status: 409, message: "Your organization has reached its recording storage limit. Delete older recordings before starting a new one." },
   recording_not_active: { status: 409, message: "This recording is no longer running." },
+  recording_queue_full: { status: 503, message: "Earlier recordings are still being prepared. Try again later." },
   workspace_storage_limit_reached: { status: 409, message: "Your organization has reached its Workspace storage limit. Delete files or empty Trash to free space." },
   asset_trashed: { status: 409, message: "This file is in Trash. Restore it before you change it." },
   share_recipient_not_found: { status: 404, message: "No active person or group in this organization matches that. Check the email address or group and try again." },
@@ -49,6 +50,7 @@ export const ERROR_CODES = {
   space_not_empty: { status: 409, message: "This Space still contains files. Remove them, including files in Trash, before deleting it." },
   space_legal_hold: { status: 409, message: "This Space is under a legal hold and cannot be deleted." },
   update_too_costly: { status: 413, message: "The change is too costly to apply." },
+  recording_withdrawal_not_supported: { status: 409, message: "This recording does not support withdrawing consent. Leave the meeting instead." },
 } as const;
 
 export type ErrorCode = keyof typeof ERROR_CODES;

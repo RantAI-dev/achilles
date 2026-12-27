@@ -251,6 +251,8 @@ export const CalendarModule: React.FC = () => {
     return mapRoomTimelineToBookings(roomTimelineQuery.data, ianaTimeZone);
   }, [isGuest, roomTimelineQuery.data, ianaTimeZone]);
 
+  const quickCreate = { timeZone: ianaTimeZone, callerTeams, calSettings, holidayByDate, onSaved: setSelectedDate };
+
   const viewModeOptions = useMemo<SegmentedControlOption<CalendarViewMode>[]>(() => {
     const base: SegmentedControlOption<CalendarViewMode>[] = [
       { value: 'day', label: 'Day' },
@@ -528,6 +530,7 @@ export const CalendarModule: React.FC = () => {
             setViewMode('day');
           }}
           onOpenCreateModal={handleOpenCreate}
+          quickCreate={quickCreate}
           onEditEvent={handleEditEvent}
         />
       )}
@@ -558,6 +561,7 @@ export const CalendarModule: React.FC = () => {
           onPrimaryTimezoneChange={setPrimaryTimezone}
           onSecondaryTimezoneChange={setSecondaryTimezone}
           onOpenCreateModal={handleOpenCreate}
+          quickCreate={quickCreate}
           onEditEvent={handleEditEvent}
         />
       )}

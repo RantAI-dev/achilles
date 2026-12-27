@@ -164,6 +164,30 @@ describe('a person who is no longer an editor', () => {
   });
 });
 
+describe('Cancel while a restore is on its way', () => {
+  it('gives focus to a button that can hold it, which asks for nothing until the answer', async () => {
+    const answer = held();
+    const seen = mountPanel(LAUNCH_ID, async (req, pass) => {
+      if (is(req, 'POST', RESTORE)) await answer.gate;
+      return pass();
+    });
+    await askRestore();
+    await click(screen.getByRole('button', { name: 'Cancel' }));
+
+    const restore = screen.getByRole('button', { name: 'Restore this version' });
+    await waitFor(() => expect(focused() === restore).toBe(true));
+    // A browser gives no focus to a `disabled` button, which this DOM does.
+    expect(restore.hasAttribute('disabled')).toBe(false);
+    expect(restore.getAttribute('aria-disabled')).toBe('true');
+    await click(restore);
+    expect(screen.queryByRole('button', { name: 'Cancel' }) === null).toBe(true);
+
+    await answer.release();
+    await settle();
+    expect(seen.requests.filter((req) => is(req, 'POST', RESTORE)).length).toBe(1);
+  });
+});
+
 describe('a restore that conflicts', () => {
   it('says someone else restored, reads the list again, closes the question and sends nothing more', async () => {
     const seen = mountPanel(LAUNCH_ID, refuseOnce('POST', RESTORE, 409));

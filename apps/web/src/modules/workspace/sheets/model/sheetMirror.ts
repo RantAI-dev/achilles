@@ -2,6 +2,9 @@
 import * as Y from 'yjs';
 import { AxisTree } from './axisTree';
 import { EntryList } from './entryList';
+import { resolveFilter, sameFilter } from './filterResolve';
+import { isFilter } from './filterRule';
+import type { SheetFilter } from './filterTypes';
 import { MAX_FROZEN } from './limits';
 import { MergeBoxes } from './mergeBoxes';
 import type { Area, AxisProps, RawChange, RawSheet, StoredCell } from './types';
@@ -22,6 +25,9 @@ export class SheetMirror {
   private readonly types: unknown[];
   private boxes: MergeBoxes | null = null;
   private used: Area | null | undefined;
+  private resolved: SheetFilter | null = null;
+  /** The stored filter or an axis changed since `resolved` was made. */
+  private unresolved = true;
   /** An axis, a field or a merge changed since the last `settle`. */
   private reshaped = false;
 
@@ -119,6 +125,16 @@ export class SheetMirror {
     return this.boxes;
   }
 
+  filter(): SheetFilter | null {
+    if (this.unresolved) {
+      const next = this.raw.filter ? resolveFilter(this.raw.filter, this.rows, this.cols) : null;
+      // The one handed out stays while it says the same.
+      if (!sameFilter(this.resolved, next)) this.resolved = next;
+      this.unresolved = false;
+    }
+    return this.resolved;
+  }
+
   usedArea(styled: (styleId: string) => boolean): Area | null {
     if (this.used !== undefined) return this.used;
     let area: Area | null = null;
@@ -157,6 +173,7 @@ export class SheetMirror {
 
   private moved(): void {
     this.reshaped = true;
+    this.unresolved = true;
     this.boxes = null;
   }
 
@@ -171,7 +188,9 @@ export class SheetMirror {
       const value = map.get(key);
       return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= MAX_FROZEN ? value : 0;
     };
+    const filter = map.get('filter');
     const fields = {
+      filter: isFilter(filter) ? filter : undefined,
       name: text('name'),
       state: map.get('state') === 'hidden' ? ('hidden' as const) : ('visible' as const),
       color: text('color'),
@@ -179,7 +198,9 @@ export class SheetMirror {
       frozenCols: frozen('frozenCols'),
     };
     for (const [key, value] of Object.entries(fields)) {
-      if (raw[key as keyof typeof fields] !== value) this.reshaped = true;
+      if (raw[key as keyof typeof fields] === value) continue;
+      this.reshaped = true;
+      if (key === 'filter') this.unresolved = true;
     }
     Object.assign(raw, fields);
   }

@@ -1,0 +1,273 @@
+diff --git a/crates/rtc/src/fanout.rs b/crates/rtc/src/fanout.rs
+index e2dc65d8b..044fc3699 100644
+--- a/crates/rtc/src/fanout.rs
++++ b/crates/rtc/src/fanout.rs
+@@ -463,14 +463,21 @@ impl Engine {
+         }
+         let Some(s) = self.subs.get_mut(&sub) else { return };
+         let Some(dt) = s.downtracks.remove(&track) else { return };
+-        if let Some(mid) = dt.mid {
+-            if s.single_pc {
+-                s.retired_mids.insert(mid);
+-            } else if let Some(pc) = self.pcs.get_mut(&s.pc) {
+-                pc.pending_stops.push(mid);
+-                pc.negotiation_needed = true;
+-                self.neg_queue.push(s.pc);
+-            }
++        let Some(mid) = dt.mid else { return };
++        if s.single_pc {
++            s.retired_mids.insert(mid);
++        }
++        let Some(pc) = self.pcs.get_mut(&s.pc) else { return };
++        // The stream keeps its last packets for a client that asks for one again. Nothing
++        // of a track is sent after its end, also while the offer that says so has to wait.
++        let mut api = pc.rtc.direct_api();
++        if let Some(ssrc) = api.stream_tx_by_mid(mid, None).map(|tx| tx.ssrc()) {
++            api.remove_stream_tx(ssrc);
++        }
++        if !s.single_pc {
++            pc.pending_stops.push(mid);
++            pc.negotiation_needed = true;
++            self.neg_queue.push(s.pc);
+         }
+     }
+ 
+diff --git a/crates/rtc/tests/two_clients_over_udp.rs b/crates/rtc/tests/two_clients_over_udp.rs
+index 4bd48ee6d..b789b89c0 100644
+--- a/crates/rtc/tests/two_clients_over_udp.rs
++++ b/crates/rtc/tests/two_clients_over_udp.rs
+@@ -14,7 +14,7 @@ use crabkit_rtc::{Engine, EngineConfig, JoinParams, MediaSocket, Pid, Shard, Sig
+ use pb::participant_info::State;
+ use pb::signal_request::Message as Req;
+ use pb::signal_response::Message as Resp;
+-use str0m::change::{SdpAnswer, SdpApi, SdpPendingOffer};
++use str0m::change::{SdpAnswer, SdpApi, SdpOffer, SdpPendingOffer};
+ use str0m::format::Codec;
+ use str0m::media::{Direction, Frequency, MediaKind, MediaTime, Mid};
+ use str0m::net::{Protocol, Receive};
+@@ -81,10 +81,29 @@ struct Client {
+     others: Vec<pb::ParticipantInfo>,
+     received: Vec<Frame>,
+     keyframe_requested: bool,
++    /// the latest offer or answer of the engine
++    described: String,
++    /// an offer of the engine without an answer yet, and whether to answer it
++    offered: Option<pb::SessionDescription>,
++    answers: bool,
++    /// every media packet that came
++    media: Vec<Vec<u8>>,
++    /// lose the next large packet, which is one of a picture
++    loses_one: bool,
++    /// how often it asked for lost packets again
++    nacks: u64,
++    /// what it sends waits here, if anywhere
++    held: Option<Vec<(Vec<u8>, SocketAddr)>>,
+ }
+ 
+ impl Client {
+     async fn join(engine: &Rc<RefCell<Engine>>, identity: &str) -> Self {
++        Self::join_with(engine, identity, true).await
++    }
++
++    /// Without `single_pc` the engine offers what it sends on a connection of its own. That is the
++    /// one this client has: it only listens.
++    async fn join_with(engine: &Rc<RefCell<Engine>>, identity: &str, single_pc: bool) -> Self {
+         let params = JoinParams {
+             room: "design-review".into(),
+             grants: ClaimGrants {
+@@ -102,7 +121,7 @@ impl Client {
+             metadata: None,
+             attributes: None,
+             room_config: None,
+-            single_pc: true,
++            single_pc,
+             add_track_requests: Vec::new(),
+             publisher_offer: None,
+             ice_servers: Vec::new(),
+@@ -111,7 +130,8 @@ impl Client {
+         let joined = engine.borrow_mut().join(params, now).expect("join");
+         let socket = UdpSocket::bind("127.0.0.1:0").await.expect("bind");
+         let addr = socket.local_addr().unwrap();
+-        let mut rtc = RtcConfig::new().clear_codecs().enable_opus(true, false).enable_vp8(true).build(now);
++        let config = RtcConfig::new().set_stats_interval(Some(FRAME));
++        let mut rtc = config.clear_codecs().enable_opus(true, false).enable_vp8(true).build(now);
+         rtc.add_local_candidate(Candidate::host(addr, "udp").unwrap());
+         Self {
+             engine: engine.clone(),
+@@ -128,6 +148,13 @@ impl Client {
+             others: Vec::new(),
+             received: Vec::new(),
+             keyframe_requested: true,
++            described: String::new(),
++            offered: None,
++            answers: true,
++            media: Vec::new(),
++            loses_one: false,
++            nacks: 0,
++            held: None,
+         }
+     }
+ 
+@@ -159,6 +186,19 @@ impl Client {
+         self.unused = mids.last().copied();
+     }
+ 
++    /// The m-line `mid` as the engine described it last.
++    fn m_line(&self, mid: Mid) -> &str {
++        self.described.split("\r\nm=").find(|m| m.contains(&format!("\r\na=mid:{mid}\r\n"))).expect("m-line")
++    }
++
++    /// The SSRCs that the engine named there.
++    fn ssrcs(&self, mid: Mid) -> Vec<u32> {
++        let lines = self.m_line(mid).lines().filter_map(|l| l.strip_prefix("a=ssrc:"));
++        let mut ssrcs: Vec<u32> = lines.filter_map(|l| l.split(' ').next()?.parse().ok()).collect();
++        ssrcs.dedup();
++        ssrcs
++    }
++
+     fn latest(&self, identity: &str) -> Option<&pb::ParticipantInfo> {
+         self.others.iter().rev().find(|p| p.identity == identity)
+     }
+@@ -179,6 +219,11 @@ impl Client {
+                     let answer = SdpAnswer::from_sdp_string(&a.sdp).expect("answer");
+                     let pending = self.pending.take().expect("an offer to answer");
+                     self.rtc.sdp_api().accept_answer(pending, answer).expect("accept answer");
++                    self.described = a.sdp;
++                }
++                Some(Resp::Offer(o)) => {
++                    self.described = o.sdp.clone();
++                    self.offered = Some(o);
+                 }
+                 Some(Resp::MediaSectionsRequirement(r)) => {
+                     self.asked.push((r.num_audios, r.num_videos));
+@@ -190,6 +235,13 @@ impl Client {
+                 _ => {}
+             }
+         }
++        if self.answers
++            && let Some(o) = self.offered.take()
++        {
++            let offer = SdpOffer::from_sdp_string(&o.sdp).expect("offer");
++            let sdp = self.rtc.sdp_api().accept_offer(offer).expect("accept offer").to_sdp_string();
++            self.send(Req::Answer(pb::SessionDescription { r#type: "answer".into(), sdp, id: o.id, ..Default::default() }));
++        }
+         // livekit-client offers again on every requirement (`RTCEngine.onMediaSectionsRequirement`)
+         if self.pending.is_none()
+             && let Some(want) = self.wanted.take()
+@@ -206,6 +258,13 @@ impl Client {
+         }
+         let mut buf = [0; 2048];
+         while let Ok((n, source)) = self.socket.try_recv_from(&mut buf) {
++            // RTP (RFC 7983), and no RTCP (RFC 5761)
++            if (128..192).contains(&buf[0]) && !(192..224).contains(&buf[1]) {
++                if n > 1000 && std::mem::take(&mut self.loses_one) {
++                    continue;
++                }
++                self.media.push(buf[..n].to_vec());
++            }
+             let Ok(contents) = (&buf[..n]).try_into() else { continue };
+             let packet = Receive { proto: Protocol::Udp, source, destination: self.addr, contents };
+             self.rtc.handle_input(Input::Receive(Instant::now(), packet)).expect("receive");
+@@ -224,12 +283,16 @@ impl Client {
+                     self.next_timeout = t;
+                     return;
+                 }
++                Output::Transmit(t) if self.held.is_some() => {
++                    self.held.as_mut().unwrap().push((t.contents.to_vec(), t.destination));
++                }
+                 // a full socket buffer loses the packet, as a network would
+                 Output::Transmit(t) => drop(self.socket.try_send_to(&t.contents, t.destination)),
+                 Output::Event(Event::MediaData(d)) => {
+                     self.received.push(Frame { codec: d.params.spec().codec, mid: d.mid, data: d.data.to_vec() });
+                 }
+                 Output::Event(Event::KeyframeRequest(_)) => self.keyframe_requested = true,
++                Output::Event(Event::MediaIngressStats(s)) => self.nacks = self.nacks.max(s.nacks),
+                 Output::Event(_) => {}
+             }
+         }
+@@ -292,6 +355,10 @@ impl Client {
+     }
+ }
+ 
++fn ssrc(packet: &[u8]) -> u32 {
++    u32::from_be_bytes(packet[8..12].try_into().unwrap())
++}
++
+ fn add_receivers(api: &mut SdpApi, audios: u32, videos: u32) -> Vec<Mid> {
+     let kinds = [(MediaKind::Audio, audios), (MediaKind::Video, videos)];
+     let each = kinds.into_iter().flat_map(|(kind, n)| (0..n).map(move |_| kind));
+@@ -473,3 +540,74 @@ fn one_stops_the_camera_talks_on_and_shares_a_screen() {
+         assert_eq!(tom.tracks_of("maya"), ["mic", "screen"]);
+     });
+ }
++
++/// The listener asks for a lost packet of a camera, and that arrives after the camera ended.
++async fn a_late_request(maya: &mut Client, tom: &mut Client, publication: &mut Publication) {
++    let camera = tom.received(Codec::Vp8)[0].mid;
++    let ended = tom.ssrcs(camera);
++    assert_eq!(ended.len(), 2, "one for the pictures, one for what is sent again");
++    assert!(tom.media.iter().any(|p| ended.contains(&ssrc(p))));
++    let before = tom.nacks;
++    (tom.loses_one, tom.held) = (true, Some(Vec::new()));
++    until("tom asks for a lost packet", maya, tom, |m, t| {
++        m.talk(publication);
++        t.nacks > before
++    })
++    .await;
++
++    let stopped = publication.pictures.take().expect("the camera is on");
++    maya.offer(|api| api.set_direction(stopped, Direction::Inactive));
++    until("the camera is gone", maya, tom, |_, t| !t.tracks_of("maya").contains(&"cam")).await;
++    tom.media.clear();
++    tom.received.clear();
++    for (packet, to) in tom.held.take().expect("held") {
++        tom.socket.try_send_to(&packet, to).expect("send");
++    }
++    let of_the_camera = |t: &Client| t.media.iter().any(|p| ended.contains(&ssrc(p)));
++    until("maya talks on", maya, tom, |m, t| {
++        m.talk(publication);
++        t.received(Codec::Opus).len() >= 10 || of_the_camera(t)
++    })
++    .await;
++    assert!(!of_the_camera(tom), "nothing of the camera came again");
++}
++
++#[test]
++fn an_ended_track_is_not_sent_again_over_one_connection() {
++    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
++    tokio::task::LocalSet::new().block_on(&rt, async {
++        let shard = shard();
++        let mut tom = Client::join(&shard.engine, "tom").await;
++        tom.offer(|api| api.add_channel("_reliable".into()));
++        let mut maya = Client::join(&shard.engine, "maya").await;
++        let mut publication = maya.publish();
++        until("both connect", &mut maya, &mut tom, |m, t| m.rtc.is_connected() && t.rtc.is_connected()).await;
++        publication.next = Instant::now();
++        tom_hears_and_sees(&mut maya, &mut tom, &mut publication).await;
++        a_late_request(&mut maya, &mut tom, &mut publication).await;
++    });
++}
++
++/// The offer that says that the camera is gone has to wait here, for the answer to an earlier one.
++#[test]
++fn an_ended_track_is_not_sent_again_over_two_connections() {
++    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
++    tokio::task::LocalSet::new().block_on(&rt, async {
++        let shard = shard();
++        let mut tom = Client::join_with(&shard.engine, "tom", false).await;
++        let mut maya = Client::join(&shard.engine, "maya").await;
++        let mut publication = maya.publish();
++        until("both connect", &mut maya, &mut tom, |m, t| m.rtc.is_connected() && t.rtc.is_connected()).await;
++        publication.next = Instant::now();
++        tom_hears_and_sees(&mut maya, &mut tom, &mut publication).await;
++        let camera = tom.received(Codec::Vp8)[0].mid;
++
++        tom.answers = false;
++        maya.share_screen();
++        until("tom is offered the screen", &mut maya, &mut tom, |m, t| m.pending.is_none() && t.offered.is_some()).await;
++        a_late_request(&mut maya, &mut tom, &mut publication).await;
++        assert!(tom.m_line(camera).starts_with("video 9 "), "the offer after this one waits");
++        tom.answers = true;
++        until("the camera's m-line is stopped", &mut maya, &mut tom, |_, t| t.m_line(camera).starts_with("video 0 ")).await;
++    });
++}

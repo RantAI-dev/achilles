@@ -42,6 +42,7 @@ import { UserAvatar } from '../ui/UserAvatar';
 import { formatTaskDueDate } from '../../lib/taskDates';
 import { PeopleCommandItems, type PersonItem } from '../profile/PeopleCommandItems';
 import { buildQuickActions } from './buildQuickActions';
+import { useCreatableKinds } from '../../modules/workspace/createKinds';
 import { CommandPaletteFiles, paletteValueFilter } from './CommandPaletteFiles';
 import { useCreateFile } from '../../modules/workspace/useCreateFile';
 
@@ -73,6 +74,7 @@ export const CommandPalette: React.FC = () => {
     openBaseTemplateModal,
   } = useAchilles();
   const { createFile } = useCreateFile();
+  const creatableKinds = useCreatableKinds();
   const setCalendarSelectedDate = useCalendarUiStore((s) => s.setSelectedDate);
   const setCreateEventModalOpen = useCalendarUiStore((s) => s.setCreateEventModalOpen);
   const primaryIanaTz = getTimezoneIana(useCalendarUiStore((s) => s.primaryTimezone));
@@ -170,6 +172,7 @@ export const CommandPalette: React.FC = () => {
 
   const quickActions = buildQuickActions({
     canAccess,
+    creatableKinds,
     isGuest,
     canCreateAgent,
     setActiveModule,

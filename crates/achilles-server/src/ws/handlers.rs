@@ -28,7 +28,7 @@ use crate::ws::WsState;
 use crate::ws::transport::AxumTransport;
 
 /// Maximum WebSocket frame and message size enforced at the transport library layer (64 KiB).
-const MAX_WS_BYTES: usize = 64 * 1024;
+pub(crate) const MAX_WS_BYTES: usize = 64 * 1024;
 
 /// Seconds to ask callers to wait when ticket capacity is exhausted or the gateway is busy/stopping.
 const RETRY_AFTER_SECONDS: u64 = 5;

@@ -13,7 +13,7 @@ mod support;
 use std::collections::BTreeSet;
 use std::task::{Context, Poll, Waker};
 
-use achilles_crdt::{BlobCheckError, Changes, CompactionExtractor, CrdtAssetHandler, WireUpdate};
+use achilles_crdt::{BlobCheckError, Changes, CrdtAssetHandler};
 use achilles_slide_codec::limits::{MAX_DOCUMENT_BYTES, MAX_UPDATE_BYTES};
 use achilles_slides::SlidesHandler;
 use serde_json::json;
@@ -185,31 +185,31 @@ fn bytes_that_are_no_update_are_refused() {
 }
 
 #[test]
-fn what_is_not_built_yet_says_no() {
+fn a_handler_without_a_database_takes_no_picture() {
     let handler = SlidesHandler::new();
-    let base = base();
-    assert!(handler.extract(&base.room().doc).is_err());
-    let mut room = base.room();
-    let wire = WireUpdate::decode(&base.probe()).unwrap();
-    let cost = handler.check_update(&room.doc, &wire, &mut *room.state);
-    assert_eq!(cost, Ok(u64::MAX), "the cost is not counted");
 
     let limits = handler.limits();
     assert_eq!(limits.max_update_bytes, MAX_UPDATE_BYTES);
     assert_eq!(limits.max_document_bytes, MAX_DOCUMENT_BYTES);
 
-    let answer = |ids: BTreeSet<uuid::Uuid>| {
-        let mut check = handler.check_blobs(blob(9), &ids);
-        match check.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
-            Poll::Ready(answer) => answer,
-            Poll::Pending => panic!("nothing is asked"),
-        }
+    let answers = |ids: BTreeSet<uuid::Uuid>| {
+        let checks = [
+            handler.check_blobs(blob(9), &ids),
+            handler.check_asset_blobs(blob(9), blob(8), &ids),
+        ];
+        checks.map(
+            |mut check| match check.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
+                Poll::Ready(answer) => answer,
+                Poll::Pending => panic!("nothing is asked"),
+            },
+        )
     };
-    assert!(answer(BTreeSet::new()).is_ok());
-    assert!(matches!(
-        answer(BTreeSet::from([blob(1)])),
-        Err(BlobCheckError::NotInOrg)
-    ));
+    for answer in answers(BTreeSet::new()) {
+        assert!(answer.is_ok());
+    }
+    for answer in answers(BTreeSet::from([blob(1)])) {
+        assert!(matches!(answer, Err(BlobCheckError::NotInOrg)));
+    }
 }
 
 #[test]

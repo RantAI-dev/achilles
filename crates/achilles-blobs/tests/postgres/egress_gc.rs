@@ -469,6 +469,67 @@ async fn egress_gc_keeps_active_egress_keys_in_any_recording_state() {
     f.finish().await;
 }
 
+/// A recorder may write a file under a name of its own for each run. The sweep goes by age and
+/// owner alone, so such a name has no rule of its own.
+#[tokio::test]
+async fn egress_gc_sweeps_the_numbered_file_of_a_recording_that_nobody_owns() {
+    let f = Fixture::new().await;
+    create_test_recordings_table(&f.db.pool).await;
+    let org_id = f.create_org("Org").await;
+    let now_ms = db_now_ms(&f.db.pool).await;
+    let old_ms = now_ms - 25 * 3_600 * 1_000;
+    let mp4 = mp4_sample();
+    let key_of = |recording: Uuid, run: i64| format!("egress/{org_id}/{recording}.f{run:010}.mp4");
+
+    // The recording owns the file of its second run. Its first run left one too.
+    let recording = Uuid::now_v7();
+    let earlier_run = key_of(recording, 1);
+    let owned_by_recording = key_of(recording, 2);
+    sqlx::query("INSERT INTO test_recordings (id, state, egress_key) VALUES ($1, 'ready', $2)")
+        .bind(recording)
+        .bind(&owned_by_recording)
+        .execute(&f.db.pool)
+        .await
+        .unwrap();
+    // No recording has these ids any more.
+    let of_nobody = key_of(Uuid::now_v7(), 1);
+    let young_of_nobody = key_of(Uuid::now_v7(), 1);
+    // Only a blob owns this one, and its row is young.
+    let owned_by_blob = key_of(Uuid::now_v7(), 1);
+
+    for key in [
+        &earlier_run,
+        &owned_by_recording,
+        &of_nobody,
+        &young_of_nobody,
+        &owned_by_blob,
+    ] {
+        f.store.put(key, &mp4, "video/mp4", "recording.mp4");
+        f.store.set_last_modified_ms(key, old_ms);
+    }
+    f.store
+        .set_last_modified_ms(&young_of_nobody, now_ms - 23 * 3_600 * 1_000);
+    f.service
+        .register_server_object(org_id, &owned_by_blob, "recording.mp4", "video/mp4", 1024)
+        .await
+        .unwrap();
+
+    let deps = EgressGcDeps {
+        pool: f.db.pool.clone(),
+        store: f.store.clone(),
+        active_keys: Arc::new(TableActiveEgressKeys),
+    };
+    let report = run_egress_gc_once(&deps).await.unwrap();
+    assert_eq!((report.objects_scanned, report.objects_deleted), (5, 2));
+    assert_eq!(report.blobs_deleted, 0);
+
+    let mut kept = vec![owned_by_recording, young_of_nobody, owned_by_blob];
+    kept.sort();
+    assert_eq!(f.store.keys(), kept);
+
+    f.finish().await;
+}
+
 #[tokio::test]
 async fn egress_gc_keeps_fk_referenced_blobs_until_unlinked_and_org_cascade_succeeds() {
     let f = Fixture::new().await;

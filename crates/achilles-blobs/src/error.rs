@@ -5,6 +5,9 @@ use achilles_core::error::{ApiError, FieldError};
 use achilles_core::error_codes::ErrorCode;
 use achilles_perm::PermError;
 
+/// No moment is known when an upload will end; a 429 must still name a wait.
+const TOO_MANY_UPLOADS_RETRY_SECONDS: u64 = 60;
+
 /// Every failure returned by [`crate::BlobService`].
 #[derive(Debug, thiserror::Error)]
 pub enum BlobError {
@@ -32,6 +35,9 @@ pub enum BlobError {
         /// Seconds until the caller's current rate-limit window ends.
         retry_after_seconds: u64,
     },
+    /// The person has as many unfinished uploads in parts as one may have.
+    #[error("too many unfinished uploads")]
+    TooManyUploads,
     /// S3 returned an unexpected response or suffered a transport failure.
     #[error("object store failed: {0}")]
     Upstream(String),
@@ -56,6 +62,9 @@ impl From<BlobError> for ApiError {
             BlobError::RateLimited {
                 retry_after_seconds,
             } => Self::new(ErrorCode::RateLimited).with_retry_after(retry_after_seconds),
+            BlobError::TooManyUploads => Self::new(ErrorCode::RateLimited)
+                .with_message("Too many unfinished uploads. Cancel one or try again later.")
+                .with_retry_after(TOO_MANY_UPLOADS_RETRY_SECONDS),
             BlobError::Upstream(cause) => Self::new(ErrorCode::UpstreamFailed).with_cause(cause),
             BlobError::Timeout => Self::new(ErrorCode::Timeout),
             BlobError::Internal(cause) => Self::new(ErrorCode::Internal).with_cause(cause),
@@ -130,6 +139,11 @@ mod tests {
         assert_eq!(limited.code().as_str(), "rate_limited");
         assert_eq!(limited.status(), 429);
         assert_eq!(limited.retry_after(), Some(42));
+
+        let too_many = ApiError::from(BlobError::TooManyUploads);
+        assert_eq!(too_many.code(), ErrorCode::RateLimited);
+        assert_eq!(too_many.status(), 429);
+        assert_eq!(too_many.retry_after(), Some(60));
 
         let upstream = ApiError::from(BlobError::Upstream("s3 returned 503".to_owned()));
         assert_eq!(upstream.code(), ErrorCode::UpstreamFailed);

@@ -6,6 +6,7 @@ use uuid::Uuid;
 
 use super::finish::{apply_job, parse_recording_key, valid_egress_id};
 use super::transitions::{LockedRecording, clear_recorder_left, lock_recording, set_recorder_left};
+use super::types::RecorderBackend;
 use crate::egress::EgressJob;
 use crate::error::MeetingError;
 use crate::livekit::egress::EgressInfoWire;
@@ -21,6 +22,9 @@ pub(crate) struct RecordingWebhookEffect {
 ///
 /// Missing or malformed `egressInfo` and keys outside our strict format are ignored cleanly so
 /// the webhook stays `Handled` and commits its deduplication row.
+///
+/// Only a recording made by Egress is found here. An event that names a recording of another
+/// recorder is answered like an event for a recording that does not exist.
 pub(crate) async fn handle_egress_event(
     tx: &mut PgConnection,
     event_name: &str,
@@ -46,14 +50,16 @@ pub(crate) async fn handle_egress_event(
     };
     let is_ended_event = event_name == "egress_ended";
 
-    let by_egress: Option<Uuid> =
-        sqlx::query_scalar("SELECT id FROM meeting_recordings WHERE egress_id = $1")
-            .bind(egress_id)
-            .fetch_optional(&mut *tx)
-            .await?;
+    let by_egress: Option<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM meeting_recordings WHERE egress_id = $1 AND recorder_backend = 'egress'",
+    )
+    .bind(egress_id)
+    .fetch_optional(&mut *tx)
+    .await?;
 
     if let Some(rec_id) = by_egress
         && let Some(locked) = lock_recording(tx, rec_id).await?
+        && locked.row.recorder_backend == RecorderBackend::Egress
         && locked.row.egress_id.as_deref() == Some(egress_id)
     {
         let eff = apply_job(tx, &locked, &job, is_ended_event).await?;
@@ -70,7 +76,10 @@ pub(crate) async fn handle_egress_event(
         return Ok(RecordingWebhookEffect::default());
     };
 
-    let Some(locked) = lock_recording(tx, key_rec_id).await? else {
+    let locked = lock_recording(tx, key_rec_id)
+        .await?
+        .filter(|locked| locked.row.recorder_backend == RecorderBackend::Egress);
+    let Some(locked) = locked else {
         if is_ended_event {
             sqlx::query(
                 "INSERT INTO meeting_recording_orphan_keys (storage_key) \
@@ -197,6 +206,7 @@ async fn lock_active_recorder_target(
         "SELECT id \
          FROM meeting_recordings \
          WHERE egress_id = ANY($1) \
+           AND recorder_backend = 'egress' \
            AND status IN ('starting', 'recording', 'stopping') \
          LIMIT 1",
     )
@@ -214,7 +224,8 @@ async fn lock_active_recorder_target(
         .egress_id
         .as_deref()
         .is_some_and(|eid| candidates.contains(&eid));
-    if !locked.row.status.is_active() || !egress_still_matches {
+    let is_egress = locked.row.recorder_backend == RecorderBackend::Egress;
+    if !is_egress || !locked.row.status.is_active() || !egress_still_matches {
         return Ok(None);
     }
     Ok(Some(locked))

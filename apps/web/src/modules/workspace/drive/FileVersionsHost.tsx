@@ -54,10 +54,13 @@ export const FileVersionsHost: React.FC<FileVersionsHostProps> = ({ uploads, chi
   // While rendering, so the panel never asks about a file or a person it was not opened for.
   if (historyOpen && !here) setHistoryOpen(false);
 
+  // The role alone is not enough: the owner of a file in a view-only Space may not edit it, and
+  // `canRename` says so.
   const offered: FileVersionEntry['offered'] = (asset) =>
     backed &&
     asset.kind === 'file' &&
     !asset.trashedAt &&
+    asset.access.canRename &&
     (asset.access.role === 'owner' || asset.access.role === 'editor');
   const entry: FileVersionEntry = {
     offered,

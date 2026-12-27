@@ -51,7 +51,7 @@ import { useDebouncedSearch } from './drive/useDebouncedSearch';
 import { useDriveSort } from './drive/useDriveSort';
 import { useEditorAsset } from './drive/useEditorAsset';
 import { useDocVersionHistory } from './drive/useDocVersionHistory';
-import { useShowsDocScreen } from './docs/liveEditor';
+import { useShowsDocScreen, useShowsSheetScreen, useShowsSlideScreen } from './docs/liveEditor';
 import { useAssetProjectLinks } from './drive/projectLinks';
 import { useSessionEpoch } from '../../api/RuntimeProvider';
 import { useAssetDownload } from './drive/useAssetDownload';
@@ -229,6 +229,8 @@ const WorkspaceScreens: React.FC<{ driveUploads: DriveUploadsHandle }> = ({ driv
   const shareLinkEnd = useShareLinkEnd(activeAssetId, sessionEpoch, currentUser.id);
   const versionHistory = useDocVersionHistory(screenKey, openedQuery.data, openedQuery.error);
   const liveDoc = useShowsDocScreen(openedQuery.data, openedQuery.error);
+  const liveSheet = useShowsSheetScreen(openedQuery.data, openedQuery.error);
+  const liveSlide = useShowsSlideScreen(openedQuery.data, openedQuery.error);
   // Normal access keeping the file open forgets why its link ended: losing that access later
   // shows the plain not-available text, not a stale share-link message.
   useEffect(() => {
@@ -393,7 +395,7 @@ const WorkspaceScreens: React.FC<{ driveUploads: DriveUploadsHandle }> = ({ driv
     );
     const kindRoute = route(workspaceKindKey(activeAsset.type));
     const prototypeNote =
-      !liveDoc && route('workspace') === 'api' && kindRoute === 'demo' ? (
+      !liveDoc && !liveSheet && !liveSlide && route('workspace') === 'api' && kindRoute === 'demo' ? (
         <p
           role="note"
           className="border-b border-border bg-muted/30 px-6 py-2 text-xs text-muted-foreground"
@@ -402,7 +404,7 @@ const WorkspaceScreens: React.FC<{ driveUploads: DriveUploadsHandle }> = ({ driv
         </p>
       ) : null;
 
-    if (kindRoute === 'hidden' && !liveDoc) {
+    if (kindRoute === 'hidden' && !liveDoc && !liveSheet && !liveSlide) {
       return (
         <div className="h-full flex flex-col bg-background overflow-hidden">
           {assetHeader}
@@ -447,7 +449,7 @@ const WorkspaceScreens: React.FC<{ driveUploads: DriveUploadsHandle }> = ({ driv
         {prototypeNote}
 
         {/* Route to appropriate asset engine */}
-        <AssetEditorRoute key={activeAsset.id} asset={activeAsset} rights={rights} liveDoc={liveDoc} />
+        <AssetEditorRoute key={activeAsset.id} asset={activeAsset} rights={rights} liveDoc={liveDoc} liveSheet={liveSheet} liveSlide={liveSlide} />
 
         <MoveAndLinkDialogs
           movingAsset={movingAsset}
@@ -488,6 +490,7 @@ const WorkspaceScreens: React.FC<{ driveUploads: DriveUploadsHandle }> = ({ driv
           onOpenBaseTemplate={openBaseTemplateModal}
           canUpload={canUpload}
           onUploadFiles={handleUploadFiles}
+          importPlace={{ spaceId: selectedSpaceId, onOpenAsset: setActiveAssetId }}
           showSort={!isRecent && !isTrash}
           inTrash={isTrash}
           inSpace={Boolean(selectedSpaceId)}

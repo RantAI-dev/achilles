@@ -34,6 +34,41 @@ describe('undo and redo', () => {
     expect([model.canUndo, model.canRedo]).toEqual([true, false]);
   });
 
+  test('an undo that throws costs its own step and no older one', () => {
+    const doc = seededDoc();
+    const roots = rootsOf(doc);
+    const history = new History(roots, 'mine');
+    const press = (kind: 'undo' | 'redo') => void [...history.replay(kind)];
+    // Each its own name: a value that somebody wrote over later is not taken back.
+    for (const name of ['one', 'two', 'three']) {
+      history.begin();
+      doc.transact(() => roots.names.set(name, '1'), 'mine');
+      history.end();
+    }
+    const left = () => [...roots.names.keys()];
+    const { undo } = Y.UndoManager.prototype;
+    // As Yjs throws (https://github.com/yjs/yjs/issues/858): the step is off the stack, its transaction open.
+    Y.UndoManager.prototype.undo = function (this: Y.UndoManager) {
+      return doc.transact(() => {
+        this.undoStack.pop();
+        throw new TypeError('collected');
+      }, this);
+    };
+    try {
+      expect(() => press('undo')).toThrow('collected');
+    } finally {
+      Y.UndoManager.prototype.undo = undo;
+    }
+    expect([left(), history.size('undo')]).toEqual([['one', 'two', 'three'], 1]);
+    press('undo');
+    expect(left()).toEqual(['one', 'three']);
+    press('undo');
+    expect([left(), history.can('undo')]).toEqual([['three'], false]);
+    press('redo');
+    press('redo');
+    expect(left().sort()).toEqual(['one', 'three', 'two']);
+  });
+
   test('a new action ends what could be redone', () => {
     const { model } = open();
     model.actions.setCells('s1', [[1, 1, 1]]);

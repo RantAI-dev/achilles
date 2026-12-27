@@ -1,31 +1,15 @@
 import { ApiError } from '../errors';
 import type { FetchLike, Transport } from '../http';
+import type { components } from '../schema.gen';
 import { createAbortError } from './blobs';
 import { isDemoBlobUrl } from './fileDownload';
 import { isSameOriginUrl, progressReporter, storageRefused, xhrPut, type PutBytesOptions } from './presignedPut';
 
-export type MultipartUploadState = 'open' | 'completing' | 'verifying' | 'ready' | 'failed' | 'aborted';
+type Schemas = components['schemas'];
 
-export interface UploadedPart {
-  partNumber: number;
-  sizeBytes: number;
-  etag: string;
-}
-
-/** Written by hand from the contract; it moves to the generated schema when the server routes land. */
-export interface MultipartUpload {
-  blobId: string;
-  filename: string;
-  contentType: string;
-  sizeBytes: number;
-  state: MultipartUploadState;
-  partSizeBytes: number;
-  partCount: number;
-  /** What storage has, only while `open`; empty otherwise. */
-  uploadedParts: UploadedPart[];
-  createdAt: string;
-  expiresAt: string;
-}
+export type MultipartUploadState = Schemas['MultipartUploadState'];
+export type UploadedPart = Schemas['UploadedPart'];
+export type MultipartUpload = Schemas['MultipartUpload'];
 
 export interface StartMultipartUploadRequest {
   filename: string;
@@ -34,23 +18,11 @@ export interface StartMultipartUploadRequest {
   spaceId?: string;
 }
 
-export interface PartUrl {
-  partNumber: number;
-  url: string;
-  sizeBytes: number;
-}
+export type PartUrl = Schemas['PartUrl'];
+export type PartUrlsResponse = Schemas['PartUrlsResponse'];
+export type CompletedPart = Schemas['CompletedPart'];
 
-export interface PartUrlsResponse {
-  parts: PartUrl[];
-  expiresAt: string;
-}
-
-export interface CompletedPart {
-  partNumber: number;
-  etag: string;
-}
-
-type UploadResponse = { upload: MultipartUpload };
+type UploadResponse = Schemas['MultipartUploadResponse'];
 
 const uploadPath = (blobId: string) => `/v1/blobs/multipart/${encodeURIComponent(blobId)}`;
 

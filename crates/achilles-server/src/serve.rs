@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use achilles_auth::{AuthService, AuthSettings, CompositeMembershipHook, LogOnly};
 use achilles_blobs::{BlobError, BlobService, ObjectStore, S3ObjectStore};
-use achilles_core::config::{AppEnv, Config, MediaPlaneMode};
+use achilles_core::config::{AppEnv, Config, MediaPlaneMode, RecordingBackend};
 use achilles_db::jobs::{JobRegistry, JobRegistryError};
 use achilles_db::outbox::{OutboxRouter, OutboxRouterError};
 use achilles_db::{Db, DbError};
@@ -17,9 +17,11 @@ use achilles_meetings::livekit::{
     LiveKitEgressPlane, LiveKitMediaPlane, NoopEgressPlane, NoopMediaPlane, WebhookVerifier,
 };
 use achilles_meetings::{
-    EgressPlane, MediaError, MediaPlane, MeetingsMembershipHook, RecordingWakes,
+    EgressPlane, LogKeyConfigError, LogKeyring, MediaError, MediaPlane, MeetingsMembershipHook,
+    RecordingWakes,
 };
 use achilles_notify::{NotificationPublisher, NotificationRegistry, RegistryError};
+use achilles_office::OfficeSemaphore;
 use achilles_perm::PgPermissionService;
 use achilles_realtime::bus::BroadcastBus;
 use achilles_realtime::clock::SystemClock;
@@ -56,6 +58,13 @@ pub enum ServerError {
     // The parse happens here, not in achilles-core, so the libpq URL grammar has one parser (sqlx's).
     #[error("configuration error: DATABASE_URL is not a valid PostgreSQL connection URL")]
     InvalidDatabaseUrl,
+    // The decoding happens in achilles-meetings: achilles-core has no base64.
+    #[error("configuration error: {0}")]
+    RecordingLogKey(#[from] LogKeyConfigError),
+    #[error(
+        "configuration error: ACHILLES_RECORDING_LOG_KEY is required with ACHILLES_RECORDING_BACKEND=rust"
+    )]
+    RecordingLogKeyMissing,
     #[error("database error: {0}")]
     Db(#[from] DbError),
     #[error("blob storage initialization failed: {0}")]
@@ -88,10 +97,27 @@ pub enum ServerError {
     },
 }
 
+/// The master key of the recording logs, or `None` when `ACHILLES_RECORDING_LOG_KEY` is unset.
+fn recording_log_keyring(config: &Config) -> Result<Option<LogKeyring>, LogKeyConfigError> {
+    config
+        .recording_log_key
+        .as_ref()
+        .map(|text| LogKeyring::from_base64(text.expose_secret()))
+        .transpose()
+}
+
 /// Creates the lazy database pool, the auth and blob services, binds `config.host:config.port`,
 /// and serves until SIGINT or SIGTERM. Never applies migrations: that is the `migrate` subcommand's
 /// deploy step (docs/cutover.md).
 pub async fn run(config: Config) -> Result<(), ServerError> {
+    // A bad key stops the start, also with Go Egress, not the first recording.
+    let keyring = recording_log_keyring(&config)?;
+    let rust_keyring = match (config.recording_backend, keyring) {
+        (RecordingBackend::Rust, Some(keyring)) => Some(Arc::new(keyring)),
+        // The parser refuses this too. Without the check here new recordings would go to Egress.
+        (RecordingBackend::Rust, None) => return Err(ServerError::RecordingLogKeyMissing),
+        (RecordingBackend::Egress, _) => None,
+    };
     // Taken before `config` is partially moved below.
     let gateway_share = gateway_wait(&config);
     let db = Db::connect_lazy(&config.db).map_err(|err| match err {
@@ -124,7 +150,8 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
             "LiveKit media plane configuration is incomplete; meetings disabled"
         );
     }
-    if config.recording.egress_enabled
+    if config.recording_backend == RecordingBackend::Egress
+        && config.recording.egress_enabled
         && config.recording_template_url.is_none()
         && config
             .media
@@ -173,7 +200,7 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
     let mut capabilities = server_capabilities(
         config.media.is_some(),
         config.s3.is_some(),
-        config.recording.egress_enabled,
+        config.recording.egress_enabled || rust_keyring.is_some(),
     );
     // An import reads its source from object storage, so without it there is no import.
     let office_readers = if config.s3.is_some() {
@@ -187,6 +214,11 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
     {
         capabilities.push(office::CAPABILITY.to_owned());
     }
+    // An export needs both too: the readers exist only with storage and a child program.
+    if office_readers.is_some() {
+        capabilities.push(office::DOCS_EXPORT_CAPABILITY.to_owned());
+        capabilities.push(office::SHEETS_EXPORT_CAPABILITY.to_owned());
+    }
     let auth = AuthState::new(
         auth_service,
         config.web.clone(),
@@ -195,7 +227,12 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
     )
     .with_gateway(Arc::clone(&gateway))
     .with_capabilities(capabilities)
-    .with_upload_max_bytes(config.s3.as_ref().map(|s3| s3.max_size_bytes));
+    .with_upload_max_bytes(config.s3.as_ref().map(|s3| s3.max_size_bytes))
+    .with_multipart_upload_max_bytes(
+        config
+            .large_files
+            .map(|large| large.multipart_max_size_bytes),
+    );
     // The one wake every outbox writer uses: it wakes the dispatcher after a commit that wrote rows.
     let notify = Arc::new(Notify::new());
     // The org's Workspace storage quota. One guard serves the blob service and the blob
@@ -242,6 +279,10 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
         wakes: recording_wakes.clone(),
         blobs: blobs.clone(),
     });
+    let meetings = match &rust_keyring {
+        Some(keyring) => meetings.with_rust_recorder(Arc::clone(keyring)),
+        None => meetings,
+    };
     let job_wake = Arc::new(Notify::new());
     // A full quota refuses a new or duplicated Doc, Sheet, Slide, Form or Base; a Drive file is
     // checked at attach. Compaction releases the reservations of the blobs it pins.
@@ -348,21 +389,38 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
         config.crdt.max_frame_bytes,
         config.shutdown_timeout,
     )?;
-    let office_imports = match (office_readers, blob_store.clone()) {
-        (Some(readers), Some(store)) => Some(readers.service(office::boot::Services {
-            pool: db.pool().clone(),
-            quota_guard: blob_quota_guard.clone(),
+    // Made once: imports and exports share the job slots.
+    let office_slots = Arc::new(OfficeSemaphore::new(config.office.max_concurrent_jobs));
+    let office_exports = blobs.clone().zip(blob_store.clone()).map(|(blobs, store)| {
+        office::exports::ExportServices {
+            blobs,
             store,
-            max_concurrent_jobs: config.office.max_concurrent_jobs,
-            workspace: org.workspace_service(),
-            crdt: Arc::clone(&crdt_boot.state.store),
-            document_limits: crdt_boot.document_limits.clone(),
-            outbox_wake: Arc::clone(&notify),
-        })),
+            semaphore: Arc::clone(&office_slots),
+            running: office::exports::RunningExports::default(),
+            child: office_readers.as_ref().map(office::boot::Readers::child),
+            pool: db.pool().clone(),
+            perm: Arc::clone(&perm),
+        }
+    });
+    let office_imports = match (office_readers, blobs.clone(), blob_store.clone()) {
+        (Some(readers), Some(blobs), Some(store)) => {
+            Some(readers.service(office::boot::Services {
+                pool: db.pool().clone(),
+                quota_guard: blob_quota_guard.clone(),
+                blobs,
+                store,
+                semaphore: office_slots,
+                workspace: org.workspace_service(),
+                crdt: Arc::clone(&crdt_boot.state.store),
+                document_limits: crdt_boot.document_limits.clone(),
+                outbox_wake: Arc::clone(&notify),
+            }))
+        }
         _ => None,
     };
     let org = org
         .with_thread_notifier(Arc::new(crdt_boot.state.clone()))
+        .with_asked_rechecks(crdt_boot.asked_rechecks.clone())
         .with_office_imports(office_imports.clone());
     let mut job_registry = JobRegistry::new();
     if config.env == AppEnv::Test {
@@ -408,7 +466,7 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
         webhook,
         config.env,
         test_jobs,
-        Some(crdt_boot.state.clone()),
+        Some(crdt_boot.state.clone().with_office_exports(office_exports)),
     );
 
     let addr = SocketAddr::from((config.host, config.port));
@@ -459,6 +517,14 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
         achilles_crdt::VERSION_THINNING_INTERVAL,
         shutdown_tx.subscribe(),
     ));
+    let file_version_thinning_handle =
+        tokio::spawn(achilles_workspace::files::run_file_version_thinning_loop(
+            db.pool().clone(),
+            Arc::clone(purge_trash_hooks.legal_hold_guard()),
+            achilles_workspace::files::FILE_VERSION_THINNING_FIRST_DELAY,
+            achilles_workspace::files::FILE_VERSION_THINNING_INTERVAL,
+            shutdown_tx.subscribe(),
+        ));
     let purge_trash_handle = tokio::spawn(achilles_workspace::storage::run_purge_trash_loop(
         db.pool().clone(),
         purge_trash_hooks,
@@ -485,7 +551,8 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
         config.recording.egress_enabled,
         &recording_wakes,
         &shutdown_tx,
-    );
+    )
+    .cover_rust_recordings(db.pool(), &recording_wakes, &shutdown_tx);
 
     let mut server = std::pin::pin!(
         axum::serve(
@@ -519,6 +586,7 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
                     recovery_handle,
                     purge_trash_handle,
                     version_thinning_handle,
+                    file_version_thinning_handle,
                     session_repair_handle,
                     leftover_repair_handle,
                     recording_workers,
@@ -545,6 +613,7 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
                         recovery_handle,
                         purge_trash_handle,
                         version_thinning_handle,
+                        file_version_thinning_handle,
                         session_repair_handle,
                         leftover_repair_handle,
                         recording_workers,
@@ -596,6 +665,7 @@ pub(crate) async fn drain_and_join_workers(
     recovery_handle: JoinHandle<()>,
     purge_trash_handle: JoinHandle<()>,
     version_thinning_handle: JoinHandle<()>,
+    file_version_thinning_handle: JoinHandle<()>,
     session_repair_handle: JoinHandle<()>,
     leftover_repair_handle: JoinHandle<()>,
     recording_workers: RecordingWorkers,
@@ -615,6 +685,7 @@ pub(crate) async fn drain_and_join_workers(
         recovery_handle,
         purge_trash_handle,
         version_thinning_handle,
+        file_version_thinning_handle,
         session_repair_handle,
         leftover_repair_handle,
         recording_workers.join(),
@@ -833,6 +904,56 @@ mod tests {
                  or a stuck socket starves the room checkpoints"
             );
         }
+    }
+
+    fn config_with_log_key(value: Option<&str>) -> Config {
+        Config::from_lookup(|name| match name {
+            "DATABASE_URL" => Some("postgres://u:p@127.0.0.1:1/db".to_owned()),
+            "ACHILLES_RECORDING_LOG_KEY" => value.map(str::to_owned),
+            _ => None,
+        })
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_bad_recording_log_key_stops_the_start_without_showing_the_value() {
+        // "c2hvcnQ=" is valid base64, but not of 32 bytes.
+        for bad in ["not-a-key-at-all", "c2hvcnQ="] {
+            // A start that ignores the bad key serves on and runs into the time limit.
+            let started = run(config_with_log_key(Some(bad)));
+            let error = tokio::time::timeout(Duration::from_secs(30), started)
+                .await
+                .unwrap()
+                .unwrap_err();
+            assert!(matches!(error, ServerError::RecordingLogKey(_)), "{error}");
+            let message = error.to_string();
+            assert!(message.contains("ACHILLES_RECORDING_LOG_KEY"), "{message}");
+            assert!(!message.contains(bad), "{message}");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_rust_recorder_without_a_key_stops_the_start() {
+        let mut config = config_with_log_key(None);
+        config.recording_backend = RecordingBackend::Rust;
+        let error = tokio::time::timeout(Duration::from_secs(30), run(config))
+            .await
+            .unwrap()
+            .unwrap_err();
+        assert!(
+            matches!(error, ServerError::RecordingLogKeyMissing),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn the_recording_log_key_is_optional() {
+        let keyring = |value| recording_log_keyring(&config_with_log_key(value)).unwrap();
+        assert!(keyring(None).is_none());
+        assert!(keyring(Some("")).is_none());
+        // 32 zero bytes.
+        let good = format!("{}=", "A".repeat(43));
+        assert!(keyring(Some(&good)).is_some());
     }
 
     #[test]

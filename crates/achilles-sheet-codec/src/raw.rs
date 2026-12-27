@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::filter::StoredFilter;
 use crate::{Props, SheetState, Style};
 
 /// The content of one stored cell.
@@ -42,6 +43,7 @@ pub struct RawSheet {
     pub cell_styles: Vec<(String, String)>,
     /// The `row:col` key of the first corner to that of the last.
     pub merges: BTreeMap<String, String>,
+    pub filter: Option<StoredFilter>,
 }
 
 /// The stored roots.
