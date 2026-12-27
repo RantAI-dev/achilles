@@ -1,5 +1,6 @@
 // Compact formatting toolbar sitting inside the top edge of MarkdownEditor.
-// Single tab stop with arrow-key navigation; 32 px controls on desktop, 44 px horizontal scroll on phone.
+// Single tab stop with arrow-key navigation; wraps across rows with group spacing so every
+// 32 px (desktop) / 44 px (phone) button stays visible from 320 px up without clipping.
 import type { Editor } from '@tiptap/core';
 import {
   Bold,
@@ -17,7 +18,7 @@ import {
   Table as TableIcon,
   type LucideIcon,
 } from 'lucide-react';
-import React, { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useReducer, useRef } from 'react';
 import { Button } from '../ui/button';
 import { Tooltip } from '../ui/tooltip';
 import { LinkPopover } from './LinkPopover';
@@ -166,10 +167,6 @@ const NAV_STEPS: Record<string, (index: number, count: number) => number> = {
   End: (_, n) => n - 1,
 };
 
-const Divider = () => (
-  <span role="separator" aria-orientation="vertical" className="mx-1 h-4 w-px shrink-0 bg-border" />
-);
-
 interface EditorToolbarProps {
   editor: Editor;
   disabled: boolean;
@@ -186,24 +183,6 @@ export const EditorToolbar: React.FC<EditorToolbarProps> = ({
   const [, redraw] = useReducer((n: number) => n + 1, 0);
   const toolbarRef = useRef<HTMLDivElement>(null);
   const activeButtonRef = useRef<HTMLButtonElement | null>(null);
-  const [scrollFade, setScrollFade] = useState<{ left: boolean; right: boolean }>({ left: false, right: false });
-
-  const updateScrollFade = useCallback(() => {
-    const el = toolbarRef.current;
-    if (!el) return;
-    const left = el.scrollLeft > 2;
-    const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 2;
-    setScrollFade((prev) => (prev.left === left && prev.right === right ? prev : { left, right }));
-  }, []);
-
-  useEffect(() => {
-    updateScrollFade();
-    const el = toolbarRef.current;
-    if (!el || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(updateScrollFade);
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [updateScrollFade, showImageButton]);
 
   const getButtons = useCallback(
     () => Array.from(toolbarRef.current?.querySelectorAll<HTMLButtonElement>('button') ?? []),
@@ -275,10 +254,6 @@ export const EditorToolbar: React.FC<EditorToolbarProps> = ({
   };
 
   const inTable = editor.isActive('table');
-  const maskImage =
-    scrollFade.left || scrollFade.right
-      ? `linear-gradient(to right, ${scrollFade.left ? 'transparent, #000 20px' : '#000 0px'}, #000 ${scrollFade.right ? 'calc(100% - 20px), transparent' : '100%'})`
-      : undefined;
 
   return (
     <div>
@@ -286,9 +261,6 @@ export const EditorToolbar: React.FC<EditorToolbarProps> = ({
         ref={toolbarRef}
         role="toolbar"
         aria-label="Formatting"
-        data-scroll-fade-left={scrollFade.left ? 'true' : undefined}
-        data-scroll-fade-right={scrollFade.right ? 'true' : undefined}
-        onScroll={updateScrollFade}
         onFocus={handleFocus}
         onKeyDown={handleKeyDown}
         onMouseDown={(event) => {
@@ -297,21 +269,24 @@ export const EditorToolbar: React.FC<EditorToolbarProps> = ({
             event.preventDefault();
           }
         }}
-        style={maskImage ? { maskImage, WebkitMaskImage: maskImage } : undefined}
-        className="flex items-center gap-0.5 overflow-x-auto border-b border-border bg-muted/30 px-1.5 py-1"
+        className="flex flex-wrap items-center gap-x-2.5 gap-y-1 border-b border-border bg-muted/30 px-1.5 py-1"
       >
-        {MARK_ACTIONS.map(renderAction)}
-        <Divider />
-        {renderAction(HEADING_ACTION)}
-        <Divider />
-        {LIST_ACTIONS.map(renderAction)}
-        <Divider />
-        {renderAction(BLOCK_ACTIONS[0])}
-        <LinkPopover editor={editor} disabled={disabled} buttonClassName={TOOLBAR_BUTTON_CLASS} />
-        {BLOCK_ACTIONS.slice(1).map(renderAction)}
-        {showImageButton && (
-          <>
-            <Divider />
+        <div role="group" aria-label="Text styles" className="flex items-center gap-0.5">
+          {MARK_ACTIONS.map(renderAction)}
+        </div>
+        <div role="group" aria-label="Headings" className="flex items-center gap-0.5">
+          {renderAction(HEADING_ACTION)}
+        </div>
+        <div role="group" aria-label="Lists" className="flex items-center gap-0.5">
+          {LIST_ACTIONS.map(renderAction)}
+        </div>
+        <div role="group" aria-label="Quote and link" className="flex items-center gap-0.5">
+          {renderAction(BLOCK_ACTIONS[0])}
+          <LinkPopover editor={editor} disabled={disabled} buttonClassName={TOOLBAR_BUTTON_CLASS} />
+        </div>
+        <div role="group" aria-label="Blocks and media" className="flex items-center gap-0.5">
+          {BLOCK_ACTIONS.slice(1).map(renderAction)}
+          {showImageButton && (
             <Tooltip content="Image">
               <Button
                 type="button"
@@ -328,8 +303,8 @@ export const EditorToolbar: React.FC<EditorToolbarProps> = ({
                 <ImageIcon aria-hidden="true" className="h-4 w-4" />
               </Button>
             </Tooltip>
-          </>
-        )}
+          )}
+        </div>
       </div>
       {inTable && !disabled && (
         <div

@@ -78,15 +78,21 @@ describe('MarkdownEditor', () => {
     const onChange = mock(() => {});
     const { rerender } = render(<MarkdownEditor value="" onChange={onChange} />);
 
+    const toolbar = screen.getByRole('toolbar', { name: 'Formatting' });
     const boldBtn = screen.getByRole('button', { name: 'Bold' });
     const italicBtn = screen.getByRole('button', { name: 'Italic' });
+
+    // Toolbar wraps into rows with group spacing instead of clipping sideways or leaving orphan dividers.
+    expect(toolbar.className).toContain('flex-wrap');
+    expect(toolbar.className).not.toContain('overflow-x-auto');
+    expectAbsent(toolbar.querySelector('[role="separator"]'));
 
     expect(boldBtn.getAttribute('aria-pressed')).toBe('false');
     expect(boldBtn.tabIndex).toBe(0);
     expect(italicBtn.tabIndex).toBe(-1);
     expectAbsent(screen.queryByRole('button', { name: 'Image' }));
 
-    // ArrowRight moves the single tab stop to the next button.
+    // ArrowRight moves the single tab stop to the next button across groups.
     act(() => {
       boldBtn.focus();
       fireEvent.keyDown(boldBtn, { key: 'ArrowRight' });
@@ -94,6 +100,13 @@ describe('MarkdownEditor', () => {
     expect(document.activeElement === italicBtn).toBe(true);
     expect(italicBtn.tabIndex).toBe(0);
     expect(boldBtn.tabIndex).toBe(-1);
+
+    // End jumps to the last button across all groups.
+    const tableBtn = screen.getByRole('button', { name: 'Table' });
+    act(() => {
+      fireEvent.keyDown(italicBtn, { key: 'End' });
+    });
+    expect(document.activeElement === tableBtn).toBe(true);
 
     const images: MarkdownImages = {
       upload: async () => ({ src: '/v1/blobs/11111111-1111-4111-8111-111111111111', width: 100, height: 100 }),
