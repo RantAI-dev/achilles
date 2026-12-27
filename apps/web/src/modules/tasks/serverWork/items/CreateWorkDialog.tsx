@@ -13,6 +13,12 @@ import type { WorkProduct, WorkProject } from '../../../../api/clients/work/cont
 import type { TeamResponse } from '../../../../api/clients/teams';
 import { useAchilles } from '../../../../store/AchillesContext';
 import { inputClass, labelClass, textareaClass } from '../../registryWork/formStyles';
+import {
+  validateAcceptance,
+  validateChecklistRows,
+  type ChecklistRow,
+} from '../../ChecklistEditor';
+import { CreateOptionalDetails } from '../../CreateOptionalDetails';
 import { useWorkApi, useIdempotencyKey } from './api';
 import { BUILTIN_TYPE_KEYS, typeLabel } from './labels';
 import type { PersonOption } from './people';
@@ -38,7 +44,7 @@ interface Draft {
   description: string;
   acceptance: string;
   labels: string;
-  checklist: string;
+  checklist: ChecklistRow[];
   productIds: string[];
   custom: CustomFieldsDraft;
 }
@@ -81,7 +87,7 @@ function initialDraft(
     description: '',
     acceptance: '',
     labels: '',
-    checklist: '',
+    checklist: [],
     productIds:
       defaults?.productIds !== undefined
         ? [...new Set(defaults.productIds)]
@@ -240,14 +246,17 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
       setError('Use at most 50 labels.');
       return;
     }
-    const checklist = draft.checklist
-      .split('\n')
-      .map((line) => line.trim())
-      .filter(Boolean);
-    if (checklist.length > 100) {
-      setError('Use at most 100 checklist steps.');
+    const acceptanceError = validateAcceptance(draft.acceptance);
+    if (acceptanceError) {
+      setError(acceptanceError);
       return;
     }
+    const checklistResult = validateChecklistRows(draft.checklist);
+    if (!checklistResult.ok) {
+      setError(checklistResult.error);
+      return;
+    }
+    const checklist = checklistResult.steps;
     const customResult = validateCustomFields({}, draft.custom, draft.typeKey);
     if (!customResult.ok) {
       setError(customResult.error ?? 'Check the custom fields.');
@@ -518,26 +527,14 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
                 className={textareaClass}
               />
             </label>
-            <label className={labelClass}>
-              <span>Acceptance criteria</span>
-              <textarea
-                value={draft.acceptance}
-                onChange={(event) => set('acceptance', event.target.value)}
-                placeholder="What must be true before completion?"
-                rows={2}
-                className={textareaClass}
-              />
-            </label>
-            <label className={labelClass}>
-              <span>Checklist</span>
-              <textarea
-                value={draft.checklist}
-                onChange={(event) => set('checklist', event.target.value)}
-                placeholder="One step per line"
-                rows={2}
-                className={textareaClass}
-              />
-            </label>
+            <CreateOptionalDetails
+              open={open}
+              acceptance={draft.acceptance}
+              onAcceptanceChange={(value) => set('acceptance', value)}
+              checklist={draft.checklist}
+              onChecklistChange={(rows) => set('checklist', rows)}
+              disabled={createMutation.isPending}
+            />
             {error && (
               <p
                 role="alert"

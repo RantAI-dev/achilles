@@ -6,6 +6,7 @@ import { Checkbox } from '../../../../components/ui/checkbox';
 import { formatMutationError } from '../../../../api/errors';
 import type { WorkItemDetail } from '../../../../api/clients/work/items';
 import { cn } from '../../../../lib/cn';
+import { CHECKLIST_MAX_ITEMS, CHECKLIST_MAX_STEP_CHARS } from '../../ChecklistEditor';
 import { inputClass } from '../../registryWork/formStyles';
 import { Section } from '../../taskDetailParts';
 import { useWorkApi, useIdempotencyKey, isWorkConflict, workKeys } from './api';
@@ -84,8 +85,12 @@ export const WorkChecklist: React.FC<WorkChecklistProps> = ({ detail, onOpen }) 
       setError('Enter a checklist step.');
       return;
     }
-    if (trimmed.length > 160) {
-      setError('Use 1 to 160 characters for a checklist step.');
+    if (detail.checklist.length >= CHECKLIST_MAX_ITEMS) {
+      setError(`Use at most ${CHECKLIST_MAX_ITEMS} checklist steps.`);
+      return;
+    }
+    if (trimmed.length > CHECKLIST_MAX_STEP_CHARS) {
+      setError(`Use 1 to ${CHECKLIST_MAX_STEP_CHARS} characters for a checklist step.`);
       return;
     }
     setError('');

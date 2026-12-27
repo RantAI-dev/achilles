@@ -358,4 +358,69 @@ describe('All Work registry', () => {
       expect(after.indexOf(targetId)).toBeLessThan(Math.max(firstPosBefore, secondPosBefore));
     });
   }, 20000);
+
+  it('offers closed-by-default Acceptance criteria and row-based Checklist for every work type in demo mode and resets between items', async () => {
+    const { app } = mount(false);
+    await ready(app);
+
+    fireEvent.click(screen.getByRole('button', { name: 'New work' }));
+    const dialog = await screen.findByRole('dialog');
+
+    // Closed at first.
+    const acceptanceToggle = within(dialog).getByRole('button', { name: /Acceptance criteria/ });
+    const checklistToggle = within(dialog).getByRole('button', { name: /Checklist/ });
+    expect(acceptanceToggle.getAttribute('aria-expanded')).toBe('false');
+    expect(checklistToggle.getAttribute('aria-expanded')).toBe('false');
+    expectAbsent(within(dialog).queryByLabelText('Acceptance criteria'));
+    expectAbsent(within(dialog).queryByLabelText('Checklist step 1'));
+
+    // Switch type to Bug (requires environment & severity); Acceptance & Checklist stay available.
+    fireEvent.change(within(dialog).getByLabelText('Type'), { target: { value: 'Bug' } });
+    fireEvent.change(within(dialog).getByLabelText('Title'), { target: { value: 'Demo bug with checklist' } });
+    fireEvent.change(within(dialog).getByLabelText('Environment'), { target: { value: 'Web' } });
+    fireEvent.change(within(dialog).getByLabelText('Severity'), { target: { value: 'Major' } });
+
+    fireEvent.click(within(dialog).getByRole('button', { name: /Acceptance criteria/ }));
+    fireEvent.change(within(dialog).getByLabelText('Acceptance criteria'), {
+      target: { value: 'No console errors on save.' },
+    });
+
+    fireEvent.click(within(dialog).getByRole('button', { name: /Checklist/ }));
+    fireEvent.paste(within(dialog).getByLabelText('Checklist step 1'), {
+      clipboardData: { getData: () => 'Reproduce locally\nWrite regression test\nVerify fix' },
+    });
+    // Move row 2 down with button.
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Move step 2 down' }));
+    expect((within(dialog).getByLabelText('Checklist step 2') as HTMLInputElement).value).toBe('Verify fix');
+    expect((within(dialog).getByLabelText('Checklist step 3') as HTMLInputElement).value).toBe('Write regression test');
+
+    // Press Enter on row 3, then Backspace on empty row 4 to remove it.
+    fireEvent.keyDown(within(dialog).getByLabelText('Checklist step 3'), { key: 'Enter' });
+    const step4 = await within(dialog).findByLabelText('Checklist step 4');
+    fireEvent.keyDown(step4, { key: 'Backspace' });
+    await waitFor(() => expectAbsent(within(dialog).queryByLabelText('Checklist step 4')));
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create work' }));
+    await waitFor(() => expect(app().tasks.some((t) => t.title === 'Demo bug with checklist')).toBe(true));
+    const created = app().tasks.find((t) => t.title === 'Demo bug with checklist')!;
+    expect(created.acceptance).toBe('No console errors on save.');
+    expect(created.subtasks?.map((s) => s.title)).toEqual([
+      'Reproduce locally',
+      'Verify fix',
+      'Write regression test',
+    ]);
+
+    // Open New work again: both optional disclosures are closed and empty.
+    fireEvent.click(screen.getByRole('button', { name: 'New work' }));
+    const secondDialog = await screen.findByRole('dialog');
+    expect(
+      within(secondDialog).getByRole('button', { name: /Acceptance criteria/ }).getAttribute('aria-expanded'),
+    ).toBe('false');
+    expect(
+      within(secondDialog).getByRole('button', { name: /Checklist/ }).getAttribute('aria-expanded'),
+    ).toBe('false');
+    expectAbsent(within(secondDialog).queryByLabelText('Acceptance criteria'));
+    fireEvent.click(within(secondDialog).getByRole('button', { name: /Acceptance criteria/ }));
+    expect((within(secondDialog).getByLabelText('Acceptance criteria') as HTMLTextAreaElement).value).toBe('');
+  }, 20000);
 });
