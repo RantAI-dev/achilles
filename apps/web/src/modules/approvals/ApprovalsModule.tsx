@@ -175,7 +175,7 @@ const LocalRequests: React.FC = () => {
 
   const header = (
     <header className="shrink-0 border-b border-border bg-background px-4 pt-4 sm:px-6">
-      <div className="flex flex-wrap items-start justify-between gap-3">
+      <div className={cn('flex flex-wrap items-start justify-between gap-3', !req.enabled && 'pb-4')}>
         <div className="flex min-w-0 items-start gap-3">
           <span
             className="cal-tone-blue inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--ce-bg)] text-[var(--ce-text)]"
@@ -192,11 +192,10 @@ const LocalRequests: React.FC = () => {
             </p>
           </div>
         </div>
-        {req.currentUser.orgRole !== 'guest' && (
+        {req.enabled && (
           <Button
             size="sm"
             onClick={() => changeTab('catalog')}
-            disabled={!req.enabled}
             className="shrink-0"
           >
             <Plus className="h-4 w-4" />
@@ -204,31 +203,33 @@ const LocalRequests: React.FC = () => {
           </Button>
         )}
       </div>
-      <div
-        role="tablist"
-        aria-label="Requests views"
-        className="mt-3 flex gap-5 overflow-x-auto"
-      >
-        {TABS.map((item) => (
-          <button
-            key={item.id}
-            id={`requests-tab-${item.id}`}
-            type="button"
-            role="tab"
-            aria-selected={tab === item.id}
-            aria-controls="requests-panel"
-            onClick={() => changeTab(item.id)}
-            className={cn(
-              'shrink-0 whitespace-nowrap border-b-2 pb-2.5 text-[13px] transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40',
-              tab === item.id
-                ? 'border-foreground font-medium text-foreground'
-                : 'border-transparent text-fg-2 hover:text-foreground'
-            )}
-          >
-            {item.label}
-          </button>
-        ))}
-      </div>
+      {req.enabled && (
+        <div
+          role="tablist"
+          aria-label="Requests views"
+          className="mt-3 flex gap-5 overflow-x-auto"
+        >
+          {TABS.map((item) => (
+            <button
+              key={item.id}
+              id={`requests-tab-${item.id}`}
+              type="button"
+              role="tab"
+              aria-selected={tab === item.id}
+              aria-controls="requests-panel"
+              onClick={() => changeTab(item.id)}
+              className={cn(
+                'shrink-0 whitespace-nowrap border-b-2 pb-2.5 text-[13px] transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40',
+                tab === item.id
+                  ? 'border-foreground font-medium text-foreground'
+                  : 'border-transparent text-fg-2 hover:text-foreground'
+              )}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+      )}
     </header>
   );
 
