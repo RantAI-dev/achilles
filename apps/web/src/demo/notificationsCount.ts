@@ -3,6 +3,7 @@ import { isDocsTargetVisible } from './docCommentsNotifications';
 import { NIL_UUID, requireConversationMember } from './handlers/chatShared';
 import type { NotificationRecord } from './notificationsStore';
 import type { DemoStore } from './store';
+import { isWorkTargetVisible } from './workNotifications';
 import { canViewAsset } from './workspaceAccess';
 
 /**
@@ -49,6 +50,7 @@ export function isTargetVisible(
     return canViewAsset(store, asset, { userId, orgId, role: membership.role, user, membership, org });
   }
   if (row.source === 'docs') return isDocsTargetVisible(store, row, orgId, userId);
+  if (row.source === 'work') return isWorkTargetVisible(store, row, orgId, userId);
   return row.source === 'demo';
 }
 

@@ -10,6 +10,7 @@ import type { RequestContext } from './auth';
 export function demoBlobInUse(ctx: RequestContext, orgId: string, blobId: string): boolean {
   if (ctx.store.workspaceFiles.imageRegistered(orgId, blobId)) return true;
   if (ctx.store.workspaceFiles.holds(orgId, blobId)) return true;
+  if (ctx.store.work.get(orgId)?.hasImageBlob(blobId)) return true;
   for (const messages of ctx.store.chat.messagesByConversation.values()) {
     for (const message of messages) {
       if (message.attachments.some((attachment) => attachment.blobId === blobId)) {

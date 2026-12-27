@@ -17,6 +17,7 @@ import {
 import { activeBlockers } from './graph';
 import { itemMatchesSources } from './query';
 import { toSummary } from './projection';
+import { compareDecimalStrings, isValidNumericCursor, rankOf } from './rank';
 import {
   ALLOWED_CATEGORIES,
   ALLOWED_PRIORITIES,
@@ -53,6 +54,7 @@ interface ItemsFilter {
   dueFromOn: string | null;
   dueToOn: string | null;
   isBlocked: boolean | null;
+  isUnassigned: boolean | null;
   isUnassignedToProject: boolean | null;
   isUnassignedToTeam: boolean | null;
   archive: 'exclude' | 'include' | 'only';
@@ -95,6 +97,7 @@ function parseItemsQuery(
     dueFromOn: null,
     dueToOn: null,
     isBlocked: null,
+    isUnassigned: null,
     isUnassignedToProject: null,
     isUnassignedToTeam: null,
     archive: 'exclude',
@@ -193,6 +196,7 @@ function parseItemsQuery(
           break;
         }
         case 'isBlocked':
+        case 'isUnassigned':
         case 'isUnassignedToProject':
         case 'isUnassignedToTeam': {
           const parsed = parseBool(val);
@@ -200,6 +204,9 @@ function parseItemsQuery(
           else if (key === 'isBlocked') {
             if (filter.isBlocked !== null) addError(key);
             else filter.isBlocked = parsed;
+          } else if (key === 'isUnassigned') {
+            if (filter.isUnassigned !== null) addError(key);
+            else filter.isUnassigned = parsed;
           } else if (key === 'isUnassignedToProject') {
             if (filter.isUnassignedToProject !== null) addError(key);
             else filter.isUnassignedToProject = parsed;
@@ -292,6 +299,7 @@ function queryFingerprint(work: WorkScope, filter: ItemsFilter): string {
     dueFromOn: filter.dueFromOn,
     dueToOn: filter.dueToOn,
     isBlocked: filter.isBlocked,
+    isUnassigned: filter.isUnassigned,
     isUnassignedToProject: filter.isUnassignedToProject,
     isUnassignedToTeam: filter.isUnassignedToTeam,
     archive: filter.archive,
@@ -328,6 +336,10 @@ function decodeItemCursor(raw: string, fingerprint: string, sort: ItemSort): Dec
       if (typeof k !== 'string' || !/^[1-4]$/.test(k)) return null;
       break;
     }
+    case 'Rank': {
+      if (typeof k !== 'string' || !isValidNumericCursor(k)) return null;
+      break;
+    }
     case 'Id':
       if (k !== null) return null;
       break;
@@ -344,7 +356,7 @@ function priorityRank(priority: string): number {
   return 1;
 }
 
-function sortKey(row: WorkItem, field: string): string | null {
+function sortKey(work: WorkScope, row: WorkItem, field: string): string | null {
   switch (field) {
     case 'DueOn':
       return row.dueOn ?? null;
@@ -358,6 +370,8 @@ function sortKey(row: WorkItem, field: string): string | null {
       return row.title.toLowerCase();
     case 'Key':
       return row.key;
+    case 'Rank':
+      return rankOf(work.state, row.id);
     default:
       return null;
   }
@@ -367,7 +381,7 @@ function compareText(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
-function compareRows(a: WorkItem, b: WorkItem, sort: ItemSort): number {
+function compareRows(work: WorkScope, a: WorkItem, b: WorkItem, sort: ItemSort): number {
   const direction = sort.descending ? -1 : 1;
   if (sort.field === 'DueOn') {
     const dueA = a.dueOn ?? null;
@@ -378,14 +392,19 @@ function compareRows(a: WorkItem, b: WorkItem, sort: ItemSort): number {
     if (dueA !== dueB) return compareText(dueA, dueB) * direction;
     return compareText(a.id, b.id) * direction;
   }
+  if (sort.field === 'Rank') {
+    const cmp = compareDecimalStrings(rankOf(work.state, a.id), rankOf(work.state, b.id));
+    if (cmp !== 0) return cmp * direction;
+    return compareText(a.id, b.id) * direction;
+  }
   if (sort.field === 'Id') return compareText(a.id, b.id) * direction;
-  const keyA = sortKey(a, sort.field) ?? '';
-  const keyB = sortKey(b, sort.field) ?? '';
+  const keyA = sortKey(work, a, sort.field) ?? '';
+  const keyB = sortKey(work, b, sort.field) ?? '';
   if (keyA !== keyB) return compareText(keyA, keyB) * direction;
   return compareText(a.id, b.id) * direction;
 }
 
-function isAfterCursor(row: WorkItem, sort: ItemSort, cursor: DecodedCursor): boolean {
+function isAfterCursor(work: WorkScope, row: WorkItem, sort: ItemSort, cursor: DecodedCursor): boolean {
   const idAfter = sort.descending ? row.id < cursor.id : row.id > cursor.id;
   if (sort.field === 'DueOn') {
     const due = row.dueOn ?? null;
@@ -394,8 +413,13 @@ function isAfterCursor(row: WorkItem, sort: ItemSort, cursor: DecodedCursor): bo
     if (due !== cursor.k) return sort.descending ? due < cursor.k : due > cursor.k;
     return idAfter;
   }
+  if (sort.field === 'Rank') {
+    const cmp = compareDecimalStrings(rankOf(work.state, row.id), cursor.k ?? '0');
+    if (cmp !== 0) return sort.descending ? cmp < 0 : cmp > 0;
+    return idAfter;
+  }
   if (sort.field === 'Id') return idAfter;
-  const key = sortKey(row, sort.field) ?? '';
+  const key = sortKey(work, row, sort.field) ?? '';
   const cursorKey = cursor.k ?? '';
   if (key !== cursorKey) return sort.descending ? key < cursorKey : key > cursorKey;
   return idAfter;
@@ -456,6 +480,8 @@ function matchesFilters(work: WorkScope, row: WorkItem, filter: ItemsFilter): bo
   if (filter.isUnassignedToTeam === true && (row.teamId ?? null) !== null) return false;
   if (filter.isUnassignedToTeam === false && (row.teamId ?? null) === null) return false;
   if (filter.assigneeIds.length > 0 && (!row.assigneeId || !filter.assigneeIds.includes(row.assigneeId))) return false;
+  if (filter.isUnassigned === true && (row.assigneeId ?? null) !== null) return false;
+  if (filter.isUnassigned === false && (row.assigneeId ?? null) === null) return false;
   if (filter.typeKeys.length > 0 && !filter.typeKeys.includes(row.typeKey)) return false;
   if (filter.categories.length > 0 && !filter.categories.includes(row.category)) return false;
   if (filter.priorities.length > 0 && !filter.priorities.includes(row.priority)) return false;
@@ -479,6 +505,9 @@ export function handleListWorkItems(ctx: RequestContext): Response {
   if (!parsed.ok) return parsed.response;
   const filter = parsed.filter;
 
+  if (filter.isUnassigned === true && filter.assigneeIds.length > 0) {
+    return invalidFields(ctx.requestId, [fieldError('isUnassigned', 'invalid_value', 'Cannot combine with assigneeId.')]);
+  }
   if (filter.isUnassignedToProject === true && filter.projectIds.length > 0) {
     return invalidFields(ctx.requestId, [fieldError('isUnassignedToProject', 'invalid_value', 'Cannot combine with projectId.')]);
   }
@@ -510,17 +539,17 @@ export function handleListWorkItems(ctx: RequestContext): Response {
   for (const row of work.state.items.values()) {
     if (!work.acl.item(row.id)) continue;
     if (!matchesFilters(work, row, filter)) continue;
-    if (cursor !== null && !isAfterCursor(row, filter.sort, cursor)) continue;
+    if (cursor !== null && !isAfterCursor(work, row, filter.sort, cursor)) continue;
     rows.push(row);
   }
-  rows.sort((a, b) => compareRows(a, b, filter.sort));
+  rows.sort((a, b) => compareRows(work, a, b, filter.sort));
   const page = rows.slice(0, filter.limit + 1);
   const hasMore = page.length > filter.limit;
   const dataRows = hasMore ? page.slice(0, filter.limit) : page;
   let nextCursor: string | null = null;
   if (hasMore && dataRows.length > 0) {
     const last = dataRows[dataRows.length - 1]!;
-    nextCursor = encodeOpaque({ q: fingerprint, id: last.id, k: sortKey(last, filter.sort.field) });
+    nextCursor = encodeOpaque({ q: fingerprint, id: last.id, k: sortKey(work, last, filter.sort.field) });
   }
   return jsonResponse(
     { data: dataRows.map((row) => toSummary(work, row, true)), nextCursor },
