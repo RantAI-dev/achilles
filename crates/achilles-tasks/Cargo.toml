@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 achilles-audit.workspace = true
+achilles-blobs.workspace = true
 achilles-contacts.workspace = true
 achilles-core.workspace = true
 achilles-db.workspace = true

@@ -1,12 +1,15 @@
 //! Work item write commands: create, patch, and atomic bulk edit.
 use std::collections::HashSet;
+use std::sync::Arc;
 
 pub use crate::items::actions::{move_item, reparent_item, transition_item};
 use crate::{
     Caller, Result, access, begin, conflict, db, denied, invalid,
     items::{
-        assignee_checked, feature_checked, item_depth, next_key, product_checked,
-        project_key_checked, query, recompute_epic_category, record_history, team_exists,
+        assignee_checked, events, feature_checked,
+        images::{ImageSize, register_images_in_create},
+        item_depth, next_key, product_checked, project_key_checked, query, recompute_epic_category,
+        record_history, team_exists,
         types::{
             BulkEditResult, BulkEditWorkItems, NewWorkItem, PatchWorkItem, WorkItemChanges,
             WorkItemDetail,
@@ -17,6 +20,7 @@ use crate::{
     parse_id,
     receipt::Receipt,
 };
+use achilles_core::workspace_hooks::StorageQuotaContributor;
 use serde_json::{Map, Value};
 use sqlx::{PgConnection, PgPool, types::Json};
 use uuid::Uuid;
@@ -32,12 +36,59 @@ fn dedup_uuids(values: &[String], field: &str) -> Result<Vec<Uuid>> {
     Ok(out)
 }
 
+/// Checks whether a create request with `idempotency_key` already has a saved receipt, without
+/// opening a write lock. Used before probing S3 for `imageBlobIds` so an idempotent replay answers
+/// the first result without re-probing blobs.
+pub async fn replay_create_item(
+    pool: &PgPool,
+    caller: &Caller,
+    idempotency_key: &str,
+    input: &NewWorkItem,
+) -> Result<Option<WorkItemDetail>> {
+    let receipt = Receipt::new(caller, "/work-items", idempotency_key, input)?;
+    let mut tx = begin(pool, caller, false).await?;
+    match receipt.replay::<WorkItemDetail>(&mut tx).await? {
+        Some(saved) => Ok(Some(
+            super::detail::replay_detail(&mut tx, caller, saved).await?,
+        )),
+        None => Ok(None),
+    }
+}
+
 /// Creates a new work item with an immutable key (`WRK-N` or `<PROJECT_KEY>-N`).
 pub async fn create_item(
     pool: &PgPool,
     caller: &Caller,
     idempotency_key: &str,
     input: NewWorkItem,
+) -> Result<WorkItemDetail> {
+    create_item_with_images(
+        pool,
+        caller,
+        idempotency_key,
+        input,
+        &[],
+        u64::MAX,
+        u64::MAX,
+        &[],
+    )
+    .await
+}
+
+/// Creates a new work item and registers its pre-probed `imageBlobIds` in the same transaction.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "create command plus optional pre-probed images and storage quota context"
+)]
+pub async fn create_item_with_images(
+    pool: &PgPool,
+    caller: &Caller,
+    idempotency_key: &str,
+    input: NewWorkItem,
+    probed_images: &[(Uuid, ImageSize)],
+    max_blob_size_bytes: u64,
+    quota_limit: u64,
+    contributors: &[Arc<dyn StorageQuotaContributor<PgConnection>>],
 ) -> Result<WorkItemDetail> {
     let receipt = Receipt::new(caller, "/work-items", idempotency_key, &input)?;
     let mut tx = begin(pool, caller, true).await?;
@@ -71,6 +122,9 @@ pub async fn create_item(
     if input.checklist.len() > 100 {
         return Err(invalid("/checklist"));
     }
+    if input.image_blob_ids.len() > 20 {
+        return Err(invalid("/imageBlobIds"));
+    }
     let mut checklist_texts = Vec::with_capacity(input.checklist.len());
     for entry in &input.checklist {
         let trimmed = entry.trim();
@@ -96,7 +150,11 @@ pub async fn create_item(
         .as_deref()
         .map(|s| parse_id(s, "/parentId"))
         .transpose()?;
-    let assignee_id = parse_id(&input.assignee_id, "/assigneeId")?;
+    let assignee_id = input
+        .assignee_id
+        .as_deref()
+        .map(|s| parse_id(s, "/assigneeId"))
+        .transpose()?;
     let product_ids = dedup_uuids(&input.product_ids, "/productIds")?;
     let feature_ids = dedup_uuids(&input.feature_ids, "/featureIds")?;
 
@@ -107,14 +165,9 @@ pub async fn create_item(
     if let Some(tid) = team_id {
         team_exists(&mut tx, caller.org_id, tid).await?;
     }
-    assignee_checked(
-        &mut tx,
-        caller.org_id,
-        assignee_id,
-        project_id,
-        "/assigneeId",
-    )
-    .await?;
+    if let Some(aid) = assignee_id {
+        assignee_checked(&mut tx, caller.org_id, aid, project_id, "/assigneeId").await?;
+    }
 
     if let Some(pid) = parent_id {
         if type_key == "epic" {
@@ -229,6 +282,21 @@ pub async fn create_item(
         recompute_epic_category(&mut tx, caller.org_id, pid).await?;
     }
 
+    register_images_in_create(
+        &mut tx,
+        caller,
+        id,
+        probed_images,
+        max_blob_size_bytes,
+        quota_limit,
+        contributors,
+    )
+    .await?;
+
+    if let Some(aid) = assignee_id {
+        events::emit_item_assigned(&mut tx, caller.org_id, id, caller.user_id, aid, 1).await?;
+    }
+
     record_history(
         &mut tx,
         caller.org_id,
@@ -263,7 +331,7 @@ struct ValidatedChanges {
     description: Option<String>,
     acceptance: Option<String>,
     priority: Option<String>,
-    assignee_id: Option<Uuid>,
+    assignee_id: Option<Option<Uuid>>,
     team_id: Option<Option<Uuid>>,
     start_on: Option<Option<String>>,
     due_on: Option<Option<String>>,
@@ -308,11 +376,11 @@ async fn validate_changes(
     if let Some(ref p) = changes.priority {
         validate_priority(p, &format!("{prefix}/priority"))?;
     }
-    let assignee_id = changes
-        .assignee_id
-        .as_deref()
-        .map(|s| parse_id(s, &format!("{prefix}/assigneeId")))
-        .transpose()?;
+    let assignee_id = match changes.assignee_id {
+        Some(Some(ref s)) => Some(Some(parse_id(s, &format!("{prefix}/assigneeId"))?)),
+        Some(None) => Some(None),
+        None => None,
+    };
     let team_id = match changes.team_id {
         Some(Some(ref raw)) => {
             let tid = parse_id(raw, &format!("{prefix}/teamId"))?;
@@ -370,7 +438,7 @@ struct LockedItemRow {
     description: String,
     acceptance: String,
     priority: String,
-    assignee_id: Uuid,
+    assignee_id: Option<Uuid>,
     team_id: Option<Uuid>,
     publish_on: Option<String>,
     published_at: Option<String>,
@@ -416,7 +484,7 @@ async fn apply_validated_changes(
     if item.is_archived && changes.is_archived != Some(false) {
         return Err(conflict());
     }
-    if let Some(assignee) = changes.assignee_id {
+    if let Some(Some(assignee)) = changes.assignee_id {
         assignee_checked(
             conn,
             caller.org_id,
@@ -444,7 +512,10 @@ async fn apply_validated_changes(
     let next_desc = changes.description.as_deref().unwrap_or(&item.description);
     let next_acc = changes.acceptance.as_deref().unwrap_or(&item.acceptance);
     let next_prio = changes.priority.as_deref().unwrap_or(&item.priority);
-    let next_assignee = changes.assignee_id.unwrap_or(item.assignee_id);
+    let next_assignee = match changes.assignee_id {
+        Some(v) => v,
+        None => item.assignee_id,
+    };
     let next_team = match changes.team_id {
         Some(v) => v,
         None => item.team_id,
@@ -512,6 +583,20 @@ async fn apply_validated_changes(
         && let Some(pid) = item.parent_id
     {
         recompute_epic_category(conn, caller.org_id, pid).await?;
+    }
+
+    if next_assignee != item.assignee_id
+        && let Some(new_assignee) = next_assignee
+    {
+        events::emit_item_assigned(
+            conn,
+            caller.org_id,
+            item.id,
+            caller.user_id,
+            new_assignee,
+            new_version,
+        )
+        .await?;
     }
 
     let event = match (item.is_archived, next_archived) {
@@ -642,7 +727,7 @@ pub async fn bulk_edit_items(
         if locked.is_archived && changes.is_archived != Some(false) {
             return Err(conflict());
         }
-        if let Some(assignee) = changes.assignee_id {
+        if let Some(Some(assignee)) = changes.assignee_id {
             assignee_checked(
                 &mut tx,
                 caller.org_id,

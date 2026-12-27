@@ -58,7 +58,7 @@ pub async fn move_item(
         team_exists(&mut tx, caller.org_id, tid).await?;
     }
 
-    let (version, parent_id, assignee_id, is_archived): (i64, Option<Uuid>, Uuid, bool) =
+    let (version, parent_id, assignee_id, is_archived): (i64, Option<Uuid>, Option<Uuid>, bool) =
         sqlx::query_as(
             "SELECT version, parent_id, assignee_id, is_archived
              FROM tasks WHERE org_id = $1 AND id = $2 FOR UPDATE",
@@ -84,14 +84,16 @@ pub async fn move_item(
         return Err(conflict());
     }
 
-    assignee_checked(
-        &mut tx,
-        caller.org_id,
-        assignee_id,
-        dest_project,
-        "/projectId",
-    )
-    .await?;
+    if let Some(assignee_id) = assignee_id {
+        assignee_checked(
+            &mut tx,
+            caller.org_id,
+            assignee_id,
+            dest_project,
+            "/projectId",
+        )
+        .await?;
+    }
 
     let planned: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM release_items i JOIN product_releases r
@@ -439,6 +441,15 @@ pub async fn transition_item(
             serde_json::json!({ "fromCategory": old_category, "toCategory": input.category }),
         )
         .await?;
+    crate::items::events::emit_item_transitioned(
+        &mut tx,
+        caller.org_id,
+        id,
+        caller.user_id,
+        &input.category,
+        input.expected_version + 1,
+    )
+    .await?;
 
     let item = detail::load_detail(&mut tx, caller, id).await?;
     if let Some(ref r) = receipt {

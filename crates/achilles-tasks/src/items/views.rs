@@ -32,6 +32,7 @@ const ALLOWED_FILTER_KEYS: &[&str] = &[
     "dueFromOn",
     "dueToOn",
     "isBlocked",
+    "isUnassigned",
     "isUnassignedToProject",
     "isUnassignedToTeam",
     "archive",

@@ -312,7 +312,7 @@ struct BaseItemRow {
     category: String,
     type_key: String,
     priority: String,
-    assignee_id: String,
+    assignee_id: Option<String>,
     team_id: Option<String>,
     project_id: Option<String>,
     start_on: Option<String>,
@@ -414,36 +414,39 @@ pub async fn base_work_items(
     tx.commit().await.map_err(db)?;
 
     if let Some(group) = group_by {
-        let mut counts: BTreeMap<String, i64> = BTreeMap::new();
+        let mut counts: BTreeMap<Option<String>, i64> = BTreeMap::new();
         for row in &rows {
             let key = match group.as_str() {
-                "team" => row
-                    .team_name
-                    .clone()
-                    .unwrap_or_else(|| "No team".to_owned()),
-                "project" => row
-                    .project_name
-                    .clone()
-                    .unwrap_or_else(|| "No project".to_owned()),
-                "status" => row.category.clone(),
-                "type" => row.type_key.clone(),
-                "priority" => row.priority.clone(),
+                "team" => Some(
+                    row.team_name
+                        .clone()
+                        .unwrap_or_else(|| "No team".to_owned()),
+                ),
+                "project" => Some(
+                    row.project_name
+                        .clone()
+                        .unwrap_or_else(|| "No project".to_owned()),
+                ),
+                "status" => Some(row.category.clone()),
+                "type" => Some(row.type_key.clone()),
+                "priority" => Some(row.priority.clone()),
                 "assignee" => row.assignee_id.clone(),
-                _ => "No group".to_owned(),
+                _ => Some("No group".to_owned()),
             };
             let entry = counts.entry(key).or_insert(0);
             *entry += 1;
         }
-        let mut groups: Vec<(String, i64)> = counts.into_iter().collect();
+        let mut groups: Vec<(Option<String>, i64)> = counts.into_iter().collect();
         groups.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
 
         let cursor_index = match query.cursor.as_deref() {
             None => None,
             Some(raw) => {
                 let key = decode_group_cursor(raw)?;
+                let target = if key.is_empty() { None } else { Some(key) };
                 let index = groups
                     .iter()
-                    .position(|(candidate, _)| candidate == &key)
+                    .position(|(candidate, _)| candidate == &target)
                     .ok_or_else(|| invalid("cursor"))?;
                 Some(index)
             }
@@ -451,13 +454,14 @@ pub async fn base_work_items(
         let start = cursor_index.map_or(0, |index| index + 1);
         let remaining = groups.into_iter().skip(start);
         let page_len = usize::try_from(limit).unwrap_or(usize::MAX);
-        let mut page: Vec<(String, i64)> = remaining.take(page_len + 1).collect();
+        let mut page: Vec<(Option<String>, i64)> = remaining.take(page_len + 1).collect();
         let has_more = page.len() > page_len;
         if has_more {
             page.truncate(page_len);
         }
         let next_cursor = if has_more {
-            page.last().map(|(key, _)| encode_group_cursor(key))
+            page.last()
+                .map(|(key, _)| encode_group_cursor(key.as_deref().unwrap_or("")))
         } else {
             None
         };
@@ -474,7 +478,7 @@ pub async fn base_work_items(
                     "assignee" => "assigneeId",
                     _ => "group",
                 };
-                map.insert(field.to_owned(), Value::String(key));
+                map.insert(field.to_owned(), key.map_or(Value::Null, Value::String));
                 map.insert("count".to_owned(), Value::from(count));
                 Value::Object(map)
             })
@@ -517,7 +521,7 @@ fn projection_row(row: &BaseItemRow, fields: &[String]) -> Map<String, Value> {
             "title" => Value::String(row.title.clone()),
             "status" | "category" => Value::String(row.category.clone()),
             "type" | "typeKey" => Value::String(row.type_key.clone()),
-            "assigneeId" | "assignee" => Value::String(row.assignee_id.clone()),
+            "assigneeId" | "assignee" => row.assignee_id.clone().map_or(Value::Null, Value::String),
             "teamId" => row.team_id.clone().map_or(Value::Null, Value::String),
             "team" => Value::String(
                 row.team_name
