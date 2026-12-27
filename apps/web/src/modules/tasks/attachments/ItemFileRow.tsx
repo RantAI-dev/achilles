@@ -39,11 +39,11 @@ export const ItemFileRow: React.FC<ItemFileRowProps> = ({
   ].filter(Boolean);
 
   return (
-    <li className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-background px-2.5 py-2 text-[13px]">
+    <li className="flex flex-wrap items-center gap-2 rounded-md px-1 py-1 text-[13px]">
       <button
         type="button"
         onClick={() => onPreview(asset)}
-        className="group/file flex min-h-8 min-w-0 flex-1 items-center gap-2.5 rounded-md text-left hover:bg-accent/60 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 max-md:min-h-11"
+        className="group/file flex min-h-9 min-w-0 flex-1 items-center gap-2 rounded-md text-left hover:bg-accent/60 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 max-md:min-h-11"
         aria-label={`Preview ${filename}`}
       >
         <AssetKindIcon kind={asset.kind} />
@@ -86,8 +86,10 @@ export const LockedResourceRow: React.FC<LockedResourceRowProps> = ({
   title = 'Restricted source',
   description = "You don't have access to this file.",
 }) => (
-  <li className="flex items-start gap-2 rounded-md border border-border bg-muted/30 px-2.5 py-2 text-[13px]">
-    <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-fg-3" aria-hidden="true" />
+  <li className="flex items-center gap-2 rounded-md px-1 py-1.5 text-[13px]">
+    <span className="grid h-7 w-7 shrink-0 place-items-center rounded-md bg-muted text-muted-foreground">
+      <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+    </span>
     <div className="min-w-0">
       <p className="font-medium text-foreground">{title}</p>
       <p className="text-xs text-fg-3">{description}</p>
