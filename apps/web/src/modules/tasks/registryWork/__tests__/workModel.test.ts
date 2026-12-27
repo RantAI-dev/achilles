@@ -11,6 +11,7 @@ import { workChangeError } from '../../../../lib/workHierarchy';
 import { demoWorkMentionCandidates } from '../demoMentionCandidates';
 import {
   notifyDemoWorkAssigned,
+  notifyDemoWorkBulkAssigned,
   notifyDemoWorkCommented,
   notifyDemoWorkStatusChanged,
 } from '../demoWorkNotify';
@@ -413,6 +414,26 @@ describe('demo work mention candidates and notifications', () => {
     expect(sent.map((n) => ({ recipientId: n.recipientId, kind: n.kind, preview: n.preview }))).toEqual([
       { recipientId: member.id, kind: 'work_status', preview: 'WRK-1 Ship release: In progress' },
       { recipientId: other.id, kind: 'work_status', preview: 'WRK-1 Ship release: In progress' },
+    ]);
+
+    // Bulk assign sends one notification per recipient ("... and N more") and skips archived items.
+    sent.length = 0;
+    const archivedProj = project('p-arch', { status: 'archived', visibility: 'company', leadId: owner.id });
+    const bulkA = item('w-a', { key: 'WRK-10', title: 'Alpha', projectId: companyProj.id, assigneeId: member.id });
+    const bulkB = item('w-b', { key: 'WRK-11', title: 'Beta', projectId: companyProj.id, assigneeId: member.id });
+    const bulkArchived = item('w-c', { key: 'WRK-12', title: 'Old', projectId: archivedProj.id, assigneeId: member.id });
+    notifyDemoWorkBulkAssigned(
+      { ...baseCtx, projects: [...allProjects, archivedProj] },
+      [bulkA, bulkB, bulkArchived],
+    );
+    expect(sent).toEqual([
+      {
+        recipientId: member.id,
+        kind: 'work_assigned',
+        actorId: owner.id,
+        target: { type: 'work_item', id: 'w-a', parentId: null },
+        preview: 'WRK-10 Alpha and 1 more',
+      },
     ]);
 
     // Gated on notifications route: when routed to api, nothing is written.

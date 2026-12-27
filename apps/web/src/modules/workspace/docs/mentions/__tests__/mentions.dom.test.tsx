@@ -361,5 +361,15 @@ describe('a mention in a comment', () => {
     });
     await userEvent.type(field(), '@');
     await waitFor(() => expect(options()).toEqual(['Jordan Lee']));
+    expect(listbox()!.querySelector('[role="option"] .user-avatar')).toBeTruthy();
+  }, 20000);
+
+  it('closes the mention list when sending clears the comment box', async () => {
+    const doc = await composing();
+    await userEvent.type(field(), 'Hello @Jor');
+    await waitFor(() => expect(options()).toEqual(['Jordan Lee']));
+    await userEvent.keyboard('{Control>}{Enter}{/Control}');
+    await waitFor(() => expect(doc.bodies.length).toBe(1));
+    await waitFor(() => expect(listbox() === null).toBe(true));
   }, 20000);
 });
