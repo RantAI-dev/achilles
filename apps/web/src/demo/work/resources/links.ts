@@ -327,10 +327,18 @@ export function handleReverseResourceLinks(ctx: RequestContext): Response {
     'resourceId',
     'partType',
     'partId',
+    'includeParts',
   ]);
   if (!parsed.ok) return parsed.response;
   const filters = new Map<string, string>();
   for (const [key, value] of parsed.query.filters) filters.set(key, value);
+  let includeParts = false;
+  const rawIncludeParts = filters.get('includeParts');
+  if (rawIncludeParts !== undefined) {
+    if (rawIncludeParts === 'true') includeParts = true;
+    else if (rawIncludeParts === 'false') includeParts = false;
+    else return invalidField(ctx.requestId, '/includeParts');
+  }
   const rawSource: Record<string, unknown> = {};
   for (const key of ['sourceModule', 'resourceType', 'resourceId', 'partType', 'partId']) {
     const value = filters.get(key);
@@ -375,6 +383,8 @@ export function handleReverseResourceLinks(ctx: RequestContext): Response {
       title: item.title,
       category: item.category,
       relation: link.relation,
+      partType: link.source.partType ?? null,
+      partId: link.source.partId ?? null,
       hasOpenAccess: true,
       hasDetachAccess: link.relation === 'reference' && work.caller.role !== 'guest' && !item.isArchived,
       createdAt: link.createdAt,
@@ -385,6 +395,22 @@ export function handleReverseResourceLinks(ctx: RequestContext): Response {
     if (a.relation !== b.relation) return a.relation === 'origin' ? -1 : 1;
     return compareText(a.linkId, b.linkId);
   });
+  if (includeParts && source.partType === null) {
+    const seen = new Set<string>();
+    const deduped: Schema['BacklinkRow'][] = [];
+    for (const row of rawRows) {
+      const key = `${row.partType ?? ''}\0${row.partId ?? ''}\0${row.itemId}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      deduped.push(row);
+    }
+    deduped.sort((a, b) => compareText(a.linkId, b.linkId));
+    const afterCursor = deduped.filter((row) => row.linkId > cursor);
+    const data = afterCursor.slice(0, page.limit);
+    const hasMore = afterCursor.length > page.limit;
+    const nextCursor = hasMore && data.length > 0 ? data[data.length - 1]!.linkId : null;
+    return jsonResponse({ data, nextCursor }, 200, ctx.requestId);
+  }
   const seen = new Set<string>();
   const deduped: Schema['BacklinkRow'][] = [];
   for (const row of rawRows) {

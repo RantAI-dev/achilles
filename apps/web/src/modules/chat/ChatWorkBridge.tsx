@@ -4,8 +4,9 @@ import type { Conversation } from '../../api/clients/chat';
 import { cn } from '../../lib/cn';
 import { useAchilles } from '../../store/AchillesContext';
 import { useServerNavigation } from '../tasks/serverWork/navigation';
-import { openWorkItem } from '../tasks/workCommands/sourceRefs';
-import { makeChatSource } from '../tasks/workCommands/sourceRefs';
+import { makeChatSource, openWorkItem } from '../tasks/workCommands/sourceRefs';
+import type { WorkBacklinkRow } from '../tasks/workCommands/types';
+import { useApiResourcePartBacklinks } from '../tasks/workCommands/useApiSourceWork';
 import { useSourceBacklinks, useSourceWorkController } from '../tasks/workCommands/useSourceWork';
 import { WorkBacklinks } from '../tasks/workCommands/WorkBacklinks';
 
@@ -13,9 +14,12 @@ interface ChatWorkContextValue {
   conversation: Conversation;
   showActions: boolean;
   available: boolean;
+  apiMode: boolean;
   disabledReason: string | null;
   openCreate: (messageId: string) => void;
   openLink: (messageId: string) => void;
+  linksForMessage: (messageId: string) => WorkBacklinkRow[];
+  unlinkLink: (linkId: string) => Promise<string | null>;
 }
 
 const ChatWorkContext = createContext<ChatWorkContextValue | null>(null);
@@ -47,8 +51,9 @@ const ChatWorkDialogHost: React.FC<{
   conversation: Conversation;
   messageId: string;
   kind: 'create' | 'link';
+  sharedLinks?: WorkBacklinkRow[];
   onClose: () => void;
-}> = ({ conversation, messageId, kind, onClose }) => {
+}> = ({ conversation, messageId, kind, sharedLinks, onClose }) => {
   const app = useAchilles();
   const source = useMemo(
     () => makeChatSource(conversation, messageId),
@@ -56,6 +61,7 @@ const ChatWorkDialogHost: React.FC<{
   );
   const controller = useSourceWorkController({
     source,
+    sharedLinks,
     sourceHint: 'Only a link is kept. Message text is not copied into the work item.',
     defaultTitle: '',
     defaultProjectId: null,
@@ -76,6 +82,7 @@ export const ChatWorkProvider: React.FC<{
   const [target, setTarget] = useState<{ kind: 'create' | 'link'; messageId: string } | null>(null);
   const showActions = access.canAccess('tasks');
   const tasksRoute = access.route('tasks');
+  const apiMode = showActions && tasksRoute === 'api';
   const available =
     showActions &&
     (tasksRoute === 'api' || (tasksRoute === 'demo' && app.isDemoMode));
@@ -83,6 +90,17 @@ export const ChatWorkProvider: React.FC<{
     showActions && !available
       ? 'Work capture and linking are not available on this server yet.'
       : null;
+
+  const roomResource = useMemo(
+    () => ({
+      sourceModule: 'chat',
+      resourceType: 'channel',
+      resourceId: conversation.id,
+      partType: 'message',
+    }),
+    [conversation.id]
+  );
+  const roomBacklinks = useApiResourcePartBacklinks(roomResource, apiMode);
 
   useEffect(() => {
     setTarget(null);
@@ -114,16 +132,38 @@ export const ChatWorkProvider: React.FC<{
     [available, reportUnavailable]
   );
 
+  const unlinkLink = useCallback(
+    async (linkId: string): Promise<string | null> => {
+      const error = await roomBacklinks.unlink(linkId);
+      if (error) app.showToast('Could not unlink work', error, 'info');
+      return error;
+    },
+    [app, roomBacklinks]
+  );
+
   const value = useMemo<ChatWorkContextValue>(
     () => ({
       conversation,
       showActions,
       available,
+      apiMode,
       disabledReason,
       openCreate,
       openLink,
+      linksForMessage: roomBacklinks.rowsForPart,
+      unlinkLink,
     }),
-    [conversation, showActions, available, disabledReason, openCreate, openLink]
+    [
+      conversation,
+      showActions,
+      available,
+      apiMode,
+      disabledReason,
+      openCreate,
+      openLink,
+      roomBacklinks.rowsForPart,
+      unlinkLink,
+    ]
   );
 
   return (
@@ -135,6 +175,7 @@ export const ChatWorkProvider: React.FC<{
           conversation={conversation}
           messageId={target.messageId}
           kind={target.kind}
+          sharedLinks={apiMode ? roomBacklinks.rowsForPart(target.messageId) : undefined}
           onClose={() => setTarget(null)}
         />
       )}
@@ -142,20 +183,14 @@ export const ChatWorkProvider: React.FC<{
   );
 };
 
-const ChatMessageWorkLinksInner: React.FC<{
-  messageId: string;
-  conversationId: string;
-  conversation: Conversation;
+const ChatMessageWorkLinksView: React.FC<{
+  rows: WorkBacklinkRow[];
+  onUnlink: (linkId: string) => Promise<string | null>;
   isSelf: boolean;
-}> = ({ messageId, conversationId, conversation, isSelf }) => {
+}> = ({ rows, onUnlink, isSelf }) => {
   const app = useAchilles();
   const access = useAccess();
   const navigation = useServerNavigation();
-  const source = useMemo(
-    () => makeChatSource({ id: conversationId, kind: conversation.kind, name: conversation.name }, messageId),
-    [conversationId, conversation.kind, conversation.name, messageId]
-  );
-  const { rows, unlink } = useSourceBacklinks(source);
   if (rows.length === 0) return null;
   const openItem = (itemId: string) => {
     if (access.route('tasks') === 'api') {
@@ -169,12 +204,30 @@ const ChatMessageWorkLinksInner: React.FC<{
       links={rows}
       onOpen={openItem}
       onUnlink={(linkId) => {
-        void unlink(linkId);
+        void onUnlink(linkId);
       }}
       variant="chips"
       className={cn('mt-1 max-w-full', isSelf && 'justify-end')}
     />
   );
+};
+
+const ChatMessageWorkLinksDemo: React.FC<{
+  messageId: string;
+  conversationId: string;
+  conversation: Conversation;
+  isSelf: boolean;
+}> = ({ messageId, conversationId, conversation, isSelf }) => {
+  const source = useMemo(
+    () =>
+      makeChatSource(
+        { id: conversationId, kind: conversation.kind, name: conversation.name },
+        messageId
+      ),
+    [conversationId, conversation.kind, conversation.name, messageId]
+  );
+  const { rows, unlink } = useSourceBacklinks(source);
+  return <ChatMessageWorkLinksView rows={rows} onUnlink={unlink} isSelf={isSelf} />;
 };
 
 /** Visible backlinks under one message, scoped to the current viewer's ACL. */
@@ -185,8 +238,17 @@ export const ChatMessageWorkLinks: React.FC<{
 }> = ({ messageId, conversationId, isSelf = false }) => {
   const work = useChatWork();
   if (!work || !work.showActions || !work.available) return null;
+  if (work.apiMode && conversationId === work.conversation.id) {
+    return (
+      <ChatMessageWorkLinksView
+        rows={work.linksForMessage(messageId)}
+        onUnlink={work.unlinkLink}
+        isSelf={isSelf}
+      />
+    );
+  }
   return (
-    <ChatMessageWorkLinksInner
+    <ChatMessageWorkLinksDemo
       messageId={messageId}
       conversationId={conversationId}
       conversation={work.conversation}

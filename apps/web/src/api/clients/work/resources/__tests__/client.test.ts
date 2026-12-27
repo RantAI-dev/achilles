@@ -204,4 +204,19 @@ describe('work resources client', () => {
       'GET /v1/work-calendar-markers',
     ]);
   });
+
+  test('serializes includeParts on reverseResourceLinks only when requested', async () => {
+    const { requests, transport } = recordingTransport();
+    const client = createWorkResourcesClient(transport);
+    await client.reverseResourceLinks({
+      sourceModule: 'chat',
+      resourceType: 'channel',
+      resourceId: 'room-1',
+      includeParts: true,
+      limit: 100,
+    });
+    expect(requests[0]?.path).toBe(
+      '/v1/work-resource-links?sourceModule=chat&resourceType=channel&resourceId=room-1&includeParts=true&limit=100',
+    );
+  });
 });
