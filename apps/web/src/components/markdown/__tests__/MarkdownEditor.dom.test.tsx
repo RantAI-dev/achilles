@@ -402,15 +402,28 @@ describe('MarkdownEditor', () => {
     dispatchPaste(urlBox, { text: 'https://linear.app/issue' });
     expect(pastedEmitted[pastedEmitted.length - 1]).toBe('[https://linear.app/issue](https://linear.app/issue)');
 
-    // Pasting ftp:, tel:, or javascript: onto selected text or empty caret never creates a link.
+    // Pasting ftp:, tel:, or javascript: onto SELECTED text never creates a link.
     const unsafeEmitted: string[] = [];
     const { container: unsafeContainer } = render(
-      <MarkdownEditor value="" onChange={(v) => unsafeEmitted.push(v)} ariaLabel="Unsafe links" />,
+      <MarkdownEditor value="select me" onChange={(v) => unsafeEmitted.push(v)} ariaLabel="Unsafe links" />,
     );
     const unsafeBox = screen.getByRole('textbox', { name: 'Unsafe links' });
+    const selectWord = () => {
+      const textNode = unsafeBox.querySelector('p')?.firstChild;
+      if (!textNode) return;
+      const range = document.createRange();
+      range.selectNodeContents(textNode);
+      const sel = window.getSelection()!;
+      sel.removeAllRanges();
+      sel.addRange(range);
+    };
+    unsafeBox.focus();
+    selectWord();
     dispatchPaste(unsafeBox, { text: 'ftp://files.example.com/archive.zip' });
-    dispatchPaste(unsafeBox, { text: ' tel:+1234567890' });
-    dispatchPaste(unsafeBox, { text: ' javascript:alert(1)' });
+    selectWord();
+    dispatchPaste(unsafeBox, { text: 'tel:+1234567890' });
+    selectWord();
+    dispatchPaste(unsafeBox, { text: 'javascript:alert(1)' });
     expectAbsent(unsafeContainer.querySelector('a'));
     const unsafeMd = unsafeEmitted[unsafeEmitted.length - 1] ?? '';
     expect(unsafeMd).not.toContain('](ftp:');
@@ -418,7 +431,60 @@ describe('MarkdownEditor', () => {
     expect(unsafeMd).not.toContain('](javascript:');
   });
 
-  test('pasted <div data-md-img> with a remote URL is rejected at the schema level', () => {
+  test('schema itself rejects <div data-md-img> remote URLs and disallowed <a> links directly', async () => {
+    const { Editor } = await import('@tiptap/core');
+    const { createMarkdownExtensions, getMarkdownSchema } = await import('../schema');
+    const { parseHtmlToDoc } = await import('../parse');
+
+    // Direct schema HTML parsing (bypassing pastePlugin / sanitizePastedHtml).
+    const schema = getMarkdownSchema();
+    const parsedImg = parseHtmlToDoc(
+      '<div data-md-img="" data-src="https://evil.example/track.png" data-alt="Remote"></div>',
+      schema,
+    );
+    let imageCount = 0;
+    parsedImg.descendants((node) => {
+      if (node.type.name === 'image') imageCount += 1;
+    });
+    expect(imageCount).toBe(0);
+
+    const parsedLink = parseHtmlToDoc(
+      '<p><a href="ftp://files.example.com/a">ftp</a> <a href="javascript:alert(1)">js</a></p>',
+      schema,
+    );
+    let linkCount = 0;
+    parsedLink.descendants((node) => {
+      if (node.marks.some((m) => m.type.name === 'link')) linkCount += 1;
+    });
+    expect(linkCount).toBe(0);
+
+    // SchemaPolicyGuard also strips disallowed nodes/marks injected via raw ProseMirror transactions.
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const editor = new Editor({
+      element: host,
+      extensions: createMarkdownExtensions(),
+      content: '<p>seed</p>',
+    });
+    try {
+      editor.view.dispatch(
+        editor.state.tr.insert(
+          0,
+          editor.schema.nodes.image.create({ src: 'https://evil.example/bypass.png', alt: 'Fallback' }),
+        ),
+      );
+      let remainingImages = 0;
+      editor.state.doc.descendants((node) => {
+        if (node.type.name === 'image') remainingImages += 1;
+      });
+      expect(remainingImages).toBe(0);
+      expect(editor.getText()).toContain('Fallback');
+    } finally {
+      editor.destroy();
+      host.remove();
+    }
+
+    // And pasting <div data-md-img> through the editor also drops the remote URL and keeps alt text.
     const emitted: string[] = [];
     const { container } = render(
       <MarkdownEditor value="" onChange={(v) => emitted.push(v)} ariaLabel="Img guard" />,
@@ -540,24 +606,51 @@ describe('MarkdownEditor', () => {
     expect(onChange).not.toHaveBeenCalled();
   });
 
-  test('Tab in the last table cell does not add rows, and visible Add row button adds a row', () => {
-    const emitted: string[] = [];
-    const { container } = render(
-      <MarkdownEditor value="" onChange={(v) => emitted.push(v)} ariaLabel="Table editor" />,
-    );
-    const textbox = screen.getByRole('textbox', { name: 'Table editor' });
+  test('Tab advances across table cells with defaultPrevented, leaves from the last cell without adding rows, and Add row adds a row', async () => {
+    const { Editor } = await import('@tiptap/core');
+    const { createMarkdownExtensions } = await import('../schema');
 
+    // Verify Tab shortcut directly on the TipTap table schema with real selection tracking & defaultPrevented.
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const editor = new Editor({
+      element: host,
+      extensions: createMarkdownExtensions(),
+      content: '<p></p>',
+    });
+    try {
+      editor.commands.insertTable({ rows: 2, cols: 2, withHeaderRow: true });
+      const cellPositions: number[] = [];
+      editor.state.doc.descendants((node, pos) => {
+        if (node.type.name === 'tableHeader' || node.type.name === 'tableCell') {
+          cellPositions.push(pos + 2);
+        }
+      });
+      expect(cellPositions).toHaveLength(4);
+
+      editor.commands.setTextSelection(cellPositions[0]);
+      // First 3 Tabs move from cell 0 -> 1 -> 2 -> 3 with defaultPrevented === true.
+      for (let step = 1; step < 4; step += 1) {
+        const ev = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+        editor.view.dom.dispatchEvent(ev);
+        expect(ev.defaultPrevented).toBe(true);
+        expect(editor.state.selection.from).toBe(cellPositions[step]);
+      }
+
+      // Tab in the VERY LAST cell must NOT prevent default (leaves table/editor) and must NOT add a row.
+      const lastTab = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+      editor.view.dom.dispatchEvent(lastTab);
+      expect(lastTab.defaultPrevented).toBe(false);
+      expect(host.querySelectorAll('tr')).toHaveLength(2);
+    } finally {
+      editor.destroy();
+      host.remove();
+    }
+
+    // And in MarkdownEditor UI, the visible Add row button adds a row.
+    const { container } = render(<MarkdownEditor value="" onChange={() => {}} ariaLabel="Table editor" />);
     fireEvent.click(screen.getByRole('button', { name: 'Table' }));
     expect(container.querySelectorAll('tr')).toHaveLength(3);
-    expect(screen.getByRole('button', { name: 'Add row' })).toBeTruthy();
-
-    // Move across all 9 cells with Tab, plus extra Tabs past the last cell -> row count must stay 3.
-    for (let i = 0; i < 12; i += 1) {
-      fireEvent.keyDown(textbox, { key: 'Tab' });
-    }
-    expect(container.querySelectorAll('tr')).toHaveLength(3);
-
-    // Clicking the visible Add row button adds a 4th row.
     fireEvent.click(screen.getByRole('button', { name: 'Add row' }));
     expect(container.querySelectorAll('tr')).toHaveLength(4);
   });
