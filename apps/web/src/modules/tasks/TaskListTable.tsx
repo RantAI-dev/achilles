@@ -9,6 +9,7 @@ import { formatTaskDueDate, isTaskOverdue } from '../../lib/taskDates';
 import type { TaskItem, TaskProject, UserProfile } from '../../types/achilles';
 import { useElementWidth } from '../../lib/useElementWidth';
 import { PriorityIcon, PriorityLabel, PRIORITY_RANK, PRIORITY_TEXT, ptsText, STATUS_ORDER, STATUS_TEXT, STATUS_TONE_CLASS, StatusIcon, TYPE_TEXT, TypeIcon } from './taskVisuals';
+import { UnassignedAvatar, UnassignedChip } from './UnassignedMark';
 import type { CustomWorkType } from './registryWork/types';
 import { WorkStatusBadge } from './registryWork/Visuals';
 
@@ -176,8 +177,19 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({ tasks, projects, g
       header: 'Assignee',
       width: tight ? 44 : 152,
       iconHeader: tight ? <User className="h-3.5 w-3.5" /> : undefined,
-      sortValue: (t) => getUser(t.assigneeId).name,
+      sortValue: (t) => (t.assigneeId ? getUser(t.assigneeId).name : 'Unassigned'),
       cell: (t) => {
+        if (!t.assigneeId) {
+          return tight ? (
+            <Tooltip content="Unassigned">
+              <span className="inline-flex">
+                <UnassignedAvatar size="xs" />
+              </span>
+            </Tooltip>
+          ) : (
+            <UnassignedChip />
+          );
+        }
         const user = getUser(t.assigneeId);
         if (tight)
           return (

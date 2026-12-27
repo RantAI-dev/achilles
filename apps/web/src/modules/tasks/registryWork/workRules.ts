@@ -79,7 +79,7 @@ export function teamNameOf(teamId: string | undefined, teams: Team[]): string {
 }
 
 export function userNameOf(
-  userId: string | undefined,
+  userId: string | null | undefined,
   users: UserProfile[],
   fallback?: (id: string) => UserProfile,
 ): string {
@@ -277,7 +277,9 @@ export function matchesFilters(task: TaskItem, filters: WorkFilters, items: Task
   if (filters.team) {
     if (filters.team === '__none__' ? !!task.teamId : task.teamId !== filters.team) return false;
   }
-  if (filters.assignee && task.assigneeId !== filters.assignee) return false;
+  if (filters.assignee) {
+    if (filters.assignee === '__none__' ? !!task.assigneeId : task.assigneeId !== filters.assignee) return false;
+  }
   if (filters.type && kindOf(task) !== filters.type) return false;
   if (filters.status) {
     if (filters.status === 'open') {
@@ -365,7 +367,9 @@ export function activeFilterCaptions(
     add('project', filters.project === '__none__' ? 'No project' : `Project: ${projectOf({ projectId: filters.project }, lookups.projects)?.name ?? filters.project}`);
   }
   if (filters.team) add('team', filters.team === '__none__' ? 'No team' : `Team: ${teamNameOf(filters.team, lookups.teams)}`);
-  if (filters.assignee) add('assignee', `Assignee: ${userNameOf(filters.assignee, lookups.users)}`);
+  if (filters.assignee) {
+    add('assignee', filters.assignee === '__none__' ? 'Unassigned' : `Assignee: ${userNameOf(filters.assignee, lookups.users)}`);
+  }
   if (filters.type) add('type', `Type: ${choiceLabel('type', filters.type.toLowerCase(), filters.type)}`);
   if (filters.status) {
     const labels: Record<string, string> = {
@@ -400,7 +404,7 @@ export function hasActiveFilters(filters: WorkFilters): boolean {
 }
 
 export interface BulkPatch {
-  assigneeId?: string;
+  assigneeId?: string | null;
   priority?: TaskItem['priority'];
 }
 
@@ -413,7 +417,7 @@ export function precheckBulk(
 ): string | null {
   if (!ids.length) return 'Select at least one work item.';
   if (ids.length > 100) return 'Bulk edit supports up to 100 items at a time.';
-  if (!patch.assigneeId && !patch.priority) return 'Choose an assignee or priority to change.';
+  if (!('assigneeId' in patch) && !patch.priority) return 'Choose an assignee or priority to change.';
   const tasks: TaskItem[] = [];
   for (const id of ids) {
     const task = items.find((row) => row.id === id);

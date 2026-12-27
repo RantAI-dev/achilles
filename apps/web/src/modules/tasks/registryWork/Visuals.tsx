@@ -18,6 +18,7 @@ import {
   PriorityIcon,
   STATUS_TONE_CLASS,
 } from '../taskVisuals';
+import { UnassignedChip } from '../UnassignedMark';
 import { stageLabel } from './workflow';
 import type { CustomWorkType } from './types';
 
@@ -75,9 +76,12 @@ export const PriorityText: React.FC<{ priority: TaskItem['priority']; className?
   </span>
 );
 
-export const PersonChip: React.FC<{ user: UserProfile; className?: string }> = ({ user, className }) => (
-  <span className={cn('inline-flex min-w-0 items-center gap-2 text-[13px]', className)}>
-    <UserAvatar user={user} size="xs" />
-    <span className="truncate">{user.name}</span>
-  </span>
-);
+export const PersonChip: React.FC<{ user: UserProfile | null | undefined; className?: string }> = ({ user, className }) => {
+  if (!user) return <UnassignedChip className={className} />;
+  return (
+    <span className={cn('inline-flex min-w-0 items-center gap-2 text-[13px]', className)}>
+      <UserAvatar user={user} size="xs" />
+      <span className="truncate">{user.name}</span>
+    </span>
+  );
+};

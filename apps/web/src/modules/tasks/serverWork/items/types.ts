@@ -107,6 +107,7 @@ export function buildListQuery(
   if (q) query.q = q;
 
   if (context.mine) query.assigneeId = userId;
+  else if (filters.assigneeId === '__none__') query.isUnassigned = true;
   else if (filters.assigneeId) query.assigneeId = filters.assigneeId;
 
   if (context.projectId) query.projectId = context.projectId;
@@ -175,7 +176,7 @@ export interface CreateDefaults {
   productIds?: string[];
   teamId?: string;
   parentId?: string;
-  assigneeId?: string;
+  assigneeId?: string | null;
   typeKey?: string;
   dueOn?: string;
   parentLabel?: string;

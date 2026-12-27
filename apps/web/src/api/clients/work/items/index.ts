@@ -60,6 +60,7 @@ export interface WorkItemListQuery {
   dueFromOn?: string;
   dueToOn?: string;
   isBlocked?: boolean;
+  isUnassigned?: boolean;
   isUnassignedToProject?: boolean;
   isUnassignedToTeam?: boolean;
   archive?: 'exclude' | 'include' | 'only';
@@ -154,6 +155,7 @@ export function workItemsListPath(query: WorkItemListQuery = {}): string {
   appendValue(params, 'dueFromOn', query.dueFromOn);
   appendValue(params, 'dueToOn', query.dueToOn);
   appendValue(params, 'isBlocked', query.isBlocked);
+  appendValue(params, 'isUnassigned', query.isUnassigned);
   appendValue(params, 'isUnassignedToProject', query.isUnassignedToProject);
   appendValue(params, 'isUnassignedToTeam', query.isUnassignedToTeam);
   appendValue(params, 'archive', query.archive);

@@ -104,7 +104,8 @@ export function encodeSavedFilters(
   if (filters.productId) stored.productId = filters.productId;
   if (filters.teamId === '__none__') stored.isUnassignedToTeam = true;
   else if (filters.teamId) stored.teamId = filters.teamId;
-  if (filters.assigneeId) stored.assigneeId = filters.assigneeId;
+  if (filters.assigneeId === '__none__') stored.isUnassigned = true;
+  else if (filters.assigneeId) stored.assigneeId = filters.assigneeId;
   if (filters.typeKey) stored.typeKey = filters.typeKey;
   if (filters.category) stored.category = filters.category;
   if (filters.priority) stored.priority = filters.priority;
@@ -142,7 +143,9 @@ export function decodeSavedFilters(raw: unknown): { filters: WorkFilterState; ex
   filters.teamId = storedBoolean(stored.isUnassignedToTeam)
     ? '__none__'
     : storedString(stored.teamId);
-  filters.assigneeId = storedString(stored.assigneeId);
+  filters.assigneeId = storedBoolean(stored.isUnassigned)
+    ? '__none__'
+    : storedString(stored.assigneeId);
   filters.typeKey = storedString(stored.typeKey);
   filters.category = storedString(stored.category);
   filters.priority = storedString(stored.priority);

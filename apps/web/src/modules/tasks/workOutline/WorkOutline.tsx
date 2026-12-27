@@ -3,6 +3,7 @@ import { ChevronDown, ChevronRight, Lock, Plus } from 'lucide-react';
 import { cn } from '../../../lib/cn';
 import type { TaskPriority } from '../../../types/achilles';
 import { PRIORITY_TEXT, PriorityIcon } from '../taskVisuals';
+import { UnassignedAvatar } from '../UnassignedMark';
 import { teamVisual } from '../workTeams/teamVisual';
 import { TypeCheck } from './TypeCheck';
 import { MAX_LEVEL, type OutlineNode, type OutlineRow, type OutlineSource, outlineRows } from './tree';
@@ -370,7 +371,7 @@ export const WorkOutline: React.FC<WorkOutlineProps> = ({
                     <span className="sr-only">{item.person.name}</span>
                   </>
                 ) : (
-                  <span className="text-fg-3"><span aria-hidden="true">–</span><span className="sr-only">Unassigned</span></span>
+                  <UnassignedAvatar size="xs" />
                 )}
               </div>
               <div role="gridcell" className={cn('truncate whitespace-nowrap text-xs tabular-nums @max-[480px]:col-start-2 @max-[480px]:row-start-2', !item.due && FROM_SM, item.late ? 'cal-tone-red font-medium text-[var(--ce-text)]' : 'text-fg-2')}>

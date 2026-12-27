@@ -113,7 +113,7 @@ export const AllWorkBoard: React.FC<AllWorkBoardProps> = ({
                 const archived = isTaskArchived(task, projects);
                 const blocked = isBlocked(task, allItems);
                 const late = isTaskOverdue(task.dueDate, task.completed, task.status);
-                const assignee = getUser(task.assigneeId);
+                const assignee = task.assigneeId ? getUser(task.assigneeId) : null;
                 const currentIndex = columnOf(task);
                 return (
                   <article

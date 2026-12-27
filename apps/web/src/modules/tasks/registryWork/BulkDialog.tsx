@@ -31,13 +31,13 @@ export const BulkDialog: React.FC<BulkDialogProps> = ({
   onApply,
 }) => {
   const { users } = useAchilles();
-  const [assigneeId, setAssigneeId] = useState('');
+  const [assigneeId, setAssigneeId] = useState('__keep__');
   const [priority, setPriority] = useState<TaskPriority | ''>('');
   const [error, setError] = useState('');
 
   useEffect(() => {
     if (!open) return;
-    setAssigneeId('');
+    setAssigneeId('__keep__');
     setPriority('');
     setError('');
   }, [open]);
@@ -45,7 +45,8 @@ export const BulkDialog: React.FC<BulkDialogProps> = ({
   const submit = (event: React.FormEvent) => {
     event.preventDefault();
     const patch: BulkPatch = {};
-    if (assigneeId) patch.assigneeId = assigneeId;
+    if (assigneeId === '__none__') patch.assigneeId = null;
+    else if (assigneeId !== '__keep__') patch.assigneeId = assigneeId;
     if (priority) patch.priority = priority;
     const problem = onApply(patch);
     if (problem) {
@@ -71,7 +72,8 @@ export const BulkDialog: React.FC<BulkDialogProps> = ({
               <label className={labelClass}>
                 <span>Assignee</span>
                 <select value={assigneeId} onChange={(event) => setAssigneeId(event.target.value)} className={inputClass}>
-                  <option value="">Keep existing</option>
+                  <option value="__keep__">Keep existing</option>
+                  <option value="__none__">Unassigned</option>
                   {users.map((user) => (
                     <option key={user.id} value={user.id}>
                       {user.name}

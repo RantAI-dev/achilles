@@ -27,13 +27,14 @@ describe('work items client', () => {
         projectId: ['a', 'b'],
         category: 'todo',
         isBlocked: true,
+        isUnassigned: true,
         archive: 'include',
         sort: '-dueOn',
         limit: 20,
         cursor: 'cur',
       }),
     ).toBe(
-      '/v1/work-items?q=launch&focusKind=project&focusId=p1&projectId=a&projectId=b&category=todo&isBlocked=true&archive=include&sort=-dueOn&limit=20&cursor=cur',
+      '/v1/work-items?q=launch&focusKind=project&focusId=p1&projectId=a&projectId=b&category=todo&isBlocked=true&isUnassigned=true&archive=include&sort=-dueOn&limit=20&cursor=cur',
     );
   });
 

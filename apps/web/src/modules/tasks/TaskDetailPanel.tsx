@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AlertCircle, ArrowUp, ArrowUpRight, Plus, X } from 'lucide-react';
+import { Button } from '../../components/ui/button';
 import type { CalendarHolidayMarker } from '../../components/ui/calendar';
 import { CompleteCheck } from '../../components/ui/CompleteCheck';
 import { DatePicker } from '../../components/ui/date-picker';
@@ -162,17 +163,27 @@ export const TaskDetailPanel: React.FC<TaskDetailPanelProps> = ({
       aria-label="Priority"
     />
   );
+  const assigneeSelectOptions = assigneeOptions.some((o) => o.value === '__unassigned__')
+    ? assigneeOptions
+    : [{ value: '__unassigned__', label: 'Unassigned' }, ...assigneeOptions];
   const assigneeField = (
-    <Select
-      variant="property"
-      className={chip}
-      value={task.assigneeId}
-      onValueChange={(assigneeId) => set({ assigneeId })}
-      options={assigneeOptions}
-      renderValue={(_, v) => <Person id={v} getUser={getUserById} />}
-      renderOption={(o) => <Person id={o.value} getUser={getUserById} />}
-      aria-label="Assignee"
-    />
+    <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+      <Select
+        variant="property"
+        className={chip}
+        value={task.assigneeId ?? '__unassigned__'}
+        onValueChange={(assigneeId) => set({ assigneeId: assigneeId === '__unassigned__' ? null : assigneeId })}
+        options={assigneeSelectOptions}
+        renderValue={(_, v) => <Person id={v} getUser={getUserById} />}
+        renderOption={(o) => <Person id={o.value} getUser={getUserById} />}
+        aria-label="Assignee"
+      />
+      {!task.assigneeId && (
+        <Button type="button" variant="outline" size="sm" onClick={() => set({ assigneeId: currentUser.id })} className="h-7 px-2 text-xs">
+          Assign to me
+        </Button>
+      )}
+    </div>
   );
   const dueField = (
     <DatePicker

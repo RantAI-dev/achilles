@@ -22,7 +22,7 @@ export interface CreateWorkDefaults {
   projectId?: string;
   parentId?: string;
   typeName?: string;
-  assigneeId?: string;
+  assigneeId?: string | null;
   teamId?: string;
 }
 
@@ -54,7 +54,12 @@ function blankDraft(
     defaults.typeName && typeNames.includes(defaults.typeName) ? defaults.typeName : 'Task';
   const parent = defaults.parentId ? surface.items.find((item) => item.id === defaults.parentId) : undefined;
   const teamId = defaults.teamId && allowed.teamIds.has(defaults.teamId) ? defaults.teamId : '';
-  const assigneeId = defaults.assigneeId && allowed.userIds.has(defaults.assigneeId) ? defaults.assigneeId : actorId;
+  const assigneeId =
+    defaults.assigneeId !== undefined
+      ? defaults.assigneeId && allowed.userIds.has(defaults.assigneeId)
+        ? defaults.assigneeId
+        : ''
+      : actorId;
   return {
     title: '',
     typeName,
@@ -220,7 +225,7 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
       workType: info.workType,
       projectId: draft.projectId || undefined,
       parentId: draft.parentId || undefined,
-      assigneeId: draft.assigneeId,
+      assigneeId: draft.assigneeId || null,
       priority: draft.priority,
       status: draft.status,
       startDate: draft.startDate || '',
@@ -349,6 +354,7 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
               <label className={labelClass}>
                 <span>Assignee</span>
                 <select value={draft.assigneeId} onChange={(event) => set('assigneeId', event.target.value)} className={inputClass}>
+                  <option value="">Unassigned</option>
                   {visibleUsers.map((user) => (
                     <option key={user.id} value={user.id}>
                       {user.name}

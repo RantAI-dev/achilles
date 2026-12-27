@@ -2,6 +2,7 @@ import React from 'react';
 import { useIsPhone } from '../../../lib/phone';
 import { cn } from '../../../lib/cn';
 import { PRIORITY_TEXT, PriorityIcon } from '../taskVisuals';
+import { UnassignedAvatar } from '../UnassignedMark';
 import { TypeCheck } from './TypeCheck';
 import { OutlineStatus, ProjectCell, TeamCell, type OutlineItem } from './WorkOutline';
 
@@ -167,7 +168,7 @@ export const WorkTable: React.FC<WorkTableProps> = (props) => {
                       <span className="sr-only">{item.person.name}</span>
                     </span>
                   ) : (
-                    <span className="text-fg-3" title="Unassigned"><span aria-hidden="true">–</span><span className="sr-only">Unassigned</span></span>
+                    <UnassignedAvatar size="xs" />
                   )}
                 </Cell>
                 <Cell className={dueClass(item)}>

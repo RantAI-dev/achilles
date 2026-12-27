@@ -276,7 +276,8 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
                   onChange={(event) => set('assigneeId', event.target.value)}
                   className={inputClass}
                 >
-                  {!assigneeInList && (
+                  <option value="">Unassigned</option>
+                  {draft.assigneeId !== '' && !assigneeInList && (
                     <option value={draft.assigneeId}>
                       {draft.assigneeId === app.currentUser.id ? app.currentUser.name : 'Selected person'}
                     </option>
