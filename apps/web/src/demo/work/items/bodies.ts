@@ -114,7 +114,7 @@ export interface NewWorkItemInput {
   projectId: string | null;
   teamId: string | null;
   parentId: string | null;
-  assigneeId: string;
+  assigneeId: string | null;
   priority: string;
   startOn: string | null;
   dueOn: string | null;
@@ -126,12 +126,13 @@ export interface NewWorkItemInput {
   acceptance: string;
   labels: string[];
   checklist: string[];
+  imageBlobIds: string[];
 }
 
 const NEW_ITEM_KEYS = new Set([
   'title', 'typeKey', 'projectId', 'teamId', 'parentId', 'assigneeId', 'priority', 'startOn',
   'dueOn', 'publishOn', 'productIds', 'featureIds', 'fieldValues', 'description', 'acceptance',
-  'labels', 'checklist',
+  'labels', 'checklist', 'imageBlobIds',
 ]);
 
 export function parseNewWorkItem(obj: Record<string, unknown>): { ok: true; value: NewWorkItemInput } | { ok: false; errors: FieldError[] } {
@@ -139,7 +140,7 @@ export function parseNewWorkItem(obj: Record<string, unknown>): { ok: true; valu
   unknownAt(obj, NEW_ITEM_KEYS, '', errors);
   const title = requiredString(obj, 'title', errors);
   const typeKey = requiredString(obj, 'typeKey', errors);
-  const assigneeId = requiredString(obj, 'assigneeId', errors);
+  const assigneeId = optionalNullableString(obj, 'assigneeId', errors);
   const projectId = optionalNullableString(obj, 'projectId', errors);
   const teamId = optionalNullableString(obj, 'teamId', errors);
   const parentId = optionalNullableString(obj, 'parentId', errors);
@@ -153,6 +154,7 @@ export function parseNewWorkItem(obj: Record<string, unknown>): { ok: true; valu
   const featureIds = stringArray(obj, 'featureIds', errors, false);
   const labels = stringArray(obj, 'labels', errors, false);
   const checklist = stringArray(obj, 'checklist', errors, false);
+  const imageBlobIds = stringArray(obj, 'imageBlobIds', errors, false);
   let fieldValues: Record<string, unknown> = {};
   if ('fieldValues' in obj) {
     if (!isRecord(obj.fieldValues)) wrongType(errors, '/fieldValues', 'fieldValues', 'an object');
@@ -164,6 +166,7 @@ export function parseNewWorkItem(obj: Record<string, unknown>): { ok: true; valu
     value: {
       title, typeKey, projectId, teamId, parentId, assigneeId, priority, startOn, dueOn,
       publishOn, productIds, featureIds, fieldValues, description, acceptance, labels, checklist,
+      imageBlobIds,
     },
   };
 }
@@ -173,7 +176,8 @@ export interface WorkItemChangesInput {
   description?: string;
   acceptance?: string;
   priority?: string;
-  assigneeId?: string;
+  assigneeId?: string | null;
+  assigneeIdPresent: boolean;
   teamId?: string | null;
   teamIdPresent: boolean;
   startOn?: string | null;
@@ -196,6 +200,7 @@ const CHANGE_KEYS = new Set([
 
 export function emptyChanges(): WorkItemChangesInput {
   return {
+    assigneeIdPresent: false,
     teamIdPresent: false,
     startOnPresent: false,
     dueOnPresent: false,
@@ -211,13 +216,13 @@ export function parseChanges(value: unknown, prefix: string, errors: FieldError[
     return changes;
   }
   unknownAt(value, CHANGE_KEYS, prefix, errors);
-  for (const key of ['title', 'description', 'acceptance', 'priority', 'assigneeId'] as const) {
+  for (const key of ['title', 'description', 'acceptance', 'priority'] as const) {
     if (key in value && value[key] !== null) {
       if (typeof value[key] !== 'string') wrongType(errors, `${prefix}/${key}`, key, 'a string');
       else changes[key] = value[key] as string;
     }
   }
-  const presentFields = ['teamId', 'startOn', 'dueOn', 'publishOn', 'publishedAt'] as const;
+  const presentFields = ['assigneeId', 'teamId', 'startOn', 'dueOn', 'publishOn', 'publishedAt'] as const;
   for (const key of presentFields) {
     if (!(key in value)) continue;
     const raw = value[key];
@@ -253,7 +258,7 @@ export function changesEmpty(changes: WorkItemChangesInput): boolean {
     changes.description === undefined &&
     changes.acceptance === undefined &&
     changes.priority === undefined &&
-    changes.assigneeId === undefined &&
+    !changes.assigneeIdPresent &&
     !changes.teamIdPresent &&
     !changes.startOnPresent &&
     !changes.dueOnPresent &&
@@ -439,11 +444,12 @@ export function parsePromoteObject(obj: Record<string, unknown>): { ok: true; va
   return { ok: true, value: { expectedVersion } };
 }
 
-const COMMENT_KEYS = new Set(['body', 'replyToId', 'attachmentIds']);
+const COMMENT_KEYS = new Set(['body', 'replyToId', 'attachmentIds', 'mentionIds']);
 export interface NewWorkCommentInput {
   body: string;
   replyToId: string | null;
   attachmentIds: string[];
+  mentionIds: string[];
 }
 
 export function parseNewWorkComment(obj: Record<string, unknown>): { ok: true; value: NewWorkCommentInput } | { ok: false; errors: FieldError[] } {
@@ -452,8 +458,9 @@ export function parseNewWorkComment(obj: Record<string, unknown>): { ok: true; v
   const body = requiredString(obj, 'body', errors);
   const replyToId = optionalNullableString(obj, 'replyToId', errors);
   const attachmentIds = stringArray(obj, 'attachmentIds', errors, false);
+  const mentionIds = stringArray(obj, 'mentionIds', errors, false);
   if (errors.length > 0) return { ok: false, errors };
-  return { ok: true, value: { body, replyToId, attachmentIds } };
+  return { ok: true, value: { body, replyToId, attachmentIds, mentionIds } };
 }
 
 const WATCHERS_KEYS = new Set(['userIds']);

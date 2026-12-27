@@ -27,7 +27,8 @@ export interface ValidatedChanges {
   description?: string;
   acceptance?: string;
   priority?: string;
-  assigneeId?: string;
+  assigneeIdPresent: boolean;
+  assigneeId?: string | null;
   teamIdPresent: boolean;
   teamId?: string | null;
   startOnPresent: boolean;
@@ -57,12 +58,13 @@ export function validateChangesDomain(
   }
   if (
     work.caller.role === 'guest' &&
-    (changes.assigneeId !== undefined || changes.teamIdPresent || changes.isArchived !== undefined)
+    (changes.assigneeIdPresent || changes.teamIdPresent || changes.isArchived !== undefined)
   ) {
     return { ok: false, response: denied(work.ctx.requestId) };
   }
 
   const out: ValidatedChanges = {
+    assigneeIdPresent: changes.assigneeIdPresent,
     teamIdPresent: changes.teamIdPresent,
     startOnPresent: changes.startOnPresent,
     dueOnPresent: changes.dueOnPresent,
@@ -92,10 +94,14 @@ export function validateChangesDomain(
     if (!checked.ok) return { ok: false, response: invalidFieldResponse(work, checked.error.field) };
     out.priority = checked.value;
   }
-  if (changes.assigneeId !== undefined) {
-    const id = parseUuid(changes.assigneeId);
-    if (!id) return { ok: false, response: invalidField(work.ctx.requestId, `${prefix}/assigneeId`) };
-    out.assigneeId = id;
+  if (changes.assigneeIdPresent) {
+    if (changes.assigneeId === null || changes.assigneeId === undefined) {
+      out.assigneeId = null;
+    } else {
+      const id = parseUuid(changes.assigneeId);
+      if (!id) return { ok: false, response: invalidField(work.ctx.requestId, `${prefix}/assigneeId`) };
+      out.assigneeId = id;
+    }
   }
   if (changes.teamIdPresent) {
     if (changes.teamId === null || changes.teamId === undefined) {
@@ -189,7 +195,7 @@ export function computeNext(
   if (row.isArchived && changes.isArchived !== false) {
     return { ok: false, response: conflictResponse(work) };
   }
-  if (changes.assigneeId !== undefined) {
+  if (changes.assigneeIdPresent && changes.assigneeId !== null && changes.assigneeId !== undefined) {
     const assigneeError = validateAssignee(work, changes.assigneeId, row.projectId ?? null, `${prefix}/assigneeId`);
     if (assigneeError) return { ok: false, response: assigneeError };
   }
@@ -210,7 +216,7 @@ export function computeNext(
       description: changes.description ?? row.description,
       acceptance: changes.acceptance ?? row.acceptance,
       priority: changes.priority ?? row.priority,
-      assigneeId: changes.assigneeId ?? row.assigneeId ?? null,
+      assigneeId: changes.assigneeIdPresent ? changes.assigneeId ?? null : row.assigneeId ?? null,
       teamId: changes.teamIdPresent ? changes.teamId ?? null : row.teamId ?? null,
       startOn: nextStart,
       dueOn: nextDue,

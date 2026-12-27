@@ -127,6 +127,36 @@ export function isProjectVisible(
   return member || team;
 }
 
+/** Evaluates `achilles_tasks::access::item_read_for` for any org member. */
+export function canUserReadItem(
+  store: DemoStore,
+  state: WorkState,
+  orgId: string,
+  item: WorkItem,
+  userId: string,
+  role: OrgRole,
+): boolean {
+  if (item.projectId) {
+    return isProjectVisible(store, state, orgId, item.projectId, userId, role);
+  }
+  const admin = role === 'admin' || role === 'owner';
+  const guest = role === 'guest';
+  if (item.assigneeId !== null && item.assigneeId === userId) return true;
+  if (item.reporterId === userId) return true;
+  if (admin) return true;
+  if (guest) return false;
+  if (item.teamId) {
+    const team = store.teams.get(item.teamId);
+    if (team && team.orgId === orgId && team.leadId === userId) return true;
+  }
+  if (!item.teamId && item.category === 'triage') {
+    for (const team of store.teams.values()) {
+      if (team.orgId === orgId && team.leadId === userId) return true;
+    }
+  }
+  return false;
+}
+
 export function requireProjectRead(
   work: WorkScope,
   projectId: string,
