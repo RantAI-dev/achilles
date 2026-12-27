@@ -58,6 +58,8 @@ import { CreateWorkDialog } from './CreateWorkDialog';
 import { buildOutline, foldableItems, OutlineToggleAll, useOutlineFold } from '../../workOutline';
 import { outlineSource } from './itemOutline';
 import { useItemMutations } from './useItemMutations';
+import { useRankQueue } from './useRankQueue';
+import { reorderDisabledReason } from '../../manualOrder';
 import { WorkDetailPanel } from './WorkDetailPanel';
 import { BulkEditDialog } from './BulkEditDialog';
 import { SavedViewsControls } from './SavedViewsControls';
@@ -71,6 +73,7 @@ export interface ServerItemsProps {
   productId?: string;
   teamId?: string;
   openOnly?: boolean;
+  backlog?: boolean;
   itemId?: string;
   onOpen: (itemId: string | null) => void;
   mine?: boolean;
@@ -93,7 +96,7 @@ function ServerItemsApi(props: ServerItemsProps) {
   );
   const [filters, setFilters] = useState<WorkFilterState>(DEFAULT_FILTERS);
   const [layout, setLayout] = useState<WorkLayout>('List');
-  const [sort, setSort] = useState<WorkSort>('Due date');
+  const [sort, setSort] = useState<WorkSort>(props.backlog ? 'Manual order' : 'Due date');
   const [columns, setColumns] = useState<ColumnPrefs>({ ...DEFAULT_COLUMNS });
   const [explorer, setExplorer] = useState<Explorer>(() => emptyExplorer());
   const [loadAllRequested, setLoadAllRequested] = useState(false);
@@ -108,7 +111,7 @@ function ServerItemsApi(props: ServerItemsProps) {
     openOnly && !filters.category ? { ...filters, category: 'open' } : filters,
   [openOnly, filters]);
   const itemsQuery = useWorkItemsList(context, listFilters, sort);
-  const items = useMemo<SummaryWithFacets[]>(
+  const serverItems = useMemo<SummaryWithFacets[]>(
     () =>
       flattenPages<SummaryWithFacets>(itemsQuery.data?.pages ?? []).filter(
         (item) => (!personalBucket || inPersonalBucket(item, personalBucket, today))
@@ -117,6 +120,9 @@ function ServerItemsApi(props: ServerItemsProps) {
       ),
     [itemsQuery.data, filters.category, openOnly, personalBucket, today],
   );
+  const serverIds = useMemo(() => serverItems.map((item) => item.id), [serverItems]);
+  const { rankError, enqueueMove, orderedItems } = useRankQueue(serverIds, setLiveMessage);
+  const items = useMemo(() => orderedItems(serverItems), [orderedItems, serverItems]);
   const projects = useMemo<WorkProject[]>(
     () => flattenPages<WorkProject>(projectsQuery.data?.pages ?? []),
     [projectsQuery.data],
@@ -333,6 +339,16 @@ function ServerItemsApi(props: ServerItemsProps) {
     !refusedList;
 
   const displayItems = displayReady && !refusedList ? filteredItems : [];
+  const reorderReason = reorderDisabledReason({
+    sort,
+    hasFilter: emptyFiltered,
+    canEdit: !isGuest,
+    hasExplorerOrder: explorer.order.length > 0,
+  });
+  const reorder = useMemo(
+    () => ({ enabled: !reorderReason, disabledReason: reorderReason, onMove: enqueueMove }),
+    [reorderReason, enqueueMove],
+  );
 
   return (
     <div className="relative flex h-full min-h-0 w-full min-w-0 text-foreground">
@@ -398,12 +414,12 @@ function ServerItemsApi(props: ServerItemsProps) {
         <p aria-live="polite" className="sr-only">
           {liveMessage}
         </p>
-        {boardError && (
+        {(boardError || rankError) && (
           <p
             role="alert"
             className="cal-tone-red rounded-md bg-[var(--ce-bg)] px-3 py-2 text-xs text-[var(--ce-text)]"
           >
-            {boardError}
+            {boardError || rankError}
           </p>
         )}
 
@@ -470,6 +486,7 @@ function ServerItemsApi(props: ServerItemsProps) {
               onOpen={(id) => onOpen(id)}
               transitioningId={boardPendingId}
               onTransition={(item, category) => void runBoardTransition(item, category)}
+              reorder={reorder}
               refreshError={refreshError}
               onRetryRefresh={() => void itemsQuery.refetch()}
               nextPageError={nextPageError}

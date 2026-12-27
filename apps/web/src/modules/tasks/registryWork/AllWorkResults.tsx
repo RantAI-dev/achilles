@@ -5,7 +5,7 @@ import { GroupedResults } from '../workQuery/ui';
 import { AllWorkBoard } from './AllWorkBoard';
 import { AllWorkList } from './AllWorkList';
 import { AllWorkTimeline } from './AllWorkTimeline';
-import type { OutlineFold } from '../workOutline';
+import type { OutlineFold, OutlineReorder } from '../workOutline';
 import type { ColumnPrefs, CustomWorkType, Layout } from './types';
 
 export interface AllWorkResultsProps {
@@ -32,6 +32,7 @@ export interface AllWorkResultsProps {
   pool: TaskItem[];
   canAddChild: (task: TaskItem) => boolean;
   onAddChild: (task: TaskItem) => void;
+  reorder?: OutlineReorder;
 }
 
 export const AllWorkResults: React.FC<AllWorkResultsProps> = ({
@@ -56,6 +57,7 @@ export const AllWorkResults: React.FC<AllWorkResultsProps> = ({
   pool,
   canAddChild,
   onAddChild,
+  reorder,
 }) => {
   const itemsOf = (some: QueryRow[]) =>
     some.map((row) => itemById.get(row.id)).filter((item): item is TaskItem => !!item);
@@ -86,6 +88,7 @@ export const AllWorkResults: React.FC<AllWorkResultsProps> = ({
               pool={groups.length > 0 ? items : pool}
               canAddChild={canAddChild}
               onAddChild={onAddChild}
+              reorder={reorder}
             />
           )}
           {layout === 'Board' && (
@@ -99,6 +102,7 @@ export const AllWorkResults: React.FC<AllWorkResultsProps> = ({
               onToggleSelect={onToggleSelect}
               onOpen={onOpen}
               onMove={onMove}
+              reorder={reorder}
               compact={groups.length > 0}
             />
           )}

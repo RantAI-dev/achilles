@@ -19,6 +19,7 @@ export type NewWorkItem = Schemas['NewWorkItem'];
 export type PatchWorkItem = Schemas['PatchWorkItem'];
 export type MoveWorkItem = Schemas['MoveWorkItem'];
 export type ReparentWorkItem = Schemas['ReparentWorkItem'];
+export type RankWorkItem = Schemas['RankWorkItem'];
 export type TransitionWorkItem = Schemas['TransitionWorkItem'];
 export type ReplaceWorkLinks = Schemas['ReplaceWorkLinks'];
 export type BulkEditWorkItems = Schemas['BulkEditWorkItems'];
@@ -244,6 +245,17 @@ export function createWorkItemsClient(transport: Transport) {
     ): Promise<WorkItemDetail> {
       return transport.request<WorkItemDetail>(
         writeRequest('POST', `${itemPath(itemId)}/reparent`, body, options, false, signal),
+      );
+    },
+
+    rankWorkItem(
+      itemId: string,
+      body: RankWorkItem,
+      options?: RequestOptions,
+      signal?: AbortSignal,
+    ): Promise<void> {
+      return transport.request<void>(
+        writeRequest('POST', `${itemPath(itemId)}/rank`, body, options, false, signal),
       );
     },
 

@@ -7,6 +7,7 @@ import { cn } from '../../lib/cn';
 import { formatDateRange } from '../../lib/taskDates';
 import type { TaskItem, TaskProject, TaskSprint, UserProfile } from '../../types/achilles';
 import { TaskListTable } from './TaskListTable';
+import type { OutlineReorder } from './workOutline';
 import { ptsText } from './taskVisuals';
 
 const points = (items: TaskItem[]) => items.reduce((sum, t) => sum + (t.storyPoints ?? 0), 0);
@@ -76,6 +77,7 @@ export interface TaskBacklogProps {
   onCompleteSprint: (id: string) => void;
   onCreateSprint: (name: string, goal: string) => void;
   nextSprintName: string;
+  reorder?: OutlineReorder;
 }
 
 /**
@@ -204,6 +206,7 @@ export const TaskBacklog: React.FC<TaskBacklogProps> = (p) => {
                   showProject={false}
                   extraColumns={extraColumns}
                   headerless={s.key !== firstWithRows}
+                  reorder={p.reorder}
                   empty={null}
                 />
               ))}

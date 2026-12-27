@@ -3,7 +3,7 @@ import type { Explorer } from '../workQuery/contract';
 
 export type Layout = 'List' | 'Board' | 'Timeline';
 export type GroupKey = '' | 'Project' | 'Team' | 'Assignee' | 'Type' | 'Status';
-export type SortKey = 'Due date' | 'Priority' | 'Title' | 'Key';
+export type SortKey = 'Manual order' | 'Due date' | 'Priority' | 'Title' | 'Key';
 export type ArchiveFilter = 'hide' | 'include' | 'only';
 
 export interface WorkFilters {

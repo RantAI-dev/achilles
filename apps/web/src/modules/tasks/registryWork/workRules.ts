@@ -2,6 +2,7 @@ import type { TaskItem, TaskProject, TaskStatus, Team, UserProfile } from '../..
 import { canChangeWorkItem } from '../connectedWork/itemRules';
 import { formatTaskDueDate } from '../../../lib/taskDates';
 import { pendingPrerequisite, workChangeError, workParent } from '../../../lib/workHierarchy';
+import { sortByManualOrder } from './manualRankStore';
 import type { ContextKey, WorkTeams } from '../workTeams/contract';
 import type { Choice, Field } from '../workQuery/contract';
 import { buildSavedViewDefinition } from './explorerState';
@@ -309,7 +310,8 @@ export function filterItems(items: TaskItem[], filters: WorkFilters, lookups: Fi
 
 const PRIORITY_RANK: Record<string, number> = { urgent: 0, high: 1, medium: 2, low: 3 };
 
-export function sortItems(items: TaskItem[], sort: string): TaskItem[] {
+export function sortItems(items: TaskItem[], sort: string, manualOrder: readonly string[] = []): TaskItem[] {
+  if (sort === 'Manual order') return sortByManualOrder(items, manualOrder);
   const byKey = (a: TaskItem, b: TaskItem) =>
     (a.key ?? a.id).localeCompare(b.key ?? b.id, undefined, { numeric: true });
   return [...items].sort((a, b) => {
