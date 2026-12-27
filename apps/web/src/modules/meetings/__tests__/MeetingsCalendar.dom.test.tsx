@@ -15,6 +15,7 @@ import { addDays, getTodayIso } from '../../../lib/schedule';
 import { AchillesProvider } from '../../../store/AchillesContext';
 import { resetAllStores } from '../../../store/resetRegistry';
 import { expectAbsent } from '../../../test/expectAbsent';
+import { MeetingsSidebarSection } from '../../../components/layout/MeetingsSidebarSection';
 import { MeetingsModule } from '../MeetingsModule';
 import { setActiveMeetingId } from '../state/meetingsNav';
 
@@ -38,6 +39,8 @@ function mount(demo: ReturnType<typeof createDemoRuntime>) {
               loadInitialSnapshot: () => ({ ...seedWorkspaceDataSource.loadInitialSnapshot(), defaultUserId: ALEX_ID }),
             }}
           >
+            {/* New Meeting lives in the list's top row. */}
+            <MeetingsSidebarSection />
             <MeetingsModule />
             <Toaster />
           </AchillesProvider>

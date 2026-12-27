@@ -1,5 +1,5 @@
 import React from 'react';
-import { MonitorUp, Users } from 'lucide-react';
+import { FileText, MonitorUp, Users } from 'lucide-react';
 import type { MeetingDetail } from '../../api/clients/meetings';
 import { UserAvatar } from '../../components/ui/UserAvatar';
 import type { UserProfile } from '../../types/achilles';
@@ -57,6 +57,20 @@ function CoViewButton({ asset, onOpen, className }: { asset: { id: string; title
   );
 }
 
+/** The meeting doc during the call: a small pill over the stage, so it never covers a tile. */
+function CoViewPill({ asset, onOpen }: { asset: { id: string; title: string }; onOpen: (id: string) => void }) {
+  return (
+    <button
+      type="button"
+      onClick={() => onOpen(asset.id)}
+      className="inline-flex h-8 max-w-xs items-center gap-2 rounded-full bg-zinc-900/80 pl-2.5 pr-3 text-[13px] text-zinc-100 backdrop-blur-md transition-[transform,background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] hover:bg-zinc-800 active:scale-[0.97] cursor-pointer"
+    >
+      <FileText aria-hidden className="h-4 w-4 shrink-0 text-zinc-400" />
+      <span className="truncate">{asset.title}</span>
+    </button>
+  );
+}
+
 /**
  * The stage area of the meeting page. Connected, it is the StageView (layouts, tiles, screen
  * share). Waiting, declined, locked, removed and ended show their views; before join it shows the
@@ -100,7 +114,8 @@ export const MeetingStage: React.FC<MeetingStageProps> = ({
           onViewChange={onViewChange}
           hostUserId={meeting.hostId}
         />
-        {(effectiveRecording?.isActive || local?.screenSharing) && (
+        {/* Top left, where no tile puts a badge: REC, your share, and the meeting doc. */}
+        {(effectiveRecording?.isActive || local?.screenSharing || coViewAsset) && (
           <div className="absolute left-3 top-3 z-20 flex flex-wrap items-center gap-2">
             {effectiveRecording?.isActive && <RecordingIndicator recording={effectiveRecording} />}
             {local?.screenSharing && (
@@ -108,10 +123,8 @@ export const MeetingStage: React.FC<MeetingStageProps> = ({
                 Sharing screen
               </span>
             )}
+            {coViewAsset && <CoViewPill asset={coViewAsset} onOpen={onOpenAsset} />}
           </div>
-        )}
-        {coViewAsset && (
-          <CoViewButton asset={coViewAsset} onOpen={onOpenAsset} className="absolute right-3 top-3 z-10 max-w-xs" />
         )}
       </div>
     );

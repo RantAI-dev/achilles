@@ -92,9 +92,11 @@ export const MeetingControlBar: React.FC<MeetingControlBarProps> = ({
   const { phase, session, snapshot, join, leave } = sessionState;
   const { showToast } = useAchilles();
   const wideViewport = useMediaQuery('(min-width: 640px)');
-  // The bar's own width decides, because the stage shares the row with the side panel.
+  // The bar's own width decides, because the stage shares the row with the side panel. Below
+  // 960 px (a laptop with a panel open) share, record, react, hand, layout and fullscreen move
+  // into More, so nothing is cut off.
   const bar = useElementSize<HTMLDivElement>();
-  const wide = bar.size.width > 0 ? bar.size.width >= 720 : wideViewport;
+  const wide = bar.size.width > 0 ? bar.size.width >= 960 : wideViewport;
   // On a phone the right zone (participants, host menu) takes a second row instead of overflowing.
   const narrow = bar.size.width > 0 && bar.size.width < 480;
   const { deviceChoice } = sessionState;
@@ -200,6 +202,7 @@ export const MeetingControlBar: React.FC<MeetingControlBarProps> = ({
         label="Leave"
         aria-label="Leave meeting"
         danger
+        className="min-w-14"
         joined={hostMenu ? 'start' : null}
         onClick={() => void leave()}
       />
@@ -224,7 +227,7 @@ export const MeetingControlBar: React.FC<MeetingControlBarProps> = ({
       data-controls
       className={cn(
         narrow ? 'flex-wrap justify-center gap-y-2' : 'justify-between',
-        '@container relative flex items-center gap-2 border-t border-white/10 bg-zinc-950 px-3 py-2.5',
+        '@container relative flex items-center gap-2 bg-zinc-950 px-4 py-3',
         'transition-opacity duration-200 motion-reduce:transition-none',
         !controlsVisible && 'pointer-events-none opacity-0'
       )}
@@ -239,7 +242,7 @@ export const MeetingControlBar: React.FC<MeetingControlBarProps> = ({
       )}
 
       <div className={cn('min-w-0 flex-1 basis-0 justify-start', narrow ? 'hidden' : 'flex')}>
-        <MeetingBarTitle title={meeting.title} />
+        <MeetingBarTitle count={participantCount} />
       </div>
 
       <div className="flex shrink-0 items-center justify-center gap-2">
