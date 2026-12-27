@@ -11,6 +11,7 @@ import { emptyDataSource } from '../../../../data/emptySnapshot';
 import { AchillesProvider } from '../../../../store/AchillesContext';
 import { resetAllStores } from '../../../../store/resetRegistry';
 import { TasksModule } from '../../TasksModule';
+import { openNotificationTarget } from '../../../../lib/notifications/targetNav';
 import { localDay } from '../../workQuery/contract';
 import { createMockServer, TASK_ID, OWNER_ID, STANDALONE_ID } from '../items/__tests__/mockServer';
 
@@ -64,4 +65,35 @@ it('applies personal buckets across all pages and retains them when opening a re
   expectAbsent(screen.queryByText('Personal follow-up'));
   expectAbsent(screen.queryByText('Ship brief'));
   expect(server.requests.some(r => r.search.has('cursor'))).toBe(true);
+}, 20000);
+
+it('opens a work_item notification in ServerWork and shows an unavailable panel when it cannot be opened', async () => {
+  const server = createMockServer({});
+  mount(server, '/tasks?view=all');
+  expect(await screen.findByText('Review onboarding copy')).toBeTruthy();
+
+  act(() => {
+    openNotificationTarget(
+      {
+        kind: 'work_assigned',
+        isRestricted: false,
+        target: { type: 'work_item', id: TASK_ID, parentId: null },
+      },
+      () => {},
+    );
+  });
+  expect(await screen.findByRole('complementary', { name: 'WRK-2 details' })).toBeTruthy();
+
+  act(() => {
+    openNotificationTarget(
+      {
+        kind: 'work_comment',
+        isRestricted: false,
+        target: { type: 'work_item', id: '0193b2c4-9999-7999-8999-999999999999', parentId: null },
+      },
+      () => {},
+    );
+  });
+  expect(await screen.findByText('Work item unavailable')).toBeTruthy();
+  expect(await screen.findByText('This work item is not available.')).toBeTruthy();
 }, 20000);

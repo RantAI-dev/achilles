@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
+import { ArrowRightLeft, AtSign, Bell, MessageSquare, UserCheck } from 'lucide-react';
 import type { ActorView, NotificationView } from '../../../components/notifications/types';
-import { describeNotification } from '../describe';
+import { describeNotification, notificationIcon, notificationKindIcon } from '../describe';
 
 function makeNotification(overrides: Partial<NotificationView> = {}): NotificationView {
   return {
@@ -216,5 +217,69 @@ describe('describeNotification for a meeting invite', () => {
       title: 'Jordan Lee invited you to a meeting',
       body: 'Budget sign-off',
     });
+  });
+});
+
+describe('describeNotification for work kinds', () => {
+  it('describes work_assigned, work_mention, work_comment (single & grouped), and work_status', () => {
+    expect(
+      describeNotification(
+        makeNotification({ kind: 'work_assigned', source: 'work', preview: 'WRK-1 Ship it' }),
+        ALICE
+      )
+    ).toEqual({
+      title: 'Alice Chen assigned you a work item',
+      body: 'WRK-1 Ship it',
+    });
+
+    expect(
+      describeNotification(
+        makeNotification({ kind: 'work_mention', source: 'work', preview: 'WRK-1: Look here' }),
+        ALICE
+      )
+    ).toEqual({
+      title: 'Alice Chen mentioned you on a work item',
+      body: 'WRK-1: Look here',
+    });
+
+    expect(
+      describeNotification(
+        makeNotification({ kind: 'work_comment', source: 'work', count: 1, preview: 'WRK-1: Ready' }),
+        ALICE
+      )
+    ).toEqual({
+      title: 'Alice Chen commented on a work item',
+      body: 'WRK-1: Ready',
+    });
+
+    expect(
+      describeNotification(
+        makeNotification({ kind: 'work_comment', source: 'work', count: 3, preview: 'WRK-1: Latest' }),
+        ALICE
+      )
+    ).toEqual({
+      title: '3 new comments on a work item',
+      body: 'WRK-1: Latest',
+    });
+
+    expect(
+      describeNotification(
+        makeNotification({ kind: 'work_status', source: 'work', preview: 'WRK-1 Ship it: In progress' }),
+        ALICE
+      )
+    ).toEqual({
+      title: 'Alice Chen changed the status of a work item',
+      body: 'WRK-1 Ship it: In progress',
+    });
+  });
+
+  it('maps each work notification kind to its dedicated icon and falls back to Bell', () => {
+    expect(notificationKindIcon('work_assigned')).toBe(UserCheck);
+    expect(notificationKindIcon('work_mention')).toBe(AtSign);
+    expect(notificationKindIcon('work_comment')).toBe(MessageSquare);
+    expect(notificationKindIcon('work_status')).toBe(ArrowRightLeft);
+    expect(notificationKindIcon('chat_dm')).toBeNull();
+    expect(notificationIcon('work_assigned')).toBe(UserCheck);
+    expect(notificationIcon('unknown_kind')).toBe(Bell);
   });
 });

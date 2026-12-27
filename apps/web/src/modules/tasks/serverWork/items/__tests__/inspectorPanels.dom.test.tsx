@@ -219,4 +219,51 @@ describe('API-mode Work inspector structure and activity', () => {
     expect(await within(aside).findByText('Looks ready')).toBeTruthy();
     expect((within(aside).getByLabelText('Comment') as HTMLTextAreaElement).value).toBe('');
   });
+
+  it('supports comment @mentions, Ctrl+Enter send, MarkdownView highlights, and preserves mentions on failed send', async () => {
+    const server = createMockServer();
+    const user = userEvent.setup();
+    renderServerItems(server, { props: { itemId: TASK_ID } });
+    const aside = await screen.findByRole('complementary', { name: 'WRK-2 details' });
+    const box = (await within(aside).findByLabelText('Comment')) as HTMLTextAreaElement;
+
+    // Type @ to load /mention-candidates and pick Jordan Member.
+    await user.type(box, 'Check this @Jor');
+    const listbox = await screen.findByRole('listbox', { name: 'People to mention' });
+    expect(within(listbox).getByRole('option', { name: /Jordan Member/ })).toBeTruthy();
+    expect(server.requests.some((r) => r.pathname === `/v1/work-items/${TASK_ID}/mention-candidates`)).toBe(true);
+    await user.keyboard('{Enter}');
+    expect(box.value).toBe('Check this @Jordan Member ');
+
+    // Also pick Taylor Guest, then delete Taylor Guest from text -> only Jordan Member is sent.
+    await user.type(box, '@Tay');
+    const listbox2 = await screen.findByRole('listbox', { name: 'People to mention' });
+    expect(within(listbox2).getByRole('option', { name: /Taylor Guest/ })).toBeTruthy();
+    await user.keyboard('{Enter}');
+    fireEvent.change(box, { target: { value: 'Check this **bold** @Jordan Member please' } });
+
+    // Fail the first send -> text and mentions stay intact.
+    server.setIntercept((req) =>
+      req.method === 'POST' && req.pathname === `/v1/work-items/${TASK_ID}/comments`
+        ? server.apiError(500, 'internal', 'Temporary error')
+        : null,
+    );
+    fireEvent.keyDown(box, { key: 'Enter', ctrlKey: true });
+    expect(await within(aside).findByRole('alert')).toBeTruthy();
+    expect(box.value).toBe('Check this **bold** @Jordan Member please');
+
+    // Retry with Cmd+Enter -> sends mentionIds: [MEMBER_ID] and renders MarkdownView with highlighted mention.
+    server.setIntercept(null);
+    fireEvent.keyDown(box, { key: 'Enter', metaKey: true });
+    await waitFor(() => expect(calls(server, 'POST', `/v1/work-items/${TASK_ID}/comments`)).toHaveLength(2));
+    expect(calls(server, 'POST', `/v1/work-items/${TASK_ID}/comments`)[1]!.body).toEqual({
+      body: 'Check this **bold** @Jordan Member please',
+      mentionIds: [MEMBER_ID],
+    });
+    await waitFor(() => {
+      const highlighted = aside.querySelector(`[data-mention="${MEMBER_ID}"]`);
+      expect(highlighted?.textContent).toBe('@Jordan Member');
+    });
+    expect(aside.querySelector('strong')?.textContent).toBe('bold');
+  }, 20000);
 });
