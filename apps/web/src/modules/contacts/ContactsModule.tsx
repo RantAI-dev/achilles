@@ -60,6 +60,8 @@ export const ContactsModule: React.FC = () => {
     ? open({ kind: 'team', id: teamId, tab: 'contexts' })
     : workTeams.navigate({ kind: 'team', teamId, tab: 'contexts' });
   const teamsDirectory = tab === 'teams' && teamsDirectoryOpen && workTeams.enabled;
+  // The server's own directory page, which has its own search field.
+  const serverDirectory = tab === 'teams' && teamsDirectoryOpen && liveTeams;
   const [search, setSearch] = useState('');
   const visibleTeams = useMemo(
     () => (teamsDirectory ? teams.filter((t) => teamMatchesQuery(t, search)) : []),
@@ -128,7 +130,7 @@ export const ContactsModule: React.FC = () => {
   const listCovered = (isPhone || overlaysList) && !!profile && peopleTab && !showChart;
   // The Search button at the top opens the field. A result opens its profile over the search, and Back
   // returns to the results with the query kept, as in iOS Contacts and Slack.
-  const phoneSearching = isPhone && searchOpen && !showChart;
+  const phoneSearching = isPhone && searchOpen && !showChart && !serverDirectory;
   usePhoneBack(phoneSearching, () => setContactsSearchOpen(false));
   useEffect(() => () => setContactsSearchOpen(false), []);
   useEffect(() => {
@@ -142,7 +144,7 @@ export const ContactsModule: React.FC = () => {
   useEffect(() => {
     if (isPhone && searchOpen && showChart) setChartOpen(false);
   }, [isPhone, searchOpen, showChart, setChartOpen]);
-  const title = teamsDirectory
+  const title = teamsDirectory || serverDirectory
     ? 'Teams'
     : tab === 'agents'
       ? 'AI agents'
@@ -213,7 +215,7 @@ export const ContactsModule: React.FC = () => {
 
   const managingTeam = managingTeamId ? teams.find((t) => t.id === managingTeamId) ?? null : null;
 
-  if (tab === 'teams' && teamsDirectoryOpen && liveTeams) {
+  if (serverDirectory) {
     return <ServerContexts view="directory" open={open} />;
   }
 
