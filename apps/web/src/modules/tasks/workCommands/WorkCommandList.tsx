@@ -132,14 +132,15 @@ const PreviewCard: React.FC<{
             Draft assignee
             <select
               aria-label="Draft assignee"
-              value={currentDraft.assigneeId}
+              value={currentDraft.assigneeId ?? ''}
               onChange={(event) => {
-                const next = { ...currentDraft, assigneeId: event.target.value };
+                const next = { ...currentDraft, assigneeId: event.target.value || null };
                 setLocalDraft(next);
                 onEdit(next);
               }}
               className="mt-1 h-9 w-full rounded-md border border-border bg-background px-2.5 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/40 max-md:h-11"
             >
+              <option value="">Unassigned</option>
               {assignees.map((user) => (
                 <option key={user.id} value={user.id}>
                   {user.name}

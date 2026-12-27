@@ -34,7 +34,13 @@ export function listMockItems(query: URLSearchParams, d: ListItemsDeps): Respons
     }
     for (const teamId of getAll('teamId')) rows = rows.filter((row) => row.teamId === teamId);
     if (query.get('isUnassignedToTeam') === 'true') rows = rows.filter((row) => row.teamId === null);
-    for (const assigneeId of getAll('assigneeId')) rows = rows.filter((row) => row.assigneeId === assigneeId);
+    const assigneeIds = getAll('assigneeId');
+    if (query.get('isUnassigned') === 'true' && assigneeIds.length > 0) {
+      return d.json({ error: { code: 'invalid_request', message: 'Cannot combine isUnassigned and assigneeId.', requestId: 'req-test' } }, 400);
+    }
+    if (query.get('isUnassigned') === 'true') rows = rows.filter((row) => !row.assigneeId);
+    if (query.get('isUnassigned') === 'false') rows = rows.filter((row) => Boolean(row.assigneeId));
+    for (const assigneeId of assigneeIds) rows = rows.filter((row) => row.assigneeId === assigneeId);
     for (const typeKey of getAll('typeKey')) rows = rows.filter((row) => row.typeKey === typeKey);
     const categories = getAll('category');
     if (categories.length > 0) rows = rows.filter((row) => categories.includes(row.category));

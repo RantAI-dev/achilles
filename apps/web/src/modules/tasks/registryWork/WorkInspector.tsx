@@ -301,6 +301,7 @@ export const WorkInspector: React.FC<WorkInspectorProps> = (props) => {
           onOpenProduct={(key) => open({ kind: 'product', id: key.slice('product:'.length) })}
           productLinks={productLinks}
           reporter={reporter}
+          currentUserId={app.currentUser.id}
           workflow={workflow}
         >
           {children}

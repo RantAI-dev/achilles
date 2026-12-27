@@ -49,7 +49,7 @@ export function projectOutlineItems(
     const blocked = !done && !isEpic && (readiness.waiting.length > 0 || readiness.restrictedDependency);
     const publish = publishDateOf(item, delivery);
     const date = publish || item.dueDate;
-    const person = userById.get(item.assigneeId);
+    const person = item.assigneeId ? userById.get(item.assigneeId) : undefined;
     const team = displayTeamName(item, delivery, orgTeams);
     const below = children.get(item.id) ?? [];
     return {

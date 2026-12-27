@@ -1,5 +1,6 @@
 import React from 'react';
 import { ArrowUpRight } from 'lucide-react';
+import { Button } from '../../../components/ui/button';
 import { cn } from '../../../lib/cn';
 import type { TaskItem, TaskProject, TaskSprint, TaskStatus, Team, UserProfile } from '../../../types/achilles';
 import { Prop, Section } from '../taskDetailParts';
@@ -43,6 +44,7 @@ export interface InspectorFieldsProps {
   onOpenProduct: (key: string) => void;
   productLinks: ProductLink[];
   reporter?: UserProfile;
+  currentUserId?: string;
   /** Shown after the properties. */
   workflow?: React.ReactNode;
   children?: React.ReactNode;
@@ -62,6 +64,7 @@ export const InspectorFields: React.FC<InspectorFieldsProps> = ({
   onOpenProduct,
   productLinks,
   reporter,
+  currentUserId,
   workflow,
   children,
 }) => {
@@ -191,22 +194,36 @@ export const InspectorFields: React.FC<InspectorFieldsProps> = ({
               </select>
             </Prop>
             <Prop label="Assignee">
-              <select
-                aria-label="Assignee"
-                value={item.assigneeId}
-                disabled={readOnly}
-                onChange={(event) => patch({ assigneeId: event.target.value })}
-                className={propInputClass}
-              >
-                {!users.some((user) => user.id === item.assigneeId) && (
-                  <option value={item.assigneeId}>{item.assigneeId || 'Unassigned'}</option>
+              <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                <select
+                  aria-label="Assignee"
+                  value={item.assigneeId ?? ''}
+                  disabled={readOnly}
+                  onChange={(event) => patch({ assigneeId: event.target.value || null })}
+                  className={propInputClass}
+                >
+                  <option value="">Unassigned</option>
+                  {item.assigneeId && !users.some((user) => user.id === item.assigneeId) && (
+                    <option value={item.assigneeId}>{item.assigneeId}</option>
+                  )}
+                  {users.map((user) => (
+                    <option key={user.id} value={user.id}>
+                      {user.name}
+                    </option>
+                  ))}
+                </select>
+                {!item.assigneeId && !readOnly && currentUserId && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => patch({ assigneeId: currentUserId })}
+                    className="h-7 px-2 text-xs max-md:h-11"
+                  >
+                    Assign to me
+                  </Button>
                 )}
-                {users.map((user) => (
-                  <option key={user.id} value={user.id}>
-                    {user.name}
-                  </option>
-                ))}
-              </select>
+              </div>
             </Prop>
             <Prop label="Owning team">
               <select

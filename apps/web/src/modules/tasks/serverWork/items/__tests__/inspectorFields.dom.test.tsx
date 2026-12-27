@@ -247,4 +247,24 @@ describe('API-mode Work inspector fields and lifecycle', () => {
     await user.selectOptions(within(aside).getByLabelText('Assignee'), MEMBER_ID);
     expect((within(aside).getByLabelText('Assignee') as HTMLSelectElement).value).toBe(MEMBER_ID);
   });
+
+  it('clears assignee to Unassigned and supports one-click Assign to me', async () => {
+    const server = createMockServer();
+    server.state.details.get(TASK_ID)!.assigneeId = null;
+    renderServerItems(server, { props: { itemId: TASK_ID } });
+    const aside = await screen.findByRole('complementary', { name: 'WRK-2 details' });
+    const select = (await within(aside).findByLabelText('Assignee')) as HTMLSelectElement;
+    expect(select.options[0]?.textContent).toBe('Unassigned');
+    expect(select.value).toBe('');
+
+    const assignBtn = within(aside).getByRole('button', { name: 'Assign to me' });
+    fireEvent.click(assignBtn);
+    await waitFor(() => expect(apiCalls(server, 'PATCH', `/v1/work-items/${TASK_ID}`)).toHaveLength(1));
+    expect(apiCalls(server, 'PATCH', `/v1/work-items/${TASK_ID}`)[0]!.body).toEqual({
+      expectedVersion: 1,
+      changes: { assigneeId: OWNER_ID },
+    });
+    await waitFor(() => expect((within(aside).getByLabelText('Assignee') as HTMLSelectElement).value).toBe(OWNER_ID));
+    expectAbsent(within(aside).queryByRole('button', { name: 'Assign to me' }));
+  });
 });

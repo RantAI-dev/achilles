@@ -186,7 +186,7 @@ export function workModel(
       const keep = new Set(nextIds);
       const removing = (id: string) => users.has(id) && isTeamMember(id, team) && !keep.has(id);
       return links.some((l) => l.teamId === teamId && scopes.has(l.context) &&
-        Object.keys(l.roles).some(removing)) || work(teamId, null, true).some((t) => removing(t.assigneeId));
+        Object.keys(l.roles).some(removing)) || work(teamId, null, true).some((t) => Boolean(t.assigneeId) && removing(t.assigneeId!));
     },
   };
 }

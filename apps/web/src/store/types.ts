@@ -316,7 +316,7 @@ export interface AchillesContextValue {
     blockedByKey?: string;
     reporterId?: string;
     projectId?: string;
-    assigneeId?: string;
+    assigneeId?: string | null;
     notes?: string;
     sourceType?: TaskSourceType;
     sourceLabel?: string;
@@ -337,14 +337,14 @@ export interface AchillesContextValue {
     sourceModule?: ModuleId;
     sourceEntityId?: string;
     reporterId?: string;
-    assigneeId?: string;
+    assigneeId?: string | null;
   }) => TaskItem;
   acceptTriageIssue: (
     taskId: string,
     opts: {
       destination: 'backlog' | 'sprint';
       projectId: string;
-      assigneeId: string;
+      assigneeId: string | null;
       priority?: TaskPriority;
       dueDate?: string;
     }

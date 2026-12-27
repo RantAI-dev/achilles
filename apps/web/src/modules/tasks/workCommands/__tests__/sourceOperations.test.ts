@@ -247,4 +247,24 @@ describe('source Work operations', () => {
     });
     expect(source.key).toContain('action_item|act');
   });
+
+  it('captures work with no assignee (assigneeId: null) without error', () => {
+    const { app, calls } = makeApp();
+    const unassignedSource = makeMeetingActionSource('mtg-u', 'Standup', 'act-u');
+    const result = createWorkFromSource(
+      app as never,
+      unassignedSource,
+      {
+        title: 'Unassigned capture item',
+        projectId: Q4L.id,
+        assigneeId: null,
+        dueDate: null,
+        priority: 'medium',
+      },
+      { available: true }
+    );
+    expect(result.ok).toBe(true);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.assigneeId).toBeNull();
+  });
 });

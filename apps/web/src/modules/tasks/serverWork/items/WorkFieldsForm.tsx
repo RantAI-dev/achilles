@@ -154,8 +154,33 @@ export const WorkFieldsForm: React.FC<WorkFieldsFormProps> = ({
   const customResult = validateCustomFields(detail.fieldValues, draft.custom, detail.typeKey);
   const changes = buildChanges(detail, draft, customResult);
   const dirty = Object.keys(changes).length > 0 || !customResult.ok;
-  const assigneeMissing = !people.some((person) => person.id === draft.assigneeId);
+  const assigneeMissing = draft.assigneeId !== '' && !people.some((person) => person.id === draft.assigneeId);
   const teamMissing = draft.teamId !== '' && !teams.some((team) => team.id === draft.teamId);
+
+  const assignToMe = async () => {
+    if (patchMutation.isPending || readOnly || isGuest) return;
+    setError('');
+    setNotice('');
+    try {
+      const updated = await patchMutation.mutateAsync({
+        expectedVersion: detail.version,
+        changes: { assigneeId: app.currentUser.id },
+      });
+      api.putDetail(updated);
+      await api.invalidate();
+      const nextBase = draftFrom(updated);
+      baselineRef.current = nextBase;
+      setDraft((prev) => ({ ...prev, assigneeId: nextBase.assigneeId }));
+      setNotice('Assigned to you.');
+    } catch (caught) {
+      if (isWorkConflict(caught)) {
+        await api.invalidate();
+        setError(`${formatMutationError(caught)} Latest values were loaded; try again.`);
+      } else {
+        setError(formatMutationError(caught));
+      }
+    }
+  };
 
   const update = <K extends keyof Draft>(field: K, value: Draft[K]) => {
     setDraft((previous) => ({ ...previous, [field]: value }));
@@ -296,23 +321,38 @@ export const WorkFieldsForm: React.FC<WorkFieldsFormProps> = ({
                 </select>
               </Prop>
               <Prop label="Assignee">
-                <select
-                  aria-label="Assignee"
-                  value={draft.assigneeId}
-                  disabled={readOnly || isGuest}
-                  onChange={(event) => update('assigneeId', event.target.value)}
-                  form={formId}
-                  className={propInputClass}
-                >
-                  {assigneeMissing && (
-                    <option value={draft.assigneeId}>{personName(people, draft.assigneeId)}</option>
+                <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                  <select
+                    aria-label="Assignee"
+                    value={draft.assigneeId}
+                    disabled={readOnly || isGuest}
+                    onChange={(event) => update('assigneeId', event.target.value)}
+                    form={formId}
+                    className={propInputClass}
+                  >
+                    <option value="">Unassigned</option>
+                    {assigneeMissing && (
+                      <option value={draft.assigneeId}>{personName(people, draft.assigneeId)}</option>
+                    )}
+                    {people.map((person) => (
+                      <option key={person.id} value={person.id}>
+                        {person.name}
+                      </option>
+                    ))}
+                  </select>
+                  {!detail.assigneeId && canEdit && !isGuest && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={patchMutation.isPending}
+                      onClick={() => void assignToMe()}
+                      className="h-7 px-2 text-xs max-md:h-11"
+                    >
+                      Assign to me
+                    </Button>
                   )}
-                  {people.map((person) => (
-                    <option key={person.id} value={person.id}>
-                      {person.name}
-                    </option>
-                  ))}
-                </select>
+                </div>
               </Prop>
               <Prop label="Owning team">
                 <select

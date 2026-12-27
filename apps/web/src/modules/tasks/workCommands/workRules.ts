@@ -49,10 +49,10 @@ export function validateTaskDraft(
       return 'Choose an active project you can read, or No project.';
     }
   }
-  if (!draft.assigneeId || !env.users.some((user) => user.id === draft.assigneeId)) {
+  if (draft.assigneeId && !env.users.some((user) => user.id === draft.assigneeId)) {
     return 'Choose an active assignee.';
   }
-  if (draft.projectId) {
+  if (draft.projectId && draft.assigneeId) {
     const project = env.projects.find((row) => row.id === draft.projectId);
     const assignee = env.users.find((user) => user.id === draft.assigneeId);
     if (
@@ -81,13 +81,18 @@ export function validateCommandDraft(
 export function audienceNote(
   env: Pick<WorkCommandEnv, 'actor' | 'projects' | 'users'>,
   projectId: string | null,
-  assigneeId: string
+  assigneeId: string | null
 ): string {
-  const assignee = env.users.find((user) => user.id === assigneeId);
-  const assigneePart =
-    assignee && assignee.id !== env.actor.id ? ` Assigned to ${assignee.name}.` : '';
+  const assignee = assigneeId ? env.users.find((user) => user.id === assigneeId) : undefined;
+  const assigneePart = !assigneeId
+    ? ' Unassigned.'
+    : assignee && assignee.id !== env.actor.id
+      ? ` Assigned to ${assignee.name}.`
+      : '';
   if (!projectId) {
-    return `Personal work · visible to the assignee, reporter and admins.${assigneePart}`;
+    return assigneeId
+      ? `Personal work · visible to the assignee, reporter and admins.${assigneePart}`
+      : `Personal work · visible to the reporter and admins.${assigneePart}`;
   }
   const project = env.projects.find((row) => row.id === projectId);
   if (!project) return `Project work · project members can see it.${assigneePart}`;
@@ -103,9 +108,9 @@ export function audienceNote(
 export function isScopeChanging(
   env: Pick<WorkCommandEnv, 'actor' | 'projects' | 'users'>,
   projectId: string | null,
-  assigneeId: string
+  assigneeId: string | null
 ): boolean {
-  return Boolean(projectId) || assigneeId !== env.actor.id;
+  return Boolean(projectId) || (Boolean(assigneeId) && assigneeId !== env.actor.id);
 }
 
 export function taskSourceFieldsForRef(source: ResourceRef): {

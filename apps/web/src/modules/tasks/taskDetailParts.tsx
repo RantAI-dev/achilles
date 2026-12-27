@@ -2,6 +2,7 @@ import React, { useEffect, useLayoutEffect, useRef } from 'react';
 import { UserAvatar } from '../../components/ui/UserAvatar';
 import { cn } from '../../lib/cn';
 import type { UserProfile } from '../../types/achilles';
+import { UnassignedChip } from './UnassignedMark';
 
 const fit = (el: HTMLTextAreaElement | null) => {
   if (!el) return;
@@ -59,7 +60,8 @@ export const Section: React.FC<{ title: string; aside?: React.ReactNode; childre
   </section>
 );
 
-export const Person: React.FC<{ id: string; getUser: (id: string) => UserProfile }> = ({ id, getUser }) => {
+export const Person: React.FC<{ id: string | null | undefined; getUser: (id: string) => UserProfile }> = ({ id, getUser }) => {
+  if (!id || id === '__unassigned__') return <UnassignedChip />;
   const user = getUser(id);
   return (
     <span className="flex min-w-0 items-center gap-2">

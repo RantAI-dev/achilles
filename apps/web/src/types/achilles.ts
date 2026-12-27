@@ -355,7 +355,7 @@ export interface TaskItem {
   sourceLabel: string;
   sourceModule: ModuleId;
   sourceEntityId?: string;
-  assigneeId: string;
+  assigneeId: string | null;
   projectId?: string;
   notes?: string;
   triagedById?: string;

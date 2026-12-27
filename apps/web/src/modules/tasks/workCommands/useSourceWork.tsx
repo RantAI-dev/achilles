@@ -49,11 +49,13 @@ function normalizedDraft(
   };
   const assignees = eligibleAssignees(env, projectId);
   const assigneeId =
-    options.defaultAssigneeId && assignees.some((user) => user.id === options.defaultAssigneeId)
-      ? options.defaultAssigneeId
-      : assignees.some((user) => user.id === app.currentUser.id)
-        ? app.currentUser.id
-        : assignees[0]?.id ?? app.currentUser.id;
+    options.defaultAssigneeId === null
+      ? null
+      : options.defaultAssigneeId && assignees.some((user) => user.id === options.defaultAssigneeId)
+        ? options.defaultAssigneeId
+        : assignees.some((user) => user.id === app.currentUser.id)
+          ? app.currentUser.id
+          : assignees[0]?.id ?? app.currentUser.id;
   return {
     title: options.defaultTitle ?? '',
     projectId,

@@ -224,4 +224,26 @@ describe('Work inspector', () => {
     expect(screen.queryByLabelText('Add step')).toBeTruthy();
     expect((screen.getByLabelText('Add step') as HTMLInputElement).disabled).toBe(true);
   }, 20000);
+
+  it('offers Unassigned as first assignee option and supports one-click Assign to me', async () => {
+    const { app, control } = mountInspector();
+    await ready(app);
+    let id = '';
+    act(() => {
+      id = app().addTask({
+        title: 'Unassigned inspector item',
+        projectId: undefined,
+        assigneeId: null,
+      });
+    });
+    await waitFor(() => expect(app().tasks.some((task) => task.id === id)).toBe(true));
+    act(() => control.select?.(id));
+    const select = (await screen.findByLabelText('Assignee')) as HTMLSelectElement;
+    expect(select.options[0]?.textContent).toBe('Unassigned');
+    expect(select.value).toBe('');
+    fireEvent.click(screen.getByRole('button', { name: 'Assign to me' }));
+    await waitFor(() => expect(app().tasks.find((task) => task.id === id)?.assigneeId).toBe(app().currentUser.id));
+    fireEvent.change(select, { target: { value: '' } });
+    await waitFor(() => expect(app().tasks.find((task) => task.id === id)?.assigneeId).toBeNull());
+  }, 20000);
 });

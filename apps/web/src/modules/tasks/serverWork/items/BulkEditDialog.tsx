@@ -23,7 +23,7 @@ interface DraftState {
 
 const EMPTY_DRAFT: DraftState = {
   priority: '',
-  assigneeId: '',
+  assigneeId: '__keep__',
   teamId: '__keep__',
   dueOn: '',
   clearDue: false,
@@ -40,7 +40,8 @@ function parseLabels(raw: string): string[] {
 function buildChanges(draft: DraftState): WorkItemChanges {
   const changes: WorkItemChanges = {};
   if (draft.priority) changes.priority = draft.priority;
-  if (draft.assigneeId) changes.assigneeId = draft.assigneeId;
+  if (draft.assigneeId === '__none__') changes.assigneeId = null;
+  else if (draft.assigneeId !== '__keep__') changes.assigneeId = draft.assigneeId;
   if (draft.teamId === '__none__') changes.teamId = null;
   else if (draft.teamId !== '__keep__') changes.teamId = draft.teamId;
   if (draft.clearDue) changes.dueOn = null;
@@ -157,7 +158,8 @@ export const BulkEditDialog: React.FC<BulkEditDialogProps> = ({
                   onChange={(event) => update('assigneeId', event.target.value)}
                   className={inputClass}
                 >
-                  <option value="">Keep existing</option>
+                  <option value="__keep__">Keep existing</option>
+                  <option value="__none__">Unassigned</option>
                   {people.map((person) => (
                     <option key={person.id} value={person.id}>
                       {person.name}

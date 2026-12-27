@@ -3,6 +3,7 @@ import { AlarmClock, Lock } from 'lucide-react';
 import { PersonAvatar } from '../../../../components/profile/PersonAvatar';
 import { cn } from '../../../../lib/cn';
 import { PRIORITY_TEXT, PriorityIcon, STATUS_TONE_CLASS } from '../../taskVisuals';
+import { UnassignedChip } from '../../UnassignedMark';
 import { WorkTypeIcon } from '../../registryWork/Visuals';
 import {
   formatDateOnly,
@@ -66,7 +67,8 @@ export const PersonChip: React.FC<{ person: PersonOption | undefined; unassigned
   className,
 }) => {
   if (!person) {
-    return <span className={cn('truncate text-[13px] text-fg-3', className)}>{unassigned ? 'Unassigned' : 'Unknown user'}</span>;
+    if (unassigned) return <UnassignedChip className={className} />;
+    return <span className={cn('truncate text-[13px] text-fg-3', className)}>Unknown user</span>;
   }
   return (
     <span className={cn('inline-flex min-w-0 items-center gap-2 text-[13px]', className)}>

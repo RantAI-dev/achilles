@@ -46,7 +46,7 @@ export function captureInputForSource(
       projectId: draft.projectId ?? null,
       teamId: null,
       parentId: null,
-      assigneeId: draft.assigneeId,
+      assigneeId: draft.assigneeId || null,
       priority: draft.priority,
       startOn: null,
       dueOn: draft.dueDate && draft.dueDate !== '' ? draft.dueDate : null,

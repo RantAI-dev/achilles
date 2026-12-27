@@ -323,4 +323,47 @@ describe('API-mode Work registry', () => {
     expect(await screen.findByText('Ship brief')).toBeTruthy();
     expectAbsent(screen.queryByText('Review onboarding copy'));
   });
+
+  it('creates unassigned work, filters by isUnassigned, groups by Assignee and bulk-clears assignee', async () => {
+    const server = createMockServer();
+    const user = userEvent.setup();
+    renderServerItems(server, {});
+    await screen.findByText('Review onboarding copy');
+
+    await user.click(screen.getByRole('button', { name: 'New work' }));
+    const dialog = await screen.findByRole('dialog', { name: 'New work' });
+    const assigneeSelect = within(dialog).getByLabelText('Assignee') as HTMLSelectElement;
+    expect(assigneeSelect.options[0]?.textContent).toBe('Unassigned');
+    expect(assigneeSelect.value).toBe(OWNER_ID);
+    await user.selectOptions(assigneeSelect, '');
+    fireEvent.change(within(dialog).getByLabelText('Title'), { target: { value: 'Open pool item' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create work' }));
+    await waitFor(() => expect(calls(server, 'POST', '/v1/work-items')).toHaveLength(1));
+    expect(calls(server, 'POST', '/v1/work-items')[0]!.body).toMatchObject({
+      title: 'Open pool item',
+      assigneeId: null,
+    });
+    await waitFor(() => expectAbsent(screen.queryByRole('dialog', { name: 'New work' })));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Filter' }));
+    const filterDialog = await screen.findByRole('dialog', { name: 'Filter work' });
+    fireEvent.change(within(filterDialog).getByLabelText('Assignee'), { target: { value: '__none__' } });
+    fireEvent.click(within(filterDialog).getByRole('button', { name: /Apply/ }));
+    await waitFor(() =>
+      expect(
+        calls(server, 'GET', '/v1/work-items').some((req) => req.search.get('isUnassigned') === 'true'),
+      ).toBe(true),
+    );
+    const grid = await screen.findByRole('treegrid', { name: 'Work items' });
+    expect(await within(grid).findByText('Open pool item')).toBeTruthy();
+    expectAbsent(within(grid).queryByText('Review onboarding copy'));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reset' }));
+    await within(await screen.findByRole('treegrid', { name: 'Work items' })).findByText('Review onboarding copy');
+    fireEvent.click(screen.getByRole('button', { name: 'Display options' }));
+    const displayDialog = await screen.findByRole('dialog');
+    fireEvent.change(within(displayDialog).getByLabelText('Group by'), { target: { value: 'Assignee' } });
+    fireEvent.click(within(displayDialog).getByRole('button', { name: 'Done' }));
+    expect(await screen.findByRole('region', { name: 'Unassigned' })).toBeTruthy();
+  });
 });

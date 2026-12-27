@@ -73,7 +73,7 @@ function initialDraft(
     projectId: defaults?.projectId !== undefined ? defaults.projectId : context.projectId ?? '',
     parentId: defaults?.parentId ?? '',
     teamId: defaults?.teamId !== undefined ? defaults.teamId : context.teamId ?? '',
-    assigneeId: defaults?.assigneeId ?? currentUserId,
+    assigneeId: defaults?.assigneeId !== undefined ? (defaults.assigneeId ?? '') : currentUserId,
     priority: 'medium',
     startOn: '',
     dueOn: defaults?.dueOn ?? '',
@@ -248,47 +248,41 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
       setError('Use at most 100 checklist steps.');
       return;
     }
-    if (!draft.assigneeId) {
-      setError('Choose an assignee.');
-      return;
-    }
     const customResult = validateCustomFields({}, draft.custom, draft.typeKey);
     if (!customResult.ok) {
       setError(customResult.error ?? 'Check the custom fields.');
       return;
     }
-    if (draft.assigneeId) {
-      const body: NewWorkItem = {
-        title,
-        typeKey: draft.typeKey,
-        projectId: draft.projectId || null,
-        parentId: draft.parentId || null,
-        teamId: draft.teamId || null,
-        assigneeId: draft.assigneeId,
-        priority: draft.priority,
-        startOn: draft.startOn || null,
-        dueOn: draft.dueOn || null,
-        publishOn: draft.publishOn || null,
-        description: draft.description,
-        acceptance: draft.acceptance,
-        labels,
-        checklist,
-        productIds: draft.productIds,
-        featureIds: [],
-        fieldValues: customResult.fieldValues,
-      };
-      setError('');
-      try {
-        const key = keys.keyFor(body);
-        const created = await createMutation.mutateAsync({ body, key });
-        keys.reset();
-        await api.putDetail(created);
-        await api.invalidate();
-        onOpenChange(false);
-        onCreated(created);
-      } catch (caught) {
-        setError(formatMutationError(caught));
-      }
+    const body: NewWorkItem = {
+      title,
+      typeKey: draft.typeKey,
+      projectId: draft.projectId || null,
+      parentId: draft.parentId || null,
+      teamId: draft.teamId || null,
+      assigneeId: draft.assigneeId || null,
+      priority: draft.priority,
+      startOn: draft.startOn || null,
+      dueOn: draft.dueOn || null,
+      publishOn: draft.publishOn || null,
+      description: draft.description,
+      acceptance: draft.acceptance,
+      labels,
+      checklist,
+      productIds: draft.productIds,
+      featureIds: [],
+      fieldValues: customResult.fieldValues,
+    };
+    setError('');
+    try {
+      const key = keys.keyFor(body);
+      const created = await createMutation.mutateAsync({ body, key });
+      keys.reset();
+      await api.putDetail(created);
+      await api.invalidate();
+      onOpenChange(false);
+      onCreated(created);
+    } catch (caught) {
+      setError(formatMutationError(caught));
     }
   };
 
@@ -383,7 +377,8 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
                   onChange={(event) => set('assigneeId', event.target.value)}
                   className={inputClass}
                 >
-                  {!assigneeInList && (
+                  <option value="">Unassigned</option>
+                  {draft.assigneeId !== '' && !assigneeInList && (
                     <option value={draft.assigneeId}>
                       {draft.assigneeId === app.currentUser.id ? app.currentUser.name : 'Selected person'}
                     </option>

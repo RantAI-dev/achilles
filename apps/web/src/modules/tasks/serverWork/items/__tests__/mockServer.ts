@@ -214,7 +214,7 @@ export function createMockServer(options: MockServerOptions = {}) {
     if (pathname === '/v1/work-items' && method === 'POST') {
       if (role === 'guest') return apiError(403, 'permission_denied', 'Permission denied.');
       const input = body as Partial<Schemas['NewWorkItem']>;
-      if (!input.title || !input.typeKey || !input.assigneeId) {
+      if (!input.title || !input.typeKey) {
         return apiError(400, 'invalid_request', 'Check the highlighted fields.');
       }
       const id = `0193b2c4-9999-7999-8999-${String(nextId++).padStart(12, '0')}`;
@@ -226,7 +226,7 @@ export function createMockServer(options: MockServerOptions = {}) {
         projectId: input.projectId ?? null,
         teamId: input.teamId ?? null,
         parentId: input.parentId ?? null,
-        assigneeId: input.assigneeId,
+        assigneeId: input.assigneeId ?? null,
         reporterId: currentUser.id,
         startOn: input.startOn ?? null,
         dueOn: input.dueOn ?? null,

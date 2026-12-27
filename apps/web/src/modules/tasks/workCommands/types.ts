@@ -31,7 +31,7 @@ export interface WorkTaskDraft {
   title: string;
   /** null is an explicit No project choice and must beat the active project scope. */
   projectId: string | null;
-  assigneeId: string;
+  assigneeId: string | null;
   dueDate: string | null;
   priority: TaskPriority;
 }
@@ -104,7 +104,7 @@ export interface WorkCommandPreview {
   targetTaskSnapshot?: {
     title: string;
     projectId: string | null;
-    assigneeId: string;
+    assigneeId: string | null;
     status: TaskItem['status'];
   };
   targetProjectId?: string | null;
@@ -156,7 +156,7 @@ export interface WorkCommandUiHandlers {
     priority?: TaskPriority;
     status?: TaskItem['status'];
     projectId?: string;
-    assigneeId?: string;
+    assigneeId?: string | null;
     reporterId?: string;
     sourceType?: TaskItem['sourceType'];
     sourceLabel?: string;

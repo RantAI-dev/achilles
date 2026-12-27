@@ -138,6 +138,7 @@ export const WorkFilterDialog: React.FC<WorkFilterDialogProps> = ({
                   className={inputClass}
                 >
                   <option value="">Anyone</option>
+                  <option value="__none__">Unassigned</option>
                   {people.map((person) => (
                     <option key={person.id} value={person.id}>
                       {person.name}

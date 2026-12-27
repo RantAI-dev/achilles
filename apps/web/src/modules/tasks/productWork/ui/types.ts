@@ -24,7 +24,7 @@ export interface TabBase {
     priority?: TaskItem['priority'];
     status?: TaskItem['status'];
     projectId?: string;
-    assigneeId?: string;
+    assigneeId?: string | null;
     notes?: string;
     sourceType?: TaskItem['sourceType'];
     sourceLabel?: string;

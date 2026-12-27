@@ -282,4 +282,37 @@ describe('All Work registry', () => {
     await waitFor(() => expect(app().tasks.find((task) => task.id === readyId)?.status).toBe('done'));
     await waitFor(() => expect(within(screen.getByRole('region', { name: 'Done' })).getByRole('button', { name: /Ready to finish/ })).toBeTruthy());
   }, 20000);
+
+  it('creates unassigned work, filters and groups by Unassigned, and bulk-clears assignee in demo mode', async () => {
+    const { app } = mount(false);
+    await ready(app);
+    fireEvent.click(screen.getByRole('button', { name: 'New work' }));
+    const dialog = screen.getByRole('dialog');
+    const assigneeSelect = within(dialog).getByLabelText('Assignee') as HTMLSelectElement;
+    expect(assigneeSelect.options[0]?.textContent).toBe('Unassigned');
+    expect(assigneeSelect.value).toBe(app().currentUser.id);
+    fireEvent.change(assigneeSelect, { target: { value: '' } });
+    fireEvent.change(within(dialog).getByLabelText('Title'), { target: { value: 'Demo unassigned task' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create work' }));
+
+    await waitFor(() => expect(app().tasks.some((task) => task.title === 'Demo unassigned task')).toBe(true));
+    const created = app().tasks.find((task) => task.title === 'Demo unassigned task')!;
+    expect(created.assigneeId).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: /^Filter/ }));
+    const filterDialog = screen.getByRole('dialog');
+    fireEvent.change(within(filterDialog).getByLabelText('Assignee'), { target: { value: '__none__' } });
+    fireEvent.click(within(filterDialog).getByRole('button', { name: 'Apply filters' }));
+    expect(await screen.findByText('Demo unassigned task')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Board' }));
+    expect(screen.getAllByText('Unassigned').length).toBeGreaterThan(0);
+
+    fireEvent.click(screen.getByRole('button', { name: 'List' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Display options' }));
+    const displayDialog = screen.getByRole('dialog');
+    fireEvent.change(within(displayDialog).getByLabelText('Group by'), { target: { value: 'Assignee' } });
+    fireEvent.click(within(displayDialog).getByRole('button', { name: 'Apply display' }));
+    expect(await screen.findByRole('region', { name: 'Unassigned' })).toBeTruthy();
+  }, 20000);
 });

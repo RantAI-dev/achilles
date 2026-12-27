@@ -1113,7 +1113,7 @@ export const AchillesProvider: React.FC<{
         sourceLabel: input.sourceLabel ?? (targetProj ? targetProj.name : 'Personal To-Do'),
         sourceModule: input.sourceModule ?? 'tasks',
         sourceEntityId: input.sourceEntityId,
-        assigneeId: input.assigneeId ?? currentUserId,
+        assigneeId: input.assigneeId === undefined ? currentUserId : input.assigneeId,
         projectId: resolvedProjectId,
         notes: input.notes,
       };
@@ -1253,7 +1253,7 @@ export const AchillesProvider: React.FC<{
       sourceModule?: ModuleId;
       sourceEntityId?: string;
       reporterId?: string;
-      assigneeId?: string;
+      assigneeId?: string | null;
     }): TaskItem => {
       const id = createUniqueId('tsk');
       const reporterId = input.reporterId ?? currentUserId;
@@ -1302,7 +1302,7 @@ export const AchillesProvider: React.FC<{
         sourceLabel,
         sourceModule: input.sourceModule ?? 'tasks',
         sourceEntityId: input.sourceEntityId,
-        assigneeId: input.assigneeId ?? '',
+        assigneeId: input.assigneeId ?? null,
         projectId: targetProj?.id,
         activityLog: [initialActivity],
       };
@@ -1341,7 +1341,7 @@ export const AchillesProvider: React.FC<{
       opts: {
         destination: 'backlog' | 'sprint';
         projectId: string;
-        assigneeId: string;
+        assigneeId: string | null;
         priority?: TaskPriority;
         dueDate?: string;
       }
@@ -1353,7 +1353,7 @@ export const AchillesProvider: React.FC<{
       const activeSprint = sprints.find(
         (s) => s.projectId === opts.projectId && s.status === 'active'
       );
-      const assignee = getUserById(opts.assigneeId);
+      const assignee = opts.assigneeId ? getUserById(opts.assigneeId) : null;
       const needsRekey =
         !target.key ||
         target.key.startsWith('TRI-') ||
@@ -1385,7 +1385,7 @@ export const AchillesProvider: React.FC<{
       const entry: TaskActivityEntry = {
         id: createUniqueId('act'),
         actorId: currentUserId,
-        text: `Accepted by ${currentUser.name} → Assigned to ${assignee.name} · Added to ${destLabel}`,
+        text: `Accepted by ${currentUser.name} → ${assignee ? `Assigned to ${assignee.name}` : 'Unassigned'} · Added to ${destLabel}`,
         timestamp: 'Just now',
       };
 
@@ -1418,13 +1418,13 @@ export const AchillesProvider: React.FC<{
           kind: 'task_triage',
           actorId: currentUserId,
           target: { type: 'task', id: target.id, parentId: null },
-          preview: `${nextKey} accepted by ${currentUser.name} · Assigned to ${assignee.name} · Added to ${destLabel}`,
+          preview: `${nextKey} accepted by ${currentUser.name} · ${assignee ? `Assigned to ${assignee.name}` : 'Unassigned'} · Added to ${destLabel}`,
         });
       }
 
       showToast(
         `Accepted ${nextKey} → ${targetProj.name}`,
-        `Assigned to ${assignee.name} · Added to ${destLabel}.`,
+        `${assignee ? `Assigned to ${assignee.name}` : 'Unassigned'} · Added to ${destLabel}.`,
         'success'
       );
     },
@@ -3665,12 +3665,12 @@ export const AchillesProvider: React.FC<{
 
           const lines = [
             ...overdueList.map((t) => {
-              const u = getUserById(t.assigneeId);
-              return `• **${t.key ? `${t.key} ` : ''}${t.title}** — Overdue (${t.dueDate}) · ${u.name}`;
+              const name = t.assigneeId ? getUserById(t.assigneeId).name : 'Unassigned';
+              return `• **${t.key ? `${t.key} ` : ''}${t.title}** — Overdue (${t.dueDate}) · ${name}`;
             }),
             ...todayList.slice(0, 3).map((t) => {
-              const u = getUserById(t.assigneeId);
-              return `• **${t.key ? `${t.key} ` : ''}${t.title}** — Due today · ${u.name}`;
+              const name = t.assigneeId ? getUserById(t.assigneeId).name : 'Unassigned';
+              return `• **${t.key ? `${t.key} ` : ''}${t.title}** — Due today · ${name}`;
             }),
           ].join('\n');
 
@@ -5177,17 +5177,17 @@ export const AchillesProvider: React.FC<{
             bullets.push(`• **${a.title}**: ${a.description}`);
           }
           for (const t of allowedTasks.slice(0, 3)) {
-            const assignee = getUserById(t.assigneeId);
+            const name = t.assigneeId ? getUserById(t.assigneeId).name : 'Unassigned';
             bullets.push(
-              `• **${t.key ?? 'Task'}** — ${t.title} (${t.status.replace('_', ' ')} · ${assignee.name})`
+              `• **${t.key ?? 'Task'}** — ${t.title} (${t.status.replace('_', ' ')} · ${name})`
             );
           }
         } else if (agent.allowedTools.includes('search_tasks') && agent.visibility !== 'personal') {
           if (allowedTasks.length > 0) {
             for (const t of allowedTasks.slice(0, 3)) {
-              const assignee = getUserById(t.assigneeId);
+              const name = t.assigneeId ? getUserById(t.assigneeId).name : 'Unassigned';
               bullets.push(
-                `• **${t.key ?? t.id}** — ${t.title} (**${t.priority}**, due ${t.dueDate || 'TBD'} · ${assignee.name})`
+                `• **${t.key ?? t.id}** — ${t.title} (**${t.priority}**, due ${t.dueDate || 'TBD'} · ${name})`
               );
             }
           }
