@@ -280,3 +280,9 @@ required-features = ["pg-tests"]
 [[test]]
 name = "sheet_exports_pg"
 required-features = ["pg-tests"]
+
+# Work daily essentials: concurrent ranking, equal ranks, cursor paging, NULL assignee,
+# image reclaim & quota, notifications and guest mention candidates.
+[[test]]
+name = "work_essentials_pg"
+required-features = ["pg-tests"]
