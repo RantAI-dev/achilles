@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import { canViewProject } from '../../../lib/permissions';
 import { useAchilles } from '../../../store/AchillesContext';
 import { registerStoreReset } from '../../../store/resetRegistry';
 import { createFallbackQueryClient, useFeatureQueryClient } from '../../../api/queries/queryClients';
@@ -40,7 +41,20 @@ export function useServerNavigation() {
   const productId = focusKey?.startsWith('product:') ? focusKey.slice(8) : undefined;
 
   function setFocus(key: ContextKey | null) {
-    // The legacy project setter validates against the local prototype directory.
+    const nextProjectId = key?.startsWith('project:') ? key.slice(8) : null;
+    const nextScope =
+      nextProjectId &&
+      app.projects.some(
+        (project) =>
+          project.id === nextProjectId &&
+          project.status !== 'archived' &&
+          canViewProject(app.currentUser, project, app.teams),
+      )
+        ? nextProjectId
+        : null;
+    if (nextScope !== app.activeProjectScope) {
+      app.setActiveProjectScope(nextScope);
+    }
     updateFocus(key ? { scope, key } : null);
   }
 
