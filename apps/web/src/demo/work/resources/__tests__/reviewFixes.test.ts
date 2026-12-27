@@ -245,4 +245,80 @@ describe('work resources demo: review fixes (items 1 and 5)', () => {
       ].sort(),
     );
   });
+
+  test('r2 p4: includeParts filters pre-join, reply-to-hidden, and deleted chat messages before paging', async () => {
+    const { store, org, api } = setup();
+    const { owner, member } = await org();
+    const ownerApi = api(owner);
+    const memberApi = api(member);
+
+    const conv = (await ownerApi('POST', '/v1/conversations', {
+      kind: 'channel',
+      name: 'Cut room',
+      memberIds: [],
+    })).body as { id: string };
+    expect((await ownerApi('PATCH', `/v1/conversations/${conv.id}/settings`, { historyVisibleToNewMembers: false })).status).toBe(200);
+
+    const m1 = (await ownerApi('POST', `/v1/conversations/${conv.id}/messages`, { body: 'Before join' })).body as { id: string };
+    expect((await ownerApi('POST', `/v1/conversations/${conv.id}/members`, { userIds: [member.userId] })).status).toBe(200);
+    const m1Reply = (await ownerApi('POST', `/v1/conversations/${conv.id}/messages`, { body: 'Reply to hidden', threadRootId: m1.id })).body as { id: string };
+    const m2 = (await ownerApi('POST', `/v1/conversations/${conv.id}/messages`, { body: 'After join 1' })).body as { id: string };
+    const mDel = (await ownerApi('POST', `/v1/conversations/${conv.id}/messages`, { body: 'Deleted msg' })).body as { id: string };
+    const m3 = (await ownerApi('POST', `/v1/conversations/${conv.id}/messages`, { body: 'After join 2' })).body as { id: string };
+
+    const proj = (await ownerApi('POST', '/v1/projects', {
+      name: 'Shared',
+      key: 'SHR',
+      description: '',
+      color: '#2563eb',
+      visibility: 'company',
+      leadId: owner.userId,
+      ownerTeamId: null,
+      memberIds: [],
+      targetOn: null,
+    })).body as { id: string };
+
+    for (const msgId of [m1.id, m1Reply.id, m2.id, mDel.id, m3.id]) {
+      const item = (await ownerApi('POST', '/v1/work-items', {
+        title: `Task ${msgId}`,
+        typeKey: 'task',
+        projectId: proj.id,
+        teamId: null,
+        parentId: null,
+        assigneeId: owner.userId,
+        priority: 'medium',
+        startOn: null,
+        dueOn: null,
+        publishOn: null,
+        productIds: [],
+        featureIds: [],
+        fieldValues: {},
+      })).body as { id: string };
+      expect((await ownerApi('POST', `/v1/work-items/${item.id}/resource-links`, {
+        expectedVersion: 1,
+        source: {
+          sourceModule: 'chat',
+          resourceType: 'channel',
+          resourceId: conv.id,
+          partType: 'message',
+          partId: msgId,
+          revisionId: null,
+        },
+      })).status).toBe(201);
+    }
+
+    // Remove mDel from the conversation to simulate a deleted message.
+    const list = store.chat.messagesByConversation.get(conv.id) ?? [];
+    store.chat.messagesByConversation.set(conv.id, list.filter((m) => m.id !== mDel.id));
+
+    const res = await memberApi(
+      'GET',
+      `/v1/work-resource-links?sourceModule=chat&resourceType=channel&resourceId=${conv.id}&includeParts=true&limit=2`,
+    );
+    expect(res.status).toBe(200);
+    const body = res.body as { data: Array<{ partId: string | null }>; nextCursor: string | null };
+    expect(body.data).toHaveLength(2);
+    expect(body.nextCursor).toBeNull();
+    expect(body.data.map((r) => r.partId).sort()).toEqual([m2.id, m3.id].sort());
+  });
 });
