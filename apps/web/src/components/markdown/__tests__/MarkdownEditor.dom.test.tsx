@@ -1,0 +1,377 @@
+import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import React from 'react';
+import { expectAbsent } from '../../../test/expectAbsent';
+import { MarkdownEditor } from '../MarkdownEditor';
+import { resetMermaidLoaderForTest } from '../mermaidLoader';
+import type { MarkdownImages } from '../types';
+
+const mermaidInitCalls: Array<Record<string, unknown>> = [];
+
+mock.module('mermaid', () => ({
+  default: {
+    initialize(config: Record<string, unknown>) {
+      mermaidInitCalls.push(config);
+    },
+    async render(id: string, source: string) {
+      return { svg: `<svg data-testid="editor-mermaid" data-id="${id}"><text>${source}</text></svg>` };
+    },
+  },
+}));
+
+const realIntersectionObserver = globalThis.IntersectionObserver;
+
+beforeEach(() => {
+  (globalThis as { IntersectionObserver?: unknown }).IntersectionObserver = undefined;
+});
+
+afterEach(() => {
+  globalThis.IntersectionObserver = realIntersectionObserver;
+  mermaidInitCalls.length = 0;
+  resetMermaidLoaderForTest();
+});
+
+function createDeferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+function dispatchPaste(
+  target: Element,
+  options: { text?: string; html?: string; files?: File[] },
+): void {
+  const event = new Event('paste', { bubbles: true, cancelable: true }) as ClipboardEvent;
+  const files = options.files ?? [];
+  Object.defineProperty(event, 'clipboardData', {
+    value: {
+      files,
+      items: files.map((file) => ({ kind: 'file', getAsFile: () => file })),
+      getData(type: string) {
+        if (type === 'text/plain') return options.text ?? '';
+        if (type === 'text/html') return options.html ?? '';
+        return '';
+      },
+    },
+  });
+  fireEvent(target, event);
+}
+
+describe('MarkdownEditor', () => {
+  test('loading initial value never calls onChange; editing emits Markdown', () => {
+    const onChange = mock((_val: string) => {});
+    const oldPlain = 'Line one\nLine two\n\nPlain paragraph without markdown';
+
+    const { unmount } = render(<MarkdownEditor value={oldPlain} onChange={onChange} ariaLabel="Task description" />);
+
+    const textbox = screen.getByRole('textbox', { name: 'Task description' });
+    expect(textbox.textContent).toContain('Line one');
+    expect(textbox.textContent).toContain('Line two');
+    expect(onChange).not.toHaveBeenCalled();
+
+    // Closing without editing never rewrites the description.
+    unmount();
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  test('toolbar exposes buttons, arrow-key roving focus, and omits Image when images prop is absent', () => {
+    const onChange = mock(() => {});
+    const { rerender } = render(<MarkdownEditor value="" onChange={onChange} />);
+
+    const boldBtn = screen.getByRole('button', { name: 'Bold' });
+    const italicBtn = screen.getByRole('button', { name: 'Italic' });
+
+    expect(boldBtn.getAttribute('aria-pressed')).toBe('false');
+    expect(boldBtn.tabIndex).toBe(0);
+    expect(italicBtn.tabIndex).toBe(-1);
+    expectAbsent(screen.queryByRole('button', { name: 'Image' }));
+
+    // ArrowRight moves the single tab stop to the next button.
+    act(() => {
+      boldBtn.focus();
+      fireEvent.keyDown(boldBtn, { key: 'ArrowRight' });
+    });
+    expect(document.activeElement === italicBtn).toBe(true);
+    expect(italicBtn.tabIndex).toBe(0);
+    expect(boldBtn.tabIndex).toBe(-1);
+
+    const images: MarkdownImages = {
+      upload: async () => ({ src: '/v1/blobs/11111111-1111-4111-8111-111111111111', width: 100, height: 100 }),
+      resolve: async () => ({ url: 'blob:ok' }),
+    };
+    rerender(<MarkdownEditor value="" onChange={onChange} images={images} />);
+    expect(screen.getByRole('button', { name: 'Image' })).toBeTruthy();
+  });
+
+  test('pasting images shows upload placeholder, never leaks pending uploads to onChange, supports retry/cancel and reports busy state', async () => {
+    const onChange = mock((_val: string) => {});
+    const onBusyChange = mock((_busy: boolean) => {});
+    const deferred = createDeferred<{ src: string; width: number; height: number }>();
+    let progressCb: ((fraction: number) => void) | null = null;
+    let attempt = 0;
+
+    const blobSrc = '/v1/blobs/11111111-1111-4111-8111-111111111111';
+    const images: MarkdownImages = {
+      upload: async (_file, opts) => {
+        attempt += 1;
+        progressCb = opts.onProgress;
+        if (attempt === 1) return deferred.promise;
+        return { src: blobSrc, width: 320, height: 240 };
+      },
+      resolve: async () => ({ url: 'blob:img-1' }),
+    };
+
+    render(
+      <MarkdownEditor
+        value="Intro"
+        onChange={onChange}
+        images={images}
+        onBusyChange={onBusyChange}
+        ariaLabel="Task body"
+      />,
+    );
+
+    const textbox = screen.getByRole('textbox', { name: 'Task body' });
+    const file = new File(['png-bytes'], 'diagram.png', { type: 'image/png' });
+    dispatchPaste(textbox, { files: [file] });
+
+    // Busy becomes true, placeholder appears with progress & Cancel, and onChange has NOT been called with pending upload.
+    expect(onBusyChange).toHaveBeenCalledWith(true);
+    expect(screen.getByText('diagram.png')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeTruthy();
+    expect(onChange).not.toHaveBeenCalled();
+
+    act(() => {
+      progressCb?.(0.5);
+    });
+    expect(screen.getByText('50%')).toBeTruthy();
+
+    // Fail first attempt -> shows reason, Retry, Remove, and clears busy.
+    await act(async () => {
+      deferred.reject(new Error('Storage unavailable'));
+      await Promise.resolve();
+    });
+
+    await screen.findByText('Storage unavailable');
+    expect(onBusyChange).toHaveBeenLastCalledWith(false);
+    expect(onChange).not.toHaveBeenCalled();
+
+    // Retry succeeds -> inserts image node, emits Markdown with blob src, clears busy.
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await waitFor(() => {
+      expect(onChange).toHaveBeenCalled();
+    });
+    const lastEmitted = onChange.mock.calls[onChange.mock.calls.length - 1][0];
+    expect(lastEmitted).toContain(blobSrc);
+    expect(onBusyChange).toHaveBeenLastCalledWith(false);
+    expectAbsent(screen.queryByRole('button', { name: 'Retry' }));
+  });
+
+  test('rejects unsupported file types, enforces refusal callback and max 10 files at once', () => {
+    const uploaded: File[] = [];
+    const images: MarkdownImages = {
+      upload: async (file) => {
+        uploaded.push(file);
+        return new Promise(() => {});
+      },
+      resolve: async () => ({ url: 'blob:ok' }),
+      refusal: (file) => (file.name === 'huge.png' ? 'File exceeds 10 MB.' : null),
+    };
+
+    render(<MarkdownEditor value="" onChange={() => {}} images={images} ariaLabel="Uploads" />);
+    const textbox = screen.getByRole('textbox', { name: 'Uploads' });
+
+    const pdf = new File(['pdf'], 'doc.pdf', { type: 'application/pdf' });
+    dispatchPaste(textbox, { files: [pdf] });
+    expect(screen.getByRole('alert').textContent).toContain('not a JPEG, PNG, WebP, or GIF');
+    expect(uploaded).toHaveLength(0);
+
+    const huge = new File(['big'], 'huge.png', { type: 'image/png' });
+    dispatchPaste(textbox, { files: [huge] });
+    expect(screen.getByRole('alert').textContent).toContain('File exceeds 10 MB.');
+    expect(uploaded).toHaveLength(0);
+
+    const twelve = Array.from({ length: 12 }, (_, i) => new File(['x'], `pic-${i}.png`, { type: 'image/png' }));
+    dispatchPaste(textbox, { files: twelve });
+    expect(uploaded).toHaveLength(10);
+    expect(screen.getByRole('alert').textContent).toContain('At most 10 images');
+  });
+
+  test('pasting Markdown, Mermaid, code-block text, and HTML behaves as specified', () => {
+    const emitted: string[] = [];
+    const { container } = render(
+      <MarkdownEditor value="" onChange={(v) => emitted.push(v)} ariaLabel="Paste test" />,
+    );
+    const textbox = screen.getByRole('textbox', { name: 'Paste test' });
+
+    // 1. Pasting Markdown plain text parses formatting.
+    dispatchPaste(textbox, { text: '**Bold item** with `code`' });
+    expect(emitted[emitted.length - 1]).toContain('**Bold item**');
+    expect(emitted[emitted.length - 1]).toContain('`code`');
+    expect(container.querySelector('strong')?.textContent).toBe('Bold item');
+
+    // 2. Pasting Mermaid plain text becomes a mermaid code block.
+    dispatchPaste(textbox, { text: 'flowchart TD\n  A --> B' });
+    expect(emitted[emitted.length - 1]).toContain('```mermaid\nflowchart TD\n  A --> B\n```');
+
+    // 3. Pasting inside a code block stays plain text (not parsed as Markdown or Mermaid).
+    const codeEmitted: string[] = [];
+    const { container: c2 } = render(
+      <MarkdownEditor value="" onChange={(v) => codeEmitted.push(v)} ariaLabel="Code paste" />,
+    );
+    const codeBox = screen.getByRole('textbox', { name: 'Code paste' });
+    fireEvent.click(screen.getAllByRole('button', { name: 'Code block' }).at(-1)!);
+    dispatchPaste(codeBox, { text: 'flowchart TD\n# not a heading\n**not bold**' });
+    expectAbsent(c2.querySelector('h1'));
+    expectAbsent(c2.querySelector('strong'));
+    expect(codeEmitted[codeEmitted.length - 1]).toContain('```\nflowchart TD\n# not a heading\n**not bold**\n```');
+
+    // 4. Pasting HTML drops remote images keeping alt text and strips unsafe links/scripts.
+    const htmlEmitted: string[] = [];
+    const { container: c3 } = render(
+      <MarkdownEditor value="" onChange={(v) => htmlEmitted.push(v)} ariaLabel="HTML paste" />,
+    );
+    const htmlBox = screen.getByRole('textbox', { name: 'HTML paste' });
+    dispatchPaste(htmlBox, {
+      html: '<p>Hello <b>world</b> <img src="https://evil.example/a.png" alt="Architecture chart"><script>alert(1)</script><a href="javascript:alert(1)">bad</a></p>',
+      text: 'fallback',
+    });
+    expectAbsent(c3.querySelector('img'));
+    expectAbsent(c3.querySelector('script'));
+    expectAbsent(c3.querySelector('a'));
+    const htmlMd = htmlEmitted[htmlEmitted.length - 1];
+    expect(htmlMd).toContain('**world**');
+    expect(htmlMd).toContain('Architecture chart');
+    expect(htmlMd).toContain('bad');
+    expect(htmlMd).not.toContain('evil.example');
+  });
+
+  test('maxLength counts Markdown characters, shows overage and still calls onChange', () => {
+    const emitted: string[] = [];
+    render(
+      <MarkdownEditor
+        value=""
+        onChange={(v) => emitted.push(v)}
+        maxLength={10}
+        ariaLabel="Limited"
+      />,
+    );
+    const textbox = screen.getByRole('textbox', { name: 'Limited' });
+
+    // "**12345678**" is 12 chars of Markdown (2 over 10), even though plain text is only 8 chars.
+    dispatchPaste(textbox, { text: '**12345678**' });
+    expect(emitted[emitted.length - 1]).toBe('**12345678**');
+    const status = screen.getByRole('status');
+    expect(status.textContent).toContain('2 characters over the 10 character limit');
+  });
+
+  test('external value updates only replace content when different and preserve caret when equal', () => {
+    const emitted: string[] = [];
+    const { rerender } = render(
+      <MarkdownEditor value="Initial" onChange={(v) => emitted.push(v)} ariaLabel="Controlled" />,
+    );
+    const textbox = screen.getByRole('textbox', { name: 'Controlled' });
+
+    // Simulate user edit via paste.
+    dispatchPaste(textbox, { text: ' **more**' });
+    const latest = emitted[emitted.length - 1];
+    const countAfterEdit = emitted.length;
+
+    // Parent echoes back the exact value we just emitted -> must NOT reset or emit again.
+    rerender(<MarkdownEditor value={latest} onChange={(v) => emitted.push(v)} ariaLabel="Controlled" />);
+    expect(emitted.length).toBe(countAfterEdit);
+    expect(textbox.textContent).toContain('more');
+
+    // Parent passes a brand-new external value -> replaces content without calling onChange.
+    rerender(<MarkdownEditor value="Replaced externally" onChange={(v) => emitted.push(v)} ariaLabel="Controlled" />);
+    expect(textbox.textContent).toContain('Replaced externally');
+    expect(emitted.length).toBe(countAfterEdit);
+  });
+
+  test('disabled renders read-only editor without calling onChange', () => {
+    const onChange = mock(() => {});
+    render(<MarkdownEditor value="Read only text" onChange={onChange} disabled ariaLabel="Readonly" />);
+    const textbox = screen.getByRole('textbox', { name: 'Readonly' });
+    expect(textbox.getAttribute('contenteditable')).toBe('false');
+    expect(screen.getByRole('button', { name: 'Bold' }).getAttribute('aria-disabled')).toBe('true');
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  test('cancelling an active upload aborts signal, removes placeholder and clears busy state', () => {
+    const onBusyChange = mock((_busy: boolean) => {});
+    let capturedSignal: AbortSignal | null = null;
+    const images: MarkdownImages = {
+      upload: async (_file, opts) => {
+        capturedSignal = opts.signal;
+        return new Promise(() => {});
+      },
+      resolve: async () => ({ url: 'blob:ok' }),
+    };
+
+    render(<MarkdownEditor value="" onChange={() => {}} images={images} onBusyChange={onBusyChange} ariaLabel="Cancel" />);
+    const textbox = screen.getByRole('textbox', { name: 'Cancel' });
+    dispatchPaste(textbox, { files: [new File(['img'], 'shot.jpg', { type: 'image/jpeg' })] });
+
+    expect(onBusyChange).toHaveBeenCalledWith(true);
+    expect(capturedSignal?.aborted).toBe(false);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(capturedSignal?.aborted).toBe(true);
+    expect(onBusyChange).toHaveBeenLastCalledWith(false);
+    expectAbsent(screen.queryByText('shot.jpg'));
+  });
+
+  test('link popover refuses javascript: addresses, applies https: links, removes links, and pasted URLs become links', async () => {
+    const emitted: string[] = [];
+    render(<MarkdownEditor value="" onChange={(v) => emitted.push(v)} ariaLabel="Links" />);
+    const textbox = screen.getByRole('textbox', { name: 'Links' });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Link' }));
+    const input = await screen.findByRole('textbox', { name: 'Link address' });
+
+    fireEvent.change(input, { target: { value: 'javascript:alert(1)' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+    expect(screen.getByRole('alert').textContent).toContain('http, https, or mailto');
+    expect(emitted).toHaveLength(0);
+
+    fireEvent.change(input, { target: { value: 'https://example.com/task' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+    await waitFor(() => {
+      expect(emitted[emitted.length - 1]).toContain('(https://example.com/task)');
+    });
+
+    // Re-open on the active link and remove it.
+    fireEvent.click(screen.getByRole('button', { name: 'Link' }));
+    const removeBtn = await screen.findByRole('button', { name: 'Remove' });
+    fireEvent.click(removeBtn);
+    await waitFor(() => {
+      expect(emitted[emitted.length - 1]).not.toContain('](');
+    });
+
+    // Pasting a URL onto selected text turns the selection into a link.
+    dispatchPaste(textbox, { text: 'https://linear.app/issue' });
+    expect(emitted[emitted.length - 1]).toContain('(https://linear.app/issue)');
+
+    // Pasting a URL into an empty editor inserts the address as a link.
+    const pastedEmitted: string[] = [];
+    render(<MarkdownEditor value="" onChange={(v) => pastedEmitted.push(v)} ariaLabel="URL paste" />);
+    dispatchPaste(screen.getByRole('textbox', { name: 'URL paste' }), { text: 'https://linear.app/issue' });
+    expect(pastedEmitted[pastedEmitted.length - 1]).toBe('[https://linear.app/issue](https://linear.app/issue)');
+  });
+
+  test('mermaid block in editor renders live preview beneath source', async () => {
+    const { container } = render(
+      <MarkdownEditor value={'```mermaid\ngraph TD\n  A --> B\n```'} onChange={() => {}} ariaLabel="Mermaid editor" />,
+    );
+
+    expect(container.querySelector('pre code')?.textContent).toContain('graph TD');
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="editor-mermaid"]')).toBeTruthy();
+    });
+    expect(mermaidInitCalls.some((cfg) => cfg.securityLevel === 'strict')).toBe(true);
+  });
+});
