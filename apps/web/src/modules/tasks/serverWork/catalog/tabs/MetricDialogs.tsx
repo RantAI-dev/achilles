@@ -2,6 +2,9 @@ import { useMemo, useState } from 'react';
 import { Button } from '../../../../../components/ui/button';
 import { Dialog, DialogContent } from '../../../../../components/ui/dialog';
 import { formatUserFacingError, isApiError } from '../../../../../api/errors';
+import { getTimezoneIana } from '../../../../../lib/schedule';
+import { useCalendarUiStore } from '../../../../../store/calendarUiStore';
+import { calendarNowInZone } from '../../../../calendar/calendarNow';
 import type { WorkProduct } from '../../../../../api/clients/work/contexts';
 import type {
   MetricDetail,
@@ -254,8 +257,9 @@ export function ObservationDialog({
   const keys = useIdempotencyKey();
   const observationsQuery = useMetricObservationsQuery(metric.id);
   const observations = observationsQuery.data ?? [];
+  const primaryIanaTz = getTimezoneIana(useCalendarUiStore((s) => s.primaryTimezone));
   const [value, setValue] = useState('');
-  const [observedOn, setObservedOn] = useState(new Date().toISOString().slice(0, 10));
+  const [observedOn, setObservedOn] = useState(() => calendarNowInZone(Date.now(), primaryIanaTz).dateIso);
   const [sourceKind, setSourceKind] = useState('manual');
   const [sourceRef, setSourceRef] = useState('');
   const [learning, setLearning] = useState('');
