@@ -237,6 +237,7 @@ export function applyNext(work: WorkScope, row: WorkItem, next: NextItemState, n
   row.priority = next.priority;
   row.assigneeId = next.assigneeId;
   row.teamId = next.teamId;
+  if (next.teamId !== null) work.state.teamDetachedItems.delete(row.id);
   row.startOn = next.startOn;
   row.dueOn = next.dueOn;
   row.publishOn = next.publishOn;

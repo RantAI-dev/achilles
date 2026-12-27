@@ -156,7 +156,9 @@ pub async fn decide_work_request(
                 .transpose()?;
             let updated = sqlx::query(
                 "UPDATE work_requests
-                 SET project_id = $4, destination_team_id = $5, priority = $6,
+                 SET project_id = $4, destination_team_id = $5,
+                     team_detached = CASE WHEN $5::uuid IS NOT NULL THEN false ELSE team_detached END,
+                     priority = $6,
                      decision_status = 'approved', decision_reason = $7, reviewer_id = $8,
                      fulfillment_status = 'in_progress', result_item_id = $9,
                      version = version + 1, updated_at = now()
@@ -285,7 +287,9 @@ pub async fn decide_work_request(
             }
             let updated = sqlx::query(
                 "UPDATE work_requests
-                 SET project_id = $4, destination_team_id = $5, decision_reason = $6,
+                 SET project_id = $4, destination_team_id = $5,
+                     team_detached = CASE WHEN $5::uuid IS NOT NULL THEN false ELSE team_detached END,
+                     decision_reason = $6,
                      version = version + 1, updated_at = now()
                  WHERE org_id = $1 AND id = $2 AND version = $3 AND decision_status = 'pending'",
             )
@@ -563,6 +567,18 @@ pub async fn resubmit_request(
         None => row.answers.clone(),
     };
     let next_revision = row.revision + 1;
+    // Lock referenced step teams FOR KEY SHARE in canonical order before writing work_requests
+    // so concurrent team deletion (teams -> work_requests/work_request_steps) cannot deadlock.
+    let mut step_teams: Vec<Uuid> = steps
+        .iter()
+        .filter(|s| s.revision == row.revision)
+        .filter_map(|s| s.team_id)
+        .collect();
+    step_teams.sort_unstable();
+    step_teams.dedup();
+    for tid in step_teams {
+        let _ = team_exists(&mut tx, caller.org_id, tid).await?;
+    }
     sqlx::query(
         "UPDATE work_requests
          SET answers = $4, decision_status = 'pending', decision_reason = $5,
@@ -722,7 +738,9 @@ pub async fn fulfill_request(
 
     sqlx::query(
         "UPDATE work_requests
-         SET project_id = $3, destination_team_id = $4, priority = $5,
+         SET project_id = $3, destination_team_id = $4,
+             team_detached = CASE WHEN $4::uuid IS NOT NULL THEN false ELSE team_detached END,
+             priority = $5,
              fulfillment_status = 'in_progress', result_item_id = $6,
              version = version + 1, updated_at = now()
          WHERE org_id = $1 AND id = $2",

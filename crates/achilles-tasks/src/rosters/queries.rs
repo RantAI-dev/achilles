@@ -828,7 +828,7 @@ pub async fn attach_after_team_create(
         access::item(conn, caller, parsed_item_id, true).await?;
         let updated = sqlx::query(
             "UPDATE tasks
-             SET team_id = $1, version = version + 1, updated_at = now()
+             SET team_id = $1, team_detached = false, version = version + 1, updated_at = now()
              WHERE org_id = $2 AND id = $3 AND version = $4 AND NOT is_archived",
         )
         .bind(team_id)

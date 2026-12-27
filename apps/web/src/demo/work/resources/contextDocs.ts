@@ -122,16 +122,19 @@ function contextAccess(
 ): { ok: true; version: number } | { ok: false; response: Response } {
   let version: number;
   let archived: boolean;
+  let manager: boolean;
   if (kind === 'project') {
     const project = work.state.projects.get(id);
     if (!project || !work.acl.project(id)) return { ok: false, response: missing(work.ctx.requestId) };
     version = project.version;
     archived = project.state !== 'active';
+    manager = work.acl.project(id, true);
   } else if (kind === 'product') {
     const product = work.state.products.get(id);
     if (!product || !work.acl.product(id)) return { ok: false, response: missing(work.ctx.requestId) };
     version = product.version;
     archived = product.isArchived;
+    manager = work.acl.product(id, true);
   } else {
     const feature = work.state.features.get(id);
     if (!feature) return { ok: false, response: missing(work.ctx.requestId) };
@@ -139,14 +142,12 @@ function contextAccess(
     if (!product || !work.acl.product(product.id)) {
       return { ok: false, response: missing(work.ctx.requestId) };
     }
-    if (write && feature.ownerId !== work.caller.userId && !work.acl.product(product.id, true)) {
-      return { ok: false, response: denied(work.ctx.requestId) };
-    }
+    manager = feature.ownerId === work.caller.userId || work.acl.product(product.id, true);
     version = feature.version;
     archived = product.isArchived;
   }
   if (write) {
-    if (work.caller.role === 'guest') return { ok: false, response: denied(work.ctx.requestId) };
+    if (work.caller.role === 'guest' || !manager) return { ok: false, response: denied(work.ctx.requestId) };
     if (archived) return { ok: false, response: conflict(work.ctx.requestId) };
   }
   return { ok: true, version };
@@ -180,7 +181,9 @@ function contextDocResponse(
   view: DocumentView,
   title: string,
   contextVersion: number | null,
+  canManage: boolean,
 ): Schema['ContextDocumentResponse'] {
+  const canMutate = view.isDirect && canManage;
   return {
     id: view.id,
     contextKind: view.contextKind,
@@ -193,8 +196,8 @@ function contextDocResponse(
     isDirect: view.isDirect,
     featureId: view.featureId,
     title,
-    canPin: view.isDirect,
-    canUnlink: view.isDirect,
+    canPin: canMutate,
+    canUnlink: canMutate,
     contextVersion,
     createdAt: view.createdAt,
   };
@@ -277,11 +280,12 @@ export function handleListContextDocuments(ctx: RequestContext): Response {
       }
     }
   }
+  const canManage = contextAccess(work, kind, id, true).ok;
   const rows: Schema['ContextDocumentResponse'][] = [];
   for (const view of views) {
     const resolved = resolveAsset(work, view.assetId);
     if (!resolved) continue;
-    rows.push(contextDocResponse(view, resolved.title, null));
+    rows.push(contextDocResponse(view, resolved.title, null, canManage));
   }
   rows.sort((a, b) => {
     if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
@@ -338,7 +342,7 @@ export async function handleLinkContextDocument(ctx: RequestContext): Promise<Re
     if (existing.kind === 'replay') {
       const outcome = JSON.parse(existing.record.bodyJson) as StoredContextOutcome;
       return jsonResponse(
-        contextDocResponse(directView(outcome.document), resolved.title, outcome.contextVersion),
+        contextDocResponse(directView(outcome.document), resolved.title, outcome.contextVersion, true),
         outcome.created ? 201 : 200,
         ctx.requestId,
       );
@@ -363,7 +367,7 @@ export async function handleLinkContextDocument(ctx: RequestContext): Promise<Re
       storeReceipt(work.extras, work.caller.userId, 'POST', route, key.key, input, 200, outcome);
     }
     return jsonResponse(
-      contextDocResponse(directView(existingDoc), resolved.title, currentVersion),
+      contextDocResponse(directView(existingDoc), resolved.title, currentVersion, true),
       200,
       ctx.requestId,
     );
@@ -397,7 +401,7 @@ export async function handleLinkContextDocument(ctx: RequestContext): Promise<Re
     storeReceipt(work.extras, work.caller.userId, 'POST', route, key.key, input, 201, outcome);
   }
   return jsonResponse(
-    contextDocResponse(directView(document), resolved.title, nextVersion),
+    contextDocResponse(directView(document), resolved.title, nextVersion, true),
     201,
     ctx.requestId,
   );
@@ -417,8 +421,8 @@ export async function handlePatchContextDocument(ctx: RequestContext): Promise<R
   const linkId = parseUuid(ctx.params.linkId ?? '');
   if (!linkId) return invalidField(ctx.requestId, '/linkId');
 
-  const readAccess = contextAccess(work, kind, id, false);
-  if (!readAccess.ok) return readAccess.response;
+  const writeAccess = contextAccess(work, kind, id, true);
+  if (!writeAccess.ok) return writeAccess.response;
   const extras = getResourceExtras(work.state);
   const document = extras.contextDocs.get(linkId);
   if (!document || document.contextKind !== kind || document.contextId !== id) {
@@ -426,8 +430,6 @@ export async function handlePatchContextDocument(ctx: RequestContext): Promise<R
   }
   const resolved = resolveAsset(work, document.assetId);
   if (!resolved) return missing(ctx.requestId);
-  const writeAccess = contextAccess(work, kind, id, true);
-  if (!writeAccess.ok) return writeAccess.response;
   document.pinned = parsed.pinned;
   document.updatedAt = ctx.store.nowIso();
   ctx.store.audit(
@@ -437,7 +439,7 @@ export async function handlePatchContextDocument(ctx: RequestContext): Promise<R
     document.id,
     { contextKind: kind, contextId: id, pinned: parsed.pinned },
   );
-  return jsonResponse(contextDocResponse(directView(document), resolved.title, null), 200, ctx.requestId);
+  return jsonResponse(contextDocResponse(directView(document), resolved.title, null, true), 200, ctx.requestId);
 }
 
 export function handleDeleteContextDocument(ctx: RequestContext): Response {
@@ -449,17 +451,20 @@ export function handleDeleteContextDocument(ctx: RequestContext): Response {
   const { kind, id } = parsedPath;
   const linkId = parseUuid(ctx.params.linkId ?? '');
   if (!linkId) return invalidField(ctx.requestId, '/linkId');
-  const readAccess = contextAccess(work, kind, id, false);
-  if (!readAccess.ok) return readAccess.response;
+  const writeAccess = contextAccess(work, kind, id, true);
+  if (!writeAccess.ok) return writeAccess.response;
   const extras = getResourceExtras(work.state);
   const document = extras.contextDocs.get(linkId);
   if (!document || document.contextKind !== kind || document.contextId !== id) {
     return missing(ctx.requestId);
   }
   const resolved = resolveAsset(work, document.assetId);
-  if (!resolved) return missing(ctx.requestId);
-  const writeAccess = contextAccess(work, kind, id, true);
-  if (!writeAccess.ok) return writeAccess.response;
+  if (!resolved) {
+    const asset = ctx.store.workspace.assets.get(document.assetId);
+    if (!asset || asset.orgId !== work.caller.orgId || asset.trashedAt === null) {
+      return missing(ctx.requestId);
+    }
+  }
   const now = ctx.store.nowIso();
   extras.contextDocs.delete(document.id);
   bumpContextVersion(work, kind, id, writeAccess.version, now);
