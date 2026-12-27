@@ -5,6 +5,7 @@ import { Button } from './button';
 export interface LoadMoreFooterProps {
   hasNextPage: boolean;
   loadingMore: boolean;
+  disabled?: boolean;
   error?: unknown;
   errorMessage?: string;
   loadMoreLabel?: string;
@@ -20,6 +21,7 @@ export interface LoadMoreFooterProps {
 export const LoadMoreFooter: React.FC<LoadMoreFooterProps> = ({
   hasNextPage,
   loadingMore,
+  disabled = false,
   error,
   errorMessage = 'Couldn’t load more items.',
   loadMoreLabel = 'Load more',
@@ -42,7 +44,7 @@ export const LoadMoreFooter: React.FC<LoadMoreFooterProps> = ({
           type="button"
           variant="outline"
           size="sm"
-          disabled={loadingMore}
+          disabled={loadingMore || disabled}
           onClick={onLoadMore}
           className="h-8 max-md:h-11"
         >
@@ -60,7 +62,7 @@ export const LoadMoreFooter: React.FC<LoadMoreFooterProps> = ({
         type="button"
         variant="outline"
         size="sm"
-        disabled={loadingMore}
+        disabled={loadingMore || disabled}
         onClick={onLoadMore}
         className="h-8 max-md:h-11"
       >

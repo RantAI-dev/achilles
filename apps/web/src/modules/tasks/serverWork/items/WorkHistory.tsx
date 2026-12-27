@@ -1,6 +1,7 @@
 import React, { useMemo } from 'react';
 import { PersonAvatar } from '../../../../components/profile/PersonAvatar';
 import { Button } from '../../../../components/ui/button';
+import { LoadMoreFooter } from '../../../../components/ui/LoadMoreFooter';
 import { formatMutationError } from '../../../../api/errors';
 import type { WorkItemDetail } from '../../../../api/clients/work/items';
 import { Section } from '../../taskDetailParts';
@@ -77,27 +78,16 @@ export const WorkHistory: React.FC<WorkHistoryProps> = ({ detail, people }) => {
           })}
         </ol>
       )}
-      {fetchError && (
-        <p role="alert" className="cal-tone-red mt-2 rounded-md bg-[var(--ce-bg)] px-2.5 py-2 text-xs text-[var(--ce-text)]">
-          {formatMutationError(fetchError)}
-        </p>
-      )}
-      {historyQuery.hasNextPage && (
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          disabled={historyQuery.isFetchingNextPage}
-          onClick={() => void historyQuery.fetchNextPage()}
-          className="mt-2 max-md:h-11"
-        >
-          {historyQuery.isFetchingNextPage
-            ? 'Loading history…'
-            : historyQuery.isFetchNextPageError
-              ? 'Retry loading history'
-              : 'Load more history'}
-        </Button>
-      )}
+      <LoadMoreFooter
+        hasNextPage={Boolean(historyQuery.hasNextPage)}
+        loadingMore={historyQuery.isFetchingNextPage}
+        error={fetchError}
+        errorMessage={fetchError ? formatMutationError(fetchError) : undefined}
+        loadMoreLabel="Load more history"
+        loadingLabel="Loading history…"
+        onLoadMore={() => void historyQuery.fetchNextPage()}
+        className="mt-2 pt-0"
+      />
     </Section>
   );
 };
