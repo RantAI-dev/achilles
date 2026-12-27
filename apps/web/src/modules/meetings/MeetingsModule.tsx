@@ -14,13 +14,14 @@ import {
 } from '../../api/queries/useMeetings';
 import { formatUserFacingError, isRefused } from '../../api/errors';
 import { useWorkspaceAsset } from '../../api/queries/useWorkspaceAssets';
-import { Button } from '../../components/ui/button';
+import { Button, buttonVariants } from '../../components/ui/button';
 import { PortalContainerContext } from '../../components/ui/portalContainer';
 import { useMediaQuery } from '../../lib/useMediaQuery';
 import { useAchilles } from '../../store/AchillesContext';
 import { MeetingControlBar } from './MeetingControlBar';
 import { MeetingHeader } from './MeetingHeader';
-import type { MeetingHostActions } from './HostMenu';
+import { HostMenu, showsHostMenu, type MeetingHostActions } from './HostMenu';
+import { LobbyPanelButtons, MeetingLobby } from './MeetingLobby';
 import { MeetingNotesPanel } from './MeetingNotesPanel';
 import { MeetingParticipantsPanel } from './MeetingParticipantsPanel';
 import { AddPeopleDialog } from './AddPeopleDialog';
@@ -396,6 +397,14 @@ export const MeetingsModule: React.FC = () => {
       </div>
     ) : null;
 
+  // Before joining, the page is Google Meet's "Ready to join?"; the dark stage starts with the call.
+  const joinRefused = sessionState.joinRefused ?? false;
+  const lobbyPresentation = describeMeeting(meeting, { joinRefused });
+  const inLobby =
+    (sessionState.phase === 'idle' || sessionState.phase === 'joining') &&
+    lobbyPresentation.closed === null &&
+    meeting.status !== 'ended';
+
   const sidePanelProps = {
     onClose: () => setPanelChoice(null),
     participants: participantsNode,
@@ -420,6 +429,39 @@ export const MeetingsModule: React.FC = () => {
 
       <div ref={attachStageBox} data-stage-box="" className="flex-1 min-h-0 flex overflow-hidden">
         <PortalContainerContext.Provider value={stageBox}>
+          {inLobby ? (
+            <div className="flex-1 min-h-0 min-w-0">
+              <MeetingLobby
+                meeting={meeting}
+                sessionState={sessionState}
+                currentUser={currentUser}
+                isHost={isHost}
+                getUserById={getUserById}
+                linkedAsset={canViewLinkedAsset ? linkedAsset : undefined}
+                onOpenAsset={openWorkspaceAsset}
+                recordingsSection={lobbyPresentation.label === 'Past' ? (recordingsCardNode ?? undefined) : undefined}
+                toolbar={
+                  <LobbyPanelButtons
+                    meeting={meeting}
+                    panel={panel}
+                    onPanelChange={setPanelChoice}
+                    unreadCount={unreadCount}
+                    notesAvailable={Boolean(notes)}
+                    hostMenu={
+                      showsHostMenu(meeting, isHost, { joinRefused }) ? (
+                        <HostMenu
+                          meeting={meeting}
+                          host={hostActions}
+                          side="bottom"
+                          triggerClassName={buttonVariants({ variant: 'ghost', size: 'iconSm', className: 'text-muted-foreground' })}
+                        />
+                      ) : undefined
+                    }
+                  />
+                }
+              />
+            </div>
+          ) : (
           <div className="flex-1 min-h-0 min-w-0 flex flex-col p-3 pb-16 md:p-4 md:pb-16">
             <div className="flex-1 min-h-0 flex flex-col overflow-hidden rounded-lg border border-border bg-zinc-950">
               <div className="flex-1 min-h-0 relative">
@@ -477,6 +519,7 @@ export const MeetingsModule: React.FC = () => {
               </div>
             </div>
           </div>
+          )}
 
           {panel && wide && <MeetingSidePanel {...sidePanelProps} panel={panel} />}
           {!wide && <MeetingSidePanelDrawer {...sidePanelProps} panel={panel} />}

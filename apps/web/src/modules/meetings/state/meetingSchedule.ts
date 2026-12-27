@@ -5,6 +5,7 @@ import { achillesConferenceOf, useCalendarEvents } from '../../../api/queries/us
 import { addDays, formatShortDate, getTimezoneIana } from '../../../lib/schedule';
 import { instantToWallClock, startOfDayInstant, toWireInstant } from '../../../lib/zonedTime';
 import { useCalendarUiStore } from '../../../store/calendarUiStore';
+import { formatInstantRange } from '../../calendar/calendarMappers';
 import { useCalendarTodayIso } from '../../calendar/useCalendarTodayIso';
 import { describeMeeting } from './meetingPresentation';
 
@@ -143,4 +144,18 @@ export function useMeetingGroups(meetings: readonly MeetingResponse[], enabled: 
     // `boundary` is not read inside; it only marks that an occurrence started or ended.
     [meetings, events, timeZone, todayIso, boundary]
   );
+}
+
+/** "Today · 10:00–10:45" for an occurrence; a day past the coming week reads by its date. */
+export function formatOccurrence(event: EventResponse, nowMs: number, timeZone: string): string {
+  const todayIso = instantToWallClock(nowMs, timeZone).slice(0, 10);
+  const day = instantToWallClock(event.startAt, timeZone).slice(0, 10);
+  const label = day < todayIso ? formatShortDate(day) : dayLabel(day, todayIso);
+  return `${label} · ${formatInstantRange(event.startAt, event.endAt, timeZone)}`;
+}
+
+/** The occurrence the list shows for one meeting, from the same events query as the list. */
+export function useMeetingOccurrence(meeting: MeetingResponse | undefined): EventResponse | undefined {
+  const list = useMemo(() => (meeting ? [meeting] : []), [meeting]);
+  return useMeetingGroups(list, meeting !== undefined)[0]?.items[0]?.event;
 }

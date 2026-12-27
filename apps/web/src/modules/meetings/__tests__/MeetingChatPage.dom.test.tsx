@@ -505,7 +505,8 @@ describe('meeting chat unread and preview on the page', () => {
       setActiveMeetingId(other.id);
       expect(await screen.findByRole('heading', { name: 'Preview Switch Target' }, ASYNC_FIND_TIMEOUT)).toBeTruthy();
       await waitFor(() => expectAbsent(screen.queryByText('switch preview hello')));
-      expect(stageAnnouncementRegion().textContent).toBe('');
+      // The target opens on the page before joining, which has no stage and so no preview line.
+      expect(document.querySelector('[data-stage-box] [aria-live="polite"]')?.textContent ?? '').toBe('');
       expect(within(bar()).getByRole('button', { name: 'Chat' })).toBeTruthy();
 
       runtime.ws?.disconnect();
