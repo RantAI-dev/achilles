@@ -24,25 +24,35 @@ interface EditorProps {
 
 const isEmpty = (changes: Appearance) => Object.keys(changes).length === 0;
 
-/** Shows a choice at once and saves it behind; a refused one goes back to what is stored. */
+/** `draft` without the parts that hold the same choice as `done`; the same object when nothing goes. */
+function without(draft: Appearance, done: Appearance): Appearance {
+  const kept: Appearance = { ...draft };
+  for (const key of ['icon', 'color'] as const) {
+    if (key in draft && key in done && (draft[key] ?? null) === (done[key] ?? null)) delete kept[key];
+  }
+  return Object.keys(kept).length === Object.keys(draft).length ? draft : kept;
+}
+
+/** Shows a choice at once and saves it behind; a refused one goes back to what is stored, unless a newer one replaced it. */
 const LivePicker: React.FC<EditorProps & { save: (changes: Appearance) => Promise<unknown> }> = ({ scope, auto, saved, save }) => {
-  const [draft, setDraft] = useState<Appearance | null>(null);
-  const shown = draft ?? saved;
+  const [draft, setDraft] = useState<Appearance>({});
+  const shown = { ...saved, ...draft };
+  const { icon = null, color = null } = saved;
   // One request at a time, so the last choice made is the one that stays.
   const queue = useRef<Promise<unknown>>(Promise.resolve());
 
   useEffect(() => {
-    if (draft && isEmpty(appearanceChanges(draft, saved))) setDraft(null);
-  }, [draft, saved]);
+    setDraft((current) => without(current, { icon, color }));
+  }, [draft, icon, color]);
 
   const change = (next: Required<Appearance>) => {
     const changes = appearanceChanges(next, shown);
     if (isEmpty(changes)) return;
-    setDraft(next);
+    setDraft((current) => ({ ...current, ...changes }));
     queue.current = queue.current
       .then(() => save(changes))
       .catch((err) => {
-        setDraft(null);
+        setDraft((current) => without(current, changes));
         toast.error(`The icon of ${scope.name} was not saved`, { description: formatMutationError(err) });
       });
   };

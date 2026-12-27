@@ -130,6 +130,9 @@ fn is_icon_name(value: &str) -> bool {
 /// Only pictographs and the marks that join them, so no text can stand in for an icon. A family or
 /// a flag is several characters, hence a bound instead of a count of one.
 fn is_emoji(value: &str) -> bool {
+    if is_keycap(value) {
+        return true;
+    }
     let mut has_pictograph = false;
     let only_emoji = value.chars().all(|c| match u32::from(c) {
         // The joiner, the emoji style mark and the letters of a regional flag.
@@ -158,6 +161,14 @@ fn is_emoji(value: &str) -> bool {
     only_emoji && has_pictograph && value.chars().count() <= MAX_EMOJI_CHARS
 }
 
+/// A key such as 1️⃣: a digit, `#` or `*`, then the enclosing mark. The digit alone stays text.
+fn is_keycap(value: &str) -> bool {
+    value.strip_suffix('\u{20E3}').is_some_and(|key| {
+        let key = key.strip_suffix('\u{FE0F}').unwrap_or(key);
+        key.len() == 1 && key.starts_with(|c: char| c.is_ascii_digit() || c == '#' || c == '*')
+    })
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
 mod tests {
@@ -172,7 +183,17 @@ mod tests {
 
     #[test]
     fn icon_names_and_emoji_pass() {
-        for icon in ["rocket", "code-xml", "layers2", "🚀", "❤️", "👩‍💻", "🇮🇩"] {
+        for icon in [
+            "rocket",
+            "code-xml",
+            "layers2",
+            "🚀",
+            "❤️",
+            "👩‍💻",
+            "🇮🇩",
+            "1️⃣",
+            "#️⃣",
+        ] {
             assert!(refused(Some(icon), None).is_empty(), "refused {icon}");
         }
         for color in COLORS {
@@ -185,7 +206,17 @@ mod tests {
         let long_name = "a".repeat(41);
         let many = "🚀".repeat(17);
         for icon in [
-            "", " ", "Rocket", "-rocket", "<svg>", "hi there", "🚀 go", "\u{200D}", &long_name,
+            "",
+            " ",
+            "Rocket",
+            "-rocket",
+            "<svg>",
+            "hi there",
+            "🚀 go",
+            "\u{200D}",
+            "7",
+            "12\u{FE0F}\u{20E3}",
+            &long_name,
             &many,
         ] {
             assert_eq!(refused(Some(icon), None), ["/icon"], "accepted {icon:?}");

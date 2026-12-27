@@ -15,7 +15,7 @@ export function PersonRoles({ userId }: { userId: string }) {
   if (roles.isError) return <button className="mt-4 text-xs text-link" onClick={() => void roles.refetch()}>
     Retry loading Work roles
   </button>;
-  if (roles.isFetching || !roles.data?.length) return null;
+  if (roles.isPending || !roles.data?.length) return null;
   return <ProfileRoles>
     {roles.data.map(role => {
       const kind = role.contextType;

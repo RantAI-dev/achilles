@@ -13,6 +13,7 @@ import type { WorkspaceDataSource } from '../../../data/dataSource';
 import { seedWorkspaceDataSource } from '../../../demo/seedDataSource';
 import { AchillesProvider, useAchilles } from '../../../store/AchillesContext';
 import { ContactsModule } from '../ContactsModule';
+import { useContactsStore } from '../contactsStore';
 import { directoryRoutes, listedPeople, mountDirectory } from './directoryHarness';
 
 const originalMatchMedia = window.matchMedia;
@@ -264,5 +265,30 @@ describe('Contacts on a phone', () => {
     mountDirectory({ capabilities: ['contacts', 'contacts.departments', 'chat'], tab: 'external', titleBar: true });
     await screen.findByRole('heading', { level: 1, name: 'External' });
     expect(screen.queryByRole('button', { name: 'Org chart' }) === null).toBe(true);
+  }, 15000);
+
+  it('names the server team directory once, in the title bar, and Search moves into its own field', async () => {
+    window.history.replaceState(null, '', '/contacts');
+    useContactsStore.setState({ teamsDirectory: true });
+    try {
+      mountDirectory({
+        capabilities: ['contacts', 'contacts.departments', 'chat', 'tasks'],
+        tab: 'teams',
+        titleBar: true,
+        routes: { 'GET /v1/work-teams': () => Response.json({ data: [], nextCursor: null }) },
+      });
+      expect((await screen.findByRole('heading', { level: 1, name: 'Teams' })).closest('header') !== null).toBe(true);
+      const field = await screen.findByRole('searchbox', { name: 'Search teams' });
+      expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
+      await screen.findByText(/No teams yet/);
+      expect(screen.getAllByRole('button', { name: 'New team' })).toHaveLength(1);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Search contacts' }));
+      await waitFor(() => expect(document.activeElement).toBe(field));
+      expect(screen.queryByRole('button', { name: 'Cancel' }) === null).toBe(true);
+    } finally {
+      useContactsStore.setState({ teamsDirectory: false });
+      window.history.replaceState(null, '', '/');
+    }
   }, 15000);
 });
