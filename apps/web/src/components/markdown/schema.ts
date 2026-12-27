@@ -433,6 +433,8 @@ export function createMarkdownExtensions(extra: Extensions = []): Extensions {
   return [
     MarkdownKit.configure({
       underline: false,
+      // Do not append phantom trailing paragraphs that the person never typed.
+      trailingNode: false,
       link: {
         openOnClick: false,
         autolink: true,

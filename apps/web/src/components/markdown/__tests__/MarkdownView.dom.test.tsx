@@ -202,13 +202,13 @@ describe('MarkdownView', () => {
   });
 
   test('gates blob image resolution and mermaid loading until near the viewport', async () => {
-    let triggerIntersect: (() => void) | null = null;
+    const triggers: Array<() => void> = [];
     globalThis.IntersectionObserver = class {
       constructor(private readonly cb: IntersectionObserverCallback) {}
       observe() {
-        triggerIntersect = () => {
+        triggers.push(() => {
           this.cb([{ isIntersecting: true } as IntersectionObserverEntry], this as unknown as IntersectionObserver);
-        };
+        });
       }
       disconnect() {}
       unobserve() {}
@@ -224,13 +224,23 @@ describe('MarkdownView', () => {
       resolve,
     };
 
-    render(<MarkdownView source={`![Deferred](${blobSrc})`} images={images} />);
-    expect(resolve).not.toHaveBeenCalled();
+    const source = `![Deferred](${blobSrc})\n\n\`\`\`mermaid\nflowchart TD\n  A --> B\n\`\`\``;
+    render(<MarkdownView source={source} images={images} />);
 
-    triggerIntersect?.();
+    // Before entering viewport, neither the blob image nor the Mermaid sandbox may load.
+    expect(resolve).not.toHaveBeenCalled();
+    expect(sandbox.requests).toHaveLength(0);
+    expectAbsent(getMermaidRendererFrameForTest());
+
+    // Once near the viewport, both the blob image and the Mermaid diagram load.
+    for (const fire of triggers) fire();
     const img = await screen.findByAltText('Deferred');
     expect(img.getAttribute('src')).toBe('blob:viewport-img');
     expect(resolve).toHaveBeenCalledTimes(1);
+
+    const diagramImg = await screen.findByRole('img', { name: 'Mermaid diagram' });
+    expect(diagramImg.getAttribute('src')).toMatch(/^(?:blob:|data:image\/svg\+xml)/);
+    expect(sandbox.requests).toHaveLength(1);
   });
 
   test('highlights mentions longest name first and ignores code and links', () => {
@@ -256,5 +266,26 @@ describe('MarkdownView', () => {
       { id: 'u-long', text: '@Alice Smith' },
       { id: 'u-short', text: '@Alice' },
     ]);
+  });
+
+  test('MarkdownView and its viewer dependencies do not import TipTap or Mermaid JS', async () => {
+    const viewerFiles = [
+      '../MarkdownView.tsx',
+      '../MermaidBlock.tsx',
+      '../mermaidLoader.ts',
+      '../ViewerImage.tsx',
+      '../remarkPlugins.ts',
+      '../taskListItem.ts',
+      '../urlPolicy.ts',
+      '../editorStyles.ts',
+      '../index.ts',
+      '../LazyMarkdownEditor.tsx',
+    ];
+    for (const rel of viewerFiles) {
+      const text = await Bun.file(new URL(rel, import.meta.url)).text();
+      expect(text).not.toMatch(/from\s+['"]@tiptap\//);
+      expect(text).not.toMatch(/from\s+['"]mermaid['"]/);
+      expect(text).not.toMatch(/import\(['"]mermaid['"]\)/);
+    }
   });
 });
