@@ -37,9 +37,99 @@ const MarkdownTableCell = TableCell.extend({
   },
 });
 
-const MarkdownTable = Table.configure({ resizable: false });
+const MarkdownTable = Table.extend({
+  addKeyboardShortcuts() {
+    // Tab moves across existing cells, and in the last cell returns false so focus leaves the
+    // table and editor instead of adding rows forever. Adding rows uses the visible table control.
+    return {
+      Tab: () => this.editor.commands.goToNextCell(),
+      'Shift-Tab': () => this.editor.commands.goToPreviousCell(),
+    };
+  },
+}).configure({ resizable: false });
 
-const MarkdownTaskItem = TaskItem.configure({ nested: true });
+const CHECK_SVG_NS = 'http://www.w3.org/2000/svg';
+
+function createCheckSvg(): SVGSVGElement {
+  const svg = document.createElementNS(CHECK_SVG_NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '3');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('class', 'pointer-events-none h-3 w-3 text-primary-foreground');
+  const path = document.createElementNS(CHECK_SVG_NS, 'path');
+  path.setAttribute('d', 'M20 6 9 17l-5-5');
+  svg.appendChild(path);
+  return svg;
+}
+
+const MarkdownTaskItem = TaskItem.extend({
+  addNodeView() {
+    return ({ node, getPos, editor }) => {
+      const li = document.createElement('li');
+      li.dataset.type = 'taskItem';
+      li.dataset.checked = String(Boolean(node.attrs.checked));
+
+      const label = document.createElement('label');
+      label.contentEditable = 'false';
+      label.className = 'relative mt-[3px] inline-flex h-4 w-4 shrink-0 items-center justify-center';
+
+      const checkbox = document.createElement('input');
+      checkbox.type = 'checkbox';
+      checkbox.checked = Boolean(node.attrs.checked);
+      checkbox.disabled = !editor.isEditable;
+      checkbox.className =
+        'peer h-4 w-4 cursor-pointer appearance-none rounded-[4px] border border-input bg-background transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 checked:border-primary checked:bg-primary disabled:cursor-not-allowed disabled:opacity-50';
+
+      const checkIcon = createCheckSvg();
+      checkIcon.style.position = 'absolute';
+      checkIcon.style.display = checkbox.checked ? 'block' : 'none';
+
+      const syncCheckedVisual = (checked: boolean) => {
+        checkbox.checked = checked;
+        li.dataset.checked = String(checked);
+        checkIcon.style.display = checked ? 'block' : 'none';
+      };
+
+      checkbox.addEventListener('change', (event) => {
+        if (!editor.isEditable) {
+          checkbox.checked = Boolean(li.dataset.checked === 'true');
+          return;
+        }
+        const checked = (event.target as HTMLInputElement).checked;
+        if (typeof getPos === 'function') {
+          const pos = getPos();
+          if (typeof pos === 'number') {
+            const current = editor.state.doc.nodeAt(pos);
+            if (current) {
+              editor.view.dispatch(
+                editor.state.tr.setNodeMarkup(pos, undefined, { ...current.attrs, checked }),
+              );
+            }
+          }
+        }
+      });
+
+      label.append(checkbox, checkIcon);
+      const content = document.createElement('div');
+      li.append(label, content);
+
+      return {
+        dom: li,
+        contentDOM: content,
+        update(updatedNode) {
+          if (updatedNode.type !== node.type) return false;
+          syncCheckedVisual(Boolean(updatedNode.attrs.checked));
+          checkbox.disabled = !editor.isEditable;
+          return true;
+        },
+      };
+    };
+  },
+}).configure({ nested: true });
 
 const policyGuardKey = new PluginKey('markdownSchemaPolicyGuard');
 
