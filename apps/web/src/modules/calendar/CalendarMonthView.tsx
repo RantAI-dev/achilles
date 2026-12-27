@@ -6,10 +6,12 @@ import { formatShortDate, type MonthGridCell } from '../../lib/schedule';
 import type { CreateEventPrefill } from '../../store/calendarUiStore';
 import type { CompanyHoliday } from '../../types/achilles';
 import { TODAY_BADGE } from '../../lib/calendarTone';
+import { useIsPhone } from '../../lib/phone';
 import type { CalendarViewEvent } from './calendarMappers';
 import { MonthEventItem } from './MonthEventItem';
 import { layoutMonth } from './monthLanes';
 import { MonthDayMore } from './MonthDayMore';
+import { CalendarMonthPhone } from './CalendarMonthPhone';
 
 const WEEKDAYS_MON_FIRST = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const;
 const WEEKDAYS_SUN_FIRST = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
@@ -27,11 +29,14 @@ interface CalendarMonthViewProps {
   selectedEventKey: string | null;
   onSelectEventKey: (key: string | null) => void;
   onSelectDay: (iso: string) => void;
+  /** Phone: tapping a day picks it for the list under the grid instead of opening Day. */
+  onPickDay: (iso: string) => void;
   onOpenCreateModal: (prefill?: CreateEventPrefill) => void;
   onEditEvent: (ev: CalendarViewEvent) => void;
 }
 
 export const CalendarMonthView: React.FC<CalendarMonthViewProps> = ({
+  selectedDate,
   todayIso,
   weekStartsOn,
   workingDays,
@@ -42,14 +47,36 @@ export const CalendarMonthView: React.FC<CalendarMonthViewProps> = ({
   selectedEventKey,
   onSelectEventKey,
   onSelectDay,
+  onPickDay,
   onOpenCreateModal,
   onEditEvent,
 }) => {
+  const isPhone = useIsPhone();
   const monthWeekdayLabels = weekStartsOn === 1 ? WEEKDAYS_MON_FIRST : WEEKDAYS_SUN_FIRST;
   const layouts = useMemo(
     () => layoutMonth(monthGridCells.map((c) => c.iso), events, (iso) => holidayByDate.has(iso)),
     [monthGridCells, events, holidayByDate]
   );
+
+  if (isPhone) {
+    return (
+      <CalendarMonthPhone
+        selectedDate={selectedDate}
+        todayIso={todayIso}
+        weekdayLabels={monthWeekdayLabels}
+        workingDays={workingDays}
+        monthGridCells={monthGridCells}
+        holidayByDate={holidayByDate}
+        events={events}
+        roomById={roomById}
+        selectedEventKey={selectedEventKey}
+        onSelectEventKey={onSelectEventKey}
+        onPickDay={onPickDay}
+        onOpenCreateModal={onOpenCreateModal}
+        onEditEvent={onEditEvent}
+      />
+    );
+  }
 
   return (
     <div className="flex-1 flex flex-col min-h-0 overflow-auto bg-background">

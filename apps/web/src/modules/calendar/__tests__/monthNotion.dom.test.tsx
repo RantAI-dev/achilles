@@ -3,8 +3,25 @@ import { act, cleanup, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useCalendarUiStore } from '../../../store/calendarUiStore';
 import { tick } from '../../../auth/__tests__/fakeServer';
+import { PHONE_QUERY } from '../../../lib/phone';
 import { expectAbsent } from '../../../test/expectAbsent';
 import { eventRow, mountCalendar, ready, resetCalendarStore } from './calendarFocus.harness';
+
+const originalMatchMedia = window.matchMedia;
+
+function phoneViewport(): void {
+  window.matchMedia = ((query: string) =>
+    ({
+      matches: query === PHONE_QUERY,
+      media: query,
+      onchange: null,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      addListener: () => {},
+      removeListener: () => {},
+      dispatchEvent: () => false,
+    }) as MediaQueryList) as typeof window.matchMedia;
+}
 
 const id = (n: number) => `0193b2c4-0000-7000-8000-0000000001${String(n).padStart(2, '0')}`;
 const timed = (n: number, title: string, hour: number) =>
@@ -35,6 +52,7 @@ async function openMonth(events: Record<string, unknown>[]) {
 beforeEach(() => resetCalendarStore('2026-12-15'));
 
 afterEach(async () => {
+  window.matchMedia = originalMatchMedia;
   cleanup();
   await tick(10);
 });
@@ -102,5 +120,27 @@ describe('month view, desktop', () => {
     expect(trip).toHaveLength(1);
     expect(trip[0].className).not.toContain('rounded-l-none');
     expect(trip[0].firstElementChild?.className).not.toContain('text-transparent');
+  });
+});
+
+describe('month view, phone', () => {
+  it('marks days with dots and lists the picked day under the grid', async () => {
+    phoneViewport();
+    await openMonth([...BUSY_DAY, OFFSITE]);
+    const grid = await screen.findByRole('grid', { name: 'Month' });
+    const busy = within(grid).getByRole('gridcell', { name: 'Wed, Dec 16, 5 events' });
+    // Titles never squeeze into the grid on a phone; three marks at most.
+    expectAbsent(within(grid).queryByText('Design crit'));
+    expect(busy.querySelectorAll('i')).toHaveLength(3);
+
+    await userEvent.setup().click(busy);
+    expect(useCalendarUiStore.getState().viewMode).toBe('month');
+    const day = screen.getByRole('region', { name: 'Events on Wed, Dec 16' });
+    expect(within(day).getByText('5 events')).toBeTruthy();
+    expect(within(day).getByRole('button', { name: /Release cutover/ })).toBeTruthy();
+
+    await userEvent.setup().click(within(grid).getByRole('gridcell', { name: 'Thu, Dec 10, 1 event' }));
+    const offsite = screen.getByRole('region', { name: 'Events on Thu, Dec 10' });
+    expect(within(offsite).getByRole('button', { name: /Planning offsite/ })).toBeTruthy();
   });
 });
