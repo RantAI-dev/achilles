@@ -1,4 +1,5 @@
 import type { TaskItem, TaskProject, Team } from '../../../types/achilles';
+import { countDeliverableProgress } from '../deliverableProgress';
 import { budgetSummary } from './budget';
 import { formatDate, maxIso, todayOr } from './dates';
 import {
@@ -75,11 +76,16 @@ export function computeProgress(
   projectId: string,
   delivery?: ProjectDeliveryState
 ): ProgressSummary {
-  const deliverables = activeDeliverables(allItems, projectId);
-  const done = deliverables.filter((item) =>
-    delivery ? isItemDone(item, delivery) : item.status === 'done' || item.completed
-  ).length;
-  const total = deliverables.length;
+  const scoped = projectItems(allItems, projectId);
+  const { done, total } = countDeliverableProgress(
+    scoped.map((item) => ({
+      id: item.id,
+      parentId: asWorkItem(item).parentId,
+      isEpic: item.issueType === 'epic',
+      active: isItemActive(item),
+      done: delivery ? isItemDone(item, delivery) : item.status === 'done' || Boolean(item.completed),
+    })),
+  );
   return { done, total, pct: total ? Math.round((done / total) * 100) : 0 };
 }
 
@@ -252,7 +258,7 @@ export function computeProjectHealth(
     health = 'At risk';
   } else if (deliverables.length === 0) {
     health = 'Planning';
-  } else if (deliverables.every((item) => isItemDone(item, delivery))) {
+  } else if (progress.done === progress.total) {
     const launch = (options.linkedProducts?.length ?? 0) > 0 || project.key === 'Q4L';
     health = launch ? 'Ready to launch' : 'Complete';
   } else {
