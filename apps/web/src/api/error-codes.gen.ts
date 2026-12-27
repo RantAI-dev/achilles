@@ -51,6 +51,7 @@ export const ERROR_CODES = {
   space_legal_hold: { status: 409, message: "This Space is under a legal hold and cannot be deleted." },
   update_too_costly: { status: 413, message: "The change is too costly to apply." },
   recording_withdrawal_not_supported: { status: 409, message: "This recording does not support withdrawing consent. Leave the meeting instead." },
+  team_has_open_requests: { status: 409, message: "This team still has open requests or pending approvals. Finish or reassign them before deleting the team." },
 } as const;
 
 export type ErrorCode = keyof typeof ERROR_CODES;

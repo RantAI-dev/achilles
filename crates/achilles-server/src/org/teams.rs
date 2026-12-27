@@ -331,6 +331,7 @@ pub(crate) async fn update_team(
         (status = 401, description = "No live session", body = ErrorEnvelope),
         (status = 403, description = "Only org owners or admins can delete teams", body = ErrorEnvelope),
         (status = 404, description = "Team not found", body = ErrorEnvelope),
+        (status = 409, description = "Team still has open Work requests or pending approvals", body = ErrorEnvelope),
     )
 )]
 pub(crate) async fn delete_team(

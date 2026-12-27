@@ -112,6 +112,7 @@ pub struct TeamService {
     perm: Arc<dyn PermissionService>,
     outbox_wake: Option<Arc<Notify>>,
     space_provisioner: Arc<dyn achilles_core::team_space::TeamSpaceProvisioner<PgConnection>>,
+    work_detach: Arc<dyn achilles_core::team_work::TeamWorkDetach<PgConnection>>,
     clock: Arc<dyn Fn() -> tokio::time::Instant + Send + Sync>,
     commit_seam: Option<CommitSeam>,
 }
@@ -124,6 +125,7 @@ impl TeamService {
             perm,
             outbox_wake: None,
             space_provisioner: Arc::new(achilles_core::team_space::NoopTeamSpaceProvisioner),
+            work_detach: Arc::new(achilles_core::team_work::NoopTeamWorkDetach),
             clock: Arc::new(tokio::time::Instant::now),
             commit_seam: None,
         }
@@ -147,6 +149,16 @@ impl TeamService {
         provisioner: Arc<dyn achilles_core::team_space::TeamSpaceProvisioner<PgConnection>>,
     ) -> Self {
         self.space_provisioner = provisioner;
+        self
+    }
+
+    /// Binds the Work detach hook called inside team delete transactions.
+    #[must_use]
+    pub fn with_work_detach(
+        mut self,
+        work_detach: Arc<dyn achilles_core::team_work::TeamWorkDetach<PgConnection>>,
+    ) -> Self {
+        self.work_detach = work_detach;
         self
     }
 
