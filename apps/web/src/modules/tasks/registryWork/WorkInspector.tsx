@@ -8,6 +8,7 @@ import type { TaskItem, TaskStatus } from '../../../types/achilles';
 import type { ItemSurfaceProps } from '../workSurface';
 import { GrowingText, Section } from '../taskDetailParts';
 import { detailGridClass, detailRestClass } from '../workDetail/detailStyles';
+import { isEditableElement } from '../workDetail/editableFocus';
 import { WorkDrawer } from '../workDetail/WorkDrawer';
 import { CreateWorkDialog } from './CreateWorkDialog';
 import { recordDemoCommentMentions } from './demoMentionCandidates';
@@ -25,7 +26,7 @@ import {
   stageLabel,
   statusForStage,
 } from './workflow';
-import { ensureItemIncluded, isTaskArchived, parentCycleError, parentOf } from './workRules';
+import { canEditTask, ensureItemIncluded, isTaskArchived, parentCycleError, parentOf } from './workRules';
 import { useWorkPrefs } from './useWorkPrefs';
 
 export type WorkInspectorProps = ItemSurfaceProps & {
@@ -45,14 +46,20 @@ export const WorkInspector: React.FC<WorkInspectorProps> = (props) => {
   const projectMissing = !!item.projectId && !project;
   const focusContext = workTeams.focus ? workTeams.contexts.find((context) => context.key === workTeams.focus) : undefined;
   const focusArchived = !!workTeams.focus && !!focusContext?.archived && inContext(item, workTeams.focus);
-  const readOnly = archived || projectMissing || focusArchived;
+  const canEditByRole = canEditTask(item, projects, app.currentUser, app.teams);
+  const canEdit = !archived && !projectMissing && !focusArchived && canEditByRole;
+  // Separate capability matching server detail.rs (`can_edit` and `can_comment`).
+  const canComment = !archived && !projectMissing && !focusArchived && canEditByRole;
+  const readOnly = !canEdit;
   const readOnlyReason = archived
     ? 'Read-only · Archived project'
     : focusArchived
       ? 'Read-only · Archived context'
       : projectMissing
         ? 'This item is unavailable or you do not have permission to change it.'
-        : null;
+        : !canEditByRole
+          ? 'Read-only · You can view this work but cannot change it.'
+          : null;
 
   const [titleDraft, setTitleDraft] = useState(item.title);
   const [error, setError] = useState('');
@@ -69,14 +76,7 @@ export const WorkInspector: React.FC<WorkInspectorProps> = (props) => {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
-      const active = document.activeElement;
-      if (
-        active instanceof HTMLInputElement ||
-        active instanceof HTMLTextAreaElement ||
-        active instanceof HTMLSelectElement
-      ) {
-        return;
-      }
+      if (isEditableElement(document.activeElement)) return;
       if (document.querySelector('[aria-haspopup][aria-expanded="true"], [role="dialog"]')) return;
       onClose();
     };
@@ -370,7 +370,7 @@ export const WorkInspector: React.FC<WorkInspectorProps> = (props) => {
             projects={app.projects}
             teams={app.teams}
             getUser={app.getUserById}
-            readOnly={readOnly}
+            readOnly={!canComment}
             onComment={postComment}
           />
         </div>

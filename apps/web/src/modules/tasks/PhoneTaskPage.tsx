@@ -4,6 +4,7 @@ import { ChevronLeft } from 'lucide-react';
 import { cn } from '../../lib/cn';
 import { useReserveCallWindowBottom } from '../calls/state/callWindowInset';
 import { useComposerHeight } from '../chat/useComposerHeight';
+import { isEditableElement } from './workDetail/editableFocus';
 
 const SLIDE_OUT_MS = 220;
 
@@ -52,6 +53,7 @@ export const PhoneTaskPage: React.FC<{
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing) return;
+      if (isEditableElement(document.activeElement)) return;
       // An open picker or a dialog over the page takes the key first.
       if (document.querySelector('[aria-haspopup][aria-expanded="true"]')) return;
       if ([...document.querySelectorAll('[role="dialog"]')].some((d) => d !== page.current)) return;

@@ -219,12 +219,13 @@ export const WorkFieldsForm: React.FC<WorkFieldsFormProps> = ({
         expectedVersion: detail.version,
         changes: nextChanges,
       });
+      const nextBaseline = draftFrom(updated);
       api.putDetail(updated);
-      await api.invalidate();
-      setDraft(draftFrom(updated));
-      baselineRef.current = draftFrom(updated);
+      setDraft(nextBaseline);
+      baselineRef.current = nextBaseline;
       setEditingDescription(false);
       setNotice('Changes saved.');
+      await api.invalidate();
     } catch (caught) {
       if (isWorkConflict(caught)) {
         await api.invalidate();
