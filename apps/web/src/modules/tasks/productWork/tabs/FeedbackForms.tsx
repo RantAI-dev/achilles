@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useDemoWorkNotifier } from '../../registryWork/demoWorkNotify';
 import { Button } from '../../../../components/ui/button';
 import { Checkbox } from '../../../../components/ui/checkbox';
 import type { Opportunity } from '../model/types';
@@ -254,6 +255,7 @@ export const NewWorkForm: React.FC<
   const [assigneeId, setAssigneeId] = useState(opportunity.ownerId || currentUser.id);
   const [dueDate, setDueDate] = useState(opportunity.targetDate ?? '');
   const [notes, setNotes] = useState(`Feedback: ${opportunity.title}\n${opportunity.problem}\nSource: ${opportunity.source}`);
+  const notifier = useDemoWorkNotifier();
   const activeUsers = users.filter((user) => user.orgRole !== 'guest');
   const save = () => {
     if (!title.trim()) {
@@ -280,6 +282,7 @@ export const NewWorkForm: React.FC<
       sourceModule: 'tasks',
       sourceEntityId: opportunity.id,
     });
+    if (id) notifier.notifyCreated(id, { title: title.trim(), projectId: projectId || undefined, assigneeId });
     const validFeatures = opportunity.featureIds.filter((featureId) =>
       workspace.features.some((feature) => feature.id === featureId)
     );

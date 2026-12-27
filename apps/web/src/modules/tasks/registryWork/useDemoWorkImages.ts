@@ -148,7 +148,10 @@ export function useDemoWorkImages() {
           // an item referencing this blob.
           if (entry.uploaderId !== currentUser.id) {
             const referencing = tasks.filter(
-              (task) => task.notes && extractBlobIdsFromMarkdown(task.notes).includes(normalized),
+              (task) =>
+                [task.notes, ...(task.comments ?? []).map((comment) => comment.content)].some(
+                  (text) => text && extractBlobIdsFromMarkdown(text).includes(normalized),
+                ),
             );
             if (visibleWorkItems(currentUser, referencing, projects, teams).length === 0) {
               throw err;

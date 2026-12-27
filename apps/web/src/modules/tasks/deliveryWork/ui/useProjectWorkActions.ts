@@ -1,6 +1,7 @@
 import { useAchilles } from '../../../../store/AchillesContext';
 import type { TaskItem, TaskStatus } from '../../../../types/achilles';
 import { workChangeError } from '../../../../lib/workHierarchy';
+import { useDemoWorkNotifier } from '../../registryWork/demoWorkNotify';
 import { directMoveBlocked } from '../../registryWork/workflow';
 import { applyApprovalAction, type ApprovalAction } from '../approvals';
 import { computeReadiness } from '../health';
@@ -17,6 +18,7 @@ const REFUSED = 'This item could not be updated. Check your access and try again
 export function useProjectWorkActions(tab: ProjectTabProps) {
   const { project, scopedItems, allItems, delivery, access, current, orgTeams, personaKey, commit } = tab;
   const { addTask, updateTask, showToast } = useAchilles();
+  const notifier = useDemoWorkNotifier();
   const active = delivery.status === 'active' && project.status !== 'archived';
   const canAddWork = active && current.orgRole !== 'guest';
   const canEdit = (item: TaskItem) => active && access.canEditItem(item);
@@ -75,6 +77,12 @@ export function useProjectWorkActions(tab: ProjectTabProps) {
     return null;
   };
 
+  const moveTo = (item: TaskItem, to: TaskStatus): string | null => {
+    if (!updateTask(item.id, { status: to })) return REFUSED;
+    if (item.status !== to) notifier.notifyStatusChanged(item, to);
+    return null;
+  };
+
   /** Moves an item one way or another, after its prerequisites and subtasks allow it. */
   const advance = (item: TaskItem, to: TaskStatus): string | null => {
     if (!canEdit(item)) return LOCKED;
@@ -87,7 +95,7 @@ export function useProjectWorkActions(tab: ProjectTabProps) {
     }
     const problem = workChangeError(allItems, item, { status: to });
     if (problem) return problem;
-    return updateTask(item.id, { status: to }) ? null : REFUSED;
+    return moveTo(item, to);
   };
 
   const approve = (item: TaskItem): string | null => {
@@ -99,7 +107,7 @@ export function useProjectWorkActions(tab: ProjectTabProps) {
   const reopen = (item: TaskItem, reason: string): string | null => {
     if (!reason.trim()) return 'Enter a reason for reopening this completed item.';
     if (!canEdit(item)) return LOCKED;
-    return updateTask(item.id, { status: 'in_review' }) ? null : REFUSED;
+    return moveTo(item, 'in_review');
   };
 
   const saveItem = (item: TaskItem, patch: ItemEditPatch): string | null => {
@@ -111,7 +119,9 @@ export function useProjectWorkActions(tab: ProjectTabProps) {
       dueDate: patch.dueDate,
       priority: patch.priority,
     });
-    return updated ? null : 'This item could not be updated. Check your access and try again.';
+    if (!updated) return REFUSED;
+    if (patch.assigneeId !== item.assigneeId) notifier.notifyAssigned({ ...item, title: patch.title }, patch.assigneeId);
+    return null;
   };
 
   const createWork = (payload: AddWorkPayload): string | null => {
@@ -134,6 +144,7 @@ export function useProjectWorkActions(tab: ProjectTabProps) {
       sourceModule: 'tasks',
     });
     if (!taskId) return 'The work item could not be created. Try again.';
+    notifier.notifyCreated(taskId, { title: payload.title, projectId: project.id, teamId: team?.id, assigneeId: payload.assigneeId });
     useDeliveryStore.getState().setItemMeta(
       personaKey,
       project.id,
