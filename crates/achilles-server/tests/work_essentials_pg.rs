@@ -7,6 +7,8 @@
 
 #[path = "work_essentials_pg/images_notify.rs"]
 mod images_notify;
+#[path = "work_essentials_pg/review_fixes.rs"]
+mod review_fixes;
 #[path = "work_essentials_pg/support.rs"]
 mod support;
 

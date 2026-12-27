@@ -5,7 +5,7 @@
 //! the row is consumed; `visible()` uses the shared `achilles_tasks::access::item_read` rule so a
 //! lost read permission restricts the row, and any lookup error fails closed (`Err`, never `true`).
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use achilles_notify::{
     BoxFuture, Draft, NotificationSource, Recipient, SourceAction, SourceError, SourceEvent,
@@ -42,6 +42,8 @@ impl WorkNotificationSource {
 #[serde(rename_all = "camelCase")]
 struct ItemAssignedPayload {
     item_id: Uuid,
+    #[serde(default)]
+    item_ids: Vec<Uuid>,
     actor_id: Uuid,
     assignee_id: Uuid,
     seq: i64,
@@ -205,19 +207,47 @@ async fn on_assigned(
     if payload.assignee_id == payload.actor_id {
         return Ok(Vec::new());
     }
-    let row: Option<(String, String, Option<Uuid>)> =
-        sqlx::query_as("SELECT key, title, assignee_id FROM tasks WHERE org_id = $1 AND id = $2")
-            .bind(org_id)
-            .bind(payload.item_id)
-            .fetch_optional(&mut *conn)
-            .await?;
-    let Some((key, title, current_assignee)) = row else {
+    let ordered_ids = if payload.item_ids.is_empty() {
+        vec![payload.item_id]
+    } else {
+        payload.item_ids
+    };
+    let rows: Vec<(Uuid, String, String, Option<Uuid>, i64)> = sqlx::query_as(
+        "SELECT id, key, title, assignee_id, version
+         FROM tasks
+         WHERE org_id = $1 AND id = ANY($2)",
+    )
+    .bind(org_id)
+    .bind(&ordered_ids)
+    .fetch_all(&mut *conn)
+    .await?;
+    let by_id: HashMap<Uuid, (String, String, Option<Uuid>, i64)> = rows
+        .into_iter()
+        .map(|(id, key, title, assignee_id, version)| (id, (key, title, assignee_id, version)))
+        .collect();
+
+    let mut still_assigned: Vec<(Uuid, &str, &str, i64)> = Vec::new();
+    for &id in &ordered_ids {
+        if let Some((key, title, current_assignee, version)) = by_id.get(&id)
+            && *current_assignee == Some(payload.assignee_id)
+        {
+            still_assigned.push((id, key.as_str(), title.as_str(), *version));
+        }
+    }
+    let Some(&(first_id, first_key, first_title, first_version)) = still_assigned.first() else {
         return Ok(Vec::new());
     };
-    if current_assignee != Some(payload.assignee_id) {
-        return Ok(Vec::new());
-    }
-    let preview = trim_preview(&format!("{key} {title}"));
+    let extra = still_assigned.len() - 1;
+    let preview = if extra == 0 {
+        trim_preview(&format!("{first_key} {first_title}"))
+    } else {
+        trim_preview(&format!("{first_key} {first_title} and {extra} more"))
+    };
+    let group_seq = if first_id == payload.item_id {
+        payload.seq
+    } else {
+        first_version
+    };
     Ok(vec![SourceAction::Notify(Draft {
         recipient: Recipient {
             org_id,
@@ -225,10 +255,10 @@ async fn on_assigned(
         },
         kind: KIND_ASSIGNED,
         actor_id: Some(payload.actor_id),
-        target: item_target(payload.item_id),
+        target: item_target(first_id),
         preview,
-        group_key: Some(format!("assigned:{}", payload.item_id)),
-        group_seq: Some(payload.seq),
+        group_key: Some(format!("assigned:{first_id}")),
+        group_seq: Some(group_seq),
         once: false,
     })])
 }

@@ -48,11 +48,41 @@ fn escape_like(raw: &str) -> String {
     out
 }
 
+/// Shared visibility rule for both mention candidate listing and comment mention validation.
+/// Evaluates `access::item_read` per candidate and restricts guest callers to participants
+/// (assignee, reporter, watchers, commenters) so guests cannot probe hidden directory members.
+fn mentionable_clause(caller_is_guest: bool) -> String {
+    let item_read = access::item_read_for(
+        "$1",
+        "om.user_id",
+        "om.role IN ('owner', 'admin')",
+        "om.role = 'guest'",
+    );
+    if caller_is_guest {
+        format!(
+            "({item_read}) AND (
+                w.assignee_id IS NOT DISTINCT FROM om.user_id
+                OR w.reporter_id = om.user_id
+                OR EXISTS (
+                    SELECT 1 FROM work_watchers ww
+                    WHERE ww.org_id = $1 AND ww.item_id = w.id AND ww.user_id = om.user_id
+                )
+                OR EXISTS (
+                    SELECT 1 FROM work_comments wc
+                    WHERE wc.org_id = $1 AND wc.item_id = w.id AND wc.actor_id = om.user_id
+                )
+            )"
+        )
+    } else {
+        item_read
+    }
+}
+
 /// Parses, deduplicates (preserving first order), and validates `mention_ids` for `item_id`.
-/// Every id must be an active member of `org_id` who can read `item_id` under `access::item_read`.
+/// Every id must satisfy the same visibility rule as [`list_mention_candidates`].
 pub async fn validate_comment_mentions(
     conn: &mut PgConnection,
-    org_id: Uuid,
+    caller: &Caller,
     item_id: Uuid,
     raw_ids: &[String],
 ) -> Result<Vec<Uuid>> {
@@ -70,12 +100,7 @@ pub async fn validate_comment_mentions(
         return Ok(deduped);
     }
 
-    let item_read = access::item_read_for(
-        "$1",
-        "om.user_id",
-        "om.role IN ('owner', 'admin')",
-        "om.role = 'guest'",
-    );
+    let visible = mentionable_clause(caller.is_guest());
     let sql = format!(
         "SELECT om.user_id
          FROM org_members om
@@ -85,10 +110,10 @@ pub async fn validate_comment_mentions(
            AND om.user_id = ANY($3)
            AND om.deactivated_at IS NULL
            AND u.status = 'active'
-           AND {item_read}"
+           AND {visible}"
     );
     let allowed: Vec<Uuid> = sqlx::query_scalar(AssertSqlSafe(sql.as_str()))
-        .bind(org_id)
+        .bind(caller.org_id)
         .bind(item_id)
         .bind(&deduped)
         .fetch_all(&mut *conn)
@@ -152,28 +177,7 @@ pub async fn list_mention_candidates(
     let mut tx = begin(pool, caller, false).await?;
     access::item(&mut tx, caller, item_id, false).await?;
 
-    let item_read = access::item_read_for(
-        "$1",
-        "om.user_id",
-        "om.role IN ('owner', 'admin')",
-        "om.role = 'guest'",
-    );
-    let guest_clause = if caller.is_guest() {
-        " AND (
-            w.assignee_id IS NOT DISTINCT FROM om.user_id
-            OR w.reporter_id = om.user_id
-            OR EXISTS (
-                SELECT 1 FROM work_watchers ww
-                WHERE ww.org_id = $1 AND ww.item_id = w.id AND ww.user_id = om.user_id
-            )
-            OR EXISTS (
-                SELECT 1 FROM work_comments wc
-                WHERE wc.org_id = $1 AND wc.item_id = w.id AND wc.actor_id = om.user_id
-            )
-        )"
-    } else {
-        ""
-    };
+    let visible = mentionable_clause(caller.is_guest());
 
     let sql = format!(
         "SELECT om.user_id::text AS id,
@@ -187,8 +191,7 @@ pub async fn list_mention_candidates(
            AND om.user_id <> $3
            AND om.deactivated_at IS NULL
            AND u.status = 'active'
-           AND {item_read}
-           {guest_clause}
+           AND {visible}
            AND ($4::text IS NULL OR u.display_name ILIKE $4 ESCAPE '\\')
            AND ($5::text IS NULL OR lower(u.display_name) > $5 OR (lower(u.display_name) = $5 AND om.user_id > $6))
          ORDER BY lower(u.display_name) ASC, om.user_id ASC

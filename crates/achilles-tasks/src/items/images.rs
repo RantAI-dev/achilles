@@ -609,30 +609,24 @@ impl StorageQuotaContributor<PgConnection> for WorkQuotaContributor {
         org_id: Uuid,
     ) -> BoxFuture<'a, std::result::Result<u64, StorageHookError>> {
         Box::pin(async move {
-            // `work_item_images` enforces RLS on `achilles.work_org`, and `get_storage` runs
-            // outside an explicit transaction; set and restore session scope so both paths work.
-            let prev: Option<String> =
-                sqlx::query_scalar("SELECT current_setting('achilles.work_org', true)")
-                    .fetch_one(&mut *conn)
-                    .await
-                    .map_err(hook_failure)?;
-            sqlx::query("SELECT set_config('achilles.work_org', $1, false)")
+            use sqlx::Connection as _;
+
+            // `work_item_images` enforces RLS on `achilles.work_org`. A nested transaction
+            // (savepoint inside an active transaction, real transaction outside one) lets us
+            // use transaction-local `set_config(..., true)` so cancellation never leaks across
+            // pooled requests.
+            let mut tx = conn.begin().await.map_err(hook_failure)?;
+            sqlx::query("SELECT set_config('achilles.work_org', $1, true)")
                 .bind(org_id.to_string())
-                .execute(&mut *conn)
+                .execute(&mut *tx)
                 .await
                 .map_err(hook_failure)?;
-            let used_res: std::result::Result<i64, sqlx::Error> =
-                sqlx::query_scalar(USED_BYTES_SQL)
-                    .bind(org_id)
-                    .fetch_one(&mut *conn)
-                    .await;
-            let restore_value = prev.unwrap_or_default();
-            let restore_res = sqlx::query("SELECT set_config('achilles.work_org', $1, false)")
-                .bind(&restore_value)
-                .execute(&mut *conn)
-                .await;
-            let used = used_res.map_err(hook_failure)?;
-            restore_res.map_err(hook_failure)?;
+            let used: i64 = sqlx::query_scalar(USED_BYTES_SQL)
+                .bind(org_id)
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(hook_failure)?;
+            tx.rollback().await.map_err(hook_failure)?;
             u64::try_from(used).map_err(|_| StorageHookError {
                 hook: HOOK,
                 message: "negative byte total".to_owned(),

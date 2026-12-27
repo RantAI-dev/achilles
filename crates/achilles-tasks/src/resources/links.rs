@@ -329,17 +329,36 @@ pub async fn get_resource_link(
     Ok(row.into())
 }
 
+/// Read-only item metadata needed when rendering item resource link responses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ItemLinkMeta {
+    pub version: i64,
+    pub can_detach_references: bool,
+}
+
+/// Returns the current version and reference-detach capability of an item the caller can read.
+pub async fn item_link_meta(pool: &PgPool, caller: &Caller, item_id: Uuid) -> Result<ItemLinkMeta> {
+    let mut tx = begin(pool, caller, false).await?;
+    let state = access::item_access(&mut tx, caller, item_id).await?;
+    let version: i64 =
+        sqlx::query_scalar("SELECT version FROM tasks WHERE org_id = $1 AND id = $2")
+            .bind(caller.org_id)
+            .bind(item_id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(db)?
+            .ok_or_else(crate::missing)?;
+    let can_detach_references =
+        !caller.is_guest() && !state.is_archived && state.project_state == "active";
+    Ok(ItemLinkMeta {
+        version,
+        can_detach_references,
+    })
+}
+
 /// Returns the current authoritative version of an item the caller can read.
 pub async fn item_version(pool: &PgPool, caller: &Caller, item_id: Uuid) -> Result<i64> {
-    let mut tx = begin(pool, caller, false).await?;
-    access::item(&mut tx, caller, item_id, false).await?;
-    sqlx::query_scalar("SELECT version FROM tasks WHERE org_id = $1 AND id = $2")
-        .bind(caller.org_id)
-        .bind(item_id)
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(db)?
-        .ok_or_else(crate::missing)
+    Ok(item_link_meta(pool, caller, item_id).await?.version)
 }
 
 /// Lists every active resource link on an authorized item, ordered by origin then id.

@@ -123,16 +123,22 @@ fn doc_fields() -> String {
     )
 }
 
-async fn check_context_access(
+struct ContextAccess {
+    version: i64,
+    archived: bool,
+    manager: bool,
+}
+
+async fn load_context_access(
     conn: &mut PgConnection,
     caller: &Caller,
     kind: ContextKind,
     context_id: Uuid,
-    write: bool,
-) -> Result<i64> {
-    let (version, archived, manager): (i64, bool, bool) = match kind {
+    for_update: bool,
+) -> Result<Option<ContextAccess>> {
+    match kind {
         ContextKind::Project => {
-            let lock = if write { " FOR UPDATE OF p" } else { "" };
+            let lock = if for_update { " FOR UPDATE OF p" } else { "" };
             let sql = format!(
                 "SELECT p.version, p.state <> 'active',
                         p.lead_id = $2 OR $3 OR (p.visibility <> 'private' AND EXISTS(
@@ -151,10 +157,14 @@ async fn check_context_access(
                 .fetch_optional(&mut *conn)
                 .await
                 .map_err(db)?;
-            row.ok_or_else(crate::missing)?
+            Ok(row.map(|(version, archived, manager)| ContextAccess {
+                version,
+                archived,
+                manager,
+            }))
         }
         ContextKind::Product => {
-            let lock = if write { " FOR UPDATE OF p" } else { "" };
+            let lock = if for_update { " FOR UPDATE OF p" } else { "" };
             let sql = format!(
                 "SELECT p.version, p.is_archived, p.owner_id = $2 OR $3
                  FROM products p
@@ -170,29 +180,50 @@ async fn check_context_access(
                 .fetch_optional(&mut *conn)
                 .await
                 .map_err(db)?;
-            row.ok_or_else(crate::missing)?
+            Ok(row.map(|(version, archived, manager)| ContextAccess {
+                version,
+                archived,
+                manager,
+            }))
         }
-        ContextKind::Feature => {
-            let fa = load_feature_access(conn, caller, context_id, write).await?;
-            let can_edit = crate::catalog::features::require_feature_edit(caller, &fa).is_ok();
-            if write {
-                crate::catalog::features::require_feature_edit(caller, &fa)?;
-            }
-            (fa.version, fa.product_archived, can_edit)
-        }
-    };
+        ContextKind::Feature => match load_feature_access(conn, caller, context_id, for_update)
+            .await
+        {
+            Ok(fa) => Ok(Some(ContextAccess {
+                version: fa.version,
+                archived: fa.product_archived,
+                manager: !caller.is_guest()
+                    && (fa.is_product_manager || fa.owner_id == caller.user_id),
+            })),
+            Err(err) if err.code() == achilles_core::error_codes::ErrorCode::NotFound => Ok(None),
+            Err(err) => Err(err),
+        },
+    }
+}
+
+async fn check_context_access(
+    conn: &mut PgConnection,
+    caller: &Caller,
+    kind: ContextKind,
+    context_id: Uuid,
+    write: bool,
+) -> Result<i64> {
+    let access = load_context_access(conn, caller, kind, context_id, write)
+        .await?
+        .ok_or_else(crate::missing)?;
     if write {
-        if caller.is_guest() || !manager {
+        if caller.is_guest() || !access.manager {
             return Err(denied());
         }
-        if archived {
+        if access.archived {
             return Err(conflict());
         }
     }
-    Ok(version)
+    Ok(access.version)
 }
 
-/// Returns whether the caller currently has write rights to manage documents on this context.
+/// Returns whether the caller currently has write rights to manage documents on this context,
+/// using a read-only check without taking row locks and propagating database errors.
 pub async fn can_manage_context_documents(
     pool: &PgPool,
     caller: &Caller,
@@ -200,11 +231,8 @@ pub async fn can_manage_context_documents(
     context_id: Uuid,
 ) -> Result<bool> {
     let mut tx = begin(pool, caller, false).await?;
-    Ok(
-        check_context_access(&mut tx, caller, kind, context_id, true)
-            .await
-            .is_ok(),
-    )
+    let access = load_context_access(&mut tx, caller, kind, context_id, false).await?;
+    Ok(access.is_some_and(|a| !caller.is_guest() && a.manager && !a.archived))
 }
 
 async fn bump_context_version(
