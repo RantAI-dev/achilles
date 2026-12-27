@@ -135,7 +135,7 @@ export function readElement(elementId: string, map: Y.Map<unknown>, cell: (key: 
 }
 
 /** Rows or columns in order, the deleted ones too: a merge may end on one. */
-function readTracks(value: unknown): Track[] {
+export function readTracks(value: unknown): Track[] {
   return entries(value)
     .flatMap(([trackId, map]) => {
       const pos = position(map.get('pos'));

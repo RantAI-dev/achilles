@@ -29,6 +29,7 @@ use crate::error::WorkspaceError;
 pub use create::{create_asset, create_asset_with_id};
 pub use document_access::DocumentAccessInfo;
 pub use document_write::DocumentWriteAccess;
+pub use export::ExportImage;
 pub use grants::{AssetRole, GrantSubject, set_principal_role};
 pub use moving::set_location;
 pub use principals::Principals;

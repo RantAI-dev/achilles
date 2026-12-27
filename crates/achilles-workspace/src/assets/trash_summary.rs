@@ -78,7 +78,7 @@ pub const TRASH_SUMMARY_EXISTS_SQL: &str = "SELECT EXISTS (SELECT 1 FROM audit_l
 /// Lock order, checked against every other order in this path: a purge attempt
 /// of the call takes this lock in SHARED mode as its first statement, before
 /// the organization row, the asset row, the purge-hook rows, the org-storage
-/// row and the per-blob ref rows, and holds it to its commit. The walk's
+/// row, the blob rows and the per-blob ref rows, and holds it to its commit. The walk's
 /// summary and the job take it EXCLUSIVELY and count only after it; the walk's
 /// summary touches no row lock beyond it, and the job's transaction already
 /// holds its `scheduled_jobs` row from the claim before taking it. No cycle:

@@ -1,10 +1,12 @@
 //! Session-scoped visibility queries for meeting recordings ("who may watch").
 
+use achilles_core::time::format_epoch_ms;
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
-use super::types::{MeetingRecording, parse_meeting_recording_row};
+use super::expected_ready::Queue;
+use super::types::{MeetingRecording, RecordingStatus, parse_meeting_recording_row};
 use crate::error::MeetingError;
 use crate::session_access::can_read_session_predicate;
 
@@ -21,9 +23,15 @@ const READABLE_SELECT: &str = "\
            to_char(r.started_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS started_at, \
            to_char(r.ended_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS ended_at, \
            r.end_reason, r.duration_seconds, r.size_bytes, r.blob_id, \
+           (SELECT b.content_type FROM blobs b WHERE b.id = r.blob_id) AS content_type, \
+           r.missing_people, r.missing_pictures, \
            to_char(r.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at, \
            to_char(r.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS updated_at, \
-           to_char(r.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS cursor_created_at";
+           to_char(r.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS cursor_created_at, \
+           (r.status IN ('composing', 'processing') AND EXISTS ( \
+               SELECT 1 FROM meeting_recording_jobs j \
+               WHERE j.recording_id = r.id AND j.kind = 'compose' AND j.first_failed_at IS NOT NULL \
+           )) AS is_delayed";
 
 const READABLE_JOINS: &str = "\
     FROM meeting_recordings r \
@@ -88,7 +96,27 @@ pub(crate) async fn list_readable_recordings(
     for row in &rows {
         out.push(parse_readable_recording(row)?);
     }
+    fill_expected_ready_at(conn, &mut out).await?;
     Ok(out)
+}
+
+/// Puts the expected time on the recordings that are being put together: only a `rust` recording
+/// can be `composing`. No other answer carries such a row.
+async fn fill_expected_ready_at(
+    conn: &mut PgConnection,
+    rows: &mut [ReadableRecording],
+) -> Result<(), MeetingError> {
+    let is_composing = |row: &ReadableRecording| row.recording.status == RecordingStatus::Composing;
+    if !rows.iter().any(is_composing) {
+        return Ok(());
+    }
+    let queue = Queue::read(conn).await?;
+    for row in rows.iter_mut().filter(|row| is_composing(row)) {
+        row.recording.expected_ready_at = queue
+            .expected_ready_ms(row.recording.id)
+            .map(format_epoch_ms);
+    }
+    Ok(())
 }
 
 /// Finds a single recording of `meeting_id` if `(org_id, user_id)` may read its session.

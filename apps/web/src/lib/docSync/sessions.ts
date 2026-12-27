@@ -102,7 +102,9 @@ export function createDocSessions(deps: DocSyncDeps): DocSessions {
 
   function canClose(entry: Entry): boolean {
     const shot = entry.session.getSnapshot();
-    return entry.refs === 0 && shot.unsent === 0 && shot.recovery === null && shot.notice === null;
+    // Who reads on live would stay in the list of people of a document they have left.
+    const told = shot.notice === null || (shot.notice.kind === 'accessLost' && shot.phase === 'live');
+    return entry.refs === 0 && shot.unsent === 0 && shot.recovery === null && told;
   }
 
   function cancelClose(entry: Entry): void {

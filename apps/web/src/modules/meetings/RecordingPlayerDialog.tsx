@@ -85,7 +85,12 @@ export const RecordingPlayerDialog: React.FC<RecordingPlayerDialogProps> = ({
         signal
       );
       signal.throwIfAborted();
-      const resolved = await resolveRecordingPlaybackSrc(externalRef.current, res.download.url, signal);
+      const resolved = await resolveRecordingPlaybackSrc(
+        externalRef.current,
+        res.download.url,
+        signal,
+        res.recording.contentType
+      );
       return { ...resolved, expiresAtMs: parseExpiryMs(res.download.expiresAt) };
     },
     onFailure: (failure) => setPlaybackError(playbackErrorText(failure)),
@@ -123,7 +128,8 @@ export const RecordingPlayerDialog: React.FC<RecordingPlayerDialogProps> = ({
       await triggerRecordingDownload(
         externalRef.current,
         res.download.url,
-        recordingDownloadFilename(current)
+        recordingDownloadFilename(res.recording),
+        res.recording.contentType
       );
     } catch (err) {
       showToast?.(

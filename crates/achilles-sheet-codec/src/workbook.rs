@@ -9,7 +9,9 @@
 //!                 "cells": { "1:1": 2, "2:1": "text", "3:1": true, "4:1": { "f": "=1" },
 //!                            "5:1": { "f": "=1", "to": "6:1" } },
 //!                 "cellStyles": { "1:1": "st1" },
-//!                 "merges": [ { "top": 1, "left": 1, "bottom": 2, "right": 2 } ] } ],
+//!                 "merges": [ { "top": 1, "left": 1, "bottom": 2, "right": 2 } ],
+//!                 "filter": { "area": { "top": 1, "left": 1, "bottom": 9, "right": 2 },
+//!                             "cols": { "2": { "show": [ "a" ], "if": { "is": "notEmpty" } } } } } ],
 //!   "styles": { "st1": { "bold": true } },
 //!   "names": [ { "sheet": "s1", "name": "tax", "formula": "=1" } ],
 //!   "locale": "en-US", "timeZone": "Asia/Jakarta" }
@@ -20,10 +22,14 @@
 //! `colProps` the ids of live rows and columns. A literal text is a JSON string and a formula an
 //! object. `color`, `locale`, `timeZone`, a name's `sheet` and unset style fields are left out;
 //! the other keys are always written. `names` is in the code point order of the stored keys
-//! (`name` or `sheetId/name`).
+//! (`name` or `sheetId/name`). `filter` is left out of a sheet without one. Its `area` starts at the
+//! header row and ends at the last row, also when none is stored, and `cols` is by the 1-based
+//! column of the sheet, each condition as stored (docs/sheets.md, "Filter").
 use std::collections::BTreeMap;
 
 use serde::{Serialize, Serializer};
+
+use crate::filter::Filter;
 
 /// A live 1-based position, row first. It serializes as `"row:col"`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -199,6 +205,8 @@ pub struct Sheet {
     pub cell_styles: BTreeMap<Pos, String>,
     /// In the order of first row, then first column.
     pub merges: Vec<Area>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub filter: Option<Filter>,
 }
 
 /// The neutral workbook.

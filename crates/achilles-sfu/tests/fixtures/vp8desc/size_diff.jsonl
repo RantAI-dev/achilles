@@ -1,0 +1,2 @@
+{"format":1,"part":"vp8desc","profile":"size_diff","livekit":"8a74bad9688b94282ffb8f511a1f6645738886d1","go":"1.26.9","oracle":"9ebb1660c435","seed":"0000000000000001","cases":1}
+{"id":"vp8desc/size_diff/000000","init":{},"steps":[["picture_id_size_diff",false,false,"=>",0],["picture_id_size_diff",false,true,"=>",-1],["picture_id_size_diff",true,false,"=>",1],["picture_id_size_diff",true,true,"=>",0]],"state":[],"final":{}}

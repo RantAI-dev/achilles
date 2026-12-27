@@ -10,7 +10,7 @@ import { api, json, orgWithRoles, person, type Person } from "./org-fixtures.ts"
 
 const DETAIL_KEYS = [
   "activeRecording", "calendarEventId", "conversationId", "createdAt", "endReason", "endedAt", "expiresAt", "hostId", "id",
-  "isChatEnabled", "isLobbyEnabled", "isLocked", "kind", "participants", "scheduleState", "startedAt", "status",
+  "isChatEnabled", "isDeviceHoldRequired", "isLobbyEnabled", "isLocked", "kind", "participants", "scheduleState", "startedAt", "status",
   "title", "updatedAt",
 ];
 

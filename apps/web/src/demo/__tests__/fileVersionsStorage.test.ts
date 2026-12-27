@@ -36,6 +36,18 @@ describe('storage', () => {
     expect(actions[3].metadata).toMatchObject({ versionNumber: 4, restoredFromVersion: 1 });
   });
 
+  test('keeping a version and letting it go are audited with its number, bytes and size', async () => {
+    const { alex, file, firstId, store } = await threeSizes();
+    await setFileVersionPin(alex.transport, file.id, firstId, true);
+    await setFileVersionPin(alex.transport, file.id, firstId, false);
+    const rows = store.auditLogs.filter((row) => row.action.endsWith('pinned'));
+    const facts = { versionNumber: 1, blobId: expect.any(String), sizeBytes: 3 };
+    expect(rows.map((row) => [row.action, row.metadata])).toEqual([
+      ['workspace.file_version_pinned', facts],
+      ['workspace.file_version_unpinned', facts],
+    ]);
+  });
+
   test('an upload whose bytes were shared can become another file, and counts there', async () => {
     const { alex, file, figures } = await threeSizes();
     const other = await newFile(alex, { filename: 'other.pdf', text: 'dd' });

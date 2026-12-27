@@ -15,6 +15,7 @@ import { resetAllStores } from '../../../store/resetRegistry';
 import {
   parseMeetingRecordingChangedFrame,
   parseMeetingRecordingReadyFrame,
+  parseOlderRecordingReadyFrame,
 } from '../state/recordingFrame';
 import {
   isRoomRecordingConsented,
@@ -41,6 +42,7 @@ import {
   recordRecordingChange,
   subscribeRecordingState,
   resetRecordingConsent,
+  toActiveRecordingResponse,
 } from '../state/recordingState';
 
 describe('meetingRecordings client', () => {
@@ -160,6 +162,11 @@ describe('recordingFrame parsers', () => {
             durationSeconds: 240,
             sizeBytes: 123456,
             contentType: 'video/mp4',
+            isDeletable: true,
+            isDelayed: true,
+            expectedReadyAt: '2026-12-14T10:06:00.000Z',
+            hasMissingPeople: true,
+            hasMissingPictures: true,
             createdAt: '2026-12-14T10:00:00.000Z',
             updatedAt: '2026-12-14T10:05:00.000Z',
           },
@@ -168,7 +175,64 @@ describe('recordingFrame parsers', () => {
     });
     expect(ready?.meetingId).toBe('m-1');
     expect(ready?.recording.durationSeconds).toBe(240);
+    expect(ready?.recording).toMatchObject({
+      isDeletable: true,
+      isDelayed: true,
+      expectedReadyAt: '2026-12-14T10:06:00.000Z',
+      hasMissingPeople: true,
+      hasMissingPictures: true,
+    });
     expect(parseMeetingRecordingReadyFrame({ type: 'ready' })).toBeNull();
+  });
+
+  it('reads only the meeting from a recording_ready frame that misses newer fields', () => {
+    const older = {
+      id: 'rec-1',
+      meetingId: 'm-1',
+      sessionNumber: 1,
+      status: 'ready',
+      startedBy: 'u-1',
+      startedAt: '2026-12-14T10:00:00.000Z',
+      endedAt: '2026-12-14T10:04:00.000Z',
+      endReason: 'host_stopped',
+      durationSeconds: 240,
+      sizeBytes: 123456,
+      contentType: 'video/mp4',
+      createdAt: '2026-12-14T10:00:00.000Z',
+      updatedAt: '2026-12-14T10:05:00.000Z',
+    };
+    const newer = {
+      isDeletable: true,
+      isDelayed: false,
+      expectedReadyAt: null,
+      hasMissingPeople: false,
+      hasMissingPictures: false,
+    };
+    const frame = (recording: object) => ({
+      type: 'event',
+      event: { type: 'meeting.recording_ready', data: { meetingId: 'm-1', recording } },
+    });
+
+    expect(parseMeetingRecordingReadyFrame(frame(older))).toBeNull();
+    expect(parseOlderRecordingReadyFrame(frame(older))).toEqual({ meetingId: 'm-1' });
+    for (const field of Object.keys(newer)) {
+      const partial: Record<string, unknown> = { ...older, ...newer };
+      delete partial[field];
+      expect(parseOlderRecordingReadyFrame(frame(partial))).toEqual({ meetingId: 'm-1' });
+    }
+
+    // A complete frame belongs to the full parser, and a frame broken in another way to neither.
+    expect(parseOlderRecordingReadyFrame(frame({ ...older, ...newer }))).toBeNull();
+    for (const broken of [
+      { ...older, id: '' },
+      { ...older, status: 'bogus' },
+      { ...older, sizeBytes: 'big' },
+      { ...older, isDeletable: 'yes' },
+      { ...older, expectedReadyAt: 5 },
+    ]) {
+      expect(parseMeetingRecordingReadyFrame(frame(broken))).toBeNull();
+      expect(parseOlderRecordingReadyFrame(frame(broken))).toBeNull();
+    }
   });
 });
 
@@ -179,6 +243,51 @@ describe('recordingState monotonicity, consent, and reconciliation', () => {
 
   afterEach(() => {
     resetRecordingConsent();
+  });
+
+  it('keeps isConsentEnforced of a recording when a later update does not say', () => {
+    const frame = (updatedAt: string, more: Record<string, unknown> = {}) =>
+      parseMeetingRecordingChangedFrame({
+        type: 'event',
+        event: {
+          type: 'meeting.recording_changed',
+          data: {
+            meetingId: 'm-1',
+            recordingId: 'rec-1',
+            sessionNumber: 1,
+            status: 'recording',
+            startedBy: 'u-1',
+            startedAt: '2026-12-14T10:00:00.000Z',
+            endedAt: null,
+            endReason: null,
+            updatedAt,
+            ...more,
+          },
+        },
+      })!;
+    const enforced = () => toActiveRecordingResponse(getMonotonicRecording(0, 'm-1')!)?.isConsentEnforced;
+
+    recordRecordingChange(0, frame('2026-12-14T10:00:01.000Z'));
+    expect(enforced()).toBe(false);
+    recordRecordingChange(0, frame('2026-12-14T10:00:02.000Z', { isConsentEnforced: true }));
+    expect(enforced()).toBe(true);
+    recordRecordingChange(0, frame('2026-12-14T10:00:03.000Z'));
+    expect(enforced()).toBe(true);
+    recordRecordingChange(0, frame('2026-12-14T10:00:04.000Z', { isConsentEnforced: false }));
+    expect(enforced()).toBe(false);
+  });
+
+  it('takes a missing isConsentEnforced from the detail only for the same recording', () => {
+    const active = (id: string, startedAt: string) => ({
+      id, sessionNumber: 1, status: 'recording' as const, startedBy: 'u-1', startedAt, updatedAt: startedAt,
+    });
+    const merged = (eventId: string) =>
+      reconcileActiveRecording({
+        detailActive: { ...active('rec-1', '2026-12-14T10:00:00.000Z'), isConsentEnforced: true },
+        wsEntry: { ...active(eventId, '2026-12-14T10:05:00.000Z'), endedAt: null, endReason: null },
+      });
+    expect(merged('rec-1').activeRecording).toMatchObject({ id: 'rec-1', isConsentEnforced: true });
+    expect(merged('rec-2').activeRecording).toMatchObject({ id: 'rec-2', isConsentEnforced: false });
   });
 
   it('orders updates monotonically and never lets an older or terminal event hide a newer active recording', () => {
@@ -322,7 +431,7 @@ describe('recordingState monotonicity, consent, and reconciliation', () => {
     cancelHostRecordingStart('m-2');
     expect(isHostRecordingStartPending('m-2')).toBe(false);
 
-    markRecordingConsented('rec-extra');
+    markRecordingConsented('rec-extra', 'm-1');
     expect(hasRecordingConsent('rec-extra')).toBe(true);
     resetAllStores();
     expect(hasRecordingConsent('rec-own')).toBe(false);

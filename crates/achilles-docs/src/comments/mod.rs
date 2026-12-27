@@ -6,6 +6,7 @@ mod mentions;
 pub mod rules;
 pub mod service;
 pub mod store;
+pub mod thread_anchor;
 
 use achilles_audit::AuditError;
 use achilles_core::error::{ApiError, FieldError};
@@ -17,6 +18,7 @@ use thiserror::Error;
 use uuid::Uuid;
 
 pub use service::DocsCommentsService;
+pub use thread_anchor::{SlideAnchor, ThreadAnchor};
 
 /// Encoded Yjs v1 relative position pair (`start` and `end`) for a comment thread.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -60,14 +62,12 @@ pub struct Comment {
     pub access: CommentAccess,
 }
 
-/// One anchored comment thread on a document.
+/// One anchored comment thread on a document or a deck.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Thread {
     pub id: Uuid,
     pub asset_id: Uuid,
-    pub anchor: Anchor,
-    pub generation: i64,
-    pub quoted_text: String,
+    pub anchor: ThreadAnchor,
     pub is_resolved: bool,
     pub resolved_at: Option<String>,
     pub resolved_by: Option<PersonRef>,
@@ -176,9 +176,7 @@ impl MentionScope {
 /// Input to create a new anchored comment thread.
 #[derive(Clone, Debug)]
 pub struct CreateThreadInput {
-    pub anchor: Anchor,
-    pub generation: i64,
-    pub quoted_text: String,
+    pub anchor: ThreadAnchor,
     pub body: String,
     pub mention_user_ids: Option<Vec<Uuid>>,
 }

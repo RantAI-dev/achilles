@@ -107,9 +107,10 @@ describe('createBrowserDocDeps', () => {
 
   afterEach(() => {
     globalThis.BroadcastChannel = origBroadcastChannel;
-    Object.defineProperty(globalThis, 'navigator', { configurable: true, value: origNavigator });
-    Object.defineProperty(globalThis, 'document', { configurable: true, value: origDocument });
-    Object.defineProperty(globalThis, 'window', { configurable: true, value: origWindow });
+    // Writable again: a test file that runs after this one in the same process may set its own.
+    Object.defineProperty(globalThis, 'navigator', { configurable: true, writable: true, value: origNavigator });
+    Object.defineProperty(globalThis, 'document', { configurable: true, writable: true, value: origDocument });
+    Object.defineProperty(globalThis, 'window', { configurable: true, writable: true, value: origWindow });
   });
 
   const makeTransport = (handler: (req: TransportRequest) => Promise<unknown>): Transport => ({

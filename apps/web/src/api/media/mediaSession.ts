@@ -59,6 +59,8 @@ export interface MediaSessionSnapshot {
   isRecording?: boolean;
   /** Monotonic counter incremented after a LiveKit reconnect, so consent checks run again. */
   reconnectEpoch?: number;
+  /** The media server's id of this connection: kept on a resume, new after a full reconnect or a rejoin. */
+  connectionId?: string;
 }
 
 /** The device kinds the control bar can switch. */
@@ -68,6 +70,13 @@ export interface MediaDeviceOption {
   deviceId: string;
   /** Never empty: an unnamed device becomes "Microphone 1" or "Camera 1". */
   label: string;
+}
+
+/** The devices that were on and could not send again, so the session turned them off. */
+export interface DevicesNotBack {
+  mic: boolean;
+  camera: boolean;
+  screenShare: boolean;
 }
 
 export interface MediaSession {
@@ -91,6 +100,13 @@ export interface MediaSession {
   getActiveDevice?(kind: MediaDeviceKindIn): string | undefined;
   /** Optional: switches the input device of one kind. */
   switchDevice?(kind: MediaDeviceKindIn, deviceId: string): Promise<void>;
+  /**
+   * Optional: what the local devices send stops at once, with no device turned off, until `resumeSending` with the
+   * same `hold`. With several holds it goes on after the last one. `resumeSending` is safe to call twice, and without a pause.
+   * It answers with the devices that did not send again and are off now, if any.
+   */
+  pauseSending?(hold: object): Promise<void>;
+  resumeSending?(hold: object): Promise<DevicesNotBack | undefined>;
   /** Disconnects and stops local tracks. Safe to call twice. */
   leave(): Promise<void>;
 }
@@ -112,8 +128,11 @@ export interface MediaConnectOptions {
   resolveParticipant?: (identity: string) => string | null;
   /** When true and the room has an active unconsented recording, skip auto-enabling mic and camera. */
   suppressAutoPublishIfRecording?: boolean;
-  /** Checked on connect and LiveKit reconnect to determine whether an active recording is consented. */
-  isRecordingConsented?: (roomIsRecording?: boolean) => boolean;
+  /**
+   * Asked before a device is published, and with `afterReconnect` as a full reconnect begins and as the connection
+   * comes back. On false the session turns the devices off, and it does so before it raises `reconnectEpoch`.
+   */
+  isRecordingConsented?: (roomIsRecording?: boolean, afterReconnect?: boolean) => boolean;
 }
 
 export interface MediaSessionAdapter {

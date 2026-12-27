@@ -1,5 +1,6 @@
 //! One sheet as CSV, the way the download of Google Sheets writes it: the shown text of each cell,
 //! comma and CRLF, UTF-8 without a byte order mark, quotes only where needed, no escaping of `=`.
+//! A number without a format of its own is written with up to 15 digits, so none is lost.
 //! It runs to the last row and the last column with a value, hidden ones included.
 
 use std::cell::RefCell;
@@ -8,8 +9,8 @@ use std::io::{self, Read, Write};
 use std::time::Duration;
 
 use achilles_office::{ChildLimits, OfficeError};
-use achilles_sheet_calc::{CalcError, CellValue, evaluate};
-use achilles_sheet_codec::Pos;
+use achilles_sheet_calc::{CalcError, CellValue, evaluate, full_numbers};
+use achilles_sheet_codec::{Pos, Workbook};
 
 use crate::document;
 
@@ -43,17 +44,22 @@ pub fn export_csv(args: &[String], input: &mut dyn Read) -> Result<Vec<u8>, Offi
             "{EXPORT_CSV} takes one sheet id"
         )));
     };
-    let workbook = document::workbook(input)?;
+    csv_of(&document::workbook(input)?, sheet_id)
+}
+
+/// The CSV of one sheet of `workbook`.
+fn csv_of(workbook: &Workbook, sheet_id: &str) -> Result<Vec<u8>, OfficeError> {
     // Before the calculation: that is the long part.
-    if !workbook.sheets.iter().any(|sheet| sheet.id == *sheet_id) {
+    if !workbook.sheets.iter().any(|sheet| sheet.id == sheet_id) {
         return Err(OfficeError::Invalid);
     }
-    let values = evaluate(&workbook).map_err(calc_failed)?;
-    let sheet = values
+    let values = evaluate(workbook).map_err(calc_failed)?;
+    let mut sheet = values
         .sheets
         .into_iter()
-        .find(|sheet| sheet.id == *sheet_id)
+        .find(|sheet| sheet.id == sheet_id)
         .ok_or(OfficeError::Invalid)?;
+    full_numbers(workbook, &mut sheet);
     write(&sheet.cells, MAX_CSV_BYTES)
 }
 
@@ -151,6 +157,8 @@ impl Write for Capped {
 #[allow(clippy::unwrap_used, reason = "tests")]
 mod tests {
     use achilles_sheet_calc::Value;
+    use achilles_sheet_codec::raw::{RawCell, RawSheet, RawWorkbook};
+    use achilles_sheet_codec::{Props, Style};
 
     use super::*;
 
@@ -169,6 +177,165 @@ mod tests {
 
     fn csv(texts: &[(u32, u32, &str)]) -> String {
         String::from_utf8(write(&cells(texts), 1_000).unwrap()).unwrap()
+    }
+
+    /// The CSV of one row: each cell with its number format, "" for none.
+    fn exported(locale: &str, row: &[(RawCell, &str)]) -> String {
+        let ids: Vec<String> = (1..=row.len()).map(|col| format!("c{col}")).collect();
+        let mut sheet = RawSheet {
+            rows: vec!["r1".to_owned()],
+            cols: ids.clone(),
+            ..RawSheet::default()
+        };
+        let mut book = RawWorkbook {
+            order: vec!["s1".to_owned()],
+            locale: Some(locale.to_owned()),
+            ..RawWorkbook::default()
+        };
+        for (id, (content, format)) in ids.iter().zip(row) {
+            let key = format!("r1:{id}");
+            sheet.cells.push((key.clone(), content.clone()));
+            sheet.cell_styles.push((key, id.clone()));
+            let style = Style {
+                num_fmt: (!format.is_empty()).then(|| (*format).to_owned()),
+                ..Style::default()
+            };
+            book.styles.insert(id.clone(), style);
+        }
+        book.sheets.insert("s1".to_owned(), sheet);
+        String::from_utf8(csv_of(&book.assemble(), "s1").unwrap()).unwrap()
+    }
+
+    #[test]
+    fn a_general_number_is_written_with_up_to_15_digits() {
+        let number = |number| (RawCell::Number(number), "");
+        let row = [
+            number(812_345_678_901.0),
+            (RawCell::Number(-812_345_678_901.0), "General"),
+            (RawCell::Number(1.000_000_000_1), "GENERAL"),
+            (RawCell::Text("=0.1+0.2".to_owned()), ""),
+            number(999_999_999_999_999.0),
+            number(1_234_567_890_123_456.0),
+            number(0.000_001),
+            number(0.000_000_15),
+            number(123_456_789_012.345),
+            number(-0.0),
+        ];
+        assert_eq!(
+            exported("en-US", &row),
+            "812345678901,-812345678901,1.0000000001,0.3,999999999999999,\
+             1.23456789012346E+15,0.000001,1.5E-7,123456789012.345,0"
+        );
+    }
+
+    #[test]
+    fn a_general_number_takes_an_exponent_below_a_millionth_and_from_1e15() {
+        let number = |number| (RawCell::Number(number), "");
+        let row = [
+            number(0.000_000_000_000_01),
+            number(-0.000_000_999_999_999_999_999),
+            number(0.000_123_456_789_012_345),
+            number(1e15),
+        ];
+        assert_eq!(
+            exported("en-US", &row),
+            "1E-14,-9.99999999999999E-7,0.000123456789012345,1E+15"
+        );
+    }
+
+    #[test]
+    fn every_general_number_comes_in_again_as_the_number_the_file_shows() {
+        let number = |number| (RawCell::Number(number), "");
+        let formula = |text: &str| (RawCell::Text(text.to_owned()), "");
+        let row = [
+            formula("=1/3"),
+            formula("=2/3"),
+            formula("=1/7"),
+            number(0.000_001_234_567_890_123),
+            number(0.000_000_999_999_999_999_999),
+            number(999_999_999_999_999.0),
+            // Below 1e15 itself, and 1e15 at 15 digits: the exponent is that of the rounded number.
+            number(999_999_999_999_999.9),
+            number(1e15),
+        ];
+        let file = exported("en-US", &row);
+        assert_eq!(
+            file,
+            "0.333333333333333,0.666666666666667,0.142857142857143,0.000001234567890123,\
+             9.99999999999999E-7,999999999999999,1E+15,1E+15"
+        );
+        let shown: Vec<RawCell> = file
+            .split(',')
+            .map(|field| RawCell::Number(field.parse().unwrap()))
+            .collect();
+        let book = crate::import_csv::read(file.as_bytes()).unwrap();
+        let sheet = book.sheets.values().next().unwrap();
+        let read: Vec<RawCell> = sheet.cells.iter().map(|(_, cell)| cell.clone()).collect();
+        assert_eq!(read, shown);
+    }
+
+    #[test]
+    fn the_general_format_of_a_row_or_a_column_counts_too() {
+        let styled = |id: &str| Props {
+            style: Some(id.to_owned()),
+            ..Props::default()
+        };
+        let number = RawCell::Number(812_345_678_901.0);
+        let mut sheet = RawSheet {
+            rows: vec!["r1".to_owned(), "r2".to_owned()],
+            cols: vec!["c1".to_owned(), "c2".to_owned()],
+            row_props: vec![("r1".to_owned(), styled("general"))],
+            col_props: vec![("c2".to_owned(), styled("money"))],
+            ..RawSheet::default()
+        };
+        for key in ["r1:c1", "r1:c2", "r2:c1", "r2:c2"] {
+            sheet.cells.push((key.to_owned(), number.clone()));
+        }
+        // A style that is gone counts as none.
+        sheet.cell_styles = vec![("r2:c1".to_owned(), "gone".to_owned())];
+        let mut book = RawWorkbook {
+            order: vec!["s1".to_owned()],
+            ..RawWorkbook::default()
+        };
+        for (id, format) in [("general", "General"), ("money", "#,##0.00")] {
+            let style = Style {
+                num_fmt: Some(format.to_owned()),
+                ..Style::default()
+            };
+            book.styles.insert(id.to_owned(), style);
+        }
+        book.sheets.insert("s1".to_owned(), sheet);
+        let csv = csv_of(&book.assemble(), "s1").unwrap();
+        assert_eq!(
+            String::from_utf8(csv).unwrap(),
+            "812345678901,812345678901\r\n812345678901,\"812,345,678,901.00\""
+        );
+    }
+
+    #[test]
+    fn a_formula_result_and_the_smallest_numbers_keep_their_digits() {
+        let row = [
+            (RawCell::Text("=1234567890.123456789".to_owned()), ""),
+            (RawCell::Number(5e-324), ""),
+            // Its 15 digits are below the smallest normal double, which imports as text.
+            (RawCell::Number(f64::MIN_POSITIVE), ""),
+        ];
+        assert_eq!(
+            exported("en-US", &row),
+            "1234567890.12346,5E-324,2.2250738585072E-308"
+        );
+    }
+
+    #[test]
+    fn a_general_number_keeps_its_point_in_every_locale() {
+        let row = [(RawCell::Number(1_234_567_890.25), "")];
+        assert_eq!(exported("id-ID", &row), "1234567890.25");
+    }
+
+    #[test]
+    fn a_number_with_its_own_format_goes_out_as_shown() {
+        let row = [(RawCell::Number(812_345_678_901.0), "#,##0.00")];
+        assert_eq!(exported("en-US", &row), "\"812,345,678,901.00\"");
     }
 
     #[test]

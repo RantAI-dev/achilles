@@ -6,7 +6,7 @@ import type { DocPart } from '../editor/parts';
 import { imageViewPlugin } from './imageNodeView';
 import { ImageOverlay } from './ImageOverlay';
 import { ImageToolbar } from './ImageToolbar';
-import { uploadsOf } from './imageUploads';
+import { canAddImage, uploadsOf } from './imageUploads';
 import { pendingPlaces } from './pendingPlaces';
 
 /**
@@ -67,6 +67,7 @@ export const imagesPart: DocPart = {
       keywords: ['picture', 'photo', 'upload'],
       icon: ImagePlus,
       group: 'insert',
+      canRun: canAddImage,
       run: (editor) => uploadsOf(editor)?.choose(),
     },
   ],

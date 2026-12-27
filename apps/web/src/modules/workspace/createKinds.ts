@@ -1,5 +1,7 @@
-import { workspaceKindKey, type FeatureKey } from '../../api/access';
+import { workspaceKindKey } from '../../api/access';
+import { useAccess } from '../../api/AccessProvider';
 import type { WorkspaceAssetType } from '../../types/achilles';
+import { useOpensNewDocs, useOpensNewSheets, useOpensNewSlides } from './docs/liveEditor';
 
 /** The kinds a New menu creates directly; a Base has its own template dialog. */
 export type CreatableKind = Exclude<WorkspaceAssetType, 'base'>;
@@ -26,7 +28,22 @@ export const CREATE_FILE_META: Record<
   },
 };
 
-/** The kinds whose editor this viewer has, so a New menu never offers a file that cannot be opened. */
-export function creatableKinds(canAccess: (key: FeatureKey) => boolean) {
-  return CREATE_KINDS.filter(({ type }) => canAccess(workspaceKindKey(type)));
+/**
+ * Whether a file of a kind may be made here: the viewer has its editor, or this browser chose its
+ * new screen. The new screens have no capability key, so a server door only knows the choice.
+ */
+export function useCanCreate(): (type: WorkspaceAssetType) => boolean {
+  const { canAccess } = useAccess();
+  const newScreen: Partial<Record<WorkspaceAssetType, boolean>> = {
+    doc: useOpensNewDocs(),
+    sheet: useOpensNewSheets(),
+    slide: useOpensNewSlides(),
+  };
+  return (type) => canAccess(workspaceKindKey(type)) || newScreen[type] === true;
+}
+
+/** The kinds a New menu offers, so it never offers a file that cannot be opened. */
+export function useCreatableKinds() {
+  const canCreate = useCanCreate();
+  return CREATE_KINDS.filter(({ type }) => canCreate(type));
 }

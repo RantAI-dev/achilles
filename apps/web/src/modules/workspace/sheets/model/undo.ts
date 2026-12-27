@@ -74,10 +74,14 @@ export class History {
         // The manager goes on to older items when one changes nothing; give it one at a time.
         const below = stack.splice(0, stack.length - 1);
         this.current = action as number;
-        const result = kind === 'undo' ? this.manager.undo() : this.manager.redo();
-        this.current = null;
-        stack.unshift(...below);
-        changed ||= result !== null;
+        try {
+          const result = kind === 'undo' ? this.manager.undo() : this.manager.redo();
+          changed ||= result !== null;
+        } finally {
+          // Also when Yjs throws: that costs the one step, not all older ones.
+          this.current = null;
+          stack.unshift(...below);
+        }
         done += 1;
       }
     }

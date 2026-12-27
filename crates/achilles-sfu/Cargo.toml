@@ -1,0 +1,15 @@
+[package]
+name = "achilles-sfu"
+description = "Media decisions above the transport: layer choice, VP8 and RTP rewriting. A Rust port of parts of LiveKit server."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dev-dependencies]
+# Reads the recorded case files in tests/fixtures. Not a dependency of the library.
+serde_json.workspace = true
+
+[lints]
+workspace = true

@@ -390,6 +390,8 @@ describe('recording player dialog', () => {
       await waitFor(() => expect(capture.clicked).toHaveLength(1));
       expect(capture.clicked[0].href).toContain('rec-pdl-');
       expect(capture.clicked[0].download).toBe('meeting-recording-rec-pdl.mp4');
+      // Never the page that holds the meeting, even when the store would show the file.
+      expect(capture.clicked[0].target).toBe('_blank');
       expect(server.downloadCalls.some((c) => c.disposition === 'attachment')).toBe(true);
     } finally {
       capture.restore();
@@ -498,6 +500,7 @@ describe('recording download and host delete', () => {
       await waitFor(() => expect(capture.clicked).toHaveLength(1));
       expect(server.downloadCalls).toEqual([{ recordingId: 'rec-dl', disposition: 'attachment' }]);
       expect(capture.clicked[0].download).toBe('meeting-recording-rec-dl.mp4');
+      expect(capture.clicked[0].target).toBe('_blank');
       expect(capture.clicked[0].href).toContain('rec-dl-1.mp4');
     } finally {
       capture.restore();
@@ -919,4 +922,142 @@ describe('a remote delete closes the open player', () => {
     expectDeletedToast(toasts);
     expect(await screen.findByText('No recordings yet.')).toBeTruthy();
   }, 20000);
+});
+
+describe('a recording_ready frame without the newer fields', () => {
+  it('asks for the list again and changes no row, while a broken frame is dropped', async () => {
+    const fakeWs = createFakeBrowserWs();
+    const row = makeRecording({ id: 'rec-old', status: 'processing', durationSeconds: null, sizeBytes: null });
+    const server = createFakeServer([row], 10);
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <RuntimeProvider runtime={createFakeRuntime(server, fakeWs.ws)}>
+          <AccessProvider config={API_ONLY} capabilities={['meetings']}>
+            <StageBox>
+              <MeetingRosterSync />
+              <MeetingRecordingsPanel meetingId={MEETING_ID} isHost viewerZone="UTC" showToast={() => {}} />
+            </StageBox>
+          </AccessProvider>
+        </RuntimeProvider>
+      </QueryClientProvider>
+    );
+    const socket = await fakeWs.connectAndOpen();
+    expect(await screen.findByText('Processing...')).toBeTruthy();
+
+    const { isDeletable, isDelayed, expectedReadyAt, hasMissingPeople, hasMissingPictures, ...older } =
+      makeRecording({ id: 'rec-old' });
+    const receive = async (recording: object) => {
+      await act(async () => {
+        socket.receive({
+          type: 'event',
+          event: {
+            id: `ev-ready-${Math.random()}`,
+            type: 'meeting.recording_ready',
+            occurredAt: T1,
+            tenantId: 'org-1',
+            data: { meetingId: MEETING_ID, recording },
+          },
+        });
+        await tick();
+      });
+    };
+    // Every refetch from here on is held, so only a frame itself could change the row.
+    server.heldListGate = new Promise<void>(() => {});
+    const listCallsBefore = server.listCalls;
+
+    await receive({ ...older, status: 'bogus' });
+    expect(server.listCalls).toBe(listCallsBefore);
+
+    await receive(older);
+    await waitFor(() => expect(server.listCalls).toBe(listCallsBefore + 1));
+    expect(screen.getByText('Processing...')).toBeTruthy();
+    expectAbsent(screen.queryByRole('button', { name: 'Play' }));
+    expectAbsent(screen.queryByRole('button', { name: 'Delete' }));
+  }, 20000);
+});
+
+describe('delete follows isDeletable, not the status', () => {
+  const processing = { status: 'processing', durationSeconds: null, sizeBytes: null } as const;
+
+  function deleteButtons(row: HTMLElement) {
+    return within(row).queryAllByRole('button', { name: 'Delete' });
+  }
+
+  it('offers Delete on a processing row only when it says so, and hides it on a ready row that does not', async () => {
+    const server = createFakeServer(
+      [
+        makeRecording({ id: 'rec-yes', ...processing, isDeletable: true, createdAt: '2026-12-14T17:00:00.000Z' }),
+        makeRecording({ id: 'rec-no', ...processing, isDeletable: false, createdAt: '2026-12-13T17:00:00.000Z' }),
+        makeRecording({ id: 'rec-held', isDeletable: false }),
+      ],
+      10
+    );
+    const view = renderWithProviders({ server, isHost: true }).view;
+    await waitFor(() => expect(view.container.querySelectorAll('li')).toHaveLength(3));
+    const [yes, no, held] = [...view.container.querySelectorAll('li')];
+    expect(deleteButtons(yes)).toHaveLength(1);
+    expect(deleteButtons(no)).toHaveLength(0);
+    expect(deleteButtons(held)).toHaveLength(0);
+    expect(within(held).getByRole('button', { name: 'Play' })).toBeTruthy();
+  }, 15000);
+
+  it('flips Delete on a live recording_changed frame while the refetch is still held, ignoring an older frame', async () => {
+    const fakeWs = createFakeBrowserWs();
+    const server = createFakeServer([makeRecording({ id: 'rec-live', ...processing, isDeletable: false })], 10);
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const view = render(
+      <QueryClientProvider client={qc}>
+        <RuntimeProvider runtime={createFakeRuntime(server, fakeWs.ws)}>
+          <AccessProvider config={API_ONLY} capabilities={['meetings']}>
+            <StageBox>
+              <MeetingRosterSync />
+              <MeetingRecordingsPanel meetingId={MEETING_ID} isHost viewerZone="UTC" showToast={() => {}} />
+            </StageBox>
+          </AccessProvider>
+        </RuntimeProvider>
+      </QueryClientProvider>
+    );
+    const socket = await fakeWs.connectAndOpen();
+    await waitFor(() => expect(view.container.querySelectorAll('li')).toHaveLength(1));
+    const row = view.container.querySelector('li')!;
+    expect(deleteButtons(row)).toHaveLength(0);
+
+    // Every refetch from here on is held, so only the frame itself can change the row.
+    server.heldListGate = new Promise<void>(() => {});
+    const send = async (isDeletable: boolean, updatedAt: string) => {
+      await act(async () => {
+        socket.receive({
+          type: 'event',
+          event: {
+            id: `ev-${updatedAt}`,
+            type: 'meeting.recording_changed',
+            occurredAt: updatedAt,
+            tenantId: 'org-1',
+            data: {
+              meetingId: MEETING_ID,
+              recordingId: 'rec-live',
+              sessionNumber: 1,
+              status: 'processing',
+              isDeletable,
+              startedBy: ALEX_ID,
+              startedAt: T1,
+              endedAt: T1,
+              endReason: 'host_stopped',
+              updatedAt,
+            },
+          },
+        });
+        await tick();
+      });
+    };
+
+    await send(true, '2026-12-14T15:01:00.000Z');
+    await waitFor(() => expect(deleteButtons(row)).toHaveLength(1));
+    await send(false, '2026-12-14T15:02:00.000Z');
+    await waitFor(() => expect(deleteButtons(row)).toHaveLength(0));
+    await send(true, '2026-12-14T15:01:00.000Z');
+    expect(deleteButtons(row)).toHaveLength(0);
+    expect(within(row).getByText('Processing...')).toBeTruthy();
+  }, 15000);
 });

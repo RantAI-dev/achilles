@@ -18,7 +18,9 @@ use achilles_auth::SessionContext;
 use achilles_collab::access::DocRole;
 use achilles_collab::config::CollabConfig;
 use achilles_collab::manager::RecheckScope;
-use support::{Client, GENERATION, Harness, Peer};
+use achilles_collab::protocol::TAG_ROLE;
+use achilles_collab::transport::DocOutbound;
+use support::{Client, GENERATION, Harness, Next, Peer, WAIT};
 use uuid::Uuid;
 
 /// Just past one revalidation interval, so the interval's check has run.
@@ -88,6 +90,12 @@ async fn a_viewer_upgraded_to_editor_and_then_downgraded_is_closed_4403() {
     let mut client = joined(&h, &vic).await;
     h.access.set_role(h.asset, vic.user_id, DocRole::Editor);
     tokio::time::advance(past_interval()).await;
+    match client.next(WAIT).await {
+        Next::Message(DocOutbound::Binary(bytes)) => {
+            assert_eq!(bytes[..], [TAG_ROLE, 2], "the member is told its new role");
+        }
+        other => panic!("expected the ROLE frame, got {other:?}"),
+    }
     client.update(GENERATION, Peer::new(7).paragraph("an editor now"));
     assert_eq!(client.expect_ack().await, 1, "the upgrade took effect");
     h.access.set_role(h.asset, vic.user_id, DocRole::Viewer);

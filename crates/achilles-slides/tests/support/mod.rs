@@ -10,7 +10,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 
 use achilles_crdt::{ChangeRecorder, CrdtAssetHandler, HandlerViolation, WireUpdate};
-use achilles_slides::{SlidesHandler, is_poisoned, structure};
+use achilles_slides::{SlidesHandler, counts, is_poisoned, structure};
 use serde_json::{Value, json};
 use uuid::Uuid;
 use yrs::branch::{Branch, BranchID};
@@ -103,6 +103,10 @@ impl Room {
 
     pub fn structure(&self) -> Vec<String> {
         structure(&*self.state)
+    }
+
+    pub fn counts(&self) -> Vec<String> {
+        counts(&*self.state)
     }
 
     pub fn poisoned(&self) -> bool {

@@ -267,6 +267,7 @@ fn module_routes(
     }
     if let Some(crdt_state) = crdt {
         routes = routes
+            .merge(crate::office::sheet_export_router().with_state(crdt_state.clone()))
             .merge(crate::docs::export_router().with_state(crdt_state.clone()))
             .merge(crate::crdt::router().with_state(crdt_state));
     }

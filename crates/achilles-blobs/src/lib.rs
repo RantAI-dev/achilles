@@ -18,7 +18,9 @@ mod service;
 pub mod sigv4;
 pub mod sniff;
 mod store;
+mod unknown_uploads;
 mod validation;
+mod verifier;
 
 pub use cleanup::{
     PENDING_CLEANUP_INTERVAL, PendingCleanupReport, UPLOADS_SWEEP_INTERVAL, UploadsSweepReport,
@@ -52,16 +54,22 @@ pub use reclaim::{
     schedule_blob_reclaims,
 };
 pub use service::{
-    Blob, BlobDownload, BlobService, BlobStatus, Caller, CreatedBlob, DownloadOptions,
-    DownloadTarget, EXPORT_DOWNLOAD_TTL, ExportObject, MAX_SERVER_OBJECT_BYTES, NewBlob,
-    NewServerObject, OwnedBlob, RasterImage, SERVER_OBJECT_FRAME_IDLE_TIMEOUT,
-    SERVER_OBJECT_STREAM_TIMEOUT, UploadTarget, VerifiedServerObject, export_key, final_key,
-    is_raster_type, staging_key,
+    Blob, BlobDownload, BlobService, BlobStatus, Caller, CommitSeam, CreatedBlob, DownloadOptions,
+    DownloadTarget, EXPORT_DOWNLOAD_TTL, ExportObject, MAX_SERVER_OBJECT_BYTES,
+    MultipartExpiryReport, MultipartState, MultipartUpload, NewBlob, NewMultipartUpload,
+    NewServerObject, OwnedBlob, PartUrl, PartUrls, RasterImage, SERVER_OBJECT_FRAME_IDLE_TIMEOUT,
+    SERVER_OBJECT_STREAM_TIMEOUT, UploadTarget, UploadedPart, VerifiedServerObject, export_key,
+    final_key, is_raster_type, raster_image_of, run_multipart_expiry_once, staging_key,
 };
 pub use store::{
     BoxFuture, CompletedPart, ListedObject, ListedPage, ObjectStore, S3ObjectStore, StoreError,
     StoredPart, UnfinishedUpload, UploadMarker, UploadsPage, VerifiedObject,
 };
+pub use unknown_uploads::{
+    UNKNOWN_UPLOADS_SWEEP_INTERVAL, UnknownUploadsSweepReport, run_unknown_uploads_sweep_loop,
+    run_unknown_uploads_sweep_once,
+};
 pub use validation::{
     ContentDisposition, check_new_blob, content_disposition, content_disposition_for,
 };
+pub use verifier::{FailReason, VerifierConfig, VerifierStats, VerifyStep, run_multipart_verifier};

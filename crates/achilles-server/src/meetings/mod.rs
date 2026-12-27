@@ -1,9 +1,11 @@
 //! Meetings HTTP endpoints (`/v1/meetings*`) and LiveKit webhook (`/internal/webhooks/livekit`).
 
 mod handlers;
+mod hold_devices;
 mod invite;
 mod leftover;
 mod messages;
+mod recording_consent;
 mod recordings;
 mod types;
 pub(crate) mod webhook;
@@ -23,8 +25,9 @@ use achilles_core::meetings::{
 use achilles_core::request_id::RequestId;
 use achilles_db::jobs::{JobRegistry, JobRegistryError};
 use achilles_meetings::{
-    Caller, EgressPlane, MediaPlane, MeetingService, MeetingsConferenceProvisioner,
-    PgLiveMeetingAvailability, PgMeetingOpenCheck, RecordingService, RecordingWakes,
+    Caller, EgressPlane, LogKeyring, MediaPlane, MeetingDetail, MeetingService,
+    MeetingsConferenceProvisioner, PgLiveMeetingAvailability, PgMeetingOpenCheck, RecordingService,
+    RecordingWakes,
 };
 use achilles_perm::PermissionService;
 use axum::Router;
@@ -33,6 +36,7 @@ use axum::http::request::Parts;
 use sqlx::{PgConnection, PgPool};
 use tokio::sync::Notify;
 
+use self::types::MeetingDetailResponse;
 use crate::auth::{AuthState, Session};
 
 pub use leftover::PgLeftoverMeetingFinder;
@@ -77,6 +81,8 @@ pub struct MeetingsState {
     web_origin: String,
     outbox_wake: Option<Arc<Notify>>,
     recording: RecordingSetup,
+    /// Set when new recordings use the `rust` recorder.
+    rust_keyring: Option<Arc<LogKeyring>>,
 }
 
 impl MeetingsState {
@@ -98,6 +104,7 @@ impl MeetingsState {
             web_origin: String::new(),
             outbox_wake: None,
             recording: RecordingSetup::default(),
+            rust_keyring: None,
         }
     }
 
@@ -122,16 +129,27 @@ impl MeetingsState {
         self
     }
 
+    /// Makes new recordings use the `rust` recorder, sealed under `keyring`.
+    #[must_use]
+    pub fn with_rust_recorder(mut self, keyring: Arc<LogKeyring>) -> Self {
+        self.rust_keyring = Some(keyring);
+        self
+    }
+
     /// The recording service behind `/v1/meetings/{id}/recordings*`.
     #[must_use]
     pub fn recording_service(&self) -> RecordingService {
-        RecordingService::new(
+        let service = RecordingService::new(
             self.pool.clone(),
             Arc::clone(&self.perm),
             self.recording.egress.clone(),
             &self.recording.config,
             self.recording.wakes.clone(),
-        )
+        );
+        match &self.rust_keyring {
+            Some(keyring) => service.with_rust_recorder(Arc::clone(keyring)),
+            None => service,
+        }
     }
 
     /// Binds the calendar conference provisioner: real when a media plane is configured, else no-op.
@@ -206,12 +224,15 @@ impl MeetingsState {
         self.media.is_some()
     }
 
-    pub(crate) fn recording_egress_enabled(&self) -> bool {
-        self.recording.config.egress_enabled
+    pub(crate) fn detail_response(&self, detail: MeetingDetail) -> MeetingDetailResponse {
+        MeetingDetailResponse::new(detail, self.can_start_recordings())
     }
 
-    pub(crate) fn has_recording_egress(&self) -> bool {
-        self.recording.egress.is_some()
+    /// Whether a new recording can start: the `rust` recorder is chosen, or Go Egress is switched
+    /// on and has a plane.
+    pub(crate) fn can_start_recordings(&self) -> bool {
+        self.rust_keyring.is_some()
+            || (self.recording.config.egress_enabled && self.recording.egress.is_some())
     }
 
     pub(crate) fn recording_blobs(&self) -> Option<&Arc<BlobService>> {

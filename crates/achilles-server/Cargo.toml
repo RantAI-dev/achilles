@@ -25,6 +25,7 @@ achilles-core = { workspace = true, features = ["axum", "openapi"] }
 achilles-crdt.workspace = true
 achilles-docs.workspace = true
 achilles-db.workspace = true
+achilles-doc-codec.workspace = true
 achilles-meetings.workspace = true
 achilles-message.workspace = true
 achilles-notify.workspace = true
@@ -33,6 +34,7 @@ achilles-perm.workspace = true
 achilles-realtime.workspace = true
 achilles-sheet-files.workspace = true
 achilles-sheets.workspace = true
+achilles-slides.workspace = true
 achilles-tasks.workspace = true
 achilles-workspace.workspace = true
 axum = { workspace = true, features = ["ws"] }
@@ -55,11 +57,14 @@ yrs.workspace = true
 achilles-audit.workspace = true
 achilles-collab = { workspace = true, features = ["test-support"] }
 achilles-sheet-codec.workspace = true
+achilles-slides = { workspace = true, features = ["test-support"] }
 base64ct.workspace = true
 hmac.workspace = true
 http-body-util.workspace = true
 pulldown-cmark.workspace = true
 tower.workspace = true
+# The Word export tests unpack the written file.
+zip.workspace = true
 
 [[test]]
 name = "postgres"
@@ -135,6 +140,10 @@ required-features = ["pg-tests"]
 
 [[test]]
 name = "team_delete_meetings_pg"
+required-features = ["pg-tests"]
+
+[[test]]
+name = "recording_file_types_pg"
 required-features = ["pg-tests"]
 
 [[test]]
@@ -228,9 +237,24 @@ required-features = ["pg-tests"]
 name = "doc_markdown_export_pg"
 required-features = ["pg-tests"]
 
+# The Word export of a Doc: access, the pictures that may leave, limits, through the real child.
+[[test]]
+name = "doc_docx_export_pg"
+required-features = ["pg-tests"]
+
 # A sheet through the store boot wires: compaction and the kept version, with the real handler.
 [[test]]
 name = "sheet_document_pg"
+required-features = ["pg-tests"]
+
+# A deck through the store boot wires: compaction, its pictures and its search text.
+[[test]]
+name = "slide_document_pg"
+required-features = ["pg-tests"]
+
+# Comments on a deck; doc_comments_pg.rs is protected.
+[[test]]
+name = "slide_comments_pg"
 required-features = ["pg-tests"]
 
 # Blob routes on uploads in parts that are not ready, against an in-process router.
@@ -238,6 +262,21 @@ required-features = ["pg-tests"]
 name = "multipart_blob_routes_pg"
 required-features = ["pg-tests"]
 
+# The routes of an upload in parts: without storage, and what their log lines hold.
+[[test]]
+name = "multipart_routes_pg"
+required-features = ["pg-tests"]
+
 [[test]]
 name = "office_imports_pg"
+required-features = ["pg-tests"]
+
+# `store_export`, the one way an Office export reaches a person.
+[[test]]
+name = "office_export_store_pg"
+required-features = ["pg-tests"]
+
+# The CSV export of a sheet through the booted router and the real office child.
+[[test]]
+name = "sheet_exports_pg"
 required-features = ["pg-tests"]

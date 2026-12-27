@@ -30,8 +30,8 @@ function judgeThumbnail(ctx: RequestContext, caller: CallerContext, assetId: str
   });
   const asset = viewedAsset(ctx.store, caller, assetId);
   if (!asset) return refuse('not_found');
-  const role = assetAccess(ctx.store, asset, caller).role;
-  if (role !== 'owner' && role !== 'editor') return refuse('permission_denied');
+  // Not the role: the owner of a file in a view-only Space may not edit it, and `canRename` says so.
+  if (!assetAccess(ctx.store, asset, caller).canRename) return refuse('permission_denied');
   if (asset.trashedAt !== null) return refuse('asset_trashed');
   if (asset.kind !== 'file') return refuse('conflict');
   const version = ctx.store.workspaceFiles.versionsByAsset.get(asset.id);

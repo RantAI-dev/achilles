@@ -29,7 +29,8 @@ export const UNKNOWN_UPLOAD_LIMITS: UploadLimits = {
 /** Reads the limits off a `/me` answer; a server without the fields leaves them unknown. */
 export function uploadLimitsFromMe(
   me:
-    | (Pick<MeResponse, 'maxUploadBytes' | 'isStorageConfigured'> & { maxMultipartUploadBytes?: number | null })
+    | (Pick<MeResponse, 'maxUploadBytes' | 'isStorageConfigured'> &
+        Partial<Pick<MeResponse, 'maxMultipartUploadBytes'>>)
     | null
     | undefined
 ): UploadLimits {

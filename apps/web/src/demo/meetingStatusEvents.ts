@@ -60,6 +60,11 @@ export function publishMeetingSettingsChanged(store: DemoStore, meeting: Meeting
   }
 }
 
+/** The demo has no compose step, so only a finished recording may be deleted. */
+export function isRecordingDeletable(status: MeetingRecordingRecord['status']): boolean {
+  return status === 'ready' || status === 'failed';
+}
+
 /** The wire shape of one recording row; internal demo fields never leave the store. */
 export function toMeetingRecordingResponse(recording: MeetingRecordingRecord): MeetingRecordingResponse {
   return {
@@ -74,6 +79,11 @@ export function toMeetingRecordingResponse(recording: MeetingRecordingRecord): M
     durationSeconds: recording.durationSeconds,
     sizeBytes: recording.sizeBytes,
     contentType: recording.contentType,
+    isDeletable: isRecordingDeletable(recording.status),
+    isDelayed: false,
+    expectedReadyAt: null,
+    hasMissingPeople: false,
+    hasMissingPictures: false,
     createdAt: recording.createdAt,
     updatedAt: recording.updatedAt,
   };
@@ -93,11 +103,13 @@ export function publishMeetingRecordingChanged(
     recordingId: recording.id,
     sessionNumber: recording.sessionNumber,
     status: recording.status,
+    isDeletable: isRecordingDeletable(recording.status),
     startedBy: recording.startedBy,
     startedAt: recording.startedAt,
     endedAt: recording.endedAt,
     endReason: recording.endReason,
     updatedAt: recording.updatedAt,
+    isConsentEnforced: false,
   };
   for (const p of meeting.participants) {
     if (p.admissionState === 'rejected') continue;

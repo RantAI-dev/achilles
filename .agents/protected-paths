@@ -231,6 +231,10 @@
 ^tests/scripts/ci_wiring_test\.sh$
 # scripts/check.sh sources it, so a change here changes what the gate counts as a target directory.
 ^scripts/lib/target-dir\.sh$
+# Copied code: what is compared with upstream, which of its tests run and which test streams count.
+^scripts/(vendor-copy|vendor-test|media-vectors)\.sh$
+^scripts/media-vectors\.sha256$
+^scripts/lib/vendor-sources\.mjs$
 # The merge lane's cases: a loosened case lets a loosened lane through. The lane's own scripts are
 # in the scripts row above, and the lane workflow is under .github/.
 ^tests/scripts/merge_lane_test\.sh$
@@ -283,3 +287,27 @@
 # Sheets on the demo's document socket: what a sheet may hold and what its socket does.
 ^apps/web/src/demo/__tests__/sheet(Rules|Limits|Socket)\.test\.ts$
 ^apps/web/src/demo/__tests__/sheet(Rules|Socket)Support\.ts$
+
+# W4-7 the tests of the live slides limits, the cost of an update, the first content, the pictures
+# and the reading of a live deck.
+^crates/achilles-slides/tests/(limits|cost|first_content|projection|images_pg)\.rs$
+^crates/achilles-slides/tests/fixtures/slide-seed\.v1\.bin$
+^crates/achilles-collab/tests/asset_blob_check\.rs$
+
+# W4-7 acceptance tests of a deck on the document socket and through the store boot wires.
+^tests/contract/crdt-slide\.contract\.test\.ts$
+^crates/achilles-server/tests/slide_document_pg\.rs$
+
+# W4-7 the tests that pin what a written PowerPoint file holds, with their fixtures.
+^crates/achilles-slide-files/tests/
+
+# W4-7 comments on a slide or an object: the migrations, their test and the contract tests.
+^migrations/20270210090[01]00_comment_object_anchors(_validate)?\.sql$
+^crates/achilles-docs/tests/comment_anchors_pg\.rs$
+^tests/contract/slide-comments(-access)?\.contract\.test\.ts$
+^tests/contract/slide-comments-fixtures\.ts$
+^crates/achilles-server/tests/slide_comments_pg\.rs$
+
+# W4-7 the tests of reading a PowerPoint file as a deck, and their packages.
+^crates/achilles-slide-files/tests/read_(deck|safety|live)\.rs$
+^crates/achilles-slide-files/tests/read_support/

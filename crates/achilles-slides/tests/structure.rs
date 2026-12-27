@@ -478,11 +478,9 @@ fn an_image_entry_is_one_value_that_stays() {
 }
 
 #[test]
-fn an_empty_room_takes_a_complete_deck() {
-    // The rule of the first content comes with the seed, in the next change.
+fn an_empty_room_takes_no_deck_but_the_seed() {
     let mut room = Room::empty();
-    let deck = support::deck();
-    assert!(room.run(&deck).is_ok());
+    assert_eq!(room.run(&support::deck()), Err(S));
     assert!(!room.poisoned());
 }
 

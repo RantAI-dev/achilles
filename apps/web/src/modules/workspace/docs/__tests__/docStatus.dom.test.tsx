@@ -4,12 +4,13 @@ import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { Editor } from '@tiptap/core';
 import * as Y from 'yjs';
+import type { AssetResponse } from '../../../../api/clients/workspace';
 import { liveStatusText } from '../../../../components/live-status/LiveStatusLine';
 import { addParagraph } from '../../../../lib/docSync/__tests__/support/docs';
 import { TAG } from '../../../../lib/docSync/__tests__/support/wire';
 import type { DocPhase, DocSnapshot } from '../../../../lib/docSync/types';
 import { ALEX_ID, resetDemo } from '../../drive/__tests__/demoDriveHarness';
-import { LAUNCH_ID, openScreen, type Screen } from './screenHarness';
+import { LAUNCH_ID, openScreen, type Screen, type Script } from './screenHarness';
 
 const clipboard: string[] = [];
 const realClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
@@ -106,6 +107,53 @@ describe('the status line', () => {
     await opened({ before: (h) => h.room.setRole(ALEX_ID, role) });
     expect(status()).toBe(words);
     expect(notice()).toBe(null);
+  }, 20000);
+});
+
+describe('a role that changes while the document is open', () => {
+  /** The file's read answers with the right the test says, and counts its reads. */
+  function fileRights() {
+    const held = { role: 'viewer' as 'viewer' | 'editor', reads: 0 };
+    const script: Script = async (req, pass) => {
+      if (req.method !== 'GET' || !req.path.endsWith(`/assets/${LAUNCH_ID}`)) return pass();
+      held.reads += 1;
+      const asset = (await pass()) as AssetResponse;
+      return { ...asset, access: { ...asset.access, role: held.role } };
+    };
+    return { held, script };
+  }
+
+  it('reads the file again once for the header, and keeps the editor', async () => {
+    const { held, script } = fileRights();
+    const doc = await opened({ script, before: (h) => h.room.setRole(ALEX_ID, 'viewer') });
+    await screen.findByText('Read-only', { exact: true });
+    const text = root().querySelector('.ProseMirror');
+    const reads = held.reads;
+    held.role = 'editor';
+    act(() => doc.h.room.setRole(ALEX_ID, 'editor'));
+    await doc.settle();
+    await waitFor(() => expect(screen.queryByText('Read-only', { exact: true }) === null).toBe(true));
+    expect(held.reads).toBe(reads + 1);
+    expect(root().querySelector('.ProseMirror') === text).toBe(true);
+
+    // A new join with the same role asks nothing.
+    act(() => doc.h.room.drop());
+    await doc.advance(60_000);
+    expect(status()).toBe('Saved');
+    expect(held.reads).toBe(reads + 1);
+  }, 20000);
+
+  it('tells a reader whose copy stopped updating to reload', async () => {
+    const doc = await opened();
+    act(() => doc.h.room.setRole(ALEX_ID, 'viewer'));
+    await doc.settle();
+    for (let more = 0; more < 3; more += 1) {
+      act(() => doc.h.room.end(doc.h.room.last(), 4403));
+      await doc.settle();
+    }
+    expect(notice()).toBe(
+      'You can no longer edit this document, and this copy no longer updates. Reload the page to see the latest version.',
+    );
   }, 20000);
 });
 

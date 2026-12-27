@@ -7,6 +7,9 @@
 // The sheet's versions were written with the document model instead (`createSheetModel`, fixed
 // clientID): the `sheetCells` of fixtures/workspace-content.json in three steps (the plan, the
 // actual spend, the share spent with formats and a frozen row), its A1 formulas turned into ids.
+// The deck's were written the same way (`createDeckModel` over the seed, fixed clientID), with the
+// actions of the screen and text typed into the bodies: an outline, then the timeline, the owners and
+// the risks, then the budget of the sheet's cells, the next steps and the notes.
 import { randomUuid } from '../lib/randomUuid';
 import { DocSockets } from './docSockets';
 import seeds from './fixtures/docVersions.json';

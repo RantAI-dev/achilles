@@ -12,7 +12,7 @@ use super::r2_mock::{parse_amz_date, send};
 use super::*;
 
 /// The `TEST_S3_*` store, or `None` to skip locally. Never skipped silently in CI.
-fn seaweedfs() -> Option<S3Config> {
+pub(super) fn seaweedfs() -> Option<S3Config> {
     let names = [
         "TEST_S3_ENDPOINT",
         "TEST_S3_BUCKET",
@@ -56,7 +56,7 @@ fn credentials(cfg: &S3Config) -> Credentials {
 }
 
 /// Sends one part as a browser does, through its presigned URL.
-async fn send_part(
+pub(super) async fn send_part(
     cfg: &S3Config,
     key: &str,
     upload_id: &str,

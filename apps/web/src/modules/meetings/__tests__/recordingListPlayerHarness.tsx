@@ -15,6 +15,7 @@ export const MEETING_ID = 'meeting-1';
 export const T1 = '2026-12-14T10:00:00.000Z';
 
 export function makeRecording(overrides: Partial<MeetingRecordingResponse> = {}): MeetingRecordingResponse {
+  const status = overrides.status ?? 'ready';
   return {
     id: 'rec-1',
     meetingId: MEETING_ID,
@@ -27,6 +28,11 @@ export function makeRecording(overrides: Partial<MeetingRecordingResponse> = {})
     durationSeconds: 2524,
     sizeBytes: 398_458_880,
     contentType: 'video/mp4',
+    isDeletable: status === 'ready' || status === 'failed',
+    isDelayed: false,
+    expectedReadyAt: null,
+    hasMissingPeople: false,
+    hasMissingPictures: false,
     createdAt: '2026-12-14T15:00:00.000Z',
     updatedAt: '2026-12-14T15:00:00.000Z',
     ...overrides,
@@ -39,6 +45,9 @@ export interface FakeRecordingServer {
   downloadCalls: Array<{ recordingId: string; disposition: string }>;
   downloadMeetingIds: string[];
   deleteCalls: string[];
+  listCalls: number;
+  // Thrown once by the next DELETE, instead of the delete.
+  nextDeleteError: ApiError | null;
   downloadSeq: number;
   nextExpiresAt: string;
   useDemoUrls: boolean;
@@ -61,6 +70,8 @@ export function createFakeServer(recordings: MeetingRecordingResponse[], pageSiz
     downloadCalls: [],
     downloadMeetingIds: [],
     deleteCalls: [],
+    listCalls: 0,
+    nextDeleteError: null,
     downloadSeq: 0,
     nextExpiresAt: new Date(Date.now() + 600_000).toISOString(),
     useDemoUrls: false,
@@ -87,6 +98,7 @@ export function createFakeRuntime(server: FakeRecordingServer, ws?: RuntimeHandl
       const recordingId = recordingsAt >= 0 ? segments[recordingsAt + 1] : undefined;
 
       if (req.method === 'GET' && pathPart.endsWith('/recordings')) {
+        server.listCalls += 1;
         const limitRaw = query.get('limit');
         const size = limitRaw ? Number.parseInt(limitRaw, 10) : server.pageSize;
         const offsetRaw = query.get('cursor');
@@ -129,6 +141,11 @@ export function createFakeRuntime(server: FakeRecordingServer, ws?: RuntimeHandl
       if (req.method === 'DELETE' && recordingId) {
         server.deleteCalls.push(recordingId);
         if (server.heldDeleteGate) await server.heldDeleteGate;
+        if (server.nextDeleteError) {
+          const error = server.nextDeleteError;
+          server.nextDeleteError = null;
+          throw error;
+        }
         if (server.failNextDelete) {
           server.failNextDelete = false;
           throw new ApiError({ status: 500, code: 'internal', message: 'Delete failed.' });
@@ -207,14 +224,14 @@ export function renderWithProviders(opts: PanelRenderOptions) {
 }
 
 export function captureAnchorClicks() {
-  const clicked: Array<{ href: string; download: string }> = [];
+  const clicked: Array<{ href: string; download: string; target: string }> = [];
   const orig = document.createElement.bind(document);
   document.createElement = ((tagName: string) => {
     const el = orig(tagName);
     if (tagName.toLowerCase() === 'a') {
       const anchor = el as HTMLAnchorElement;
       anchor.click = () => {
-        clicked.push({ href: anchor.href, download: anchor.download });
+        clicked.push({ href: anchor.href, download: anchor.download, target: anchor.target });
       };
     }
     return el;

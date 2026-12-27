@@ -39,6 +39,9 @@ pub enum CrdtError {
     /// The stored snapshot bytes do not match the size or the SHA-256 of their metadata.
     #[error("snapshot payload does not match its metadata")]
     SnapshotCorrupt,
+    /// A blob that new content shows is not ready or not there, so it cannot be pinned.
+    #[error("a blob of the content is not available")]
+    BlobUnavailable,
     /// The snapshot is longer than `max_snapshot_bytes`, so nothing is written.
     #[error("snapshot is too large")]
     SnapshotTooLarge,

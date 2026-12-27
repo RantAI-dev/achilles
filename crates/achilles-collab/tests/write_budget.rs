@@ -25,7 +25,7 @@ use achilles_collab::transport::{
     BoxFuture, DocInbound, DocOutbound, DocTransport, TransportClosed,
 };
 use serde_json::json;
-use support::{Client, EMPTY_STATE_VECTOR, GENERATION, Harness, IP, ORIGIN, Peer};
+use support::{Client, EMPTY_STATE_VECTOR, GENERATION, Harness, IP, ORIGIN, Peer, wait_until};
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 
@@ -178,26 +178,18 @@ async fn joined_socket(h: &Harness, session: &SessionContext) -> JoinedSocket {
 }
 
 async fn wait_for_event(socket: &JoinedSocket, want: &str) {
-    for _ in 0..10_000 {
-        if socket.events().iter().any(|event| event == want) {
-            return;
-        }
-        tokio::task::yield_now().await;
-    }
-    panic!(
+    assert!(
+        wait_until(|| socket.events().iter().any(|event| event == want)).await,
         "{want:?} never happened; events so far {:?}",
         socket.events()
     );
 }
 
 async fn wait_finished(task: &JoinHandle<()>) {
-    for _ in 0..10_000 {
-        if task.is_finished() {
-            return;
-        }
-        tokio::task::yield_now().await;
-    }
-    panic!("the socket task never finished");
+    assert!(
+        wait_until(|| task.is_finished()).await,
+        "the socket task never finished"
+    );
 }
 
 /// Ada joined on the recording transport, Bob joined beside her; a broadcast update is stuck

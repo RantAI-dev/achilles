@@ -10,6 +10,7 @@ import { assetAccess, canViewAsset } from './workspaceAccess';
 import type { AssetRecord } from './workspaceStore';
 
 type ThreadResponse = components['schemas']['ThreadResponse'];
+type SlideThreadResponse = components['schemas']['SlideThreadResponse'];
 type CommentResponse = components['schemas']['CommentResponse'];
 type PersonRef = components['schemas']['PersonRefResponse'];
 
@@ -40,9 +41,12 @@ export function personHolds(store: DemoStore, asset: AssetRecord, userId: string
 
 export type DocGate = { ok: true; asset: AssetRecord; role: DocRole } | { ok: false; response: Response };
 
-function viewedDoc(store: DemoStore, caller: CallerContext, assetId: string): AssetRecord | undefined {
+/** The kind of asset whose comments a route serves; another kind is as absent. */
+export type CommentedKind = 'doc' | 'slide';
+
+function viewed(store: DemoStore, caller: CallerContext, assetId: string, kind: CommentedKind): AssetRecord | undefined {
   const asset = store.workspace.assets.get(assetId);
-  return asset && asset.kind === 'doc' && canViewAsset(store, asset, caller) ? asset : undefined;
+  return asset && asset.kind === kind && canViewAsset(store, asset, caller) ? asset : undefined;
 }
 
 function roleGate(store: DemoStore, caller: CallerContext, asset: AssetRecord, required: RequiredRole, requestId: string): DocGate {
@@ -53,15 +57,29 @@ function roleGate(store: DemoStore, caller: CallerContext, asset: AssetRecord, r
 }
 
 /** A read: a trashed document is as absent as one the caller cannot see. */
-export function readDoc(store: DemoStore, caller: CallerContext, assetId: string, required: RequiredRole, requestId: string): DocGate {
-  const asset = viewedDoc(store, caller, assetId);
+export function readDoc(
+  store: DemoStore,
+  caller: CallerContext,
+  assetId: string,
+  required: RequiredRole,
+  requestId: string,
+  kind: CommentedKind = 'doc',
+): DocGate {
+  const asset = viewed(store, caller, assetId, kind);
   if (!asset || asset.trashedAt !== null) return { ok: false, response: errorResponse('not_found', requestId) };
   return roleGate(store, caller, asset, required, requestId);
 }
 
 /** A write: anyone who sees a trashed document is told so, before their role is judged. */
-export function writeDoc(store: DemoStore, caller: CallerContext, assetId: string, required: RequiredRole, requestId: string): DocGate {
-  const asset = viewedDoc(store, caller, assetId);
+export function writeDoc(
+  store: DemoStore,
+  caller: CallerContext,
+  assetId: string,
+  required: RequiredRole,
+  requestId: string,
+  kind: CommentedKind = 'doc',
+): DocGate {
+  const asset = viewed(store, caller, assetId, kind);
   if (!asset) return { ok: false, response: errorResponse('not_found', requestId) };
   if (asset.trashedAt !== null) return { ok: false, response: errorResponse('asset_trashed', requestId) };
   return roleGate(store, caller, asset, required, requestId);
@@ -101,14 +119,16 @@ export function toCommentResponse(store: DemoStore, comment: DocCommentRecord, u
   };
 }
 
-export function toThreadResponse(store: DemoStore, thread: DocThreadRecord, userId: string, role: DocRole): ThreadResponse {
+export function toThreadResponse(
+  store: DemoStore,
+  thread: DocThreadRecord,
+  userId: string,
+  role: DocRole,
+): ThreadResponse | SlideThreadResponse {
   const [root, ...replies] = store.docComments.commentsOf(thread.id);
-  return {
+  const answer = {
     id: thread.id,
     assetId: thread.assetId,
-    anchor: { start: thread.anchorStart, end: thread.anchorEnd },
-    generation: thread.generation,
-    quotedText: thread.quotedText,
     isResolved: thread.resolvedAt !== null,
     resolvedAt: thread.resolvedAt,
     resolvedBy: personRef(store, thread.resolvedBy),
@@ -122,4 +142,9 @@ export function toThreadResponse(store: DemoStore, thread: DocThreadRecord, user
       canDelete: canDeleteComment(role, root, userId),
     },
   };
+  // A Doc's thread names a range and its generation; a deck's a slide and maybe an object on it.
+  const { anchor } = thread;
+  return anchor.kind === 'text'
+    ? { ...answer, anchor: { start: anchor.start, end: anchor.end }, generation: anchor.generation, quotedText: anchor.quotedText }
+    : { ...answer, anchor: { pageId: anchor.pageId, elementId: anchor.elementId }, quotedText: anchor.quotedText };
 }

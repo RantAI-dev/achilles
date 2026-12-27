@@ -1,0 +1,7 @@
+{
+  "name": "livekit-1.14.1",
+  "image": "livekit/livekit-server:v1.14.1",
+  "command": ["--config", "{config}"],
+  "config": "port: 7880\nrtc:\n  node_ip: {ip}\n  use_external_ip: false\n  tcp_port: 7881\n  udp_port: 7882\nkeys:\n  {key}: {secret}\n",
+  "memory": "1g"
+}

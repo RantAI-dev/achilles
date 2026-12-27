@@ -605,8 +605,8 @@ subnet="$(plan_get subnet)"; range="$(plan_get ip_range)"; gw="$(plan_get gatewa
 [ "$gw" = 10.203.71.1 ] || fail "gateway is '$gw', want 10.203.71.1"
 if [ -z "$range" ] || ! in_cidr "${range%/*}" "$subnet"; then fail "ip_range '$range' is not inside $subnet"; fi
 statics="$(plan | awk '$1 == "static" { print $2 " " $3 }')"
-[ "$(awk '{ print $1 }' <<<"$statics" | sort | tr '\n' ' ')" = "caddy livekit " ] \
-  || fail "only Caddy and LiveKit need a static address, got: $(tr '\n' '|' <<<"$statics")"
+[ "$(awk '{ print $1 }' <<<"$statics" | sort | tr '\n' ' ')" = "caddy livekit media " ] \
+  || fail "only Caddy and the two media servers need a static address, got: $(tr '\n' '|' <<<"$statics")"
 while read -r svc addr; do
   [ -n "$svc" ] || continue
   if ! in_cidr "$addr" 10.203.71.0/27 || [ "$addr" = 10.203.71.0 ] || [ "$addr" = "$gw" ]; then
@@ -614,7 +614,10 @@ while read -r svc addr; do
   fi
   in_cidr "$addr" "$range" && fail "$svc's $addr is inside the dynamic pool $range"
 done <<<"$statics"
-[ "$(awk '{ print $2 }' <<<"$statics" | sort -u | wc -l)" -eq "$(wc -l <<<"$statics")" ] || fail "two services share a static address"
+# livekit and media are the two media servers, of which one runs: the firewall and Caddy reach either.
+[ "$(static_of media)" = "$(static_of livekit)" ] || fail "the two media servers have different addresses"
+others="$(awk '$1 != "media"' <<<"$statics")"
+[ "$(awk '{ print $2 }' <<<"$others" | sort -u | wc -l)" -eq "$(wc -l <<<"$others")" ] || fail "two services share a static address"
 teardown
 
 setup "the firewall and the trusted proxy use the static addresses in compose.yaml"

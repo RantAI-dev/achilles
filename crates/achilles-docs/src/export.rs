@@ -26,8 +26,18 @@ pub enum MarkdownError {
     Codec(#[from] CodecError),
 }
 
-/// Renders the whole document. CPU work without I/O: call it from a blocking thread.
-pub fn document_markdown(doc: &Doc) -> Result<String, MarkdownError> {
+/// The whole document as ProseMirror nodes, for a file that another format writes. A document
+/// that would be cut is [`MarkdownError::TooLarge`]. CPU work without I/O: call it from a
+/// blocking thread.
+pub fn document_content(doc: &Doc) -> Result<PmNode, MarkdownError> {
+    let (pm, repairs) = read(doc)?;
+    if is_cut(&repairs) {
+        return Err(MarkdownError::TooLarge);
+    }
+    Ok(pm)
+}
+
+fn read(doc: &Doc) -> Result<(PmNode, Repairs), MarkdownError> {
     let nodes = {
         let txn = doc.transact();
         match txn.get_xml_fragment(ROOT) {
@@ -35,7 +45,12 @@ pub fn document_markdown(doc: &Doc) -> Result<String, MarkdownError> {
             None => Vec::new(),
         }
     };
-    let (mut pm, repairs) = y_to_pm(&nodes)?;
+    Ok(y_to_pm(&nodes)?)
+}
+
+/// Renders the whole document. CPU work without I/O: call it from a blocking thread.
+pub fn document_markdown(doc: &Doc) -> Result<String, MarkdownError> {
+    let (mut pm, repairs) = read(doc)?;
     blank_controls(&mut pm);
     // A cut file must not look complete, and the size is judged before anything is built.
     if is_cut(&repairs) || output_bound(&pm) > MAX_MARKDOWN_BYTES {

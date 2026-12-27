@@ -286,6 +286,7 @@ impl WorkspaceService {
         let grant = read::describe_one(&mut tx, caller, stored).await?;
         tx.commit().await?;
         self.wake_outbox();
+        self.tell_changed_grant(asset_id, previous, &grant);
         Ok(GrantWrite {
             grant,
             created: existing.is_none(),
@@ -353,6 +354,7 @@ impl WorkspaceService {
         let grant = read::describe_one(&mut tx, caller, updated).await?;
         tx.commit().await?;
         self.wake_outbox();
+        self.tell_changed_grant(asset_id, previous, &grant);
         Ok(grant)
     }
 

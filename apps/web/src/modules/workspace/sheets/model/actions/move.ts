@@ -14,7 +14,7 @@ import { cellRefusal } from '../validate';
 import { validArea } from './format';
 import { type Context, type Planned, type Prepared, refused } from './plan';
 
-const inside = (area: Area, outer: Area): boolean =>
+export const inside = (area: Area, outer: Area): boolean =>
   area.top >= outer.top && area.bottom <= outer.bottom && area.left >= outer.left && area.right <= outer.right;
 
 const holds = (area: Area, row: number, col: number): boolean => inside({ top: row, left: col, bottom: row, right: col }, area);
@@ -42,15 +42,17 @@ function extent(sheet: SheetMirror, anchor: { row: number; col: number }, to: st
   return { top: anchor.row, left: anchor.col, bottom, right };
 }
 
+/** The cells that each array formula of the sheet stands on. */
+export const arrayAreas = (sheet: SheetMirror): Area[] =>
+  [...sheet.cells.values].flatMap(([key, value]) => {
+    const anchor = typeof value === 'object' ? positionOf(sheet, key) : null;
+    return anchor ? [extent(sheet, anchor, (value as { to: string }).to)] : [];
+  });
+
 /** Whether the move would take a part of an array formula, or write over a part of one. */
 function cutsArray({ from, to, source, target }: Move): boolean {
-  const arrays = (sheet: SheetMirror) =>
-    [...sheet.cells.values].flatMap(([key, value]) => {
-      const anchor = typeof value === 'object' ? positionOf(sheet, key) : null;
-      return anchor ? [extent(sheet, anchor, (value as { to: string }).to)] : [];
-    });
-  if (arrays(from).some((area) => overlaps(area, source) && !inside(area, source))) return true;
-  return arrays(to).some((area) => overlaps(area, target) && !inside(area, target) && !(from === to && inside(area, source)));
+  if (arrayAreas(from).some((area) => overlaps(area, source) && !inside(area, source))) return true;
+  return arrayAreas(to).some((area) => overlaps(area, target) && !inside(area, target) && !(from === to && inside(area, source)));
 }
 
 /** Whether the row and the column of the target sheet are still there. */

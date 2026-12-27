@@ -286,6 +286,13 @@ export function createDeckReader(doc: Y.Doc, options: { textOrigin: unknown }): 
       return entry.notes;
     },
     body,
+    theme(id) {
+      const raw = find(id);
+      if (!raw) return null;
+      const chain = order().chain(raw);
+      const { palette, fonts } = themeOf(chain);
+      return chain.master && { master: chain.master.id, name: chain.master.name, palette, fonts };
+    },
     textRules(place) {
       if (!body(place)) return null;
       const page = find(place.page) as RawPage;
@@ -294,6 +301,12 @@ export function createDeckReader(doc: Y.Doc, options: { textOrigin: unknown }): 
       const theme = themeOf(chain);
       const element = page.elements.get(place.element) as RawElement;
       return makeRules(levelsOf(element, above(element, page, chain), theme), theme);
+    },
+    outline(page, id) {
+      const raw = find(page);
+      const element = raw?.elements.get(id);
+      if (!raw || !element) return null;
+      return [element, ...above(element, raw, order().chain(raw))].find((other) => other.stroke !== null)?.stroke ?? null;
     },
     subscribe(run) {
       listeners.add(run);

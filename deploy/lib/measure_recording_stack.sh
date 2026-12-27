@@ -288,7 +288,9 @@ run_backup_check() {
   echo "false" >"$WORKDIR/backup_ok"; echo "0" >"$WORKDIR/backup_s"
   local dump_file="$WORKDIR/backup.dump" t0 t1
   t0="$(python3 -B -c 'import time; print(time.monotonic())')"
-  if ! docker exec "${PREFIX}-postgres" pg_dump -Fc -U achilles -d achilles >"$dump_file" 2>/dev/null; then
+  # The rows of meeting_recording_log_keys stay out, as in the staging backup.
+  if ! docker exec "${PREFIX}-postgres" pg_dump -Fc --exclude-table-data=public.meeting_recording_log_keys \
+    -U achilles -d achilles >"$dump_file" 2>/dev/null; then
     echo "false" >"$WORKDIR/backup_ok"; echo "0" >"$WORKDIR/backup_s"; return 1
   fi
   docker rm -fv "${PREFIX}-restore-test" >/dev/null 2>&1 || true

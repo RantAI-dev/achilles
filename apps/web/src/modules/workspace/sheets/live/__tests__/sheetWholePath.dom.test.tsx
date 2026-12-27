@@ -1,0 +1,72 @@
+// The whole path on the demo door: the real sync client, the demo's document socket and its store.
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'bun:test';
+import { fireEvent, waitFor, within, type RenderResult } from '@testing-library/react';
+import { ALEX_ID, ELENA_ID, Q4_LAUNCH_PROJECT_ID, setProjectScope } from '../../../drive/__tests__/demoDriveHarness';
+import { at } from '../../screen/__tests__/support/mount';
+import { closeAll, server } from './demoDoor';
+import { cellOf, inputOf, saved, screenOf, tabNames, tabsOf } from './demoSheet';
+import { useSheetBrowser } from './sheetHarness';
+
+useSheetBrowser(beforeAll, afterAll);
+
+afterEach(() => {
+  closeAll();
+  localStorage.clear();
+  sessionStorage.clear();
+});
+
+// Column A only: the budget sheet has widths of its own, so a place further right is not known here.
+function write(view: RenderResult, row: number, value: string): void {
+  const surface = inputOf(view).parentElement as HTMLElement;
+  const press = { ...at(row, 1), button: 0, pointerId: 1, pointerType: 'mouse' };
+  fireEvent.pointerDown(surface, press);
+  fireEvent.pointerUp(surface, press);
+  fireEvent.input(inputOf(view), { target: { value } });
+  fireEvent.keyDown(inputOf(view), { key: 'Enter' });
+}
+
+const shows = (view: RenderResult, row: number, col: number, value: string) =>
+  waitFor(() => expect(cellOf(view, row, col)).toBe(value), { timeout: 8000 });
+
+describe('a shared sheet on the demo door', () => {
+  it('is written by two people, undone, renamed and still there when loaded again', async () => {
+    const { openTab } = server();
+    const alex = openTab(ALEX_ID);
+    await saved(alex);
+    const elena = openTab(ELENA_ID);
+    await saved(elena);
+
+    write(alex, 9, 'Printing');
+    write(alex, 10, 'Posters');
+    await shows(elena, 9, 1, 'Printing');
+    await shows(elena, 10, 1, 'Posters');
+
+    fireEvent.click(within(screenOf(alex)).getByRole('button', { name: 'Undo' }));
+    await shows(elena, 10, 1, '');
+    expect(cellOf(elena, 9, 1)).toBe('Printing');
+
+    fireEvent.doubleClick(tabsOf(alex)[0]);
+    const field = within(screenOf(alex)).getByRole('textbox', { name: 'Sheet name' });
+    fireEvent.change(field, { target: { value: 'Plan' } });
+    fireEvent.keyDown(field, { key: 'Enter' });
+    await waitFor(() => expect(tabNames(elena)[0]).toBe('Plan'), { timeout: 8000 });
+    await saved(alex);
+    closeAll();
+
+    const again = openTab(ALEX_ID);
+    await saved(again);
+    await shows(again, 9, 1, 'Printing');
+    expect(cellOf(again, 10, 1)).toBe('');
+    expect(tabNames(again)[0]).toBe('Plan');
+  }, 45000);
+
+  it('opens in the tab it was asked for while another tab renders', async () => {
+    const { openTab } = server();
+    const alex = openTab(ALEX_ID);
+    await saved(alex);
+    // Not in `act`, so it is rendered while the next tab opens.
+    setProjectScope!(Q4_LAUNCH_PROJECT_ID);
+    const elena = openTab(ELENA_ID);
+    await saved(elena);
+  }, 45000);
+});

@@ -353,6 +353,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/blobs/multipart/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One upload, with the parts storage has while it is open. */
+        get: operations["get_multipart_upload"];
+        put?: never;
+        post?: never;
+        /** Ends an open upload; its reservation is released at once. */
+        delete: operations["abort_multipart_upload"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/blobs/multipart/{id}/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Accepts the parts of an open upload; the file is checked in the background. */
+        post: operations["complete_multipart_upload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/blobs/multipart/{id}/parts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** URLs to `PUT` parts of an open upload to. */
+        post: operations["multipart_part_urls"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/blobs/{id}": {
         parameters: {
             query?: never;
@@ -1699,6 +1751,26 @@ export interface paths {
         patch: operations["edit_comment"];
         trace?: never;
     };
+    "/v1/docs/{assetId}/exports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Writes a Doc as a Word file and answers where to fetch it for 300 seconds. What the file does
+         *     not hold is in `dropped`: `comments`, `images`, `internalLinks`.
+         */
+        post: operations["export_docx"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/docs/{assetId}/markdown": {
         parameters: {
             query?: never;
@@ -2149,6 +2221,23 @@ export interface paths {
         post?: never;
         /** Deletes a `ready` or `failed` recording of a meeting (host only). */
         delete: operations["delete_recording"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/meetings/{id}/recordings/{recordingId}/consent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Stores the caller's own answer to a recording for one of their connections. */
+        put: operations["put_recording_consent"];
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -3100,6 +3189,113 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["resubmit_request"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sheets/{assetId}/exports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Makes a file from a stored sheet and answers where to download it for 300 seconds. */
+        post: operations["create_sheet_export"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/slides/{assetId}/comment-threads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Lists comment threads on a deck, newest first. */
+        get: operations["list_slide_threads"];
+        put?: never;
+        /** Creates a comment thread on a slide or an object of a deck. */
+        post: operations["create_slide_thread"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/slides/{assetId}/comment-threads/{threadId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Reads one comment thread on a deck. */
+        get: operations["get_slide_thread"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Resolves or reopens a comment thread of a deck idempotently. */
+        patch: operations["resolve_slide_thread"];
+        trace?: never;
+    };
+    "/v1/slides/{assetId}/comment-threads/{threadId}/comments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Lists comments in a thread of a deck, oldest first (root comment included). */
+        get: operations["list_slide_comments"];
+        put?: never;
+        /** Posts a reply comment in a thread of a deck, reopening the thread if resolved. */
+        post: operations["create_slide_comment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/slides/{assetId}/comments/{commentId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Reads one comment on a deck. */
+        get: operations["get_slide_comment"];
+        put?: never;
+        post?: never;
+        /** Hard-deletes a reply comment, or deletes the entire thread when given its root comment. */
+        delete: operations["delete_slide_comment"];
+        options?: never;
+        head?: never;
+        /** Edits a comment's body and optionally replaces its mentions (author only). */
+        patch: operations["edit_slide_comment"];
+        trace?: never;
+    };
+    "/v1/slides/{assetId}/mention-candidates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Lists who may be mentioned on a deck, in display name order (up to 10 per page). */
+        get: operations["slide_mention_candidates"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -4152,7 +4348,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** Lists the versions of a file. */
+        get: operations["list_file_versions"];
         put?: never;
         /**
          * Makes a completed upload the next version of the file. The same POST again answers 200 with
@@ -4179,6 +4376,60 @@ export interface paths {
          *     a quota reservation, answering exactly like `POST /v1/blobs`.
          */
         post: operations["create_file_version_upload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspace/assets/{assetId}/versions/{versionId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Keeps one version forever, or lets the retention rule have it again. The same value again
+         *     changes nothing.
+         */
+        patch: operations["pin_file_version"];
+        trace?: never;
+    };
+    "/v1/workspace/assets/{assetId}/versions/{versionId}/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Downloads one version of a file: a presigned JSON answer, like the file's own download. */
+        get: operations["download_file_version"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspace/assets/{assetId}/versions/{versionId}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Makes an older version's content the current one, as a new version. It adds no bytes. */
+        post: operations["restore_file_version"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4461,6 +4712,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/workspace/uploads/multipart": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Starts an upload in parts: judges the target first, then reserves the whole size. */
+        post: operations["start_multipart_upload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/ws-ticket": {
         parameters: {
             query?: never;
@@ -4518,6 +4786,8 @@ export interface components {
         /** @description Active recording summary embedded on meeting and join responses. */
         ActiveRecordingResponse: {
             id: string;
+            /** @description Whether the recorder supports taking consent back during the recording. */
+            isConsentEnforced: boolean;
             /** Format: int32 */
             sessionNumber: number;
             startedAt: string;
@@ -5011,6 +5281,17 @@ export interface components {
             threadId: string;
             updatedAt: string;
         };
+        /** @description Request body for `POST /v1/blobs/multipart/{id}/complete`. */
+        CompleteMultipartRequest: {
+            /** @description Every part of the upload, in order. */
+            parts: components["schemas"]["CompletedPart"][];
+        };
+        /** @description One part named to finish an upload, with the ETag storage answered its `PUT` with. */
+        CompletedPart: {
+            etag: string;
+            /** Format: int32 */
+            partNumber: number;
+        };
         /** @description The password-reset confirmation body. */
         ConfirmPasswordResetRequest: {
             password: string;
@@ -5259,6 +5540,19 @@ export interface components {
             expiresAt?: string | null;
             role?: string | null;
         };
+        CreateSheetExportRequest: {
+            /** @description `csv`. `xlsx` is not offered yet. */
+            format: string;
+            /** @description The sheet a `csv` holds: required for it, and refused for `xlsx`. */
+            sheetId?: string | null;
+        };
+        /** @description Request body for creating a comment thread on a deck. */
+        CreateSlideThreadRequest: {
+            anchor: components["schemas"]["SlideAnchorRequest"];
+            body: string;
+            mentionUserIds?: string[] | null;
+            quotedText?: string | null;
+        };
         /** @description Request body to create a Space. Values stay strings so a bad one names its field. */
         CreateSpaceRequest: {
             defaultAccess?: string | null;
@@ -5410,6 +5704,10 @@ export interface components {
             data: components["schemas"]["DirectoryEntryResponse"][];
             nextCursor?: string | null;
         };
+        DocExportRequest: {
+            /** @description `docx`. */
+            format: string;
+        };
         DocumentVersion: {
             createdAt: string;
             id: string;
@@ -5445,6 +5743,12 @@ export interface components {
             expiresAt: string;
             method: string;
             url: string;
+        };
+        /** @description Something the source holds that the exported file does not. */
+        DroppedFeature: {
+            /** Format: int64 */
+            count: number;
+            feature: string;
         };
         /** @description Request body to duplicate an asset. No title copies as `Copy of <title>`. */
         DuplicateAssetRequest: {
@@ -5660,6 +5964,29 @@ export interface components {
             displayName: string;
             id: string;
         };
+        /** @description One page of versions, newest first. */
+        FileVersionListResponse: {
+            data: components["schemas"]["FileVersionResponse"][];
+            nextCursor: string | null;
+            /** Format: int64 */
+            pinLimit: number;
+            /**
+             * Format: int64
+             * @description The pinned versions of the whole file.
+             */
+            pinnedCount: number;
+        };
+        /** @description The version as the request left it. */
+        FileVersionPinResponse: {
+            /** Format: int64 */
+            pinLimit: number;
+            /**
+             * Format: int64
+             * @description The pinned versions of the whole file.
+             */
+            pinnedCount: number;
+            version: components["schemas"]["FileVersionResponse"];
+        };
         /** @description One version of a Drive file. */
         FileVersionResponse: {
             contentType: string;
@@ -5848,6 +6175,8 @@ export interface components {
             activeRecording: null | components["schemas"]["ActiveRecordingResponse"];
             expiresAt: string;
             identity: string;
+            /** @description Whether the page keeps its devices off after a reconnect until it has asked again. */
+            isDeviceHoldRequired: boolean;
             roomName: string;
             serverUrl: string;
             token: string;
@@ -5892,13 +6221,16 @@ export interface components {
         };
         /**
          * @description The body of sign-in, invite acceptance and `/me`: the person, their organization and the
-         *     modules the server backs. `maxUploadBytes` is the blob size limit the server enforces
-         *     (`null` when object storage is not configured) and `isStorageConfigured` says whether
-         *     uploads can reach storage at all; no storage detail beyond that.
+         *     modules the server backs. `maxUploadBytes` is the blob size limit the server enforces and
+         *     `maxMultipartUploadBytes` the limit of an upload in parts (both `null` when object storage
+         *     is not configured), and `isStorageConfigured` says whether uploads can reach storage at all;
+         *     no storage detail beyond that.
          */
         MeResponse: {
             capabilities: string[];
             isStorageConfigured: boolean;
+            /** Format: int64 */
+            maxMultipartUploadBytes: number | null;
             /** Format: int64 */
             maxUploadBytes: number | null;
             organization: components["schemas"]["MeOrganization"];
@@ -5922,6 +6254,8 @@ export interface components {
             hostId: string;
             id: string;
             isChatEnabled: boolean;
+            /** @description Whether the page keeps its devices off after a reconnect until it has asked again. */
+            isDeviceHoldRequired: boolean;
             isLobbyEnabled: boolean;
             isLocked: boolean;
             kind: components["schemas"]["MeetingKindResponse"];
@@ -5980,7 +6314,17 @@ export interface components {
             durationSeconds: number | null;
             endReason: null | components["schemas"]["RecordingEndReason"];
             endedAt: string | null;
+            /** @description When the file is expected, if that is known. */
+            expectedReadyAt: string | null;
+            /** @description Whether the recorder had to leave somebody out of the file. */
+            hasMissingPeople: boolean;
+            /** @description Whether the recorder had to leave somebody's picture out of the file. */
+            hasMissingPictures: boolean;
             id: string;
+            /** @description Whether making the file failed once, so it takes longer than usual. */
+            isDelayed: boolean;
+            /** @description Whether the host may delete the recording now. */
+            isDeletable: boolean;
             meetingId: string;
             /** Format: int32 */
             sessionNumber: number;
@@ -6185,6 +6529,32 @@ export interface components {
             projectId?: string | null;
             teamId?: string | null;
         };
+        /** @description An upload in parts as the person who started it sees it. */
+        MultipartUpload: {
+            blobId: string;
+            contentType: string;
+            createdAt: string;
+            expiresAt: string;
+            filename: string;
+            /** Format: int32 */
+            partCount: number;
+            /** Format: int64 */
+            partSizeBytes: number;
+            /** Format: int64 */
+            sizeBytes: number;
+            state: components["schemas"]["MultipartUploadState"];
+            /** @description What storage has, only while `open`; empty otherwise. */
+            uploadedParts: components["schemas"]["UploadedPart"][];
+        };
+        /** @description The answer that carries one upload. */
+        MultipartUploadResponse: {
+            upload: components["schemas"]["MultipartUpload"];
+        };
+        /**
+         * @description Where an upload in parts stands.
+         * @enum {string}
+         */
+        MultipartUploadState: "open" | "completing" | "verifying" | "ready" | "failed" | "aborted";
         NameVersionRequest: {
             /** @description 1 to 120 characters after trimming, without control characters. */
             name: string;
@@ -6494,6 +6864,16 @@ export interface components {
             productId?: string | null;
             targetKind: string;
             workItemId?: string | null;
+        };
+        /** @description A stored export and where to fetch it, for 300 seconds. */
+        OfficeExportView: {
+            /** @description Left out when nothing was dropped. */
+            dropped?: components["schemas"]["DroppedFeature"][];
+            filename: string;
+            format: string;
+            id: string;
+            url: string;
+            urlExpiresAt: string;
         };
         /**
          * @description Request body to open a link: by its token, or by id for a caller who opened it before.
@@ -7238,6 +7618,25 @@ export interface components {
             }[];
             nextCursor?: string | null;
         };
+        /** @description Where to `PUT` one part, and the exact number of bytes it takes. */
+        PartUrl: {
+            /** Format: int32 */
+            partNumber: number;
+            /** Format: int64 */
+            sizeBytes: number;
+            url: string;
+        };
+        /** @description Request body for `POST /v1/blobs/multipart/{id}/parts`. */
+        PartUrlsRequest: {
+            /** @description 1 to 100 different part numbers of this upload. */
+            partNumbers: number[];
+        };
+        /** @description Response body for `POST /v1/blobs/multipart/{id}/parts`, in the asked order. */
+        PartUrlsResponse: {
+            /** @description When every URL stops working. */
+            expiresAt: string;
+            parts: components["schemas"]["PartUrl"][];
+        };
         /**
          * @description Role of a participant in a meeting.
          * @enum {string}
@@ -7484,6 +7883,11 @@ export interface components {
             teamId?: string | null;
             teamName?: string | null;
         };
+        /** @description Request body for the pin of one version. */
+        PinVersionRequest: {
+            /** @description `true` keeps the version forever. */
+            isPinned: boolean;
+        };
         ProductArea: {
             createdAt: string;
             description: string;
@@ -7646,6 +8050,18 @@ export interface components {
             instanceStart?: string | null;
             startAt: string;
         };
+        /** @description Request body for `PUT /v1/meetings/{id}/recordings/{recordingId}/consent`. */
+        PutRecordingConsentRequest: {
+            /** @description The media session id of the caller's connection. */
+            connectionId: string;
+            decision: components["schemas"]["RecordingConsentDecision"];
+            /**
+             * Format: int32
+             * @description Counted by the client for each connection, starting at 1. A `stay` may use at most
+             *     1000000, so a higher one is always left for a `withdraw`.
+             */
+            revision: number;
+        };
         /**
          * @description Whether a quoted message's attachments are all images (W2-17).
          * @enum {string}
@@ -7703,6 +8119,19 @@ export interface components {
             payment: components["schemas"]["Money"];
             /** Format: int64 */
             reduceCommittedAmount?: number | null;
+        };
+        /**
+         * @description A person's answer to being recorded.
+         * @enum {string}
+         */
+        RecordingConsentDecision: "stay" | "withdraw";
+        /** @description The answer that holds for one connection. */
+        RecordingConsentResponse: {
+            connectionId: string;
+            decidedAt: string;
+            decision: components["schemas"]["RecordingConsentDecision"];
+            /** Format: int32 */
+            revision: number;
         };
         /**
          * @description Reason a meeting recording stopped or failed.
@@ -8106,6 +8535,38 @@ export interface components {
             /** @description `live`, `expired`, `revoked` or `creator_inactive`. */
             status: string;
         };
+        /** @description A slide, or one object on it, by the ids the deck gives them. */
+        SlideAnchorRequest: {
+            elementId?: string | null;
+            pageId: string;
+        };
+        /** @description The anchor of a deck's thread; `elementId` is null when the thread is on the slide itself. */
+        SlideAnchorResponse: {
+            elementId?: string | null;
+            pageId: string;
+        };
+        /** @description Page of a deck's comment threads. */
+        SlideThreadPageResponse: {
+            data: components["schemas"]["SlideThreadResponse"][];
+            nextCursor?: string | null;
+        };
+        /** @description One comment thread on a slide of a deck or one object of it. */
+        SlideThreadResponse: {
+            access: components["schemas"]["ThreadAccessResponse"];
+            anchor: components["schemas"]["SlideAnchorResponse"];
+            assetId: string;
+            createdAt: string;
+            id: string;
+            isResolved: boolean;
+            lastReplyAt?: string | null;
+            quotedText?: string | null;
+            /** Format: int64 */
+            replyCount: number;
+            resolvedAt?: string | null;
+            resolvedBy?: null | components["schemas"]["PersonRefResponse"];
+            rootComment: components["schemas"]["CommentResponse"];
+            updatedAt: string;
+        };
         /** @description The caller's standing on one Space, as the API shows it. */
         SpaceAccessResponse: {
             canCreateAssets: boolean;
@@ -8182,6 +8643,22 @@ export interface components {
             spaceId?: string | null;
             /** @description Without it the file's name without its ending. */
             title?: string | null;
+        };
+        /** @description Request body for `POST /v1/workspace/uploads/multipart`. */
+        StartMultipartUploadRequest: {
+            contentType: string;
+            filename: string;
+            /** Format: int64 */
+            sizeBytes: number;
+            spaceId?: string | null;
+        };
+        /** @description Request body for `POST /v1/meetings/{id}/recordings`. */
+        StartRecordingRequest: {
+            /**
+             * @description The media session id of the host's own connection. With it, the start stores that the
+             *     host stays.
+             */
+            connectionId?: string | null;
         };
         StartSprint: {
             /** Format: int64 */
@@ -8490,6 +8967,14 @@ export interface components {
             headers: components["schemas"]["UploadHeader"][];
             method: string;
             url: string;
+        };
+        /** @description One part storage holds. */
+        UploadedPart: {
+            etag: string;
+            /** Format: int32 */
+            partNumber: number;
+            /** Format: int64 */
+            sizeBytes: number;
         };
         UpsertBudget: {
             budget: components["schemas"]["Money"];
@@ -9964,6 +10449,381 @@ export interface operations {
                 };
             };
             /** @description Blob size or request body exceeds the limit */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Blob storage is not configured */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before retrying */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_multipart_upload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Blob ID (UUID) */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The upload */
+            200: {
+                headers: {
+                    /** @description no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MultipartUploadResponse"];
+                };
+            };
+            /** @description Path id is not a valid UUID */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not the caller's upload */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Object store error */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Blob storage is not configured */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before retrying */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Object store timed out */
+            504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    abort_multipart_upload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Blob ID (UUID) */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Aborted, now or before */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Path id is not a valid UUID */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Request origin is not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not the caller's upload */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The upload is being checked or has ended */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Blob storage is not configured */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before retrying */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    complete_multipart_upload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Blob ID (UUID) */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CompleteMultipartRequest"];
+            };
+        };
+        responses: {
+            /** @description The file is already ready */
+            200: {
+                headers: {
+                    /** @description no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MultipartUploadResponse"];
+                };
+            };
+            /** @description The file is being joined or checked */
+            202: {
+                headers: {
+                    /** @description no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MultipartUploadResponse"];
+                };
+            };
+            /** @description Invalid id, body, part numbers or ETag */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Request origin is not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not the caller's upload */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A part is missing or differs in storage, or the upload has expired, failed or been aborted */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Request body exceeds 131072 bytes */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Object store error */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Blob storage is not configured */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before retrying */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Object store timed out */
+            504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    multipart_part_urls: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Blob ID (UUID) */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PartUrlsRequest"];
+            };
+        };
+        responses: {
+            /** @description One URL per asked part */
+            200: {
+                headers: {
+                    /** @description no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PartUrlsResponse"];
+                };
+            };
+            /** @description Invalid id, body or part numbers */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Request origin is not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not the caller's upload */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The upload is not open or has expired */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Request body exceeds 16384 bytes */
             413: {
                 headers: {
                     [name: string]: unknown;
@@ -16638,6 +17498,109 @@ export interface operations {
             };
         };
     };
+    export_docx: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Document asset ID (UUID) */
+                assetId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DocExportRequest"];
+            };
+        };
+        responses: {
+            /** @description The stored file */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OfficeExportView"];
+                };
+            };
+            /** @description Path assetId is not a UUID, `format` is not `docx` or the body has another field */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Caller was deactivated, or the request origin is not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not a Doc, or missing, foreign, trashed or not viewable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The document with its pictures is over 100 MiB */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The body is not JSON */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many exports */
+            429: {
+                headers: {
+                    /** @description Seconds to wait before retrying */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No job slot free, object storage not answering, or no export on this server */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before retrying */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     export_markdown: {
         parameters: {
             query?: never;
@@ -18517,7 +19480,7 @@ export interface operations {
         };
         requestBody?: {
             content: {
-                "application/json": null | components["schemas"]["JoinMeetingRequest"];
+                "application/json": null | components["schemas"]["StartRecordingRequest"];
             };
         };
         responses: {
@@ -18584,7 +19547,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Recording unavailable or server busy */
+            /** @description Recording unavailable, earlier recordings still being prepared, or server busy */
             503: {
                 headers: {
                     /** @description Seconds to wait before retrying */
@@ -18673,6 +19636,91 @@ export interface operations {
                 };
             };
             /** @description Media plane not configured */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before retrying */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    put_recording_consent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Meeting id */
+                id: string;
+                /** @description Recording id */
+                recordingId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PutRecordingConsentRequest"];
+            };
+        };
+        responses: {
+            /** @description The answer that holds for that connection */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecordingConsentResponse"];
+                };
+            };
+            /** @description Malformed id or invalid body */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Origin disallowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Meeting or recording not found, or the caller is not admitted */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Call conflict, recording not active, withdrawal not supported, or too many answers */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Media plane not configured or server busy */
             503: {
                 headers: {
                     /** @description Seconds to wait before retrying */
@@ -21370,6 +22418,797 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WorkRequest"];
+                };
+            };
+        };
+    };
+    create_sheet_export: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Sheet asset ID (UUID) */
+                assetId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateSheetExportRequest"];
+            };
+        };
+        responses: {
+            /** @description The stored file and its download URL */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OfficeExportView"];
+                };
+            };
+            /** @description Wrong assetId or body, or no sheet with that id */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Request origin is not allowed, or the caller was deactivated */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not a Sheet, or missing, foreign, trashed or not viewable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The file is too large, or takes too much to make */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The body is not JSON */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller has another export running, of any format */
+            429: {
+                headers: {
+                    /** @description Seconds to wait before retrying */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The server is busy or has no exports */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before retrying */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_slide_threads: {
+        parameters: {
+            query?: {
+                /** @description Filter: open (default), resolved, or all */
+                status?: string;
+                /** @description Page size (default 50, max 100) */
+                limit?: string;
+                /** @description Opaque cursor from a previous page */
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Deck asset ID (UUID) */
+                assetId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Page of comment threads */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SlideThreadPageResponse"];
+                };
+            };
+            /** @description Invalid assetId, status, limit, or cursor */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Viewer cannot read deck comments */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Deck not found, trashed, or not viewable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    create_slide_thread: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional; 1-128 chars of [A-Za-z0-9._-], not starting with sys. */
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                /** @description Deck asset ID (UUID) */
+                assetId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateSlideThreadRequest"];
+            };
+        };
+        responses: {
+            /** @description Comment thread created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SlideThreadResponse"];
+                };
+            };
+            /** @description Invalid path, body, anchor, or mentions */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Caller is not a commenter or is deactivated */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Deck not found or not viewable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Deck is trashed or Idempotency-Key conflicts */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_slide_thread: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Deck asset ID (UUID) */
+                assetId: string;
+                /** @description Thread ID (UUID) */
+                threadId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Comment thread */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SlideThreadResponse"];
+                };
+            };
+            /** @description Invalid assetId or threadId */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Viewer cannot read deck comments */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Deck or thread not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    resolve_slide_thread: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Deck asset ID (UUID) */
+                assetId: string;
+                /** @description Thread ID (UUID) */
+                threadId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResolveThreadRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated comment thread */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SlideThreadResponse"];
+                };
+            };
+            /** @description Invalid path or body */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Caller may not resolve this thread */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Deck or thread not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Deck is trashed */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_slide_comments: {
+        parameters: {
+            query?: {
+                /** @description Page size (default 50, max 100) */
+                limit?: string;
+                /** @description Opaque cursor from a previous page */
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Deck asset ID (UUID) */
+                assetId: string;
+                /** @description Thread ID (UUID) */
+                threadId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Page of comments */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommentPageResponse"];
+                };
+            };
+            /** @description Invalid path, limit, or cursor */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Viewer cannot read deck comments */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Deck or thread not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    create_slide_comment: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional; 1-128 chars of [A-Za-z0-9._-], not starting with sys. */
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                /** @description Deck asset ID (UUID) */
+                assetId: string;
+                /** @description Thread ID (UUID) */
+                threadId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateCommentRequest"];
+            };
+        };
+        responses: {
+            /** @description Reply comment created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommentResponse"];
+                };
+            };
+            /** @description Invalid path, body, or mentions */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Caller is not a commenter or is deactivated */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Deck or thread not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Deck is trashed or Idempotency-Key conflicts */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_slide_comment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Deck asset ID (UUID) */
+                assetId: string;
+                /** @description Comment ID (UUID) */
+                commentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Comment details */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommentResponse"];
+                };
+            };
+            /** @description Invalid assetId or commentId */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Viewer cannot read deck comments */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Deck or comment not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    delete_slide_comment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Deck asset ID (UUID) */
+                assetId: string;
+                /** @description Comment ID (UUID) */
+                commentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Comment or thread deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid assetId or commentId */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Caller may not delete this comment */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Deck or comment not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Deck is trashed */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    edit_slide_comment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Deck asset ID (UUID) */
+                assetId: string;
+                /** @description Comment ID (UUID) */
+                commentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchCommentRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated comment */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommentResponse"];
+                };
+            };
+            /** @description Invalid path, body, or mentions */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Caller may not edit this comment */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Deck or comment not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Deck is trashed */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    slide_mention_candidates: {
+        parameters: {
+            query?: {
+                /** @description comments, the default and only scope */
+                scope?: string;
+                /** @description Case-insensitive display name substring */
+                q?: string;
+                /** @description Opaque cursor from a previous page */
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Deck asset ID (UUID) */
+                assetId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Page of mention candidates */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CandidatePageResponse"];
+                };
+            };
+            /** @description Invalid assetId, scope, q, or cursor */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Viewer cannot comment on the deck */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Deck not found, trashed, or not viewable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
         };
@@ -26830,6 +28669,79 @@ export interface operations {
             };
         };
     };
+    list_file_versions: {
+        parameters: {
+            query?: {
+                /** @description 1 or more, 50 by default, at most 100 */
+                limit?: number;
+                /** @description nextCursor of the page before */
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Asset id */
+                assetId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of versions, newest first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileVersionListResponse"];
+                };
+            };
+            /** @description Invalid asset id, limit or cursor */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller may not edit this file */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Asset not found or not viewable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not a file, or the file is in Trash */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     create_file_version: {
         parameters: {
             query?: never;
@@ -27008,6 +28920,242 @@ export interface operations {
                 headers: {
                     /** @description Seconds to wait before retrying */
                     "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    pin_file_version: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Asset id */
+                assetId: string;
+                /** @description Version id */
+                versionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PinVersionRequest"];
+            };
+        };
+        responses: {
+            /** @description The version and the file's pin count */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileVersionPinResponse"];
+                };
+            };
+            /** @description Invalid id or body */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller may not edit this file */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Asset or version not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not a file, the file is in Trash, or no more versions can be pinned */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    download_file_version: {
+        parameters: {
+            query?: {
+                /** @description file (default) or thumbnail */
+                variant?: string;
+                /** @description attachment (default) or inline */
+                disposition?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Asset id */
+                assetId: string;
+                /** @description Version id */
+                versionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Presigned download URL */
+            200: {
+                headers: {
+                    /** @description no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileDownloadResponse"];
+                };
+            };
+            /** @description Invalid id, variant or disposition */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller may not edit this file */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Asset or version not found, or the version has no thumbnail */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not a file, or the file is in Trash */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Blob storage is not configured */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before retrying */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    restore_file_version: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Asset id */
+                assetId: string;
+                /** @description The version to restore */
+                versionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RestoreVersionRequest"];
+            };
+        };
+        responses: {
+            /** @description A new current version */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileVersionResultResponse"];
+                };
+            };
+            /** @description Invalid id or body */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller may not edit this file */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Asset or version not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not a file, the file is in Trash, the version is the current one, or the file has changed */
+            409: {
+                headers: {
                     [name: string]: unknown;
                 };
                 content: {
@@ -28192,6 +30340,117 @@ export interface operations {
             };
             /** @description Declared size exceeds the blob limit */
             413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Blob storage is not configured */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before retrying */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    start_multipart_upload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartMultipartUploadRequest"];
+            };
+        };
+        responses: {
+            /** @description Upload started */
+            201: {
+                headers: {
+                    /** @description no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MultipartUploadResponse"];
+                };
+            };
+            /** @description Invalid body or field validation failed */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller may not upload there */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Space not found or not viewable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The org quota is full */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Declared size exceeds the limit for uploads in parts */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller has 20 uploads open */
+            429: {
+                headers: {
+                    /** @description Seconds to wait before retrying */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Object store error; nothing is kept */
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };

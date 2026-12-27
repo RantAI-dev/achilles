@@ -1,0 +1,886 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 6d74e690f..09963c279 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -37,20 +37,6 @@ dependencies = [
+  "ghash",
+ ]
+ 
+-[[package]]
+-name = "ahash"
+-version = "0.8.14"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "54dae3d1d7b8956f3506c4e999a74e77f932a59153ccf38ab8cf96db74bb9dc0"
+-dependencies = [
+- "cfg-if",
+- "getrandom 0.4.3",
+- "once_cell",
+- "serde",
+- "version_check",
+- "zerocopy",
+-]
+-
+ [[package]]
+ name = "aho-corasick"
+ version = "1.1.5"
+@@ -68,9 +54,9 @@ checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
+ 
+ [[package]]
+ name = "arrayvec"
+-version = "0.7.8"
++version = "0.7.9"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "d3fb67a6e08acf24fdeccbac2cb6ac4305825bd1f117462e0e6f2f193345ad56"
++checksum = "47a64a0fd06e123e9e3cf3ad01432af17dcab8185e8023edcf184fe696f9675d"
+ 
+ [[package]]
+ name = "autocfg"
+@@ -105,12 +91,6 @@ dependencies = [
+  "hybrid-array",
+ ]
+ 
+-[[package]]
+-name = "bumpalo"
+-version = "3.20.4"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db"
+-
+ [[package]]
+ name = "bytes"
+ version = "1.12.2"
+@@ -119,9 +99,9 @@ checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
+ 
+ [[package]]
+ name = "cc"
+-version = "1.11.3"
++version = "1.12.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "02f0e023adb368345ce0ca6cdfc0f24a06554468d0e8503e14a0841de79bfa69"
++checksum = "95e45cf2980b2d467be49a9ed942c9179b701063a7ca3d037de7ee9bd67f8d66"
+ dependencies = [
+  "find-msvc-tools",
+  "shlex",
+@@ -395,7 +375,7 @@ version = "0.1.0"
+ dependencies = [
+  "crabkit-proto",
+  "serde",
+- "sonic-rs",
++ "serde_json",
+ ]
+ 
+ [[package]]
+@@ -423,17 +403,16 @@ dependencies = [
+  "crabkit-config",
+  "crabkit-proto",
+  "crabkit-sfu",
+- "crossfire",
+  "fastrand",
+  "futures-util",
+  "libc",
+  "prost",
+- "rustc-hash",
+  "serde",
++ "serde_json",
+  "socket2",
+- "sonic-rs",
+  "str0m",
+  "thiserror",
++ "tokio",
+  "tracing",
+ ]
+ 
+@@ -471,25 +450,6 @@ version = "0.8.23"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "a31eee39dddec8330830986fcd7625edb5a24ec90ea038215273bbc3adb08ac6"
+ 
+-[[package]]
+-name = "crossfire"
+-version = "3.1.23"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "316fdb8da1b8695bbd309533b6e02ed9b690093030d0a2ff8925779408bf605d"
+-dependencies = [
+- "crossfire-utils",
+- "futures-core",
+- "parking_lot",
+- "pointers",
+- "smallvec",
+-]
+-
+-[[package]]
+-name = "crossfire-utils"
+-version = "0.1.1"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "d3398c18f4a17fd2b156e19256dfd20666488d5bf9a0d111d3fa8088e12b62ae"
+-
+ [[package]]
+ name = "crypto-bigint"
+ version = "0.7.12"
+@@ -745,18 +705,6 @@ version = "2.5.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
+ 
+-[[package]]
+-name = "faststr"
+-version = "0.2.34"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "1ca7d44d22004409a61c393afb3369c8f7bb74abcae49fe249ee01dcc3002113"
+-dependencies = [
+- "bytes",
+- "rkyv",
+- "serde",
+- "simdutf8",
+-]
+-
+ [[package]]
+ name = "ff"
+ version = "0.14.0"
+@@ -775,9 +723,9 @@ checksum = "64cd1e32ddd350061ae6edb1b082d7c54915b5c672c389143b9a63403a109f24"
+ 
+ [[package]]
+ name = "find-msvc-tools"
+-version = "0.1.15"
++version = "0.1.16"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "1c66915cc5391097de7a2b0b972e8505aa33c0df401fd3a6811dbdb32881ba48"
++checksum = "3e44f110d1777dc6559a51e7d45083945ded4f1bf3305494350f693b6d20b9c8"
+ 
+ [[package]]
+ name = "flagset"
+@@ -878,11 +826,9 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "300e883d756b2e4ec94e02791f39b04b522276138852cfc41d9fb7e904106099"
+ dependencies = [
+  "cfg-if",
+- "js-sys",
+  "libc",
+  "r-efi 6.0.0",
+  "rand_core 0.10.1",
+- "wasm-bindgen",
+ ]
+ 
+ [[package]]
+@@ -1010,17 +956,6 @@ version = "1.0.19"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
+ 
+-[[package]]
+-name = "js-sys"
+-version = "0.3.107"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "8dc09d2154098bbf4ef54eab6b117a3c24cbbffe94046b16ee6d6d4510584d3a"
+-dependencies = [
+- "cfg-if",
+- "futures-util",
+- "wasm-bindgen",
+-]
+-
+ [[package]]
+ name = "lazy_static"
+ version = "1.5.1"
+@@ -1054,15 +989,6 @@ dependencies = [
+  "scopeguard",
+ ]
+ 
+-[[package]]
+-name = "lock_api"
+-version = "0.5.0"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "65d91b22da179613dcf4d6ec8349563f52a363f6849e03b00dd0a185ec4a59af"
+-dependencies = [
+- "scopeguard",
+-]
+-
+ [[package]]
+ name = "log"
+ version = "0.4.35"
+@@ -1105,26 +1031,6 @@ version = "0.2.3"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "21909324aa58f5c284d91cac514c6d081210901dc372d7c8ea6a9d7e0406097a"
+ 
+-[[package]]
+-name = "munge"
+-version = "0.4.7"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "5e17401f259eba956ca16491461b6e8f72913a0a114e39736ce404410f915a0c"
+-dependencies = [
+- "munge_macro",
+-]
+-
+-[[package]]
+-name = "munge_macro"
+-version = "0.4.7"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "4568f25ccbd45ab5d5603dc34318c1ec56b117531781260002151b8530a9f931"
+-dependencies = [
+- "proc-macro2",
+- "quote",
+- "syn 2.0.119",
+-]
+-
+ [[package]]
+ name = "nom"
+ version = "8.0.0"
+@@ -1191,28 +1097,6 @@ dependencies = [
+  "sha2",
+ ]
+ 
+-[[package]]
+-name = "parking_lot"
+-version = "0.13.0"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "a9cf937ca4e1d0b7578784559063422fc39ae7c5a00f02471f2614d5486fd226"
+-dependencies = [
+- "lock_api 0.5.0",
+- "parking_lot_core",
+-]
+-
+-[[package]]
+-name = "parking_lot_core"
+-version = "0.10.0"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "9cfff060068cc18aa7815010fcaf80c68c7fb9e85fc7f5c0f9bf142c21d19826"
+-dependencies = [
+- "libc",
+- "redox_syscall",
+- "smallvec",
+- "windows-link 0.2.1",
+-]
+-
+ [[package]]
+ name = "pastey"
+ version = "0.2.3"
+@@ -1230,9 +1114,9 @@ dependencies = [
+ 
+ [[package]]
+ name = "pin-project-lite"
+-version = "0.2.18"
++version = "0.2.19"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "c938015719552d665fd0553b90d96cd7ff58e83e4c061ca99e6bb78865a72752"
++checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
+ 
+ [[package]]
+ name = "pkcs8"
+@@ -1244,12 +1128,6 @@ dependencies = [
+  "spki",
+ ]
+ 
+-[[package]]
+-name = "pointers"
+-version = "0.3.2"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "c1d287222400a8c5c123540989e3282647fb842b9b25d630972436b18411be06"
+-
+ [[package]]
+ name = "polling"
+ version = "3.11.0"
+@@ -1377,26 +1255,6 @@ dependencies = [
+  "prost",
+ ]
+ 
+-[[package]]
+-name = "ptr_meta"
+-version = "0.3.2"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "743da816b98c921cdbe8628ef7381b76f25ecf4da599fc80aca90eae7ef70cc0"
+-dependencies = [
+- "ptr_meta_derive",
+-]
+-
+-[[package]]
+-name = "ptr_meta_derive"
+-version = "0.3.2"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "1c8d9ca532f185d5d4db7a7c9d51420b452168ea1c2b913953281bd6fe1fcbd0"
+-dependencies = [
+- "proc-macro2",
+- "quote",
+- "syn 3.0.10",
+-]
+-
+ [[package]]
+ name = "quote"
+ version = "1.0.47"
+@@ -1418,15 +1276,6 @@ version = "6.0.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
+ 
+-[[package]]
+-name = "rancor"
+-version = "0.1.3"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "9b534442d0fcdb55d66f373d9cac6d33b6293a2335bc2136dbd06ce0e87d2572"
+-dependencies = [
+- "ptr_meta",
+-]
+-
+ [[package]]
+ name = "rand"
+ version = "0.9.5"
+@@ -1473,35 +1322,6 @@ version = "0.10.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69"
+ 
+-[[package]]
+-name = "redox_syscall"
+-version = "0.9.5"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "580c875845b41ecb1564ad1ae4703044cef774145e3d7a94dc2b3fa7c97868fd"
+-dependencies = [
+- "bitflags",
+-]
+-
+-[[package]]
+-name = "ref-cast"
+-version = "1.0.27"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "7e440fb4e4b4147295338efb76001ab9e4efc0e5839df2c47fc5ac2381d365c3"
+-dependencies = [
+- "ref-cast-impl",
+-]
+-
+-[[package]]
+-name = "ref-cast-impl"
+-version = "1.0.27"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "92ecd8964f8453721699a1ed72037b0db49ce2f5a5138486ee89bed6f67cdf3a"
+-dependencies = [
+- "proc-macro2",
+- "quote",
+- "syn 3.0.10",
+-]
+-
+ [[package]]
+ name = "regex-automata"
+ version = "0.4.19"
+@@ -1519,12 +1339,6 @@ version = "0.8.12"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
+ 
+-[[package]]
+-name = "rend"
+-version = "0.5.4"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "663ba70707f96e871406fe10d68128412e619b06d1d47cb91c3a4c6501176240"
+-
+ [[package]]
+ name = "rfc6979"
+ version = "0.6.0"
+@@ -1535,35 +1349,6 @@ dependencies = [
+  "hmac",
+ ]
+ 
+-[[package]]
+-name = "rkyv"
+-version = "0.8.18"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "d9776093b7ca170454ab1406954f7b7d97a57c51dc6c0642957fb2ef25c2d399"
+-dependencies = [
+- "bytes",
+- "hashbrown",
+- "indexmap",
+- "munge",
+- "ptr_meta",
+- "rancor",
+- "rend",
+- "rkyv_derive",
+- "tinyvec",
+- "uuid",
+-]
+-
+-[[package]]
+-name = "rkyv_derive"
+-version = "0.8.18"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "1c25ef604ac7dd839d44d64648952ea23c97866f124ff671b0ed2cf3ad9bb06e"
+-dependencies = [
+- "proc-macro2",
+- "quote",
+- "syn 3.0.10",
+-]
+-
+ [[package]]
+ name = "rustc-hash"
+ version = "2.1.3"
+@@ -1745,12 +1530,6 @@ dependencies = [
+  "rand_core 0.10.1",
+ ]
+ 
+-[[package]]
+-name = "simdutf8"
+-version = "0.1.5"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "e3a9fe34e3e7a50316060351f37187a3f546bce95496156754b601a5fa71b76e"
+-
+ [[package]]
+ name = "slab"
+ version = "0.4.12"
+@@ -1782,52 +1561,13 @@ dependencies = [
+  "windows-sys",
+ ]
+ 
+-[[package]]
+-name = "sonic-number"
+-version = "0.1.3"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "d7c350a05f295f922fc153a3af8b443c10db70904a9291a624ddb6058c6110d0"
+-dependencies = [
+- "cfg-if",
+-]
+-
+-[[package]]
+-name = "sonic-rs"
+-version = "0.5.12"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "79a57e1ba7bd7c1b0f0901130b9a331669153e3fb16e4124a5cb2da7a36ad74d"
+-dependencies = [
+- "ahash",
+- "bumpalo",
+- "bytes",
+- "cfg-if",
+- "faststr",
+- "itoa",
+- "ref-cast",
+- "serde",
+- "simdutf8",
+- "sonic-number",
+- "sonic-simd",
+- "thiserror",
+- "zmij",
+-]
+-
+-[[package]]
+-name = "sonic-simd"
+-version = "0.1.4"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "f99e664ecd2d85a68c87e3c7a3cfe691f647ea9e835de984aba4d54a41f817d4"
+-dependencies = [
+- "cfg-if",
+-]
+-
+ [[package]]
+ name = "spin"
+ version = "0.9.9"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "3763264f6b73151db08c50ff20d7d8a0b8796e021cdea7ceedad07b80155fa0e"
+ dependencies = [
+- "lock_api 0.4.14",
++ "lock_api",
+ ]
+ 
+ [[package]]
+@@ -2004,10 +1744,13 @@ dependencies = [
+ ]
+ 
+ [[package]]
+-name = "tinyvec"
+-version = "1.13.3"
++name = "tokio"
++version = "1.54.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
++checksum = "b52fd3255258d26fac7264ab5a76b53c13367136dc011d3d6ad4f8ed070396a3"
++dependencies = [
++ "pin-project-lite",
++]
+ 
+ [[package]]
+ name = "toml_datetime"
+@@ -2122,16 +1865,6 @@ dependencies = [
+  "ctutils",
+ ]
+ 
+-[[package]]
+-name = "uuid"
+-version = "1.29.3"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "3c14b15dffa2f4bd712103e857140aa04a4f2ff6e955c77d7eb8e53ee02a3b64"
+-dependencies = [
+- "js-sys",
+- "wasm-bindgen",
+-]
+-
+ [[package]]
+ name = "valuable"
+ version = "0.1.1"
+@@ -2153,50 +1886,6 @@ dependencies = [
+  "wit-bindgen",
+ ]
+ 
+-[[package]]
+-name = "wasm-bindgen"
+-version = "0.2.130"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "a0181c14ddd6c7b8b0b0132a5f1ea2f32be0d893cd3ea97b6e3b28886b8a3d1c"
+-dependencies = [
+- "cfg-if",
+- "rustversion",
+- "wasm-bindgen-macro",
+- "wasm-bindgen-shared",
+-]
+-
+-[[package]]
+-name = "wasm-bindgen-macro"
+-version = "0.2.130"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "6e931a02a39abdbf66966fc35902b5ed58344750a70885bed4ebb3d8eaf28ed9"
+-dependencies = [
+- "quote",
+- "wasm-bindgen-macro-support",
+-]
+-
+-[[package]]
+-name = "wasm-bindgen-macro-support"
+-version = "0.2.130"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "2ca4b54280e455bd831e33a6b8e734baf432fe63fbc35c42ac14ce67a043a53a"
+-dependencies = [
+- "bumpalo",
+- "proc-macro2",
+- "quote",
+- "syn 3.0.10",
+- "wasm-bindgen-shared",
+-]
+-
+-[[package]]
+-name = "wasm-bindgen-shared"
+-version = "0.2.130"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "3b1f9c3798725016c6ee5f2f57869ec0831e8bbc0ab0310a86e787e97f41389e"
+-dependencies = [
+- "unicode-ident",
+-]
+-
+ [[package]]
+ name = "widestring"
+ version = "1.2.1"
+diff --git a/Cargo.toml b/Cargo.toml
+index f64674f4f..4f23a5ff0 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -21,15 +21,14 @@ crabkit-rtc = { path = "crates/rtc" }
+ prost = { version = "0.14", default-features = false, features = ["std", "derive"] }
+ prost-types = "0.14"
+ serde = { version = "1", default-features = false, features = ["std", "derive"] }
+-sonic-rs = "0.5"
++serde_json = "1"
+ bytes = "1"
+ thiserror = "2"
+ compio = { version = "0.19.2", default-features = false, features = ["io-uring", "macros"] }
+-crossfire = "3.1"
++tokio = { version = "1", default-features = false, features = ["sync"] }
+ str0m = { path = "../str0m", default-features = false, features = ["rust-crypto"] }
+ socket2 = { version = "0.6.5", features = ["all"] }
+ libc = "0.2"
+-rustc-hash = "2.1"
+ fastrand = "2.5"
+ futures-util = { version = "0.3", default-features = false, features = ["std", "async-await-macro"] }
+ tracing = { version = "0.1.44", features = ["release_max_level_info"] }
+diff --git a/crates/auth/Cargo.toml b/crates/auth/Cargo.toml
+index 47e5429c9..4144db8e2 100644
+--- a/crates/auth/Cargo.toml
++++ b/crates/auth/Cargo.toml
+@@ -8,4 +8,4 @@ license.workspace = true
+ [dependencies]
+ crabkit-proto.workspace = true
+ serde.workspace = true
+-sonic-rs.workspace = true
++serde_json.workspace = true
+diff --git a/crates/auth/src/grants.rs b/crates/auth/src/grants.rs
+index c614cab9b..966fff13e 100644
+--- a/crates/auth/src/grants.rs
++++ b/crates/auth/src/grants.rs
+@@ -27,8 +27,9 @@ pub struct ClaimGrants {
+     pub agent: Option<AgentGrant>,
+     /// `RoomConfiguration` in protojson form. Kept raw: it is only decoded when a
+     /// room is auto-created from a join, which keeps protojson out of the hot path.
++    /// `serde_json` refuses a token whose JSON nests 128 levels deep, this value included.
+     #[serde(skip_serializing_if = "Option::is_none")]
+-    pub room_config: Option<sonic_rs::OwnedLazyValue>,
++    pub room_config: Option<serde_json::Value>,
+     #[serde(skip_serializing_if = "String::is_empty")]
+     pub room_preset: String,
+     #[serde(skip_serializing_if = "String::is_empty")]
+diff --git a/crates/rtc/Cargo.toml b/crates/rtc/Cargo.toml
+index 8420af213..c0878dd22 100644
+--- a/crates/rtc/Cargo.toml
++++ b/crates/rtc/Cargo.toml
+@@ -14,13 +14,12 @@ str0m.workspace = true
+ compio = { workspace = true, features = ["net", "runtime", "time"] }
+ socket2.workspace = true
+ libc.workspace = true
+-rustc-hash.workspace = true
+ fastrand.workspace = true
+ bytes.workspace = true
+-sonic-rs.workspace = true
++serde_json.workspace = true
+ serde.workspace = true
+ tracing.workspace = true
+ thiserror.workspace = true
+ futures-util.workspace = true
+-crossfire.workspace = true
++tokio.workspace = true
+ prost.workspace = true
+diff --git a/crates/rtc/src/data.rs b/crates/rtc/src/data.rs
+index 66b01c905..877327371 100644
+--- a/crates/rtc/src/data.rs
++++ b/crates/rtc/src/data.rs
+@@ -150,8 +150,8 @@ impl Engine {
+             && let Some(r) = self.rooms.get(&room)
+         {
+             // one pass over the room, not one per destination sid
+-            let sids: rustc_hash::FxHashSet<&str> = u.destination_sids.iter().map(String::as_str).collect();
+-            let mut have: rustc_hash::FxHashSet<String> = dest_identities.iter().cloned().collect();
++            let sids: std::collections::HashSet<&str> = u.destination_sids.iter().map(String::as_str).collect();
++            let mut have: std::collections::HashSet<String> = dest_identities.iter().cloned().collect();
+             for o in &r.participants {
+                 if let Some(op) = self.parts.get(o)
+                     && sids.contains(op.sid.as_str())
+@@ -177,7 +177,7 @@ impl Engine {
+         payload: Bytes,
+     ) {
+         let Some(r) = self.rooms.get(room) else { return };
+-        let wanted: rustc_hash::FxHashSet<&str> = dest.iter().map(String::as_str).collect();
++        let wanted: std::collections::HashSet<&str> = dest.iter().map(String::as_str).collect();
+         let targets: Vec<Pid> = r
+             .participants
+             .iter()
+diff --git a/crates/rtc/src/engine.rs b/crates/rtc/src/engine.rs
+index 57e8da572..f2e9fd96e 100644
+--- a/crates/rtc/src/engine.rs
++++ b/crates/rtc/src/engine.rs
+@@ -16,7 +16,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+ 
+ use crabkit_proto as pb;
+ use crabkit_sfu::audio_level::AudioLevelConfig;
+-use rustc_hash::{FxHashMap, FxHashSet};
++use std::collections::{HashMap as FxHashMap, HashSet as FxHashSet};
+ use str0m::net::{Protocol, Receive};
+ use str0m::{Event, IceConnectionState, Input, Output};
+ 
+@@ -125,7 +125,7 @@ pub struct Engine {
+     /// (room, identity) → until when rejoins are forced through TURN/TLS
+     pub(crate) tls_fallback: FxHashMap<(String, String), Instant>,
+     /// WHIP sessions ended by `DELETE` (no close notification to ingress)
+-    pub(crate) whip_deleted: rustc_hash::FxHashSet<String>,
++    pub(crate) whip_deleted: std::collections::HashSet<String>,
+     /// ForwardParticipant: source participant → (destination home, room)
+     pub(crate) forwards: FxHashMap<Pid, Vec<(u16, String)>>,
+     /// ForwardParticipant to other nodes: source participant → its links
+diff --git a/crates/rtc/src/fanout.rs b/crates/rtc/src/fanout.rs
+index 2905c2f54..02c5e084c 100644
+--- a/crates/rtc/src/fanout.rs
++++ b/crates/rtc/src/fanout.rs
+@@ -22,7 +22,7 @@ use crabkit_sfu::Codec;
+ use crabkit_sfu::munger::RtpMunger;
+ use crabkit_sfu::selector::{Decision, LayerSelector};
+ use pb::signal_response::Message as Resp;
+-use rustc_hash::FxHashMap;
++use std::collections::HashMap as FxHashMap;
+ use str0m::media::{Direction, MediaKind, Mid};
+ use str0m::rtp::{ExtensionValues, RtpWrite, VideoOrientation};
+ use str0m::Candidate;
+diff --git a/crates/rtc/src/features.rs b/crates/rtc/src/features.rs
+index 399d523ad..b64ac08c9 100644
+--- a/crates/rtc/src/features.rs
++++ b/crates/rtc/src/features.rs
+@@ -75,7 +75,7 @@ pub const MAX_PERMISSION_TRACKS: usize = 1024;
+ #[derive(Debug, Default, Clone)]
+ struct PermEntry {
+     all_tracks: bool,
+-    tracks: rustc_hash::FxHashSet<String>,
++    tracks: std::collections::HashSet<String>,
+ }
+ 
+ impl PermEntry {
+@@ -101,8 +101,8 @@ impl PermEntry {
+ #[derive(Debug, Default, Clone)]
+ pub struct SubPermIndex {
+     all: bool,
+-    by_sid: rustc_hash::FxHashMap<String, PermEntry>,
+-    by_identity: rustc_hash::FxHashMap<String, PermEntry>,
++    by_sid: std::collections::HashMap<String, PermEntry>,
++    by_identity: std::collections::HashMap<String, PermEntry>,
+ }
+ 
+ impl SubPermIndex {
+@@ -182,7 +182,7 @@ impl Engine {
+             if !infos.iter().any(|(_, _, c)| *c) {
+                 continue;
+             }
+-            let by_pid: rustc_hash::FxHashMap<Pid, usize> = infos.iter().enumerate().map(|(i, (p, _, _))| (*p, i)).collect();
++            let by_pid: std::collections::HashMap<Pid, usize> = infos.iter().enumerate().map(|(i, (p, _, _))| (*p, i)).collect();
+             let mut publishers: Vec<Pid> = Vec::new();
+             for recv in &pids {
+                 let Some(r) = self.parts.get(recv) else { continue };
+@@ -284,16 +284,16 @@ impl Engine {
+         &mut self,
+         req: &pb::PerformRpcRequest,
+         now: Instant,
+-    ) -> Result<crossfire::oneshot::RxOneshot<RpcResult>, crate::ApiError> {
++    ) -> Result<tokio::sync::oneshot::Receiver<RpcResult>, crate::ApiError> {
+         if !self.rooms.contains_key(&req.room) {
+             return Err(crate::ApiError::NotFound("room not found"));
+         }
+         let dest = self
+             .participant_by_identity(&req.room, &req.destination_identity)
+             .ok_or(crate::ApiError::NotFound("participant not found"))?;
+-        let (tx, rx) = crossfire::oneshot::oneshot();
++        let (tx, rx) = tokio::sync::oneshot::channel();
+         if req.payload.len() > RPC_MAX_PAYLOAD {
+-            tx.send(Err(RpcError::builtin(RPC_REQUEST_PAYLOAD_TOO_LARGE)));
++            let _ = tx.send(Err(RpcError::builtin(RPC_REQUEST_PAYLOAD_TOO_LARGE)));
+             return Ok(rx);
+         }
+         let response_timeout =
+@@ -352,7 +352,7 @@ impl Engine {
+                     Some(pb::rpc_response::Value::CompressedPayload(_)) | None => return false,
+                 };
+                 if let Some(p) = self.rpc_pending.remove(&r.request_id) {
+-                    p.tx.send(result);
++                    let _ = p.tx.send(result);
+                 }
+                 true
+             }
+@@ -384,14 +384,14 @@ impl Engine {
+             .collect();
+         for (id, code) in expired {
+             if let Some(p) = self.rpc_pending.remove(&id) {
+-                p.tx.send(Err(RpcError::builtin(code)));
++                let _ = p.tx.send(Err(RpcError::builtin(code)));
+             }
+         }
+     }
+ }
+ 
+ pub(crate) struct PendingRpc {
+-    tx: crossfire::oneshot::TxOneshot<RpcResult>,
++    tx: tokio::sync::oneshot::Sender<RpcResult>,
+     dest: Pid,
+     acked: bool,
+     ack_deadline: Instant,
+diff --git a/crates/rtc/src/link.rs b/crates/rtc/src/link.rs
+index 3f8079a3c..b2beaffa5 100644
+--- a/crates/rtc/src/link.rs
++++ b/crates/rtc/src/link.rs
+@@ -21,7 +21,7 @@ use bytes::Bytes;
+ use crabkit_proto as pb;
+ use crabkit_sfu::Codec;
+ use crabkit_sfu::audio_level::AudioLevel;
+-use rustc_hash::FxHashMap;
++use std::collections::HashMap as FxHashMap;
+ use str0m::media::{MediaKind, Mid};
+ use str0m::rtp::{Ssrc, VideoOrientation};
+ 
+diff --git a/crates/rtc/src/pc.rs b/crates/rtc/src/pc.rs
+index 35d80fe73..3191798e3 100644
+--- a/crates/rtc/src/pc.rs
++++ b/crates/rtc/src/pc.rs
+@@ -252,13 +252,13 @@ impl Pc {
+                 // candidates embed the ufrag, which rotates on ICE restart
+                 let mut c = c.clone();
+                 c.set_ufrag(creds);
+-                let v = sonic_rs::json!({
++                let v = serde_json::json!({
+                     "candidate": c.to_sdp_string(),
+                     "sdpMid": "0",
+                     "sdpMLineIndex": 0,
+                     "usernameFragment": creds,
+                 });
+-                sonic_rs::to_string(&v).unwrap_or_default()
++                serde_json::to_string(&v).unwrap_or_default()
+             })
+             .collect()
+     }
+diff --git a/crates/rtc/src/room.rs b/crates/rtc/src/room.rs
+index b98c6fac8..44d257afa 100644
+--- a/crates/rtc/src/room.rs
++++ b/crates/rtc/src/room.rs
+@@ -3,7 +3,7 @@
+ use std::time::{Duration, Instant};
+ 
+ use crabkit_proto as pb;
+-use rustc_hash::FxHashMap;
++use std::collections::HashMap as FxHashMap;
+ 
+ use crate::state::Pid;
+ 
+@@ -37,18 +37,18 @@ pub struct Room {
+     pub data_cache: std::collections::VecDeque<(Instant, Pid, bytes::Bytes)>,
+     pub user_nonces: std::collections::VecDeque<(Instant, bytes::Bytes)>,
+     /// the nonces in `user_nonces`, for O(1) dedupe
+-    pub nonce_set: rustc_hash::FxHashSet<bytes::Bytes>,
++    pub nonce_set: std::collections::HashSet<bytes::Bytes>,
+     pub agent_dispatches: Vec<pb::AgentDispatch>,
+     /// agent participant identity → job id
+     pub agent_jobs: FxHashMap<String, String>,
+     /// identities that have published (publisher agents launch once)
+-    pub has_published: rustc_hash::FxHashSet<String>,
++    pub has_published: std::collections::HashSet<String>,
+     /// auto egress (room configuration)
+     pub participant_egress: Option<pb::AutoParticipantEgress>,
+     pub track_egress: Option<pb::AutoTrackEgress>,
+-    pub launched_participant_egress: rustc_hash::FxHashSet<String>,
++    pub launched_participant_egress: std::collections::HashSet<String>,
+     /// (identity, track sid)
+-    pub launched_track_egress: rustc_hash::FxHashSet<(String, String)>,
++    pub launched_track_egress: std::collections::HashSet<(String, String)>,
+ }
+ 
+ impl Room {
+diff --git a/crates/rtc/src/session.rs b/crates/rtc/src/session.rs
+index 53bb0f11d..a27360d9f 100644
+--- a/crates/rtc/src/session.rs
++++ b/crates/rtc/src/session.rs
+@@ -547,7 +547,7 @@ impl Engine {
+                 self.link_forward_changed(*pid);
+             }
+         }
+-        let mut by_room: rustc_hash::FxHashMap<String, Vec<pb::ParticipantInfo>> = Default::default();
++        let mut by_room: std::collections::HashMap<String, Vec<pb::ParticipantInfo>> = Default::default();
+         let mut now_list = Vec::new();
+         for pid in changed {
+             let Some(p) = self.parts.get_mut(&pid) else { continue };
+diff --git a/crates/rtc/src/signal.rs b/crates/rtc/src/signal.rs
+index b3cf047a9..6789aa3e5 100644
+--- a/crates/rtc/src/signal.rs
++++ b/crates/rtc/src/signal.rs
+@@ -41,7 +41,7 @@ impl Engine {
+             Req::Subscription(s) => self.on_subscription(pid, s),
+             Req::TrackSetting(s) => {
+                 let room = self.parts[&pid].room.clone();
+-                let mut seen = rustc_hash::FxHashSet::default();
++                let mut seen = std::collections::HashSet::new();
+                 for sid in s.track_sids.iter().take(crate::media::MAX_SIDS_PER_REQUEST) {
+                     if !seen.insert(sid.as_str()) {
+                         continue;
+@@ -203,7 +203,7 @@ impl Engine {
+             #[serde(default)]
+             candidate: String,
+         }
+-        let Ok(init) = sonic_rs::from_str::<Init>(&t.candidate_init) else {
++        let Ok(init) = serde_json::from_str::<Init>(&t.candidate_init) else {
+             let p = &self.parts[&pid];
+             p.send(Resp::RequestResponse(pb::RequestResponse {
+                 reason: pb::request_response::Reason::UnclassifiedError as i32,
+@@ -254,7 +254,7 @@ impl Engine {
+     pub(crate) fn on_subscription(&mut self, pid: Pid, s: pb::UpdateSubscription) {
+         tracing::debug!(?pid, ?s, "update subscription");
+         let room = self.parts[&pid].room.clone();
+-        let mut seen = rustc_hash::FxHashSet::default();
++        let mut seen = std::collections::HashSet::new();
+         let sids: Vec<String> = s
+             .track_sids
+             .iter()
+diff --git a/crates/rtc/src/state.rs b/crates/rtc/src/state.rs
+index 46a66eeeb..0edd7c350 100644
+--- a/crates/rtc/src/state.rs
++++ b/crates/rtc/src/state.rs
+@@ -7,7 +7,7 @@ use crabkit_auth::ClaimGrants;
+ use crabkit_proto as pb;
+ use crabkit_sfu::audio_level::AudioLevel;
+ use crabkit_sfu::Codec;
+-use rustc_hash::{FxHashMap, FxHashSet};
++use std::collections::{HashMap as FxHashMap, HashSet as FxHashSet};
+ use str0m::media::{MediaKind, Mid, Rid};
+ use str0m::rtp::Ssrc;
+ 

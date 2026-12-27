@@ -23,6 +23,7 @@ pub mod transport;
 
 pub use access::{AccessCheck, AccessError, DocRole, DocumentAccess};
 pub use config::CollabConfig;
+pub use lanes::HEAVY as HEAVY_UPDATE_COST;
 pub use manager::{RecheckScope, RoomManager};
 pub use socket::run_document_socket;
 pub use store::RoomStore;

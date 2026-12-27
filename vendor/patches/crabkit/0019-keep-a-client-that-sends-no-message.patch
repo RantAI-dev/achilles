@@ -1,0 +1,189 @@
+diff --git a/crates/rtc/src/forward.rs b/crates/rtc/src/forward.rs
+index 7c481e8f9..667922cfa 100644
+--- a/crates/rtc/src/forward.rs
++++ b/crates/rtc/src/forward.rs
+@@ -569,7 +569,6 @@ impl Engine {
+             last_simulate: None,
+             data_tokens: (crate::data::DATA_BURST_BYTES, now),
+             last_reliable_seq: 0,
+-            last_signal: now,
+             created: now,
+             closed: false,
+             hidden: false,
+diff --git a/crates/rtc/src/session.rs b/crates/rtc/src/session.rs
+index 216e614d5..33ca5c7f2 100644
+--- a/crates/rtc/src/session.rs
++++ b/crates/rtc/src/session.rs
+@@ -352,7 +352,6 @@ impl Engine {
+             last_simulate: None,
+             data_tokens: (crate::data::DATA_BURST_BYTES, now),
+             last_reliable_seq: 0,
+-            last_signal: now,
+             created: now,
+             closed: false,
+             net: Default::default(),
+@@ -436,7 +435,6 @@ impl Engine {
+         let signal = LocalQueue::signal();
+         p.signal = signal.clone();
+         p.client = params.client.clone();
+-        p.last_signal = now;
+         // its offers may now come before the announcements (see `crate::assign`)
+         p.marks = [false; 2];
+         let sid = p.sid.clone();
+@@ -895,16 +893,15 @@ impl Engine {
+         for name in to_close {
+             self.close_room(&name, pb::DisconnectReason::RoomClosed);
+         }
+-        // participants whose signal connection went silent and never
+-        // connected media, or that cannot keep up with their signalling
++        // participants that never connected media, or that cannot keep up with
++        // their signalling. Silence ends nobody: the media goes on without a
++        // message, and its connection says when it is gone
+         let stale: Vec<Pid> = self
+             .parts
+             .values()
+             .filter(|p| {
+                 !p.closed
+-                    && ((p.state < ParticipantState::Active
+-                        && now.duration_since(p.created).as_secs() > 60)
+-                        || (!p.one_shot && now.duration_since(p.last_signal).as_secs() > (PING_TIMEOUT_S as u64) * 2)
++                    && ((p.state < ParticipantState::Active && now.duration_since(p.created).as_secs() > 60)
+                         || p.signal.overflowed())
+             })
+             .map(|p| p.pid)
+@@ -916,12 +913,7 @@ impl Engine {
+                 self.close_participant(pid, pb::DisconnectReason::SignalClose, false);
+                 continue;
+             }
+-            let reason = if p.state < ParticipantState::Active {
+-                pb::DisconnectReason::JoinFailure
+-            } else {
+-                pb::DisconnectReason::SignalClose
+-            };
+-            self.close_participant(pid, reason, true);
++            self.close_participant(pid, pb::DisconnectReason::JoinFailure, true);
+         }
+         self.update_speakers(now);
+         self.update_connection_quality(now);
+diff --git a/crates/rtc/src/signal.rs b/crates/rtc/src/signal.rs
+index ca80a7176..621513eb9 100644
+--- a/crates/rtc/src/signal.rs
++++ b/crates/rtc/src/signal.rs
+@@ -15,20 +15,12 @@ use crate::request_checks::{attributes_fit, is_kept_for_servers};
+ use crate::state::{Participant, Pid};
+ 
+ impl Engine {
+-    /// A relayed keepalive (the signal node answered the ping itself).
+-    pub fn signal_alive(&mut self, pid: Pid, now: Instant) {
+-        if let Some(p) = self.parts.get_mut(&pid) {
+-            p.last_signal = now;
+-        }
+-    }
+-
+     /// Handle one request from a participant's signaling connection.
+     pub fn on_signal(&mut self, pid: Pid, req: pb::SignalRequest, now: Instant) {
+-        let Some(p) = self.parts.get_mut(&pid) else { return };
++        let Some(p) = self.parts.get(&pid) else { return };
+         if p.closed {
+             return;
+         }
+-        p.last_signal = now;
+         let Some(msg) = req.message else { return };
+         match msg {
+             Req::Offer(sd) => self.on_publisher_offer(pid, sd, now),
+diff --git a/crates/rtc/src/state.rs b/crates/rtc/src/state.rs
+index 916758aca..eba64944d 100644
+--- a/crates/rtc/src/state.rs
++++ b/crates/rtc/src/state.rs
+@@ -107,14 +107,13 @@ pub struct Participant {
+ 
+     /// last reliable data sequence received from this participant
+     pub last_reliable_seq: u32,
+-    pub last_signal: Instant,
+     pub created: Instant,
+     pub closed: bool,
+     pub hidden: bool,
+     pub dependent: bool,
+     /// egress participant or `recorder` grant (room `active_recording`)
+     pub recorder: bool,
+-    /// one-shot signalling (WHIP): no signal connection to time out
++    /// one-shot signalling (WHIP): no signal connection
+     pub one_shot: bool,
+     /// WHIP: the client's offer (patched by ICE restarts)
+     pub whip_offer: Option<String>,
+diff --git a/crates/rtc/src/tests.rs b/crates/rtc/src/tests.rs
+index 10346e722..b19eb1f1a 100644
+--- a/crates/rtc/src/tests.rs
++++ b/crates/rtc/src/tests.rs
+@@ -20,6 +20,7 @@ use crate::session::JoinParams;
+ use crate::state::{Pid, PublishedTrack, TrackKey};
+ 
+ mod assign;
++mod quiet;
+ mod sections;
+ mod shard;
+ mod timers;
+diff --git a/crates/rtc/src/tests/quiet.rs b/crates/rtc/src/tests/quiet.rs
+new file mode 100644
+index 000000000..e69dac21d
+--- /dev/null
++++ b/crates/rtc/src/tests/quiet.rs
+@@ -0,0 +1,58 @@
++//! People who send no signalling message for a long time.
++
++use super::*;
++use crate::state::ParticipantState;
++
++/// Lets `minutes` pass, second by second.
++fn pass(e: &mut Engine, from: Instant, minutes: u64) {
++    for second in 1..=minutes * 60 {
++        e.tick(from + Duration::from_secs(second));
++    }
++}
++
++fn is_there(e: &Engine, pid: Pid) -> bool {
++    e.parts.get(&pid).is_some_and(|p| !p.closed)
++}
++
++#[test]
++fn a_person_with_media_who_sends_no_message_stays() {
++    for single_pc in [false, true] {
++        let mut e = engine();
++        let start = Instant::now();
++        let a = join_with(&mut e, "r", "a", single_pc);
++        // as when the first connection for media is up
++        e.parts.get_mut(&a.pid).expect("joined").state = ParticipantState::Active;
++        pass(&mut e, start, 10);
++        assert!(is_there(&e, a.pid) && !a.signal.is_closed());
++        let left = a.signal.take_all().into_iter().any(|m| matches!(m.into_message().message, Some(Resp::Leave(_))));
++        assert!(!left);
++        // and is heard as before
++        e.on_signal(a.pid, pb::SignalRequest { message: Some(Req::Ping(7)) }, start + Duration::from_secs(600));
++        let answered = a.signal.take_all().into_iter().any(|m| matches!(m.into_message().message, Some(Resp::Pong(_))));
++        assert!(answered);
++    }
++}
++
++#[test]
++fn a_person_without_media_goes_after_a_minute_however_much_they_send() {
++    for sends in [false, true] {
++        let mut e = engine();
++        let a = join(&mut e, "r", "a");
++        let start = e.parts[&a.pid].created;
++        let _ = a.signal.take_all();
++        for second in 1..=61 {
++            assert!(is_there(&e, a.pid), "gone after {second} seconds");
++            let now = start + Duration::from_secs(second);
++            if sends {
++                e.on_signal(a.pid, pb::SignalRequest { message: Some(Req::Ping(0)) }, now);
++            }
++            e.tick(now);
++        }
++        assert!(!is_there(&e, a.pid));
++        let leave = a.signal.take_all().into_iter().find_map(|m| match m.into_message().message {
++            Some(Resp::Leave(l)) => Some(l),
++            _ => None,
++        });
++        assert_eq!(leave.expect("a reason").reason, pb::DisconnectReason::JoinFailure as i32);
++    }
++}

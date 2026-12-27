@@ -73,6 +73,9 @@ mod db_guard;
 
 use db_guard::{DbGuard, finish_all};
 
+#[path = "recordings_wiring_pg/rust_recorder.rs"]
+mod rust_recorder;
+
 const BIN: &str = env!("CARGO_BIN_EXE_achilles-server");
 const WEB_ORIGIN: &str = "http://web.allowed.test";
 const LIVEKIT_API_KEY: &str = "test-livekit-key";

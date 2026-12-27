@@ -83,6 +83,7 @@ pub(crate) fn sheet_key(key: &str) -> Option<SheetKey> {
         "state" => SheetKey::Value(ValueRule::SheetState),
         "color" => SheetKey::Value(ValueRule::Color),
         "frozenRows" | "frozenCols" => SheetKey::Value(ValueRule::Frozen),
+        "filter" => SheetKey::Value(ValueRule::Filter),
         MERGES => SheetKey::Merges,
         _ => SheetKey::List(
             LIST_KINDS

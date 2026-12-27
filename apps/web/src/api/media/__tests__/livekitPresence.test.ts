@@ -565,3 +565,107 @@ describe('presence hints in livekitSession', () => {
     await session.leave();
   });
 });
+
+describe('a raised hand and a person who joins', () => {
+  const handSends = (room: FakeRoom) =>
+    room.localParticipant.publishedData
+      .filter((d) => d.options.topic === MEDIA_TOPICS.hand)
+      .map((d) => ({ body: JSON.parse(decoder.decode(d.payload)) as unknown, to: d.options.destinationIdentities }));
+  const ask = (room: FakeRoom, participant: FakeParticipant | undefined, from: string): void =>
+    room.emit(RoomEvent.DataReceived, presencePayload({ ask: true }), participant, undefined, MEDIA_TOPICS.hand, undefined, from);
+
+  it('asks the room who has a hand up once it has connected', async () => {
+    const session = await createLiveKitAdapter().connect(baseOptions);
+    expect(handSends(FakeRoom.lastInstance!)).toEqual([{ body: { ask: true }, to: undefined }]);
+    await session.leave();
+  });
+
+  // A reload the server heard no leave for: the new session keeps the identity, so no join event fires here.
+  it('answers the ask of a joiner it already knows, with no join event for the new session', async () => {
+    const session = await createLiveKitAdapter().connect(baseOptions);
+    const room = FakeRoom.lastInstance!;
+    const guest = new FakeParticipant('guest-1');
+    room.remoteParticipants.set(guest.identity, guest);
+    room.emit(RoomEvent.ParticipantConnected, guest);
+    await session.setHandRaised(true);
+    const before = handSends(room).length;
+    ask(room, guest, 'guest-1');
+    expect(handSends(room).slice(before)).toEqual([{ body: { raised: true }, to: ['guest-1'] }]);
+    await session.leave();
+  });
+
+  it('answers an ask from someone not listed yet, and only while its own hand is up', async () => {
+    const session = await createLiveKitAdapter().connect(baseOptions);
+    const room = FakeRoom.lastInstance!;
+    const connected = handSends(room).length;
+    ask(room, undefined, 'guest-2');
+    expect(handSends(room)).toHaveLength(connected);
+    await session.setHandRaised(true);
+    const before = handSends(room).length;
+    ask(room, undefined, 'guest-2');
+    expect(handSends(room).slice(before)).toEqual([{ body: { raised: true }, to: ['guest-2'] }]);
+    await session.leave();
+  });
+
+  // A page asks right after its own connect, when its hand is down: the hand of its earlier session must go.
+  it('takes the hand of a person down when that person asks, and shows a hand raised after the ask', async () => {
+    const session = await createLiveKitAdapter().connect(baseOptions);
+    const room = FakeRoom.lastInstance!;
+    const guest = new FakeParticipant('guest-1');
+    room.remoteParticipants.set(guest.identity, guest);
+    room.emit(RoomEvent.ParticipantConnected, guest);
+    const raise = (): void =>
+      room.emit(RoomEvent.DataReceived, presencePayload({ raised: true }), guest, undefined, MEDIA_TOPICS.hand);
+    const guestHand = () => session.getSnapshot().participants.find((p) => p.identity === 'guest-1')?.handRaised;
+    raise();
+    expect(guestHand()).toBe(true);
+    ask(room, guest, 'guest-1');
+    expect(guestHand()).toBe(false);
+    raise();
+    expect(guestHand()).toBe(true);
+    await session.leave();
+  });
+
+  it('keeps an answer that arrives before its sender is listed', async () => {
+    const session = await createLiveKitAdapter().connect(baseOptions);
+    const room = FakeRoom.lastInstance!;
+    room.emit(RoomEvent.DataReceived, presencePayload({ raised: true }), undefined, undefined, MEDIA_TOPICS.hand, undefined, 'guest-1');
+    const guest = new FakeParticipant('guest-1');
+    room.remoteParticipants.set(guest.identity, guest);
+    room.emit(RoomEvent.ParticipantConnected, guest);
+    expect(session.getSnapshot().participants.find((p) => p.identity === 'guest-1')?.handRaised).toBe(true);
+    await session.leave();
+  });
+
+  // A second tab of the same person, or a recorder: neither may lower a hand here or get an answer.
+  it('ignores an ask from its own identity and from a recorder', async () => {
+    const session = await createLiveKitAdapter().connect(baseOptions);
+    const room = FakeRoom.lastInstance!;
+    await session.setHandRaised(true);
+    const before = handSends(room).length;
+    ask(room, undefined, baseOptions.identity);
+    ask(room, undefined, 'EG_recorder');
+    expect(handSends(room)).toHaveLength(before);
+    expect(session.getSnapshot().participants.find((p) => p.isLocal)?.handRaised).toBe(true);
+    await session.leave();
+  });
+
+  it('ignores a message on the hand topic that is not JSON', async () => {
+    const session = await createLiveKitAdapter().connect(baseOptions);
+    const room = FakeRoom.lastInstance!;
+    const guest = new FakeParticipant('guest-1');
+    room.remoteParticipants.set(guest.identity, guest);
+    room.emit(RoomEvent.ParticipantConnected, guest);
+    room.emit(RoomEvent.DataReceived, presencePayload({ raised: true }), guest, undefined, MEDIA_TOPICS.hand);
+    await session.setHandRaised(true);
+    const before = handSends(room).length;
+    let notified = 0;
+    session.subscribe(() => notified++);
+    const broken = new TextEncoder().encode('{"ask":');
+    expect(() => room.emit(RoomEvent.DataReceived, broken, guest, undefined, MEDIA_TOPICS.hand, undefined, 'guest-1')).not.toThrow();
+    expect(notified).toBe(0);
+    expect(handSends(room)).toHaveLength(before);
+    expect(session.getSnapshot().participants.find((p) => p.identity === 'guest-1')?.handRaised).toBe(true);
+    await session.leave();
+  });
+});

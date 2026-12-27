@@ -2,6 +2,22 @@
 //! A child of `service`, so it reaches the service's private helpers without widening them.
 
 use super::*;
+use crate::orphan_keys::enqueue_orphan_key;
+
+/// Long enough for a commit whose answer was lost to reach the database, and for a write that
+/// failed or timed out to arrive in the store.
+const ORPHAN_DRAIN_DELAY: Duration = Duration::from_secs(3600);
+
+/// Which of the three writes this is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ReadyWrite {
+    /// Reserves nothing. An id that a ready blob has is answered with that blob.
+    Trusted,
+    /// Like `Trusted`, and reserves the size.
+    Reserved,
+    /// Reserves the size. An id that any blob has is a conflict.
+    New,
+}
 
 impl BlobService {
     /// Stores `bytes` as a ready blob under `id`, for trusted server-side writes such as seed-dev.
@@ -19,14 +35,15 @@ impl BlobService {
         content_type: &str,
         bytes: Bytes,
     ) -> Result<Blob, BlobError> {
-        self.create_ready_inner(caller, id, filename, content_type, bytes, false)
+        let write = ReadyWrite::Trusted;
+        self.create_ready_inner(caller, id, filename, content_type, bytes, write)
             .await
     }
 
     /// Like [`BlobService::create_ready`], but reserves the blob's size against the organization
     /// quota for one hour in the same transaction as the insert. The bytes go to S3 first with no
     /// database connection held; on a reserve or database error the transaction rolls back, the
-    /// object is deleted best-effort, and the error is returned.
+    /// object is deleted, or left to the orphan drain when that fails, and the error is returned.
     pub async fn create_ready_with_quota(
         &self,
         caller: &Caller,
@@ -35,7 +52,24 @@ impl BlobService {
         content_type: &str,
         bytes: Bytes,
     ) -> Result<Blob, BlobError> {
-        self.create_ready_inner(caller, id, filename, content_type, bytes, true)
+        let write = ReadyWrite::Reserved;
+        self.create_ready_inner(caller, id, filename, content_type, bytes, write)
+            .await
+    }
+
+    /// Like [`BlobService::create_ready_with_quota`], but the id must be unused: a blob that has
+    /// it, in any state, organization or owner, is a conflict and stays as it is. `Ok` means that
+    /// this call stored the blob.
+    pub async fn create_new_ready_with_quota(
+        &self,
+        caller: &Caller,
+        id: Uuid,
+        filename: &str,
+        content_type: &str,
+        bytes: Bytes,
+    ) -> Result<Blob, BlobError> {
+        let write = ReadyWrite::New;
+        self.create_ready_inner(caller, id, filename, content_type, bytes, write)
             .await
     }
 
@@ -46,7 +80,7 @@ impl BlobService {
         filename: &str,
         content_type: &str,
         bytes: Bytes,
-        reserve_quota: bool,
+        write: ReadyWrite,
     ) -> Result<Blob, BlobError> {
         let org = caller.org()?;
         let subject = caller.subject()?;
@@ -54,7 +88,9 @@ impl BlobService {
         let audit_ctx = caller.audit_context()?;
 
         match self.load_row(caller.org_id, id).await {
-            Ok(row) if row.status == BlobStatus::Ready => return row.into_blob(),
+            Ok(row) if write != ReadyWrite::New && row.status == BlobStatus::Ready => {
+                return row.into_blob();
+            }
             Ok(_) => return Err(BlobError::Conflict),
             Err(BlobError::NotFound) => {}
             Err(err) => return Err(err),
@@ -106,14 +142,21 @@ impl BlobService {
         .await
         {
             Ok(Ok(())) => {}
-            Ok(Err(err)) => return Err(BlobError::Upstream(err.to_string())),
-            Err(_elapsed) => return Err(BlobError::Timeout),
+            // The object may still arrive, so its key is queued rather than deleted now.
+            Ok(Err(err)) => {
+                self.queue_or_warn(&key).await;
+                return Err(BlobError::Upstream(err.to_string()));
+            }
+            Err(_elapsed) => {
+                self.queue_or_warn(&key).await;
+                return Err(BlobError::Timeout);
+            }
         }
 
         let mut tx = match achilles_db::begin_request(&self.pool).await {
             Ok(tx) => tx,
             Err(err) => {
-                self.best_effort_delete(&key).await;
+                self.discard_object(&key).await;
                 return Err(err.into());
             }
         };
@@ -148,28 +191,33 @@ impl BlobService {
             Ok(row) => row,
             Err(err) => {
                 drop(tx);
-                self.best_effort_delete(&key).await;
+                self.discard_object(&key).await;
                 return Err(BlobError::from(err));
             }
         };
         let Some(row) = inserted else {
             // A row with this id appeared after the lookup: keep its state, drop this copy.
             drop(tx);
-            self.best_effort_delete(&key).await;
+            self.discard_object(&key).await;
+            if write == ReadyWrite::New {
+                return Err(BlobError::Conflict);
+            }
             let raced = self.load_row(caller.org_id, id).await?;
-            raced.ensure_served()?;
+            if raced.status != BlobStatus::Ready {
+                return Err(BlobError::Conflict);
+            }
             return raced.into_blob();
         };
         let stored = match row_to_stored(&row) {
             Ok(stored) => stored,
             Err(err) => {
                 drop(tx);
-                self.best_effort_delete(&key).await;
+                self.discard_object(&key).await;
                 return Err(err);
             }
         };
 
-        if reserve_quota {
+        if write != ReadyWrite::Trusted {
             let reserved = self
                 .quota_guard
                 .reserve(
@@ -182,7 +230,7 @@ impl BlobService {
                 .await;
             if let Err(err) = reserved {
                 drop(tx);
-                self.best_effort_delete(&key).await;
+                self.discard_object(&key).await;
                 return Err(err);
             }
         }
@@ -225,13 +273,35 @@ impl BlobService {
         };
         if let Err(err) = audited {
             drop(tx);
-            self.best_effort_delete(&key).await;
+            self.discard_object(&key).await;
             return Err(err);
         }
-        if let Err(err) = tx.commit().await {
-            self.best_effort_delete(&key).await;
+        // The commit may have reached the database although its answer is lost, so the object is
+        // not deleted here: the orphan drain deletes it only when no row names it.
+        if let Err(err) = self.commit_through_seam(tx).await {
+            self.queue_or_warn(&key).await;
             return Err(BlobError::from(err));
         }
         stored.into_blob()
+    }
+
+    /// Removes the object of this call, which no row will name.
+    async fn discard_object(&self, key: &str) {
+        if !self.best_effort_delete(key).await {
+            self.queue_or_warn(key).await;
+        }
+    }
+
+    async fn queue_or_warn(&self, key: &str) {
+        if let Err(error) = self.queue_orphan_key(key).await {
+            tracing::warn!(key, %error, "queueing a stored object failed");
+        }
+    }
+
+    async fn queue_orphan_key(&self, key: &str) -> Result<(), BlobError> {
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
+        enqueue_orphan_key(&mut tx, key, None, ORPHAN_DRAIN_DELAY).await?;
+        tx.commit().await?;
+        Ok(())
     }
 }

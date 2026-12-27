@@ -43,6 +43,7 @@ import { handleAddConference, handleAddOccurrenceConference, handleRemoveConfere
 import { handleRemoveFromCalendar } from './handlers/calendarEventRemovals';
 import { handlePropose, handleRsvp } from './handlers/calendarRsvp';
 import { startReminderClock } from './calendarReminders';
+import { MAX_MULTIPART_BYTES } from './multipartStore';
 import {
   handleFreeBusy,
   handleUserAvailability,
@@ -376,6 +377,7 @@ export function buildDemoMe(user: FixtureUser, capabilities: readonly string[] =
     capabilities: [...capabilities],
     // The demo door always has storage; its handlers enforce this same limit (handlers/blobs).
     maxUploadBytes: MAX_SIZE_BYTES,
+    maxMultipartUploadBytes: MAX_MULTIPART_BYTES,
     isStorageConfigured: true,
   };
 }
@@ -553,6 +555,7 @@ export const contractFetch: DemoFetch = createDemoFetchWithStore(contractStore, 
     'contacts.groups',
     'docs.comments',
     'docs.versions',
+    'drive.versions',
     // W3-5: the contract server runs a noop media plane, so it lists meetings; the demo matches it.
     'meetings',
     // W3-6: lobby and host controls, listed with meetings.
@@ -560,7 +563,9 @@ export const contractFetch: DemoFetch = createDemoFetchWithStore(contractStore, 
     // Meeting recordings, listed exactly when meetings is (the contract server runs Egress enabled).
     'meetings.recording',
     'notifications',
+    'slides.comments',
     'approvals', 'tasks',
+    // W4-2w: Spaces, settings and assets, listed as the server lists it.
     'workspace',
   ],
   browserSession: false,

@@ -5,6 +5,7 @@
 
 mod extract;
 pub(crate) mod handlers;
+pub(crate) mod multipart;
 
 use std::sync::Arc;
 
@@ -66,5 +67,18 @@ pub(crate) fn router() -> Router<BlobState> {
         )
         .route("/v1/blobs/{id}/complete", post(handlers::complete_blob))
         .route("/v1/blobs/{id}/download", get(handlers::download_blob))
+        .route(
+            "/v1/blobs/multipart",
+            get(multipart::no_such_upload).delete(multipart::no_such_upload),
+        )
+        .route(
+            "/v1/blobs/multipart/{id}",
+            get(multipart::status).delete(multipart::abort),
+        )
+        .route("/v1/blobs/multipart/{id}/parts", post(multipart::part_urls))
+        .route(
+            "/v1/blobs/multipart/{id}/complete",
+            post(multipart::complete),
+        )
         .layer(axum::extract::DefaultBodyLimit::max(MAX_BODY_BYTES))
 }

@@ -1,4 +1,6 @@
 // The contract of the document model. Positions are 1-based live row and column numbers.
+import type { StoredFilter } from './filterRule';
+import type { FilterCondition, SheetFilter } from './filterTypes';
 
 /** The style table's value, docs/sheets.md "Styles". Flags are only ever `true`. */
 export interface SheetStyle {
@@ -59,6 +61,8 @@ export interface RawSheet {
   cells: ReadonlyMap<string, StoredCell>;
   cellStyles: ReadonlyMap<string, string>;
   merges: ReadonlyMap<string, string>;
+  /** Absent also for a stored value that is no filter. */
+  filter?: StoredFilter;
 }
 
 export interface RawWorkbook {
@@ -107,6 +111,8 @@ export interface SheetView {
   readonly merges: readonly Area[];
   /** The smallest area with every cell that has a content or an own style, and every merge. */
   usedArea(): Area | null;
+  /** By rule R10; the same object while nothing about it changed. */
+  filter(): SheetFilter | null;
 }
 
 /** Gives the view of a sheet of the workbook, or undefined. */
@@ -149,7 +155,11 @@ export type Refusal =
   | 'lastVisibleSheet'
   | 'arrayFormula'
   /** The action would take, or write over, only a part of a merge. */
-  | 'mergeCut';
+  | 'mergeCut'
+  /** A sort has a merged cell in its area. */
+  | 'merged'
+  /** The condition breaks a rule or a limit of a filter, or its column has no filter. */
+  | 'filter';
 
 export type ActionResult =
   | { done: true; sheet?: string }
@@ -176,11 +186,17 @@ export type StyleChange = {
 
 export interface SheetActions {
   setCells(sheet: string, cells: readonly (readonly [row: number, col: number, value: StoredCell | null])[]): ActionReturn;
-  setStyle(sheet: string, area: Area, change: StyleChange): ActionReturn;
-  clearFormat(sheet: string, area: Area): ActionReturn;
+  setStyle(sheet: string, area: Area | readonly Area[], change: StyleChange): ActionReturn;
+  clearFormat(sheet: string, area: Area | readonly Area[]): ActionReturn;
   insertRows(sheet: string, before: number, count: number): ActionReturn;
   insertCols(sheet: string, before: number, count: number): ActionReturn;
   deleteRows(sheet: string, from: number, to: number): ActionReturn;
+  /** Rows of several areas at once, one step to undo. */
+  deleteRowAreas(sheet: string, areas: readonly Area[]): ActionReturn;
+  /** A new filter without conditions, or none. `open`: rows added below the last one belong to it. */
+  setFilter(sheet: string, area: Area | null, open?: boolean): ActionReturn;
+  /** Changes the condition of one column of the filter there is when its turn comes. */
+  setFilterColumn(sheet: string, col: number, condition: FilterCondition | null): ActionReturn;
   deleteCols(sheet: string, from: number, to: number): ActionReturn;
   resizeRows(sheet: string, from: number, to: number, size: number | null): ActionReturn;
   resizeCols(sheet: string, from: number, to: number, size: number | null): ActionReturn;
@@ -200,6 +216,21 @@ export interface SheetActions {
   colorSheet(id: string, color: string | null): ActionReturn;
   setSheetState(id: string, state: 'visible' | 'hidden'): ActionReturn;
   moveCells(sheet: string, area: Area, toSheet: string, row: number, col: number): ActionReturn;
+  /**
+   * Each row of the area gets what another row of it had: row `i`, counted from 0, gets row
+   * `order[i]`, contents and shown styles, inside the columns of the area. A formula is written as a
+   * copy to its new row would be; references to the area stay where they are. Sizes and hidden rows
+   * stay. A merge in the area, or an array formula over more than one row of it, refuses the sort.
+   *
+   * It is one step to undo, and a large one is written in parts. After every part the rows of the
+   * area hold the rows there were, in some order: a sort that stops half-way loses and doubles
+   * nothing. Only a row too wide for one part may be cut through, with one other row.
+   *
+   * It goes by the ids of the rows and columns: what another person inserts meanwhile stays where it
+   * is, a row they delete takes what it shows, and an edit of theirs goes with the row shown where
+   * they made it. Undo puts back what the sort wrote over, their edits at those places among it.
+   */
+  sortRows(sheet: string, area: Area, order: readonly number[]): ActionReturn;
 }
 
 export interface SheetModelOptions {

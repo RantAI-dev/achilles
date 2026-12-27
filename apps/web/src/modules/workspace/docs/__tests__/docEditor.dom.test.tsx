@@ -82,6 +82,25 @@ describe('the text', () => {
     expect(text().textContent).toBe('Launch is in November');
   }, 20000);
 
+  it('lets a viewer write the moment the role is raised, on the text already open', async () => {
+    const doc = await opened({ before: (h) => h.room.setRole(ALEX_ID, 'viewer') });
+    const held = text();
+    const toolbar = () => screen.queryByRole('toolbar', { name: 'Text formatting' });
+    expect(status()).toBe('View only');
+    expect(toolbar() === null).toBe(true);
+    held.focus();
+    act(() => doc.h.room.setRole(ALEX_ID, 'editor'));
+    await doc.settle();
+    expect(status()).toBe('Saved');
+    expect(toolbar() === null).toBe(false);
+    expect(text() === held).toBe(true);
+    expect(document.activeElement === held).toBe(true);
+    expect(held.getAttribute('contenteditable')).toBe('true');
+    typeAtEnd(', on the 12th');
+    await doc.settle();
+    expect(linesOf(doc.h.room.doc)).toEqual(['Launch is in November, on the 12th']);
+  }, 20000);
+
   it('takes the text away when the document can no longer be read', async () => {
     const doc = await opened();
     act(() => doc.h.room.setRole(ALEX_ID, null));

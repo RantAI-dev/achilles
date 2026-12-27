@@ -1,7 +1,10 @@
 //! Office formats and their import size presets (docs/ARCHITECTURE.md §4.6).
 
-/// The most entries one archive may carry, whatever the format.
+/// The most entries a Word or Excel archive may carry.
 pub const MAX_ZIP_ENTRIES: usize = 2_000;
+
+/// A slide with notes takes four entries, so the largest deck of docs/slides.md takes 4,510.
+const MAX_PPTX_ENTRIES: usize = 5_000;
 
 const MIB: u64 = 1_048_576;
 
@@ -57,10 +60,15 @@ impl OfficeFormat {
                 max_decompressed_bytes: 100 * MIB,
                 max_entries: MAX_ZIP_ENTRIES,
             },
-            Self::Xlsx | Self::Pptx => ZipLimits {
+            Self::Xlsx => ZipLimits {
                 max_compressed_bytes: 50 * MIB,
                 max_decompressed_bytes: 200 * MIB,
                 max_entries: MAX_ZIP_ENTRIES,
+            },
+            Self::Pptx => ZipLimits {
+                max_compressed_bytes: 50 * MIB,
+                max_decompressed_bytes: 200 * MIB,
+                max_entries: MAX_PPTX_ENTRIES,
             },
             Self::Csv => ZipLimits {
                 max_compressed_bytes: 10 * MIB,
@@ -101,8 +109,12 @@ mod tests {
         }
         assert_eq!(OfficeFormat::Csv.limits().max_compressed_bytes, 10 * MIB);
         assert_eq!(OfficeFormat::Csv.limits().max_decompressed_bytes, 10 * MIB);
-        for format in [OfficeFormat::Docx, OfficeFormat::Xlsx, OfficeFormat::Pptx] {
-            assert_eq!(format.limits().max_entries, 2_000);
+        for (format, entries) in [
+            (OfficeFormat::Docx, 2_000),
+            (OfficeFormat::Xlsx, 2_000),
+            (OfficeFormat::Pptx, 5_000),
+        ] {
+            assert_eq!(format.limits().max_entries, entries);
             assert!(format.is_zip());
         }
         assert!(!OfficeFormat::Csv.is_zip());

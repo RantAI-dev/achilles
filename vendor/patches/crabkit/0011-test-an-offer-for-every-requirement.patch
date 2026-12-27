@@ -1,0 +1,172 @@
+diff --git a/crates/rtc/src/tests.rs b/crates/rtc/src/tests.rs
+index baca892a5..38d4da61e 100644
+--- a/crates/rtc/src/tests.rs
++++ b/crates/rtc/src/tests.rs
+@@ -20,6 +20,7 @@ use crate::session::JoinParams;
+ use crate::state::{Pid, PublishedTrack, TrackKey};
+ 
+ mod assign;
++mod sections;
+ 
+ fn config(limit: crabkit_config::LimitConfig) -> Rc<EngineConfig> {
+     let provider = str0m::crypto::from_feature_flags();
+diff --git a/crates/rtc/src/tests/sections.rs b/crates/rtc/src/tests/sections.rs
+new file mode 100644
+index 000000000..3ac0268a5
+--- /dev/null
++++ b/crates/rtc/src/tests/sections.rs
+@@ -0,0 +1,32 @@
++//! Which section of a client with one connection carries which track, from one offer to the next.
++
++use super::*;
++
++/// The sections the engine asked for since the last call: (sound, pictures) for each time.
++fn asked(q: &crate::SignalQueue) -> Vec<(u32, u32)> {
++    let messages = q.take_all().into_iter().map(|m| m.into_message().message);
++    messages
++        .filter_map(|m| match m {
++            Some(Resp::MediaSectionsRequirement(r)) => Some((r.num_audios, r.num_videos)),
++            _ => None,
++        })
++        .collect()
++}
++
++/// A client that comes back always offers, whether or not it has seen what the engine asked for.
++#[test]
++fn a_track_whose_requirement_was_lost_gets_a_section_after_the_next_offer() {
++    let mut e = engine();
++    let a = join_with(&mut e, "r", "a", true);
++    let b = join(&mut e, "r", "b");
++    let now = Instant::now();
++    let sub = e.sub_id(a.pid);
++    add_down(&mut e, sub, &b, 1, now);
++    assert_eq!(asked(&a.signal), [(1, 0)], "this one is lost with its connection");
++    let back = connect(&mut e, "r", "a", true, true);
++    assert_eq!(back.pid, a.pid);
++    assert!(offer_sections(&mut e, sub, &[], now).is_empty());
++    e.process(now);
++    assert_eq!(asked(&back.signal), [(1, 0)]);
++    assert_eq!(offer_sections(&mut e, sub, &[(Mid::from("5"), true)], now), [("5".to_owned(), "TR_1".to_owned())]);
++}
+diff --git a/crates/rtc/tests/two_clients_over_udp.rs b/crates/rtc/tests/two_clients_over_udp.rs
+index a04b9021c..4bd48ee6d 100644
+--- a/crates/rtc/tests/two_clients_over_udp.rs
++++ b/crates/rtc/tests/two_clients_over_udp.rs
+@@ -69,8 +69,13 @@ struct Client {
+     addr: SocketAddr,
+     rtc: Rtc,
+     pending: Option<SdpPendingOffer>,
+-    /// m-lines the engine asked for and this client has not offered yet
+-    wanted: pb::MediaSectionsRequirement,
++    /// m-lines the engine asked for and this client has not offered yet. The engine may ask for
++    /// none: then it wants an offer with the m-lines that are there.
++    wanted: Option<pb::MediaSectionsRequirement>,
++    /// every requirement that came: (audio, video)
++    asked: Vec<(u32, u32)>,
++    /// an m-line that no track takes in these tests
++    unused: Option<Mid>,
+     next_timeout: Instant,
+     /// every update about a participant, the latest last
+     others: Vec<pb::ParticipantInfo>,
+@@ -116,7 +121,9 @@ impl Client {
+             addr,
+             rtc,
+             pending: None,
+-            wanted: Default::default(),
++            wanted: None,
++            asked: Vec::new(),
++            unused: None,
+             next_timeout: now,
+             others: Vec::new(),
+             received: Vec::new(),
+@@ -142,6 +149,16 @@ impl Client {
+         out
+     }
+ 
++    /// The first offer of a browser that joins to listen: the data channel, and three m-lines of
++    /// each kind that wait for a track.
++    fn listen(&mut self) {
++        let mids = self.offer(|api| {
++            api.add_channel("_reliable".into());
++            add_receivers(api, 3, 3)
++        });
++        self.unused = mids.last().copied();
++    }
++
+     fn latest(&self, identity: &str) -> Option<&pb::ParticipantInfo> {
+         self.others.iter().rev().find(|p| p.identity == identity)
+     }
+@@ -164,20 +181,26 @@ impl Client {
+                     self.rtc.sdp_api().accept_answer(pending, answer).expect("accept answer");
+                 }
+                 Some(Resp::MediaSectionsRequirement(r)) => {
+-                    self.wanted.num_audios += r.num_audios;
+-                    self.wanted.num_videos += r.num_videos;
++                    self.asked.push((r.num_audios, r.num_videos));
++                    let wanted = self.wanted.get_or_insert_default();
++                    wanted.num_audios += r.num_audios;
++                    wanted.num_videos += r.num_videos;
+                 }
+                 Some(Resp::Update(u)) => self.others.extend(u.participants),
+                 _ => {}
+             }
+         }
+-        if self.wanted != Default::default() && self.pending.is_none() {
+-            let want = std::mem::take(&mut self.wanted);
++        // livekit-client offers again on every requirement (`RTCEngine.onMediaSectionsRequirement`)
++        if self.pending.is_none()
++            && let Some(want) = self.wanted.take()
++        {
++            let unused = self.unused;
+             self.offer(|api| {
+-                for (kind, n) in [(MediaKind::Audio, want.num_audios), (MediaKind::Video, want.num_videos)] {
+-                    for _ in 0..n {
+-                        api.add_media(kind, Direction::RecvOnly, None, None, None);
+-                    }
++                add_receivers(api, want.num_audios, want.num_videos);
++                if let (0, 0, Some(mid)) = (want.num_audios, want.num_videos, unused) {
++                    // str0m makes no offer without a change: this one leaves everything as it was
++                    api.set_direction(mid, Direction::Inactive);
++                    api.set_direction(mid, Direction::RecvOnly);
+                 }
+             });
+         }
+@@ -269,6 +292,12 @@ impl Client {
+     }
+ }
+ 
++fn add_receivers(api: &mut SdpApi, audios: u32, videos: u32) -> Vec<Mid> {
++    let kinds = [(MediaKind::Audio, audios), (MediaKind::Video, videos)];
++    let each = kinds.into_iter().flat_map(|(kind, n)| (0..n).map(move |_| kind));
++    each.map(|kind| api.add_media(kind, Direction::RecvOnly, None, None, None)).collect()
++}
++
+ struct Publication {
+     mic: Mid,
+     /// the camera or the screen, whichever is on
+@@ -384,6 +413,25 @@ fn one_publishes_leaves_and_comes_back_and_the_other_follows() {
+     });
+ }
+ 
++/// The listener has m-lines enough for the first track, so the engine asks for none and waits for
++/// an offer all the same.
++#[test]
++fn a_track_takes_a_media_section_that_was_offered_in_advance() {
++    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
++    tokio::task::LocalSet::new().block_on(&rt, async {
++        let shard = shard();
++        let mut tom = Client::join(&shard.engine, "tom").await;
++        tom.listen();
++        let mut maya = Client::join(&shard.engine, "maya").await;
++        until("tom is answered", &mut maya, &mut tom, |_, t| t.pending.is_none()).await;
++        let mut publication = maya.publish();
++        until("both connect", &mut maya, &mut tom, |m, t| m.rtc.is_connected() && t.rtc.is_connected()).await;
++        publication.next = Instant::now();
++        tom_hears_and_sees(&mut maya, &mut tom, &mut publication).await;
++        assert_eq!(tom.asked, [(0, 0)], "nothing was missing");
++    });
++}
++
+ #[test]
+ fn one_stops_the_camera_talks_on_and_shares_a_screen() {
+     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();

@@ -313,3 +313,40 @@ fn the_xml_namespace_finds_the_attributes_of_its_prefix() {
     let element = next_start(&mut reader).unwrap();
     assert_eq!(element.attr_in(namespace::XML, "space"), Some("preserve"));
 }
+
+/// A part with `count` attributes in all, one of them a namespace declaration.
+fn with_attributes(count: usize) -> String {
+    let element = |carried: usize| -> String {
+        let attributes: String = (0..carried).map(|at| format!(" a{at}=''")).collect();
+        format!("<e{attributes}/>")
+    };
+    let rest = count - 1;
+    format!(
+        "<r xmlns:n='urn:n'>{}{}</r>",
+        element(100).repeat(rest / 100),
+        element(rest % 100)
+    )
+}
+
+fn read_through(xml: &str) -> Result<(), OfficeError> {
+    let mut reader = XmlReader::new(xml.as_bytes(), &[])?;
+    while reader.next_node()? != Node::Eof {}
+    Ok(())
+}
+
+#[test]
+fn the_attributes_of_a_part_are_limited() {
+    assert_eq!(read_through(&with_attributes(2_000_000)), Ok(()));
+    let error = read_through(&with_attributes(2_000_001)).unwrap_err();
+    assert_eq!(error, OfficeError::PayloadTooLarge);
+    assert_eq!(error.status(), 413);
+    assert_eq!(error.code(), "payload_too_large");
+}
+
+#[test]
+fn the_attributes_in_a_skipped_element_are_limited() {
+    let xml = with_attributes(2_000_001);
+    let mut reader = XmlReader::new(xml.as_bytes(), &[]).unwrap();
+    next_start(&mut reader).unwrap();
+    assert_eq!(reader.skip(), Err(OfficeError::PayloadTooLarge));
+}

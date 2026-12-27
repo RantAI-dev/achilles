@@ -3,15 +3,14 @@ import { Button } from '../ui/button';
 import type { VersionHistory } from './useVersionHistory';
 import { VersionNameForm } from './VersionNameForm';
 import { VersionNotices } from './VersionNotices';
-import { VERSION_TEXT } from './versionText';
 
 /** What the last action on a document's history did. */
 export const VersionMessages: React.FC<{ history: VersionHistory }> = ({ history }) => {
-  const { restored, problem, naming } = history;
+  const { restored, problem, naming, words } = history;
   const formHere = naming?.from === 'message';
   return (
     <VersionNotices
-      done={restored && (restored.name ? VERSION_TEXT.restoredNamed(restored.name) : VERSION_TEXT.restored)}
+      done={restored && (restored.name ? words.restoredNamed(restored.name) : words.restored)}
       problem={problem}
       action={
         restored?.nameIt && !formHere && (

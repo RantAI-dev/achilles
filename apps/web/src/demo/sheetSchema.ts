@@ -2,6 +2,7 @@
 import * as Y from 'yjs';
 import { MAX_BATCH_LEVELS } from '../modules/workspace/sheets/model/limits';
 import { isId } from '../modules/workspace/sheets/model/tokens';
+import { isFilter } from './sheetFilter';
 import {
   isCellEntry,
   isCellKey,
@@ -58,6 +59,7 @@ const SHEET_VALUES: ReadonlyMap<string, ValueRule> = new Map([
   ['color', isColor],
   ['frozenRows', isFrozen],
   ['frozenCols', isFrozen],
+  ['filter', isFilter],
 ]);
 
 /** A shared type the schema holds under `sheets`. Structure is never deleted. */

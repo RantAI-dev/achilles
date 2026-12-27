@@ -1,0 +1,591 @@
+diff --git a/crates/rtc/src/engine.rs b/crates/rtc/src/engine.rs
+index 890341581..d44f9129c 100644
+--- a/crates/rtc/src/engine.rs
++++ b/crates/rtc/src/engine.rs
+@@ -171,6 +171,8 @@ pub struct Engine {
+     tcp_conns: FxHashMap<(SocketAddr, SocketAddr), crate::queue::LocalQueue<Vec<u8>>>,
+     tcp_addr_map: FxHashMap<(SocketAddr, SocketAddr), PcId>,
+     pub(crate) last_quality: Instant,
++    /// when the last tick was: the time where none is passed on
++    pub(crate) last_tick: Instant,
+     /// server-initiated RPCs awaiting a response, by request id
+     pub(crate) rpc_pending: FxHashMap<String, crate::features::PendingRpc>,
+ }
+@@ -229,6 +231,7 @@ impl Engine {
+             tcp_conns: FxHashMap::default(),
+             tcp_addr_map: FxHashMap::default(),
+             last_quality: Instant::now(),
++            last_tick: Instant::now(),
+             rpc_pending: FxHashMap::default(),
+         })
+     }
+diff --git a/crates/rtc/src/forward.rs b/crates/rtc/src/forward.rs
+index c41709461..c938a8b1a 100644
+--- a/crates/rtc/src/forward.rs
++++ b/crates/rtc/src/forward.rs
+@@ -571,6 +571,7 @@ impl Engine {
+             data_tokens: (crate::data::DATA_BURST_BYTES, now),
+             last_reliable_seq: 0,
+             created: now,
++            heard_at: now,
+             closed: false,
+             hidden: false,
+             dependent: false,
+diff --git a/crates/rtc/src/left.rs b/crates/rtc/src/left.rs
+new file mode 100644
+index 000000000..9bf5f61c4
+--- /dev/null
++++ b/crates/rtc/src/left.rs
+@@ -0,0 +1,103 @@
++//! Who left a room while somebody was away. What was sent on a signal connection that is gone may
++//! not have arrived, so a client that comes back is told once more who left meanwhile. The full
++//! update after that says only who is there.
++
++use std::collections::VecDeque;
++use std::time::{Duration, Instant};
++
++use crabkit_proto as pb;
++use pb::participant_info::State;
++
++use crate::engine::Engine;
++use crate::state::Pid;
++
++/// The last message of a client may have waited on its way while nothing reached the client any
++/// more. So it is told of those who left up to this long before (as LiveKit does).
++pub(crate) const LOOK_BACK: Duration = Duration::from_secs(3);
++/// More than this many are not remembered, the oldest go first (as in LiveKit).
++pub(crate) const MOST: usize = 128;
++
++struct Left {
++    /// when the others were told
++    at: Instant,
++    sid: String,
++    identity: String,
++    version: u32,
++    /// when the others were told of the next session with this identity
++    is_back: Option<Instant>,
++}
++
++/// Those who left a room, oldest first, for as long as somebody there may not know it.
++#[derive(Default)]
++pub struct WhoLeft(VecDeque<Left>);
++
++/// All that is said of somebody who is gone.
++fn gone(sid: &str, identity: &str, version: u32) -> pb::ParticipantInfo {
++    pb::ParticipantInfo {
++        sid: sid.into(),
++        identity: identity.into(),
++        version,
++        state: State::Disconnected as i32,
++        ..Default::default()
++    }
++}
++
++impl WhoLeft {
++    /// The others in the room are told this at `now`.
++    pub(crate) fn note(&mut self, infos: &[pb::ParticipantInfo], now: Instant) {
++        for info in infos {
++            if info.state() == State::Disconnected {
++                if self.0.len() == MOST {
++                    self.0.pop_front();
++                }
++                let (sid, identity) = (info.sid.clone(), info.identity.clone());
++                self.0.push_back(Left { at: now, sid, identity, version: info.version, is_back: None });
++            } else {
++                for left in self.0.iter_mut().filter(|l| l.identity == info.identity) {
++                    left.is_back.get_or_insert(now);
++                }
++            }
++        }
++    }
++
++    /// Those of whom a client that was last heard at `heard` may not know that they left. Who came
++    /// back before that is there for the client, which may go by the identity.
++    fn missed(&self, heard: Instant) -> impl Iterator<Item = &Left> {
++        self.0.iter().filter(move |l| l.at + LOOK_BACK >= heard && l.is_back.is_none_or(|at| at > heard))
++    }
++
++    /// Everybody in the room was heard at `heard` or later.
++    fn forget_before(&mut self, heard: Instant) {
++        self.0.retain(|l| l.at + LOOK_BACK >= heard);
++    }
++
++    #[cfg(test)]
++    pub(crate) fn len(&self) -> usize {
++        self.0.len()
++    }
++}
++
++impl Engine {
++    /// Who left the room of `pid`, as far as its client may not know it.
++    pub(crate) fn who_left(&self, pid: Pid) -> Vec<pb::ParticipantInfo> {
++        let p = &self.parts[&pid];
++        let Some(room) = self.rooms.get(&p.room) else { return Vec::new() };
++        // the others are not told of these yet
++        let waiting = room.batched_updates.values().filter(|i| i.state() == State::Disconnected);
++        let all = room.who_left.missed(p.heard_at).map(|l| gone(&l.sid, &l.identity, l.version));
++        // an earlier session of the client itself is none of the others
++        all.chain(waiting.map(|i| gone(&i.sid, &i.identity, i.version))).filter(|i| i.identity != p.identity).collect()
++    }
++
++    /// Tick: drops what no client can need any more. Time alone drops nothing, because a person
++    /// stays without a message for as long as the media goes on.
++    pub(crate) fn forget_who_left(&mut self) {
++        for room in self.rooms.values_mut().filter(|r| !r.who_left.0.is_empty()) {
++            let people = room.participants.iter().filter_map(|pid| self.parts.get(pid));
++            match people.filter(|p| !p.one_shot).map(|p| p.heard_at).min() {
++                Some(heard) => room.who_left.forget_before(heard),
++                None => room.who_left.0.clear(),
++            }
++        }
++    }
++}
+diff --git a/crates/rtc/src/lib.rs b/crates/rtc/src/lib.rs
+index 75e1adbe2..2e3b03144 100644
+--- a/crates/rtc/src/lib.rs
++++ b/crates/rtc/src/lib.rs
+@@ -16,6 +16,7 @@ pub mod egress;
+ pub mod fanout;
+ mod features;
+ mod forward;
++mod left;
+ pub mod link;
+ pub mod datatrack;
+ pub mod agents;
+diff --git a/crates/rtc/src/room.rs b/crates/rtc/src/room.rs
+index 44d257afa..2ccf2c652 100644
+--- a/crates/rtc/src/room.rs
++++ b/crates/rtc/src/room.rs
+@@ -28,6 +28,7 @@ pub struct Room {
+     /// the next batch, by identity (LiveKit `batchedUpdates`)
+     pub batched_updates: FxHashMap<String, pb::ParticipantInfo>,
+     pub last_batch_flush: Option<Instant>,
++    pub who_left: crate::left::WhoLeft,
+     /// participants whose subscriber session is hosted on this shard
+     /// (`place_sub`)
+     pub local_subs: usize,
+@@ -68,6 +69,7 @@ impl Room {
+             last_room_update: None,
+             batched_updates: FxHashMap::default(),
+             last_batch_flush: None,
++            who_left: Default::default(),
+             local_subs: 0,
+             enable_remote_unmute: false,
+             sync_streams: false,
+diff --git a/crates/rtc/src/session.rs b/crates/rtc/src/session.rs
+index dedc3941e..4b41895fa 100644
+--- a/crates/rtc/src/session.rs
++++ b/crates/rtc/src/session.rs
+@@ -354,6 +354,7 @@ impl Engine {
+             data_tokens: (crate::data::DATA_BURST_BYTES, now),
+             last_reliable_seq: 0,
+             created: now,
++            heard_at: now,
+             closed: false,
+             net: Default::default(),
+             quality: pb::ConnectionQuality::Excellent as i32,
+@@ -447,7 +448,11 @@ impl Engine {
+             server_info: Some(server_info),
+             last_message_seq: last_seq,
+         }));
+-        let room = p.room.clone();
++        let (room, protocol) = (p.room.clone(), p.protocol());
++        let left = self.who_left(pid);
++        if protocol > 8 && !left.is_empty() {
++            self.parts[&pid].send(Resp::Update(pb::ParticipantUpdate { participants: left }));
++        }
+         let mut all = Vec::new();
+         if let Some(r) = self.rooms.get(&room) {
+             for other in &r.participants {
+@@ -637,11 +642,12 @@ impl Engine {
+     /// Send `infos` to every ready participant of `room`, in chunks of about
+     /// [`UPDATE_BATCH_TARGET_SIZE`] (each chunk is built once and shared by
+     /// every receiver, so it is also encoded once).
+-    pub(crate) fn send_participant_updates(&self, room: &str, infos: Vec<pb::ParticipantInfo>) {
++    pub(crate) fn send_participant_updates(&mut self, room: &str, infos: Vec<pb::ParticipantInfo>) {
+         if infos.is_empty() {
+             return;
+         }
+-        let Some(r) = self.rooms.get(room) else { return };
++        let Some(r) = self.rooms.get_mut(room) else { return };
++        r.who_left.note(&infos, self.last_tick);
+         let mut chunks: Vec<Vec<pb::ParticipantInfo>> = Vec::new();
+         let mut size = 0;
+         for i in infos {
+@@ -886,6 +892,7 @@ impl Engine {
+     /// Periodic housekeeping (call ~every 100 ms): idle rooms, speakers,
+     /// room updates, signal ping timeouts.
+     pub fn tick(&mut self, now: Instant) {
++        self.last_tick = now;
+         // idle rooms
+         let to_close: Vec<String> = self
+             .rooms
+@@ -939,6 +946,7 @@ impl Engine {
+             }
+         }
+         self.flush_batched_updates(now);
++        self.forget_who_left();
+         // participant counts: at most every ROOM_UPDATE_INTERVAL per room
+         let pending: Vec<String> = self
+             .rooms
+diff --git a/crates/rtc/src/signal.rs b/crates/rtc/src/signal.rs
+index 621513eb9..6a2fdaaa9 100644
+--- a/crates/rtc/src/signal.rs
++++ b/crates/rtc/src/signal.rs
+@@ -17,10 +17,11 @@ use crate::state::{Participant, Pid};
+ impl Engine {
+     /// Handle one request from a participant's signaling connection.
+     pub fn on_signal(&mut self, pid: Pid, req: pb::SignalRequest, now: Instant) {
+-        let Some(p) = self.parts.get(&pid) else { return };
++        let Some(p) = self.parts.get_mut(&pid) else { return };
+         if p.closed {
+             return;
+         }
++        p.heard_at = now;
+         let Some(msg) = req.message else { return };
+         match msg {
+             Req::Offer(sd) => self.on_publisher_offer(pid, sd, now),
+diff --git a/crates/rtc/src/state.rs b/crates/rtc/src/state.rs
+index e6f9a840f..fe8b4bd4d 100644
+--- a/crates/rtc/src/state.rs
++++ b/crates/rtc/src/state.rs
+@@ -109,6 +109,8 @@ pub struct Participant {
+     /// last reliable data sequence received from this participant
+     pub last_reliable_seq: u32,
+     pub created: Instant,
++    /// when its last signal message came, or it joined
++    pub heard_at: Instant,
+     pub closed: bool,
+     pub hidden: bool,
+     pub dependent: bool,
+diff --git a/crates/rtc/src/tests.rs b/crates/rtc/src/tests.rs
+index 2c0647789..ae9c266d4 100644
+--- a/crates/rtc/src/tests.rs
++++ b/crates/rtc/src/tests.rs
+@@ -22,6 +22,7 @@ use crate::state::{Pid, PublishedTrack, TrackKey};
+ mod assign;
+ mod away;
+ mod keyframes;
++mod left;
+ mod quiet;
+ mod resume;
+ mod sections;
+diff --git a/crates/rtc/src/tests/left.rs b/crates/rtc/src/tests/left.rs
+new file mode 100644
+index 000000000..d99ad36a9
+--- /dev/null
++++ b/crates/rtc/src/tests/left.rs
+@@ -0,0 +1,313 @@
++//! Who left while somebody was away (see `crate::left`).
++
++use super::wire::{DEWI, MAYA, ROOM, nets, s};
++use super::*;
++use crate::left::{LOOK_BACK, MOST};
++use crate::session::Joined;
++use pb::participant_info::State;
++
++/// One engine, a clock of its own, and people who stay as if they had media.
++struct Room {
++    e: Engine,
++    now: Instant,
++}
++
++impl Room {
++    fn new() -> Self {
++        Self { e: engine(), now: Instant::now() }
++    }
++
++    fn join_as(&mut self, params: JoinParams) -> Joined {
++        let joined = self.e.join(params, self.now).expect("join");
++        self.e.parts.get_mut(&joined.pid).expect("joined").state = crate::state::ParticipantState::Active;
++        joined
++    }
++
++    fn join(&mut self, identity: &str) -> Joined {
++        self.join_as(join_params("r", identity, false, false))
++    }
++
++    fn say(&mut self, who: &Joined, message: Req) {
++        self.e.on_signal(who.pid, pb::SignalRequest { message: Some(message) }, self.now);
++    }
++
++    fn ping(&mut self, who: &Joined) {
++        self.say(who, Req::Ping(0));
++    }
++
++    fn leave(&mut self, who: &Joined) {
++        self.say(who, Req::Leave(Default::default()));
++    }
++
++    /// `seconds` pass. All that waits is sent before the last.
++    fn pass(&mut self, seconds: u64) {
++        for _ in 0..seconds * 10 {
++            self.now += Duration::from_millis(100);
++            self.e.tick(self.now);
++        }
++    }
++
++    fn resume_as(&mut self, params: JoinParams) -> Told {
++        let joined = self.e.join(JoinParams { reconnect: true, ..params }, self.now).expect("resume");
++        told(joined.signal.take_all())
++    }
++
++    /// What the client is told when it comes back.
++    fn resume(&mut self, identity: &str) -> Told {
++        self.resume_as(join_params("r", identity, false, true))
++    }
++
++    fn remembered(&self) -> usize {
++        self.e.rooms["r"].who_left.len()
++    }
++}
++
++/// The updates that a client gets when it comes back.
++struct Told {
++    gone: Vec<pb::ParticipantInfo>,
++    there: Vec<pb::ParticipantInfo>,
++}
++
++impl Told {
++    fn gone(&self) -> Vec<&str> {
++        self.gone.iter().map(|i| &i.sid[..]).collect()
++    }
++
++    fn there(&self) -> Vec<&str> {
++        self.there.iter().map(|i| &i.sid[..]).collect()
++    }
++}
++
++/// The answer comes first, then at most one update with those who left, then the one with those
++/// who are there.
++fn told(items: Vec<crate::SignalItem>) -> Told {
++    let mut messages = items.into_iter().filter_map(|i| i.into_message().message);
++    assert!(matches!(messages.next(), Some(Resp::Reconnect(_))));
++    let mut updates: Vec<_> = messages
++        .map_while(|m| match m {
++            Resp::Update(u) => Some(u.participants),
++            _ => None,
++        })
++        .collect();
++    let there = updates.pop().expect("those who are there");
++    let gone = updates.pop().unwrap_or_default();
++    assert!(updates.is_empty());
++    assert!(gone.iter().all(|i| i.state() == State::Disconnected) && there.iter().all(|i| i.state() != State::Disconnected));
++    Told { gone, there }
++}
++
++/// Raka leaves while Maya has no signal connection. Her media goes on.
++#[test]
++fn who_left_while_somebody_was_away_is_told_after_the_resume() {
++    for mut net in nets() {
++        let raka = net.join(ROOM, "raka");
++        net.talk(s(1.0));
++        for who in [MAYA, DEWI] {
++            net.signal(who, Req::Ping(0));
++        }
++        net.talk(s(1.0));
++        net.clients[MAYA].is_mute = true;
++        net.signal(raka, Req::Leave(Default::default()));
++        net.talk(s(6.0));
++        let seen = net.clients[DEWI].others["raka"].clone();
++        assert_eq!(seen.state(), State::Disconnected);
++
++        let params = JoinParams { reconnect: true, single_pc: net.single_pc, ..join_params(ROOM, "maya", false, true) };
++        let told = told(net.engines[0].join(params, net.now).expect("resume").signal.take_all());
++        let left = pb::ParticipantInfo {
++            sid: net.clients[raka].joined.sid.clone(),
++            identity: "raka".into(),
++            version: seen.version,
++            state: State::Disconnected as i32,
++            ..Default::default()
++        };
++        assert_eq!(told.gone, [left]);
++        let mut there: Vec<_> = told.there.iter().map(|i| &i.identity[..]).collect();
++        there.sort_unstable();
++        assert_eq!(there, ["dewi", "maya"]);
++    }
++}
++
++/// `after` seconds after Raka left the last message of Maya came. Dewi sends none, so Raka is
++/// remembered.
++fn told_when_heard(after: u64) -> usize {
++    let mut r = Room::new();
++    r.join("dewi");
++    let (maya, raka) = (r.join("maya"), r.join("raka"));
++    r.pass(4);
++    r.leave(&raka);
++    // the others are told
++    r.e.flush_batched_updates(r.now);
++    r.pass(after);
++    r.ping(&maya);
++    r.pass(60);
++    r.resume("maya").gone.len()
++}
++
++#[test]
++fn who_left_shortly_before_the_last_message_is_told_too() {
++    let look_back = LOOK_BACK.as_secs();
++    assert_eq!([0, look_back - 1, look_back + 1].map(told_when_heard), [1, 1, 0]);
++}
++
++/// The update that says so waits for the next batch.
++#[test]
++fn who_left_a_moment_ago_is_told_at_once() {
++    let mut r = Room::new();
++    let (_maya, raka) = (r.join("maya"), r.join("raka"));
++    r.pass(4);
++    let budi = r.join("budi");
++    r.pass(1);
++    r.leave(&raka);
++    r.leave(&budi);
++    assert!(!r.e.rooms["r"].batched_updates.is_empty());
++    let mut told = r.resume("maya").gone;
++    told.sort_by(|a, b| b.identity.cmp(&a.identity));
++    assert_eq!(told.iter().map(|i| &i.sid).collect::<Vec<_>>(), [&raka.sid, &budi.sid]);
++}
++
++/// Media goes on without a message, however long. Who left is remembered until the last one who
++/// may not know it has been heard.
++#[test]
++fn who_left_is_remembered_while_somebody_may_not_know_it() {
++    let mut r = Room::new();
++    let (maya, dewi, raka) = (r.join("maya"), r.join("dewi"), r.join("raka"));
++    r.pass(1);
++    r.leave(&raka);
++    for _ in 0..60 {
++        r.pass(10);
++        r.ping(&dewi);
++    }
++    assert_eq!(r.remembered(), 1);
++    assert_eq!(r.resume("maya").gone(), [&raka.sid]);
++    // the new connection may break as well before anything arrives
++    r.pass(10);
++    assert_eq!(r.resume("maya").gone(), [&raka.sid]);
++    r.ping(&maya);
++    r.ping(&dewi);
++    r.pass(1);
++    assert_eq!((r.remembered(), r.resume("maya").gone.len()), (0, 0));
++}
++
++/// Such a person has no signal connection that could come back.
++#[test]
++fn a_person_without_a_signal_connection_needs_no_memory() {
++    let mut r = Room::new();
++    let (maya, whip, raka) = (r.join("maya"), r.join("whip"), r.join("raka"));
++    r.e.parts.get_mut(&whip.pid).expect("whip").one_shot = true;
++    r.pass(1);
++    r.leave(&raka);
++    r.pass(10);
++    assert_eq!(r.remembered(), 1);
++    r.ping(&maya);
++    r.pass(1);
++    assert_eq!(r.remembered(), 0);
++    // and when only such people are left
++    r.leave(&maya);
++    r.pass(10);
++    assert_eq!(r.remembered(), 0);
++}
++
++#[test]
++fn who_came_back_meanwhile_is_told_as_gone_and_then_as_new() {
++    let mut r = Room::new();
++    let (_maya, raka) = (r.join("maya"), r.join("raka"));
++    r.pass(10);
++    r.leave(&raka);
++    r.pass(5);
++    let again = r.join("raka");
++    r.pass(5);
++    let told = r.resume("maya");
++    assert_eq!(told.gone(), [&raka.sid]);
++    assert!(told.there().contains(&&again.sid[..]) && !told.there().contains(&&raka.sid[..]));
++}
++
++/// A client that goes by the identity would drop the person who is there.
++#[test]
++fn who_was_seen_to_come_back_is_not_told_as_gone() {
++    let mut r = Room::new();
++    let (maya, raka) = (r.join("maya"), r.join("raka"));
++    r.pass(10);
++    r.leave(&raka);
++    let again = r.join("raka");
++    r.pass(1);
++    r.ping(&maya);
++    // more is told of the new session later
++    r.e.touch_info(again.pid);
++    r.pass(5);
++    let told = r.resume("maya");
++    assert_eq!(told.gone.len(), 0);
++    assert!(told.there().contains(&&again.sid[..]));
++    // but the end of the second session is told
++    r.leave(&again);
++    r.pass(5);
++    assert_eq!(r.resume("maya").gone(), [&again.sid]);
++}
++
++/// Her second session took the place of the first, in which she published. The others hear of the
++/// second a little later.
++#[test]
++fn a_client_is_not_told_that_it_is_gone_itself() {
++    let mut r = Room::new();
++    r.join("dewi");
++    let first = r.join("maya");
++    r.pass(10);
++    fake_track(&mut r.e, first.pid, MediaKind::Audio);
++    let second = r.join("maya");
++    r.pass(5);
++    let told = r.resume("maya");
++    assert_eq!(told.gone.len(), 0);
++    assert!(told.there().contains(&&second.sid[..]));
++    assert_eq!(r.resume("dewi").gone(), [&first.sid]);
++}
++
++#[test]
++fn a_hidden_person_is_not_named() {
++    let mut r = Room::new();
++    r.join("maya");
++    let mut params = join_params("r", "recorder", false, false);
++    params.grants.video.as_mut().expect("a grant").hidden = true;
++    let hidden = r.join_as(params);
++    r.pass(10);
++    r.leave(&hidden);
++    // before and after the next batch
++    for _ in 0..2 {
++        let told = r.resume("maya");
++        assert_eq!((told.gone.len(), told.there.len()), (0, 1));
++        r.pass(5);
++    }
++}
++
++#[test]
++fn only_the_last_ones_are_remembered() {
++    let mut r = Room::new();
++    r.join("maya");
++    let mut sids = Vec::new();
++    for n in 0..MOST + 5 {
++        let guest = r.join(&format!("guest-{n}"));
++        r.e.flush_batched_updates(r.now + s(10.0) * n as u32);
++        r.leave(&guest);
++        sids.push(guest.sid);
++    }
++    r.e.flush_batched_updates(r.now + s(10_000.0));
++    assert_eq!(r.remembered(), MOST);
++    assert_eq!(r.resume("maya").gone(), sids[5..]);
++}
++
++/// As in LiveKit: those clients take the list of those who are there.
++#[test]
++fn a_client_with_an_old_protocol_is_not_told() {
++    for (protocol, count) in [(8, 0), (9, 1)] {
++        let mut r = Room::new();
++        let params = || JoinParams {
++            client: pb::ClientInfo { protocol, ..Default::default() },
++            ..join_params("r", "maya", false, false)
++        };
++        r.join_as(params());
++        let raka = r.join("raka");
++        r.pass(1);
++        r.leave(&raka);
++        r.pass(5);
++        assert_eq!(r.resume_as(params()).gone.len(), count);
++    }
++}

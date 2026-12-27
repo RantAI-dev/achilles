@@ -37,7 +37,8 @@ function inText(state: EditorState, pos: number): number | null {
 export function placeOf(state: EditorState, cursor: CaretCursor): { anchor: number; head: number } | null {
   const shared = bound(state);
   if (!shared) return null;
-  const root = Y.findRootTypeKey(shared.type);
+  // A body inside another shared type has no name.
+  const root = shared.type._item === null ? Y.findRootTypeKey(shared.type) : null;
   const find = (position: Y.RelativePosition): number | null => {
     // Yjs would create the root type a strange name asks for.
     if (position.tname !== null && position.tname !== root) return null;

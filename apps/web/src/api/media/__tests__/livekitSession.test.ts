@@ -202,6 +202,7 @@ mock.module('livekit-client', () => ({
   DisconnectReason,
   ConnectionState,
   ParticipantKind,
+  VideoQuality: { LOW: 0, HIGH: 2 },
   AudioPresets: { musicStereo: MUSIC_STEREO },
 }));
 
@@ -259,6 +260,19 @@ describe('createLiveKitAdapter device members', () => {
 });
 
 describe('createLiveKitAdapter', () => {
+  it('puts the id of the current connection in the snapshot, also a new one after a reconnect', async () => {
+    const session = await createLiveKitAdapter().connect(baseOptions);
+    const local = FakeRoom.lastInstance!.localParticipant as FakeLocalParticipant & { sid?: string };
+    expect(session.getSnapshot().connectionId).toBeUndefined();
+    local.sid = 'PA_first';
+    FakeRoom.lastInstance!.emit(RoomEvent.Reconnected);
+    expect(session.getSnapshot().connectionId).toBe('PA_first');
+    local.sid = 'PA_second';
+    FakeRoom.lastInstance!.emit(RoomEvent.Reconnected);
+    expect(session.getSnapshot().connectionId).toBe('PA_second');
+    await session.leave();
+  });
+
   beforeEach(() => {
     FakeRoom.lastInstance = null;
   });
@@ -272,7 +286,12 @@ describe('createLiveKitAdapter', () => {
     const session = await adapter.connect(baseOptions);
     const room = FakeRoom.lastInstance!;
 
-    expect(room.options).toEqual({ adaptiveStream: true, dynacast: true, disconnectOnPageLeave: false });
+    expect(room.options).toEqual({
+      adaptiveStream: true,
+      dynacast: true,
+      disconnectOnPageLeave: false,
+      publishDefaults: { videoCodec: 'vp8', backupCodec: false },
+    });
     expect(room.connectCalls).toEqual([
       { serverUrl: baseOptions.serverUrl, token: baseOptions.token },
     ]);
@@ -290,6 +309,12 @@ describe('createLiveKitAdapter', () => {
       cameraOn: false,
     });
 
+    await session.leave();
+  });
+
+  it('publishes video as VP8 only, on one sender', async () => {
+    const session = await createLiveKitAdapter().connect(baseOptions);
+    expect(FakeRoom.lastInstance!.options).toMatchObject({ publishDefaults: { videoCodec: 'vp8', backupCodec: false } });
     await session.leave();
   });
 
@@ -1087,6 +1112,78 @@ describe('createLiveKitAdapter screen share sound and connection quality', () =>
     expect(
       session.getSnapshot().participants.filter((p) => p.identity === 'EG_room-1')
     ).toHaveLength(0);
+    await session.leave();
+  });
+});
+
+describe('createLiveKitAdapter camera quality on a weak own link', () => {
+  function remoteWithCamera(identity: string) {
+    const asked: Array<number | string> = [];
+    let quality: number | undefined;
+    const camera = {
+      source: Track.Source.Camera,
+      get videoQuality() {
+        return quality;
+      },
+      setVideoQuality(value: number) {
+        quality = value;
+        asked.push(value);
+      },
+      setVideoDimensions({ width, height }: { width: number; height: number }) {
+        quality = undefined;
+        asked.push(`${width}x${height}`);
+      },
+    };
+    const trackPublications = new Map([['TR_camera', camera]]);
+    return { remote: Object.assign(new FakeParticipant(identity), { trackPublications }), asked };
+  }
+
+  it('asks for low remote cameras when the own link is lost, and nothing more on leave', async () => {
+    const session = await createLiveKitAdapter().connect(baseOptions);
+    const room = FakeRoom.lastInstance!;
+    const { remote, asked } = remoteWithCamera('jordan-lee');
+    room.remoteParticipants.set(remote.identity, remote);
+
+    room.emit(RoomEvent.ConnectionQualityChanged, 'lost', room.localParticipant);
+    expect(asked).toEqual([0]);
+
+    await session.leave();
+    expect(asked).toEqual([0]);
+  });
+
+  it('asks for low cameras again when the link is still poor after a reconnect', async () => {
+    const session = await createLiveKitAdapter().connect(baseOptions);
+    const room = FakeRoom.lastInstance!;
+    const { remote, asked } = remoteWithCamera('jordan-lee');
+    room.remoteParticipants.set(remote.identity, remote);
+    jest.useFakeTimers();
+    try {
+      Object.assign(room.localParticipant, { connectionQuality: 'poor' });
+      room.emit(RoomEvent.ConnectionQualityChanged, 'poor', room.localParticipant);
+      jest.advanceTimersByTime(3000);
+      expect(asked).toEqual([0]);
+
+      // The client's value did not change, so no quality event follows.
+      room.emit(RoomEvent.Reconnected);
+      jest.advanceTimersByTime(3000);
+
+      expect(asked).toEqual([0, '1920x1080', 0]);
+    } finally {
+      jest.useRealTimers();
+    }
+    await session.leave();
+  });
+
+  it('asks for a low camera that arrives on a poor link, with no new quality report', async () => {
+    const session = await createLiveKitAdapter().connect(baseOptions);
+    const room = FakeRoom.lastInstance!;
+    room.emit(RoomEvent.ConnectionQualityChanged, 'lost', room.localParticipant);
+    const { remote, asked } = remoteWithCamera('jordan-lee');
+    room.remoteParticipants.set(remote.identity, remote);
+
+    room.emit(RoomEvent.TrackSubscribed);
+
+    expect(asked).toEqual([0]);
     await session.leave();
   });
 });

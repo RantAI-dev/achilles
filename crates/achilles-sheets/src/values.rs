@@ -2,9 +2,12 @@
 //! of achilles-sheet-codec; this module only reads the shapes.
 
 use achilles_crdt::{HandlerViolation, Head, ValueReader};
+use achilles_sheet_codec::filter::read_filter;
 use achilles_sheet_codec::ids::{is_id, split_key};
 use achilles_sheet_codec::rules::{self, RuleError};
 use achilles_sheet_codec::{Border, Edge, Props, Scalar, SheetState, Style, formula};
+
+use crate::filter_source::Encoded;
 
 const REFUSED: HandlerViolation = HandlerViolation::Structural;
 
@@ -29,6 +32,7 @@ pub(crate) enum ValueRule {
     SheetState,
     Color,
     Frozen,
+    Filter,
     /// An item of an id list.
     AxisId,
     /// An entry of `rowProps` or `colProps`.
@@ -49,6 +53,7 @@ pub(crate) fn check(rule: ValueRule, values: &mut ValueReader<'_>) -> Result<(),
         ValueRule::SheetName => ruled(rules::sheet_name(text(values)?)),
         ValueRule::SheetState => ruled(SheetState::parse(text(values)?).map(drop)),
         ValueRule::Color => ruled(rules::color(text(values)?)),
+        ValueRule::Filter => ruled(read_filter(&mut Encoded(values)).map(drop)),
         ValueRule::Frozen => match head(values)? {
             Head::Number(number) => ruled(rules::frozen(number).map(drop)),
             _ => Err(REFUSED),

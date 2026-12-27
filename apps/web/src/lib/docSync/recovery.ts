@@ -138,10 +138,9 @@ function topBlockOf(root: Y.XmlFragment, item: Y.Item): Y.XmlElement | null {
   return null;
 }
 
-/** Live top-level blocks in `doc` touched by any insert or delete in `updates`, in document order. */
-export function touchedBlocks(doc: Y.Doc, updates: readonly Uint8Array[]): Y.XmlElement[] {
-  const root = doc.getXmlFragment(ROOT_FRAGMENT);
-  const touched = new Set<Y.XmlElement>();
+/** What `find` gives for the items of `doc` that any insert or delete in `updates` names. */
+export function touchedBy<T>(doc: Y.Doc, updates: readonly Uint8Array[], find: (item: Y.Item) => T | null): Set<T> {
+  const touched = new Set<T>();
 
   const recordRange = (client: number, clock: number, len: number) => {
     if (len <= 0) return;
@@ -154,8 +153,8 @@ export function touchedBlocks(doc: Y.Doc, updates: readonly Uint8Array[]): Y.Xml
       idx += 1;
       if (struct.id.clock >= end) break;
       if (struct instanceof Y.Item) {
-        const block = topBlockOf(root, struct);
-        if (block) touched.add(block);
+        const found = find(struct);
+        if (found !== null) touched.add(found);
       }
     }
   };
@@ -173,6 +172,13 @@ export function touchedBlocks(doc: Y.Doc, updates: readonly Uint8Array[]): Y.Xml
     }
   }
 
+  return touched;
+}
+
+/** Live top-level blocks in `doc` touched by any insert or delete in `updates`, in document order. */
+export function touchedBlocks(doc: Y.Doc, updates: readonly Uint8Array[]): Y.XmlElement[] {
+  const root = doc.getXmlFragment(ROOT_FRAGMENT);
+  const touched = touchedBy(doc, updates, (item) => topBlockOf(root, item));
   if (touched.size === 0) return [];
   const ordered: Y.XmlElement[] = [];
   for (const child of root.toArray()) {

@@ -1,6 +1,6 @@
 //! Clean-up of single uploads that never finished: their pending `blobs` rows past the deadline,
 //! and the staged objects under `uploads/` that no pending row owns. A multipart upload ends
-//! through its own states.
+//! through its own states, in `service/multipart_expiry.rs`, which the same loop runs.
 
 use std::collections::HashSet;
 use std::time::Duration;
@@ -8,6 +8,7 @@ use std::time::Duration;
 use achilles_audit::{Actor, AuditContext, AuditEvent, Outcome};
 use achilles_perm::{OrgId, PgTupleWriter};
 use serde_json::json;
+use sqlx::PgPool;
 use tokio::sync::watch;
 use uuid::Uuid;
 
@@ -15,7 +16,7 @@ use crate::error::BlobError;
 use crate::orphan_keys::{BlobCleanupConfig, BlobCleanupDeps, enqueue_orphan_key, millis};
 use crate::pass_lock::{run_every, run_locked};
 use crate::reclaim::{blob_tuples, delete_row_unless_referenced};
-use crate::service::staging_key;
+use crate::service::{run_multipart_expiry_once, staging_key};
 use crate::store::StoreError;
 
 /// How often pending uploads past their deadline are removed.
@@ -82,16 +83,17 @@ pub async fn run_uploads_sweep_once(
     }))
 }
 
-/// Runs [`run_pending_cleanup_once`] every `interval` until shutdown.
+/// Runs [`run_pending_cleanup_once`] and [`run_multipart_expiry_once`] every `interval` until
+/// shutdown.
 pub async fn run_pending_cleanup_loop(
     deps: BlobCleanupDeps,
     interval: Duration,
     shutdown: watch::Receiver<bool>,
 ) {
     run_every("blob pending cleanup", interval, shutdown, || async {
-        run_pending_cleanup_once(&deps, BlobCleanupConfig::DEFAULT)
-            .await
-            .map(|_| ())
+        let single = run_pending_cleanup_once(&deps, BlobCleanupConfig::DEFAULT).await;
+        let multipart = run_multipart_expiry_once(&deps, BlobCleanupConfig::DEFAULT).await;
+        single.and(multipart).map(|_| ())
     })
     .await;
 }
@@ -249,7 +251,6 @@ async fn sweep_uploads(
     deps: &BlobCleanupDeps,
     config: BlobCleanupConfig,
 ) -> Result<UploadsSweepReport, BlobError> {
-    let min_age_ms = millis(config.sweep_min_age)?;
     let mut report = UploadsSweepReport::default();
     let mut continuation_token: Option<String> = None;
     // A store that cycles its token must fail the pass instead of paging forever under the lock.
@@ -275,12 +276,7 @@ async fn sweep_uploads(
         }
         report.scanned += page.objects.len();
 
-        let cutoff_ms: i64 = sqlx::query_scalar(
-            "SELECT trunc(extract(epoch FROM (now() - $1 * interval '1 millisecond')) * 1000)::bigint",
-        )
-        .bind(min_age_ms)
-        .fetch_one(&deps.pool)
-        .await?;
+        let cutoff_ms = cutoff_ms(&deps.pool, config.sweep_min_age).await?;
         let mut old: Vec<(String, Uuid, Uuid)> = Vec::new();
         for object in page.objects {
             match staged_ids(&object.key) {
@@ -307,6 +303,16 @@ async fn sweep_uploads(
         );
     }
     Ok(report)
+}
+
+/// The time `min_age` before now by the database's clock, in Unix milliseconds.
+pub(crate) async fn cutoff_ms(pool: &PgPool, min_age: Duration) -> Result<i64, BlobError> {
+    Ok(sqlx::query_scalar(
+        "SELECT trunc(extract(epoch FROM (now() - $1 * interval '1 millisecond')) * 1000)::bigint",
+    )
+    .bind(millis(min_age)?)
+    .fetch_one(pool)
+    .await?)
 }
 
 async fn queue_unowned(

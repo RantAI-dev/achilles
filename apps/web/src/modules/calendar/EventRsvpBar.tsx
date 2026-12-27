@@ -3,7 +3,8 @@ import { CalendarClock, Check } from 'lucide-react';
 import type { RsvpAnswer } from '../../api/clients/calendar';
 import { formatMutationError } from '../../api/errors';
 import { useProposeEventTime, useRsvpEvent } from '../../api/queries/useCalendar';
-import { Button } from '../../components/ui/button';
+import { toneClass } from '../../lib/calendarTone';
+import { PopoverIconButton } from './EventPopoverParts';
 import { useAchilles } from '../../store/AchillesContext';
 import { useCalendarUiStore } from '../../store/calendarUiStore';
 import { getTimezoneIana } from '../../lib/schedule';
@@ -13,10 +14,11 @@ import { ProposeTimeForm } from './ProposeTimeForm';
 import { RecurrenceScopeDialog } from './RecurrenceScopeDialog';
 import { isSeriesOccurrence, scopeTargetFor, type SeriesScope } from './recurrenceScope';
 
-const ANSWERS: { rsvp: RsvpAnswer; label: string }[] = [
-  { rsvp: 'accepted', label: 'Accept' },
-  { rsvp: 'tentative', label: 'Maybe' },
-  { rsvp: 'declined', label: 'Decline' },
+// The chosen answer is tinted from the accent palette: green yes, yellow maybe, red no.
+const ANSWERS: { rsvp: RsvpAnswer; label: string; chosen: string }[] = [
+  { rsvp: 'accepted', label: 'Accept', chosen: `${toneClass('green')} bg-[var(--ce-bg)] text-[var(--ce-text)]` },
+  { rsvp: 'tentative', label: 'Maybe', chosen: `${toneClass('yellow')} bg-[var(--ce-bg)] text-[var(--ce-text)]` },
+  { rsvp: 'declined', label: 'Decline', chosen: `${toneClass('red')} bg-[var(--ce-bg)] text-[var(--ce-text)]` },
 ];
 
 type Pending = { kind: 'answer'; rsvp: RsvpAnswer } | { kind: 'propose'; startAt: string; endAt: string };
@@ -85,32 +87,30 @@ export const EventRsvpBar: React.FC<EventRsvpBarProps> = ({ event: ev, answer })
   const endWall = ev.isAllDay ? null : instantToWallClock(ev.endAt, timeZone);
 
   return (
-    <div className="mt-3.5 pt-3 border-t border-border space-y-2.5">
-      <div className="flex items-center justify-between gap-2 flex-wrap">
-        <span className="text-xs font-medium text-foreground">Going?</span>
-        <div className="flex items-center gap-1.5" role="group" aria-label="Your answer">
+    <div className="-mx-4 -mb-4 mt-3 border-t border-border">
+      <div className="flex items-center gap-1 py-2 pl-4 pr-2">
+        <span className="flex-1 text-[13px] font-medium text-foreground">Going?</span>
+        <div className="flex items-center gap-0.5" role="group" aria-label="Your answer">
           {ANSWERS.map((a) => (
-            <Button
+            <button
               key={a.rsvp}
               type="button"
-              variant={answer === a.rsvp ? 'default' : 'outline'}
-              size="sm"
               aria-pressed={answer === a.rsvp}
               disabled={busy}
               onClick={() => askScope({ kind: 'answer', rsvp: a.rsvp })}
+              className={`inline-flex h-7 items-center gap-1 rounded-full px-3 text-[13px] font-medium transition-colors duration-150 cursor-pointer disabled:opacity-50 ${answer === a.rsvp ? a.chosen : 'text-foreground hover:bg-accent'}`}
             >
               {answer === a.rsvp && <Check className="h-3.5 w-3.5" />}
               {a.label}
-            </Button>
+            </button>
           ))}
         </div>
+        {!ev.isAllDay && (
+          <PopoverIconButton label="Propose new time" aria-pressed={proposing} onClick={() => setProposing((v) => !v)}>
+            <CalendarClock className="h-4 w-4" />
+          </PopoverIconButton>
+        )}
       </div>
-      {!ev.isAllDay && !proposing && (
-        <Button type="button" variant="ghost" size="sm" onClick={() => setProposing(true)}>
-          <CalendarClock className="h-3.5 w-3.5" />
-          Propose new time
-        </Button>
-      )}
       {proposing && startWall && endWall && (
         <ProposeTimeForm
           startDate={startWall.slice(0, 10)}

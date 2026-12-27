@@ -19,6 +19,7 @@ import {
   subscribeRecordingState,
   type EffectiveActiveRecording,
 } from './recordingState';
+import { noteHostStart } from './recordingConsentSend';
 
 export interface UseMeetingRecordingOptions {
   meeting: MeetingDetail | undefined;
@@ -51,6 +52,11 @@ export function useMeetingRecording({
 
   const epochRef = useRef(sessionEpoch);
   epochRef.current = sessionEpoch;
+  const connectionIdRef = useRef(snapshot?.connectionId);
+  connectionIdRef.current = snapshot?.connectionId;
+  // Without a media session the host has joined nothing to agree on, and is asked like everybody else.
+  const inRoomRef = useRef(Boolean(snapshot));
+  inRoomRef.current = Boolean(snapshot);
   const onUnexpectedEndRef = useRef(onUnexpectedEnd);
   onUnexpectedEndRef.current = onUnexpectedEnd;
 
@@ -125,12 +131,15 @@ export function useMeetingRecording({
     const requestEpoch = epochRef.current;
     const startGen = beginHostRecordingStart(meeting.id);
     try {
-      const rec = await startMutation.mutateAsync(meeting.id);
+      const connectionId = connectionIdRef.current;
+      const rec = await startMutation.mutateAsync({ meetingId: meeting.id, connectionId });
       if (epochRef.current !== requestEpoch) {
         cancelHostRecordingStart(meeting.id, startGen);
         return null;
       }
-      completeHostRecordingStart(meeting.id, rec.id, startGen);
+      // Before the consent mark, so the Stay the server stored with this call is not sent again.
+      if (connectionId) noteHostStart(rec.id, connectionId);
+      completeHostRecordingStart(meeting.id, inRoomRef.current ? rec.id : '', startGen);
       recordRecordingChange(requestEpoch, {
         meetingId: meeting.id,
         recordingId: rec.id,
