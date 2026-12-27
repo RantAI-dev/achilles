@@ -1,13 +1,23 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Upload } from 'lucide-react';
 import type { UploadSource } from '../../../api/clients/blobs';
 import { formatMutationError, isApiError } from '../../../api/errors';
+import { useFeatureTransport, useRuntime, useSessionEpoch } from '../../../api/RuntimeProvider';
+import { useWorkspaceQueryClient } from '../../../api/queries/workspaceKeys';
 import { Button } from '../../../components/ui/button';
 import { Checkbox } from '../../../components/ui/checkbox';
 import { Dialog, DialogContent } from '../../../components/ui/dialog';
 import { formatBytes } from '../../../lib/formatBytes';
+import { useAchilles } from '../../../store/AchillesContext';
+import { driveUploadSession } from '../../workspace/uploads/driveUploadStore';
 import { useDriveUploads } from '../../workspace/uploads/driveUploadsHook';
 import { isSettled, type UploadItem } from '../../workspace/uploads/uploadQueueTypes';
+import {
+  itemUploadSessionStore,
+  type LinkShareResult,
+  type ShareWarningItem,
+  type TrackedItemUpload,
+} from './itemUploadStore';
 import {
   describeShareRecipients,
   resolveWorkRecipients,
@@ -15,15 +25,7 @@ import {
   type WorkPerson,
 } from './workPeople';
 
-export type LinkPhase = 'waiting' | 'linking' | 'linked' | 'link_failed';
-
-export interface TrackedItemUpload {
-  id: string;
-  share: boolean;
-  linkPhase: LinkPhase;
-  linkError: string | null;
-  assetId: string | null;
-}
+export type { LinkPhase, LinkShareResult, ShareWarningItem, TrackedItemUpload } from './itemUploadStore';
 
 const STEP_LABELS: Record<string, string> = {
   hashing: 'Preparing upload…',
@@ -52,112 +54,116 @@ function uploadErrorText(upload: UploadItem): string {
 export interface UseItemFileUploadsOptions {
   itemId: string;
   isGuest: boolean;
-  onLinkUploadedAsset: (assetId: string, share: boolean) => Promise<string | null>;
+  /** Self-contained linker that does not depend on this component staying mounted. */
+  makeLinker: () => (assetId: string, share: boolean) => Promise<LinkShareResult>;
 }
 
-/** Manages uploads started from one work item: uploads to Drive, links once landed, retries link without re-uploading. */
+/**
+ * Binds work-item uploads to the session-scoped upload store so closing the panel or switching
+ * items never cancels or drops linking/sharing, and reopening the item shows live status or retry.
+ */
 export function useItemFileUploads({
   itemId,
   isGuest,
-  onLinkUploadedAsset,
+  makeLinker,
 }: UseItemFileUploadsOptions) {
   const drive = useDriveUploads();
-  const [tracked, setTracked] = useState<Record<string, TrackedItemUpload>>({});
-  const trackedRef = useRef(tracked);
-  trackedRef.current = tracked;
-  const linkFnRef = useRef(onLinkUploadedAsset);
-  linkFnRef.current = onLinkUploadedAsset;
-  const linkingIdsRef = useRef<Set<string>>(new Set());
+  const transport = useFeatureTransport('workspace');
+  const versionTransport = useFeatureTransport('drive.versions');
+  const runtime = useRuntime();
+  const queryClient = useWorkspaceQueryClient();
+  const epoch = useSessionEpoch();
+  const { currentUser, organization } = useAchilles();
 
-  // Reset tracked uploads when switching to a different work item.
-  useEffect(() => {
-    setTracked({});
-    linkingIdsRef.current.clear();
-  }, [itemId]);
+  const scopeKey = `${epoch}|${organization.id}|${currentUser.id}`;
+  const store = useMemo(() => itemUploadSessionStore(scopeKey), [scopeKey]);
+  const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
+
+  const driveSession = driveUploadSession(
+    { epoch, userId: currentUser.id, orgId: organization.id },
+    {
+      transport,
+      external: runtime.router.external('workspace'),
+      versionDoor: {
+        transport: versionTransport,
+        external: runtime.router.external('drive.versions'),
+      },
+      ws: runtime.ws,
+      queryClient,
+    },
+  );
+
+  const makeLinkerRef = useRef(makeLinker);
+  makeLinkerRef.current = makeLinker;
 
   const startUpload = useCallback(
     (files: readonly UploadSource[], shareWithWorkPeople: boolean) => {
       if (files.length === 0) return;
       const share = !isGuest && shareWithWorkPeople;
       const ids = drive.enqueue(files, null);
-      setTracked((previous) => {
-        const next = { ...previous };
-        for (const id of ids) {
-          next[id] = { id, share, linkPhase: 'waiting', linkError: null, assetId: null };
-        }
-        return next;
-      });
+      const linkFn = makeLinkerRef.current();
+      store.registerUploads(
+        { queue: driveSession.queue, attach: () => driveSession.attach() },
+        itemId,
+        ids,
+        share,
+        linkFn,
+      );
     },
-    [drive, isGuest],
+    [drive, isGuest, store, driveSession, itemId],
   );
-
-  const linkOne = useCallback(async (uploadId: string, assetId: string, share: boolean) => {
-    if (linkingIdsRef.current.has(uploadId)) return;
-    linkingIdsRef.current.add(uploadId);
-    setTracked((previous) => {
-      const row = previous[uploadId];
-      if (!row) return previous;
-      return { ...previous, [uploadId]: { ...row, assetId, linkPhase: 'linking', linkError: null } };
-    });
-    try {
-      const error = await linkFnRef.current(assetId, share);
-      setTracked((previous) => {
-        const row = previous[uploadId];
-        if (!row) return previous;
-        if (error) {
-          return {
-            ...previous,
-            [uploadId]: { ...row, assetId, linkPhase: 'link_failed', linkError: error },
-          };
-        }
-        return { ...previous, [uploadId]: { ...row, assetId, linkPhase: 'linked', linkError: null } };
-      });
-    } finally {
-      linkingIdsRef.current.delete(uploadId);
-    }
-  }, []);
-
-  // Automatically link each tracked upload as soon as it lands in Drive with an assetId.
-  useEffect(() => {
-    for (const upload of drive.uploads) {
-      const entry = trackedRef.current[upload.id];
-      if (!entry || entry.linkPhase !== 'waiting') continue;
-      if (upload.status === 'done' && upload.assetId) {
-        void linkOne(upload.id, upload.assetId, entry.share);
-      }
-    }
-  }, [drive.uploads, linkOne]);
 
   const rows = useMemo(() => {
     const byId = new Map(drive.uploads.map((u) => [u.id, u]));
-    return Object.values(tracked)
+    return snapshot.entries
+      .filter((entry) => entry.itemId === itemId)
       .map((entry) => ({ entry, upload: byId.get(entry.id) ?? null }))
       .filter((pair): pair is { entry: TrackedItemUpload; upload: UploadItem } => pair.upload !== null);
-  }, [tracked, drive.uploads]);
+  }, [snapshot.entries, itemId, drive.uploads]);
+
+  const shareWarnings = useMemo<readonly ShareWarningItem[]>(
+    () => snapshot.warningsByItem.get(itemId) ?? [],
+    [snapshot.warningsByItem, itemId],
+  );
 
   const dismiss = useCallback(
     (id: string) => {
       drive.dismiss(id);
-      setTracked((previous) => {
-        const next = { ...previous };
-        delete next[id];
-        return next;
-      });
+      store.dismiss(id);
     },
-    [drive],
+    [drive, store],
   );
 
   const retryLink = useCallback(
     (id: string) => {
-      const entry = trackedRef.current[id];
-      if (!entry?.assetId) return;
-      void linkOne(id, entry.assetId, entry.share);
+      store.retryLink(id);
     },
-    [linkOne],
+    [store],
+  );
+
+  const addShareWarning = useCallback(
+    (id: string, text: string) => store.addShareWarning(itemId, id, text),
+    [store, itemId],
+  );
+
+  const dismissShareWarning = useCallback(
+    (id: string) => store.dismissShareWarning(itemId, id),
+    [store, itemId],
+  );
+
+  const clearShareWarnings = useCallback(
+    () => store.clearShareWarnings(itemId),
+    [store, itemId],
   );
 
   return {
+    scopeKey,
+    store,
     rows,
+    shareWarnings,
+    addShareWarning,
+    dismissShareWarning,
+    clearShareWarnings,
     startUpload,
     cancel: drive.cancel,
     retryUpload: drive.retry,

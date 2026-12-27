@@ -85,15 +85,21 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({ tasks, projects, g
   const [box, width] = useElementWidth<HTMLDivElement>();
   const [dragId, setDragId] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<{ id: string; place: 'before' | 'after' } | null>(null);
+  const [columnSorted, setColumnSorted] = useState(false);
+  const effectiveReorder: OutlineReorder | undefined = reorder
+    ? columnSorted
+      ? { ...reorder, enabled: false, disabledReason: 'Clear column sort to reorder work.' }
+      : reorder
+    : undefined;
   const taskIds = tasks.map((row) => row.id);
   const runReorderAction = (task: TaskItem, action: ReorderAction) => {
-    if (!reorder?.enabled) return;
+    if (!effectiveReorder?.enabled) return;
     const anchor = anchorForAction(taskIds, task.id, action);
     if (!anchor) return;
     const index = taskIds.indexOf(task.id);
     const nextPos = action === 'up' ? index : action === 'down' ? index + 2 : action === 'top' ? 1 : taskIds.length;
     const labelText = task.key ?? task.title;
-    reorder.onMove(task.id, labelText, anchor, describeReorderMove(labelText, action, nextPos, taskIds.length));
+    effectiveReorder.onMove(task.id, labelText, anchor, describeReorderMove(labelText, action, nextPos, taskIds.length));
   };
   // Below 880 px (a side panel open, a small window) status, priority and assignee keep their icon
   // and move the words to a tooltip, so the title keeps room to be read.
@@ -259,7 +265,7 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({ tasks, projects, g
       ),
     },
     ...extraColumns,
-    ...(reorder
+    ...(effectiveReorder
       ? [
           {
             id: 'order',
@@ -270,9 +276,10 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({ tasks, projects, g
             cell: (t: TaskItem) => {
               const index = taskIds.indexOf(t.id);
               const labelText = t.key ?? t.title;
+              const canDrag = effectiveReorder.enabled && tasks.length > 1;
               return (
                 <span className="inline-flex items-center gap-0.5" onClick={(e) => e.stopPropagation()}>
-                  {reorder.enabled && tasks.length > 1 && (
+                  {canDrag ? (
                     <button
                       type="button"
                       draggable
@@ -286,17 +293,20 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({ tasks, projects, g
                         setDropTarget(null);
                       }}
                       aria-label={`Drag to reorder ${labelText}`}
-                      className="inline-flex h-6 w-4 shrink-0 cursor-grab items-center justify-center rounded text-fg-3 pointer-coarse:hidden hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                      className="inline-flex h-6 w-4 shrink-0 cursor-grab items-center justify-center rounded text-fg-3 opacity-0 transition-opacity duration-150 group-hover/row:opacity-100 group-focus-within/row:opacity-100 focus-visible:opacity-100 pointer-coarse:hidden hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
                     >
                       <GripVertical className="h-3.5 w-3.5" aria-hidden="true" />
                     </button>
+                  ) : (
+                    <span className="w-4 shrink-0 pointer-coarse:hidden" aria-hidden="true" />
                   )}
                   <ReorderMenu
                     itemLabel={labelText}
                     canMoveUp={index > 0}
                     canMoveDown={index >= 0 && index < tasks.length - 1}
-                    disabledReason={reorder.enabled ? null : reorder.disabledReason}
+                    disabledReason={effectiveReorder.enabled ? null : effectiveReorder.disabledReason}
                     onAction={(action) => runReorderAction(t, action)}
+                    revealOnRowHover
                     className="h-7 w-7 max-md:h-11 max-md:w-11"
                   />
                 </span>
@@ -311,8 +321,9 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({ tasks, projects, g
   return (
     <div ref={box}>
       <DataTable
+        onSortChange={setColumnSorted}
         rowProps={
-          reorder
+          effectiveReorder
             ? (t) => {
                 const overHere = dropTarget?.id === t.id;
                 const index = taskIds.indexOf(t.id);
@@ -324,7 +335,7 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({ tasks, projects, g
                     overHere && dropTarget?.place === 'after' && 'border-b-2 border-b-primary',
                   ),
                   onDragOver: (event) => {
-                    if (!reorder.enabled || !event.dataTransfer.types.includes(RANK_DRAG_TYPE)) return;
+                    if (!effectiveReorder.enabled || !event.dataTransfer.types.includes(RANK_DRAG_TYPE)) return;
                     if (dragId === t.id) return;
                     event.preventDefault();
                     event.dataTransfer.dropEffect = 'move';
@@ -342,7 +353,7 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({ tasks, projects, g
                     event.preventDefault();
                     const sourceId = event.dataTransfer.getData(RANK_DRAG_TYPE) || dragId;
                     const source = sourceId ? tasks.find((row) => row.id === sourceId) : undefined;
-                    if (reorder.enabled && source && source.id !== t.id) {
+                    if (effectiveReorder.enabled && source && source.id !== t.id) {
                       const sourceIdx = taskIds.indexOf(source.id);
                       const place =
                         dropTarget?.id === t.id
@@ -352,7 +363,7 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({ tasks, projects, g
                             : 'before';
                       const anchor: RankAnchor = place === 'after' ? { afterId: t.id } : { beforeId: t.id };
                       const srcLabel = source.key ?? source.title;
-                      reorder.onMove(source.id, srcLabel, anchor, describeReorderMove(srcLabel, 'drop'));
+                      effectiveReorder.onMove(source.id, srcLabel, anchor, describeReorderMove(srcLabel, 'drop'));
                     }
                     setDropTarget(null);
                     setDragId(null);

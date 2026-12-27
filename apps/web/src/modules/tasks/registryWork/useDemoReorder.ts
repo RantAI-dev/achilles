@@ -8,15 +8,20 @@ export function useDemoReorder(input: {
   hasFilter: boolean;
   canEdit: boolean;
   hasExplorerOrder: boolean;
+  isGrouped?: boolean;
+  isArchivedProject?: boolean;
   visibleIds: readonly string[];
   announce: (message: string) => void;
 }) {
   const manualOrder = useManualRankOrder();
+  const isManualOrder = input.sort === 'Manual order' && !input.hasExplorerOrder;
   const reason = reorderDisabledReason({
     sort: input.sort,
     hasFilter: input.hasFilter,
     canEdit: input.canEdit,
     hasExplorerOrder: input.hasExplorerOrder,
+    isGrouped: input.isGrouped,
+    isArchivedProject: input.isArchivedProject,
   });
   const onMove = useCallback(
     (itemId: string, _label: string, anchor: RankAnchor, announcement: string) => {
@@ -25,9 +30,9 @@ export function useDemoReorder(input: {
     },
     [input.visibleIds, input.announce],
   );
-  const reorder = useMemo<OutlineReorder>(
-    () => ({ enabled: !reason, disabledReason: reason, onMove }),
-    [reason, onMove],
+  const reorder = useMemo<OutlineReorder | undefined>(
+    () => (isManualOrder ? { enabled: !reason, disabledReason: reason, onMove } : undefined),
+    [isManualOrder, reason, onMove],
   );
   return { manualOrder, reorder };
 }

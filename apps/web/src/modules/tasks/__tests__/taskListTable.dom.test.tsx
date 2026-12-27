@@ -56,4 +56,40 @@ describe('TaskListTable sorting', () => {
     await user.click(due);
     expect(keys()).toEqual(['WEB-11', 'WEB-10', 'WEB-2', 'WEB-9']);
   });
+
+  it('disables reordering with a clear message while a column sort is active and restores it when cleared', async () => {
+    const user = userEvent.setup();
+    const moves: string[] = [];
+    render(
+      <TaskListTable
+        tasks={tasks}
+        projects={[]}
+        getUser={() => person}
+        selectedId={null}
+        onOpen={() => {}}
+        onToggle={() => {}}
+        empty="No tasks"
+        showProject={false}
+        reorder={{
+          enabled: true,
+          disabledReason: null,
+          onMove: (id) => moves.push(id),
+        }}
+      />,
+    );
+
+    // Clicking Key turns on ascending column sort -> reorder disabled with exact reason.
+    const keyHeader = screen.getByRole('button', { name: /Key/ });
+    await user.click(keyHeader);
+    await user.click(screen.getByRole('button', { name: 'Order actions for WEB-9' }));
+    expect(await screen.findByText('Clear column sort to reorder work.')).toBeTruthy();
+    await user.keyboard('{Escape}');
+
+    // Cycle Key sort twice (desc -> off) -> reorder works again.
+    await user.click(keyHeader);
+    await user.click(keyHeader);
+    await user.click(screen.getByRole('button', { name: 'Order actions for WEB-9' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Move up' }));
+    expect(moves).toEqual(['WEB-9']);
+  });
 });

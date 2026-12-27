@@ -15,14 +15,10 @@ import { filterRows } from '../workQuery/engine';
 import { ExplorerControls } from '../workQuery/ui';
 import { OutlineToggleAll } from '../workOutline';
 import type { WorkSurface } from '../workSurface';
+import { AllWorkDialogs, type AllWorkDialogName } from './AllWorkDialogs';
 import { AllWorkResults } from './AllWorkResults';
-import { BulkDialog } from './BulkDialog';
-import { CreateWorkDialog, type CreateWorkDefaults } from './CreateWorkDialog';
-import { CustomTypeDialog } from './CustomTypeDialog';
-import { DisplayDialog } from './DisplayDialog';
-import { FilterDialog } from './FilterDialog';
+import type { CreateWorkDefaults } from './CreateWorkDialog';
 import { inputClass } from './formStyles';
-import { SaveViewDialog } from './SaveViewDialog';
 import type { ColumnPrefs, GroupKey, Layout, SortKey, WorkFilters } from './types';
 import { DEFAULT_COLUMNS, DEFAULT_FILTERS } from './types';
 import { useDemoWorkNotifier } from './demoWorkNotify';
@@ -60,7 +56,7 @@ import { useWorkQueryModel } from './useWorkQuery';
 import { useDemoReorder } from './useDemoReorder';
 import { legacyFilterLookup } from './workQueryAdapter';
 
-type DialogName = 'filter' | 'display' | 'bulk' | 'save' | 'create' | 'type' | null;
+type DialogName = AllWorkDialogName;
 
 /** How many are active, as wide as the icon it stands in for. */
 const ActiveCount: React.FC<{ value: number }> = ({ value }) => (
@@ -101,10 +97,20 @@ export const AllWork: React.FC<WorkSurface> = (surface) => {
     }),
     [surface.projects, app.teams, app.users, customTypes, surface.teams, surface.inContext, queryModel],
   );
+  const focus = surface.teams.focus;
+  const focusProjectId = focus?.startsWith('project:') ? focus.slice(8) : null;
+  const isArchivedProject = Boolean(
+    focusProjectId && surface.projects.find((p) => p.id === focusProjectId)?.status === 'archived',
+  );
   const manualOrder = useDemoReorder({
-    sort, hasFilter: hasActiveFilters(filters) || hasExplorerWhere(explorer),
-    canEdit: app.currentUser.orgRole !== 'guest', hasExplorerOrder: explorer.order.length > 0,
-    visibleIds: baseItems.map((item) => item.id), announce: setLiveMessage,
+    sort,
+    hasFilter: hasActiveFilters(filters) || hasExplorerWhere(explorer),
+    canEdit: app.currentUser.orgRole !== 'guest',
+    hasExplorerOrder: explorer.order.length > 0,
+    isGrouped: group !== '' || explorer.groups.length > 0,
+    isArchivedProject,
+    visibleIds: baseItems.map((item) => item.id),
+    announce: setLiveMessage,
   });
   const legacyFiltered = useMemo(
     () => sortItems(filterItems(baseItems, filters, lookups), sort, manualOrder.manualOrder),
@@ -137,7 +143,6 @@ export const AllWork: React.FC<WorkSurface> = (surface) => {
   );
   const captions = activeFilterCaptions(filters, lookups, queryModel.context.options);
   const hasLocalFilters = hasActiveFilters(filters) || hasExplorerWhere(explorer);
-  const focus = surface.teams.focus;
   const focusName = focus ? surface.teams.contexts.find((context) => context.key === focus)?.name ?? focus : '';
   const views = prefs.savedViews.filter((view) => view.ownerId === app.currentUser.id);
   const saved = views.find((view) => view.id === activeSaved);
@@ -553,53 +558,34 @@ export const AllWork: React.FC<WorkSurface> = (surface) => {
         </div>
       )}
 
-      <FilterDialog
-        open={dialog === 'filter'}
-        onOpenChange={(open) => setDialog(open ? 'filter' : null)}
+      <AllWorkDialogs
+        dialog={dialog}
+        setDialog={setDialog}
         surface={surface}
-        items={baseItems}
+        baseItems={baseItems}
+        bulkCandidates={bulkCandidates}
         projects={surface.projects}
+        teams={app.teams}
         customTypes={customTypes}
         filters={filters}
-        onChange={setFilters}
+        onFiltersChange={setFilters}
         productChoices={queryModel.context.options.product}
         featureChoices={queryModel.context.options.feature}
-        onReset={resetLocal}
-      />
-      <DisplayDialog
-        open={dialog === 'display'}
-        onOpenChange={(open) => setDialog(open ? 'display' : null)}
+        onResetLocal={resetLocal}
         group={group}
         sort={sort}
         columns={columns}
         onGroupChange={handleGroupChange}
         onSortChange={handleSortChange}
         onColumnsChange={setColumns}
-      />
-      <BulkDialog
-        open={dialog === 'bulk'}
-        onOpenChange={(open) => setDialog(open ? 'bulk' : null)}
-        candidates={bulkCandidates}
-        projects={surface.projects}
-        teams={app.teams}
-        selectedIds={visibleSelected}
-        onToggle={toggleSelect}
-        onApply={applyBulk}
-      />
-      <SaveViewDialog
-        open={dialog === 'save'}
-        onOpenChange={(open) => setDialog(open ? 'save' : null)}
-        onSave={saveView}
-        initialName={saved?.name ?? ''}
-      />
-      <CreateWorkDialog
-        open={dialog === 'create'}
-        onOpenChange={(open) => setDialog(open ? 'create' : null)}
-        surface={surface}
-        defaults={createDefaults}
+        visibleSelected={visibleSelected}
+        onToggleSelect={toggleSelect}
+        onApplyBulk={applyBulk}
+        onSaveView={saveView}
+        savedName={saved?.name ?? ''}
+        createDefaults={createDefaults}
         onCreated={(id) => setLiveMessage(`Created ${baseItems.find((item) => item.id === id)?.key ?? 'work'}.`)}
       />
-      <CustomTypeDialog open={dialog === 'type'} onOpenChange={(open) => setDialog(open ? 'type' : null)} />
     </div>
   );
 };

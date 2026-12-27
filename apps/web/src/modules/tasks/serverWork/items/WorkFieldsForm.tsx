@@ -389,7 +389,7 @@ export const WorkFieldsForm: React.FC<WorkFieldsFormProps> = ({
                 </select>
               </Prop>
               <Prop label="Assignee">
-                <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                <div className="w-full space-y-1.5">
                   <select
                     aria-label="Assignee"
                     value={draft.assigneeId}

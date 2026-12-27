@@ -278,83 +278,26 @@ describe('Work inspector', () => {
     expect((screen.getByLabelText('Add step') as HTMLInputElement).disabled).toBe(true);
   }, 20000);
 
-  it('keeps raw commas and spaces while typing labels, parses on Enter/blur, deduplicates, and flushes on item switch', async () => {
+  it('offers Unassigned as first assignee option and supports one-click Assign to me', async () => {
     const { app, control } = mountInspector();
     await ready(app);
-    let firstId = '';
-    let secondId = '';
-    act(() => {
-      firstId = app().addTask({
-        title: 'First labelled work',
-        projectId: undefined,
-        assigneeId: app().currentUser.id,
-      });
-      secondId = app().addTask({
-        title: 'Second labelled work',
-        projectId: undefined,
-        assigneeId: app().currentUser.id,
-        labels: ['existing'],
-      });
-    });
-    await waitFor(() => expect(app().tasks.some((task) => task.id === secondId)).toBe(true));
-
-    act(() => control.select?.(firstId));
-    const labelsInput = (await screen.findByLabelText('Labels')) as HTMLInputElement;
-    // Raw text with trailing comma and spaces is preserved while typing.
-    fireEvent.change(labelsInput, { target: { value: 'release prep,  , beta , release prep, ' } });
-    expect(labelsInput.value).toBe('release prep,  , beta , release prep, ');
-    expect(app().tasks.find((task) => task.id === firstId)?.labels).toBeUndefined();
-
-    // Pressing Enter parses, removes empties and duplicates, and saves.
-    fireEvent.keyDown(labelsInput, { key: 'Enter' });
-    await waitFor(() =>
-      expect(app().tasks.find((task) => task.id === firstId)?.labels).toEqual(['release prep', 'beta']),
-    );
-    expect(labelsInput.value).toBe('release prep, beta');
-
-    // Blur also parses and saves.
-    fireEvent.change(labelsInput, { target: { value: 'ops,  ops, security ' } });
-    expect(labelsInput.value).toBe('ops,  ops, security ');
-    fireEvent.blur(labelsInput);
-    await waitFor(() =>
-      expect(app().tasks.find((task) => task.id === firstId)?.labels).toEqual(['ops', 'security']),
-    );
-
-    // Switching items without blurring flushes the typed label to the first item without carrying text to the second.
-    fireEvent.change(labelsInput, { target: { value: 'ops, launch ready ' } });
-    act(() => control.select?.(secondId));
-    await waitFor(() =>
-      expect(app().tasks.find((task) => task.id === firstId)?.labels).toEqual(['ops', 'launch ready']),
-    );
-    const secondLabels = (await screen.findByLabelText('Labels')) as HTMLInputElement;
-    expect(secondLabels.value).toBe('existing');
-    expect(app().tasks.find((task) => task.id === secondId)?.labels).toEqual(['existing']);
-  }, 20000);
-
-  it('shows a neutral label when a guest views an item whose owning team is not listed', async () => {
-    const { app, control } = mountInspector();
-    await ready(app);
-    const guest = app().users.find((user) => user.orgRole === 'guest')!;
-    const hiddenTeam = app().teams.find(
-      (team) => !team.memberIds.includes(guest.id) && team.leadId !== guest.id,
-    )!;
     let id = '';
     act(() => {
       id = app().addTask({
-        title: 'Guest team task',
+        title: 'Unassigned inspector item',
         projectId: undefined,
-        teamId: hiddenTeam.id,
-        assigneeId: guest.id,
+        assigneeId: null,
       });
     });
     await waitFor(() => expect(app().tasks.some((task) => task.id === id)).toBe(true));
-    act(() => app().switchCurrentUser(guest.id));
-    await waitFor(() => expect(app().currentUser.id).toBe(guest.id));
     act(() => control.select?.(id));
-    const select = (await screen.findByLabelText('Owning team')) as HTMLSelectElement;
-    const selectedOption = select.selectedOptions[0];
-    expect(selectedOption?.value).toBe(hiddenTeam.id);
-    expect(selectedOption?.textContent).toBe('Team not available');
+    const select = (await screen.findByLabelText('Assignee')) as HTMLSelectElement;
+    expect(select.options[0]?.textContent).toBe('Unassigned');
+    expect(select.value).toBe('');
+    fireEvent.click(screen.getByRole('button', { name: 'Assign to me' }));
+    await waitFor(() => expect(app().tasks.find((task) => task.id === id)?.assigneeId).toBe(app().currentUser.id));
+    fireEvent.change(select, { target: { value: '' } });
+    await waitFor(() => expect(app().tasks.find((task) => task.id === id)?.assigneeId).toBeNull());
   }, 20000);
 
   it('supports demo Markdown descriptions, blob-store images, @mentions and demoNotify bridge', async () => {
@@ -451,25 +394,82 @@ describe('Work inspector', () => {
     expect(notifications.some((n) => n.recipientId === app().currentUser.id)).toBe(false);
   }, 25000);
 
-  it('offers Unassigned as first assignee option and supports one-click Assign to me', async () => {
+  it('keeps raw commas and spaces while typing labels, parses on Enter/blur, deduplicates, and flushes on item switch', async () => {
     const { app, control } = mountInspector();
     await ready(app);
+    let firstId = '';
+    let secondId = '';
+    act(() => {
+      firstId = app().addTask({
+        title: 'First labelled work',
+        projectId: undefined,
+        assigneeId: app().currentUser.id,
+      });
+      secondId = app().addTask({
+        title: 'Second labelled work',
+        projectId: undefined,
+        assigneeId: app().currentUser.id,
+        labels: ['existing'],
+      });
+    });
+    await waitFor(() => expect(app().tasks.some((task) => task.id === secondId)).toBe(true));
+
+    act(() => control.select?.(firstId));
+    const labelsInput = (await screen.findByLabelText('Labels')) as HTMLInputElement;
+    // Raw text with trailing comma and spaces is preserved while typing.
+    fireEvent.change(labelsInput, { target: { value: 'release prep,  , beta , release prep, ' } });
+    expect(labelsInput.value).toBe('release prep,  , beta , release prep, ');
+    expect(app().tasks.find((task) => task.id === firstId)?.labels).toBeUndefined();
+
+    // Pressing Enter parses, removes empties and duplicates, and saves.
+    fireEvent.keyDown(labelsInput, { key: 'Enter' });
+    await waitFor(() =>
+      expect(app().tasks.find((task) => task.id === firstId)?.labels).toEqual(['release prep', 'beta']),
+    );
+    expect(labelsInput.value).toBe('release prep, beta');
+
+    // Blur also parses and saves.
+    fireEvent.change(labelsInput, { target: { value: 'ops,  ops, security ' } });
+    expect(labelsInput.value).toBe('ops,  ops, security ');
+    fireEvent.blur(labelsInput);
+    await waitFor(() =>
+      expect(app().tasks.find((task) => task.id === firstId)?.labels).toEqual(['ops', 'security']),
+    );
+
+    // Switching items without blurring flushes the typed label to the first item without carrying text to the second.
+    fireEvent.change(labelsInput, { target: { value: 'ops, launch ready ' } });
+    act(() => control.select?.(secondId));
+    await waitFor(() =>
+      expect(app().tasks.find((task) => task.id === firstId)?.labels).toEqual(['ops', 'launch ready']),
+    );
+    const secondLabels = (await screen.findByLabelText('Labels')) as HTMLInputElement;
+    expect(secondLabels.value).toBe('existing');
+    expect(app().tasks.find((task) => task.id === secondId)?.labels).toEqual(['existing']);
+  }, 20000);
+
+  it('shows a neutral label when a guest views an item whose owning team is not listed', async () => {
+    const { app, control } = mountInspector();
+    await ready(app);
+    const guest = app().users.find((user) => user.orgRole === 'guest')!;
+    const hiddenTeam = app().teams.find(
+      (team) => !team.memberIds.includes(guest.id) && team.leadId !== guest.id,
+    )!;
     let id = '';
     act(() => {
       id = app().addTask({
-        title: 'Unassigned inspector item',
+        title: 'Guest team task',
         projectId: undefined,
-        assigneeId: null,
+        teamId: hiddenTeam.id,
+        assigneeId: guest.id,
       });
     });
     await waitFor(() => expect(app().tasks.some((task) => task.id === id)).toBe(true));
+    act(() => app().switchCurrentUser(guest.id));
+    await waitFor(() => expect(app().currentUser.id).toBe(guest.id));
     act(() => control.select?.(id));
-    const select = (await screen.findByLabelText('Assignee')) as HTMLSelectElement;
-    expect(select.options[0]?.textContent).toBe('Unassigned');
-    expect(select.value).toBe('');
-    fireEvent.click(screen.getByRole('button', { name: 'Assign to me' }));
-    await waitFor(() => expect(app().tasks.find((task) => task.id === id)?.assigneeId).toBe(app().currentUser.id));
-    fireEvent.change(select, { target: { value: '' } });
-    await waitFor(() => expect(app().tasks.find((task) => task.id === id)?.assigneeId).toBeNull());
+    const select = (await screen.findByLabelText('Owning team')) as HTMLSelectElement;
+    const selectedOption = select.selectedOptions[0];
+    expect(selectedOption?.value).toBe(hiddenTeam.id);
+    expect(selectedOption?.textContent).toBe('Team not available');
   }, 20000);
 });

@@ -283,6 +283,40 @@ describe('API-mode Work inspector fields and lifecycle', () => {
     expect(team.value).toBe(server.state.details.get(TASK_ID)!.teamId!);
   }, 20000);
 
+  it('clears an existing assignee to Unassigned and supports one-click Assign to me', async () => {
+    const server = createMockServer();
+    const user = userEvent.setup();
+    const initialAssignee = server.state.details.get(TASK_ID)!.assigneeId!;
+    expect(initialAssignee).toBeTruthy();
+    renderServerItems(server, { props: { itemId: TASK_ID } });
+    const aside = await screen.findByRole('complementary', { name: 'WRK-2 details' });
+    const select = (await within(aside).findByLabelText('Assignee')) as HTMLSelectElement;
+    expect(select.options[0]?.textContent).toBe('Unassigned');
+    expect(select.value).toBe(initialAssignee);
+    expectAbsent(within(aside).queryByRole('button', { name: 'Assign to me' }));
+
+    // Clear existing assignee to Unassigned and save.
+    await user.selectOptions(select, '');
+    await user.click(within(aside).getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(apiCalls(server, 'PATCH', `/v1/work-items/${TASK_ID}`)).toHaveLength(1));
+    expect(apiCalls(server, 'PATCH', `/v1/work-items/${TASK_ID}`)[0]!.body).toEqual({
+      expectedVersion: 1,
+      changes: { assigneeId: null },
+    });
+    expect(server.state.details.get(TASK_ID)!.assigneeId).toBeNull();
+
+    // One-click Assign to me re-assigns to the current user.
+    const assignBtn = await within(aside).findByRole('button', { name: 'Assign to me' });
+    fireEvent.click(assignBtn);
+    await waitFor(() => expect(apiCalls(server, 'PATCH', `/v1/work-items/${TASK_ID}`)).toHaveLength(2));
+    expect(apiCalls(server, 'PATCH', `/v1/work-items/${TASK_ID}`)[1]!.body).toEqual({
+      expectedVersion: 2,
+      changes: { assigneeId: OWNER_ID },
+    });
+    await waitFor(() => expect((within(aside).getByLabelText('Assignee') as HTMLSelectElement).value).toBe(OWNER_ID));
+    expectAbsent(within(aside).queryByRole('button', { name: 'Assign to me' }));
+  });
+
   it('renders reading Markdown, ignores link/checkbox clicks, preserves draft on 409 and isolates items', async () => {
     const server = createMockServer();
     server.state.details.get(TASK_ID)!.description =
@@ -421,24 +455,4 @@ describe('API-mode Work inspector fields and lifecycle', () => {
       expect(server.requests.some((req) => req.method === 'DELETE' && req.pathname.startsWith('/v1/blobs/'))).toBe(true),
     );
   }, 25000);
-
-  it('clears assignee to Unassigned and supports one-click Assign to me', async () => {
-    const server = createMockServer();
-    server.state.details.get(TASK_ID)!.assigneeId = null;
-    renderServerItems(server, { props: { itemId: TASK_ID } });
-    const aside = await screen.findByRole('complementary', { name: 'WRK-2 details' });
-    const select = (await within(aside).findByLabelText('Assignee')) as HTMLSelectElement;
-    expect(select.options[0]?.textContent).toBe('Unassigned');
-    expect(select.value).toBe('');
-
-    const assignBtn = within(aside).getByRole('button', { name: 'Assign to me' });
-    fireEvent.click(assignBtn);
-    await waitFor(() => expect(apiCalls(server, 'PATCH', `/v1/work-items/${TASK_ID}`)).toHaveLength(1));
-    expect(apiCalls(server, 'PATCH', `/v1/work-items/${TASK_ID}`)[0]!.body).toEqual({
-      expectedVersion: 1,
-      changes: { assigneeId: OWNER_ID },
-    });
-    await waitFor(() => expect((within(aside).getByLabelText('Assignee') as HTMLSelectElement).value).toBe(OWNER_ID));
-    expectAbsent(within(aside).queryByRole('button', { name: 'Assign to me' }));
-  });
 });

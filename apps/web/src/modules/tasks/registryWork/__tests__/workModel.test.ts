@@ -1,11 +1,11 @@
 import { describe, expect, test } from 'bun:test';
-import type { DemoNotifyDraft } from '../../../../api/demoRuntimeTypes';
 import {
   anchorForAction,
   applyOrderMove,
   reorderDisabledReason,
 } from '../../manualOrder';
 import { moveManualRank, sortByManualOrder, getManualRankOrder } from '../manualRankStore';
+import type { DemoNotifyDraft } from '../../../../api/demoRuntimeTypes';
 import type { TaskItem, TaskProject, Team, UserProfile } from '../../../../types/achilles';
 import { workChangeError } from '../../../../lib/workHierarchy';
 import { demoWorkMentionCandidates } from '../demoMentionCandidates';
@@ -440,5 +440,26 @@ describe('demo work mention candidates and notifications', () => {
     sent.length = 0;
     notifyDemoWorkAssigned({ ...baseCtx, route: () => 'api' }, work, member.id);
     expect(sent).toEqual([]);
+  });
+
+  test('reorderDisabledReason reports exact reasons for grouping, paging, subsets, archived projects and column sort', () => {
+    expect(
+      reorderDisabledReason({ sort: 'Manual order', hasFilter: false, canEdit: true, isGrouped: true }),
+    ).toBe('Turn off grouping to reorder work.');
+    expect(
+      reorderDisabledReason({ sort: 'Manual order', hasFilter: false, canEdit: true, hasMorePages: true }),
+    ).toBe('Load all work items before reordering.');
+    expect(
+      reorderDisabledReason({ sort: 'Manual order', hasFilter: false, canEdit: true, isSubsetView: true }),
+    ).toBe('Open the full project or work list to reorder work.');
+    expect(
+      reorderDisabledReason({ sort: 'Manual order', hasFilter: false, canEdit: true, isArchivedProject: true }),
+    ).toBe('Archived project is read-only.');
+    expect(
+      reorderDisabledReason({ sort: 'Manual order', hasFilter: false, canEdit: true, hasColumnSort: true }),
+    ).toBe('Clear column sort to reorder work.');
+    expect(
+      reorderDisabledReason({ sort: 'Manual order', hasFilter: true, canEdit: true }),
+    ).toBe('Clear filters to reorder work.');
   });
 });
