@@ -1,7 +1,7 @@
 use super::common::{Env, error_code};
-use achilles_core::OrgRole;
+use achilles_auth::OrgRole;
 use axum::http::StatusCode;
-use serde_json::{Value, json};
+use serde_json::json;
 
 #[tokio::test]
 async fn item1_purge_linked_workspace_asset_and_unlink_trashed_file() {
@@ -223,4 +223,3 @@ async fn item1_purge_linked_workspace_asset_and_unlink_trashed_file() {
     );
     env.finish().await;
 }
-

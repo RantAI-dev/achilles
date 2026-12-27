@@ -1,7 +1,7 @@
 use super::common::{Env, error_code};
-use achilles_core::OrgRole;
+use achilles_auth::OrgRole;
 use axum::http::StatusCode;
-use serde_json::{Value, json};
+use serde_json::json;
 use uuid::Uuid;
 
 #[tokio::test]
@@ -404,7 +404,6 @@ async fn item4_deliverables_and_handover_require_no_open_subtasks() {
     assert_eq!(error_code(&body), "conflict");
     env.finish().await;
 }
-
 
 #[tokio::test]
 async fn item7_replayed_create_initiative_rechecks_access() {

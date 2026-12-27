@@ -1,5 +1,5 @@
-use super::common::{Env, error_code};
-use achilles_core::OrgRole;
+use super::common::Env;
+use achilles_auth::OrgRole;
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 
@@ -512,12 +512,13 @@ async fn r2_p4_include_parts_filters_hidden_and_deleted_chat_messages_before_pag
         .await;
     assert_eq!(st, StatusCode::OK);
     let rows = page["data"].as_array().unwrap();
-    assert_eq!(rows.len(), 2, "page must stay full with only visible messages");
+    assert_eq!(
+        rows.len(),
+        2,
+        "page must stay full with only visible messages"
+    );
     assert_eq!(page["nextCursor"], Value::Null);
-    let mut part_ids: Vec<&str> = rows
-        .iter()
-        .map(|r| r["partId"].as_str().unwrap())
-        .collect();
+    let mut part_ids: Vec<&str> = rows.iter().map(|r| r["partId"].as_str().unwrap()).collect();
     part_ids.sort_unstable();
     let mut expected = vec![m2_id, m3_id];
     expected.sort_unstable();
@@ -545,4 +546,3 @@ async fn r2_p4_include_parts_filters_hidden_and_deleted_chat_messages_before_pag
     assert_eq!(owner_parts, expected_owner);
     env.finish().await;
 }
-
