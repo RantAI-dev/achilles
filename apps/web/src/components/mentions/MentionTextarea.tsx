@@ -1,8 +1,25 @@
 // A shared textarea in which `@` offers mention candidates while keeping focus on the field.
-import React, { useId, useLayoutEffect, useRef, useState } from 'react';
+import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { optionId, useMarked } from './listNav';
 import { mentionAt, worthShowing, type MentionPerson, type Typed } from './mentionAt';
 import { MentionList, peopleKey } from './MentionList';
+
+/** Roughly 8 lines of text before the box scrolls instead of growing further. */
+const MAX_COMMENT_HEIGHT_PX = 192;
+
+function fitTextareaHeight(el: HTMLTextAreaElement | null): void {
+  if (!el) return;
+  el.style.height = '';
+  if (el.value === '') {
+    el.style.overflowY = 'hidden';
+    return;
+  }
+  const height = el.scrollHeight;
+  if (height > 0) {
+    el.style.height = `${Math.min(height, MAX_COMMENT_HEIGHT_PX)}px`;
+  }
+  el.style.overflowY = height > MAX_COMMENT_HEIGHT_PX ? 'auto' : 'hidden';
+}
 
 export interface SharedMentionTextareaProps
   extends Omit<React.ComponentPropsWithoutRef<'textarea'>, 'onChange' | 'value'> {
@@ -32,14 +49,31 @@ export const SharedMentionTextarea: React.FC<SharedMentionTextareaProps> = ({
   /** The `@` closed by Escape stays closed until it is taken out. */
   const closed = useRef<number | null>(null);
   const caret = useRef<number | null>(null);
+  const lastEmitted = useRef(value);
+  const onQueryChangeRef = useRef(onQueryChange);
+  onQueryChangeRef.current = onQueryChange;
+  const typedRef = useRef<Typed | null>(null);
   const [typed, setTyped] = useState<Typed | null>(null);
   const { marked, setMarked } = useMarked(typed?.query ?? null, people.length);
   const open = typed !== null && worthShowing(typed.query, people.length, loading);
 
   const updateTyped = (next: Typed | null) => {
+    typedRef.current = next;
     setTyped(next);
     onQueryChange(next?.query ?? null);
   };
+
+  // Clear any active `@` query when the caller replaces or empties `value` (e.g. after sending).
+  useEffect(() => {
+    if (value === lastEmitted.current) return;
+    lastEmitted.current = value;
+    closed.current = null;
+    if (typedRef.current !== null) {
+      typedRef.current = null;
+      setTyped(null);
+      onQueryChangeRef.current(null);
+    }
+  }, [value]);
 
   const look = (element: HTMLTextAreaElement) => {
     if (composing.current) return;
@@ -53,20 +87,36 @@ export const SharedMentionTextarea: React.FC<SharedMentionTextareaProps> = ({
     if (!typed) return;
     const name = `@${person.displayName} `;
     const after = value.slice(typed.start + 1 + typed.query.length);
+    const nextValue = value.slice(0, typed.start) + name + after;
     caret.current = typed.start + name.length;
     closed.current = typed.start;
+    lastEmitted.current = nextValue;
     updateTyped(null);
-    onText(value.slice(0, typed.start) + name + after, {
+    onText(nextValue, {
       id: person.id,
       displayName: person.displayName,
     });
   };
 
   useLayoutEffect(() => {
+    fitTextareaHeight(field.current);
     if (caret.current === null) return;
     field.current?.setSelectionRange(caret.current, caret.current);
     caret.current = null;
   }, [value]);
+
+  useEffect(() => {
+    const el = field.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    let width = el.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (el.clientWidth === width) return;
+      width = el.clientWidth;
+      fitTextareaHeight(el);
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
 
   return (
     <>
@@ -78,6 +128,7 @@ export const SharedMentionTextarea: React.FC<SharedMentionTextareaProps> = ({
         aria-controls={open ? listId : undefined}
         aria-activedescendant={open && people.length > 0 ? optionId(listId, marked) : undefined}
         onChange={(event) => {
+          lastEmitted.current = event.target.value;
           onText(event.target.value);
           look(event.target);
         }}

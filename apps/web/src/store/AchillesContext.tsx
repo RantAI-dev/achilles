@@ -186,7 +186,7 @@ import { seedMeetingNotes } from '../modules/meetings/state/meetingNotes';
 
 export * from './types';
 
-const AchillesContext = createContext<AchillesContextValue | null>(null);
+export const AchillesContext = createContext<AchillesContextValue | null>(null);
 
 // The server lists Spaces; the context keeps the field empty for the chat guest-collaborator
 // hook, which reads it and must not change (modules/chat).

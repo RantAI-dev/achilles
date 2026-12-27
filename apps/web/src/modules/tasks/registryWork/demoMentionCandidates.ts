@@ -32,6 +32,7 @@ export function demoWorkMentionCandidates(
   query: string | null,
 ): MentionPerson[] {
   if (query === null) return [];
+  if (visibleWorkItems(caller, [item], projects, teams).length === 0) return [];
   const trimmed = query.trim().toLowerCase();
   const isGuestCaller = caller.orgRole === 'guest';
   const guestAllowed = isGuestCaller

@@ -32,7 +32,10 @@ beforeEach(() => {
 afterEach(cleanUp);
 
 const listbox = () => screen.queryByRole('listbox', { name: 'People to mention' });
-const options = () => within(listbox()!).queryAllByRole('option').map((option) => option.textContent);
+const options = () =>
+  within(listbox()!)
+    .queryAllByRole('option')
+    .map((option) => option.querySelector('[data-mention-name]')?.textContent ?? option.textContent);
 const chosen = () => listbox()!.querySelector('[aria-selected="true"]')?.textContent;
 const key = (name: string, init: Partial<KeyboardEventInit> = {}) =>
   act(() => void fireEvent.keyDown(textbox(), { key: name, ...init }));

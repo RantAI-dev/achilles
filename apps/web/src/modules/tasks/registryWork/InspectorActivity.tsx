@@ -1,14 +1,14 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUp } from 'lucide-react';
 import { MarkdownView } from '../../../components/markdown/MarkdownView';
 import type { MarkdownMention } from '../../../components/markdown/types';
-import { activeMentionIds, type MentionPerson } from '../../../components/mentions/mentionAt';
+import { activeMentionIds } from '../../../components/mentions/mentionAt';
 import { SharedMentionTextarea } from '../../../components/mentions/MentionTextarea';
 import { UserAvatar } from '../../../components/ui/UserAvatar';
 import { focusLost } from '../../../lib/focusLost';
 import type { TaskItem, TaskProject, Team, UserProfile } from '../../../types/achilles';
 import { Section } from '../taskDetailParts';
-import { useTaskDraft } from '../taskDrafts';
+import { useCommentDraft } from '../taskDrafts';
 import { demoWorkMentionCandidates, getDemoCommentMentions } from './demoMentionCandidates';
 
 export interface InspectorActivityProps {
@@ -33,20 +33,26 @@ export const InspectorActivity: React.FC<InspectorActivityProps> = ({
   readOnly,
   onComment,
 }) => {
-  const [comment, setComment] = useTaskDraft(item.id, 'comment');
-  const [pickedMentions, setPickedMentions] = useState<MentionPerson[]>([]);
+  const [draft, setDraft, clearDraft] = useCommentDraft(item.id);
+  const { text: comment, mentions: pickedMentions } = draft;
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
   const [error, setError] = useState('');
   const commentCount = item.comments?.length ?? 0;
   const announcer = useRef<HTMLParagraphElement>(null);
+  const submittingRef = useRef(false);
   const postedFrom = useRef<number | null>(null);
   const formRef = useRef<HTMLFormElement>(null);
 
   useEffect(() => {
-    setPickedMentions([]);
     setMentionQuery(null);
     setError('');
+    submittingRef.current = false;
   }, [item.id]);
+
+  // Release the double-submit guard once React commits the cleared draft.
+  useLayoutEffect(() => {
+    if (!comment) submittingRef.current = false;
+  }, [comment]);
 
   // Clearing the draft disables the button that was pressed, so the focus would fall to the page.
   useEffect(() => {
@@ -63,22 +69,24 @@ export const InspectorActivity: React.FC<InspectorActivityProps> = ({
 
   const submit = (event: React.FormEvent) => {
     event.preventDefault();
+    if (submittingRef.current) return;
     const trimmed = comment.trim();
     if (!trimmed || readOnly) return;
     if (trimmed.length > 10_000) {
       setError('Keep comments under 10,000 characters.');
       return;
     }
+    submittingRef.current = true;
     const mentionIds = activeMentionIds(trimmed, pickedMentions);
     const ok = onComment(trimmed, mentionIds);
     if (!ok) {
+      submittingRef.current = false;
       setError('Could not post comment. Your text was kept.');
       return;
     }
     postedFrom.current = commentCount;
     setError('');
-    setComment('');
-    setPickedMentions([]);
+    clearDraft();
     setMentionQuery(null);
     if (announcer.current) announcer.current.textContent = `Comment posted. ${commentCount + 1} in all.`;
   };
@@ -151,14 +159,16 @@ export const InspectorActivity: React.FC<InspectorActivityProps> = ({
             loading={false}
             onQueryChange={setMentionQuery}
             onText={(next, picked) => {
-              setComment(next);
+              setDraft((prev) => ({
+                text: next,
+                mentions: picked
+                  ? [...prev.mentions.filter((p) => p.id !== picked.id), picked]
+                  : prev.mentions,
+              }));
               setError('');
-              if (picked) {
-                setPickedMentions((prev) => [...prev.filter((p) => p.id !== picked.id), picked]);
-              }
             }}
             onKeyDown={(event) => {
-              if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+              if (event.repeat || event.nativeEvent.isComposing || event.keyCode === 229) return;
               if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
                 event.preventDefault();
                 event.currentTarget.form?.requestSubmit();
@@ -168,7 +178,7 @@ export const InspectorActivity: React.FC<InspectorActivityProps> = ({
             placeholder="Write a comment… Use @ to mention"
             aria-label="Comment"
             listClassName="absolute bottom-full left-0 z-30 mb-1"
-            className="min-h-8 min-w-0 flex-1 resize-none bg-transparent px-1 py-1 text-sm text-foreground placeholder:text-fg-3 focus:outline-none disabled:opacity-50"
+            className="my-auto max-h-48 min-w-0 flex-1 resize-none bg-transparent px-1 py-1 text-base leading-6 text-foreground placeholder:text-fg-3 focus:outline-none disabled:opacity-50 md:py-1.5 md:text-sm md:leading-5"
           />
           <button
             type="submit"

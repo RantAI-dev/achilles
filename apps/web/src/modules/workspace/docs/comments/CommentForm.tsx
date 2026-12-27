@@ -58,13 +58,13 @@ export const CommentForm: React.FC<CommentFormProps> = (props) => {
           })
         }
         onKeyDown={(event) => {
-          if (event.nativeEvent.isComposing) return;
+          if (event.repeat || event.nativeEvent.isComposing) return;
           if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
             event.preventDefault();
             submit();
           }
         }}
-        className="w-full resize-y rounded-md border border-border bg-background px-2 py-1.5 text-base outline-none focus-visible:ring-2 focus-visible:ring-ring md:text-sm"
+        className="max-h-48 w-full resize-none rounded-md border border-border bg-background px-2 py-1.5 text-base outline-none focus-visible:ring-2 focus-visible:ring-ring md:text-sm"
       />
       {length > COUNT_FROM && (
         <p
