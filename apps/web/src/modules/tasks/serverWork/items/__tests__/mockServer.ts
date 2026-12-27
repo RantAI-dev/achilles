@@ -591,7 +591,7 @@ export function createMockServer(options: MockServerOptions = {}) {
     currentUser,
     fetch: fakeFetch,
     requests,
-    state: { details, comments, history, approvalLinks, views: savedViews, projects, registeredImages },
+    state: { details, comments, history, approvalLinks, views: savedViews, projects, registeredImages, directory },
     setIntercept(fn: typeof intercept) {
       intercept = fn;
     },
