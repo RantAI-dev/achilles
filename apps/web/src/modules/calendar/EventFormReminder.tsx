@@ -1,4 +1,6 @@
 import React from 'react';
+import { Bell } from 'lucide-react';
+import { PopoverRow } from './EventPopoverParts';
 import { Select, type SelectOption } from '../../components/ui/select';
 import type { CalendarViewEvent } from './calendarMappers';
 
@@ -6,7 +8,7 @@ export const DEFAULT_REMINDER = '10';
 const NONE = 'none';
 
 const BASE_OPTIONS: SelectOption<string>[] = [
-  { value: NONE, label: 'None' },
+  { value: NONE, label: 'No reminder' },
   { value: '0', label: 'At start of event' },
   { value: '5', label: '5 minutes before' },
   { value: '10', label: '10 minutes before' },
@@ -41,9 +43,10 @@ export const EventFormReminder: React.FC<EventFormReminderProps> = ({ value, onC
   const extra: SelectOption<string>[] =
     BASE_OPTIONS.some((o) => o.value === value) ? [] : [{ value, label: `${value} minutes before` }];
   return (
-    <div className="space-y-1.5">
-      <span className="text-xs font-medium text-foreground block">Reminder</span>
-      <Select value={value} onValueChange={onChange} options={[...BASE_OPTIONS, ...extra]} aria-label="Reminder" className="w-full" />
-    </div>
+    <PopoverRow icon={<Bell />}>
+      <div className="-my-1">
+        <Select variant="property" value={value} onValueChange={onChange} options={[...BASE_OPTIONS, ...extra]} aria-label="Reminder" className="-ml-2 mr-0" />
+      </div>
+    </PopoverRow>
   );
 };

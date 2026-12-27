@@ -1,6 +1,8 @@
 import React from 'react';
 import { useOwnHours } from './useOwnHours';
-import { AlertTriangle } from 'lucide-react';
+import { Clock } from 'lucide-react';
+import { toneClass } from '../../lib/calendarTone';
+import { PopoverRow } from './EventPopoverParts';
 import type { CompanyHoliday, OrganizationCalendarSettings } from '../../types/achilles';
 import { DatePicker } from '../../components/ui/date-picker';
 import { Select, type SelectOption } from '../../components/ui/select';
@@ -29,7 +31,7 @@ interface EventFormWhenProps {
   fieldErrors: Record<string, string>;
 }
 
-/** The all-day switch, the date and time pickers, and the holiday or off-day notice of the event form. */
+/** The time row of the event form: date, start and length, the all-day switch, and a one-line notice. */
 export const EventFormWhen: React.FC<EventFormWhenProps> = ({
   isAllDay,
   onToggleAllDay,
@@ -60,127 +62,58 @@ export const EventFormWhen: React.FC<EventFormWhenProps> = ({
     Number.isFinite(startNumber) &&
     Number.isFinite(durationNumber) &&
     (startNumber < ownHours.start || startNumber + durationNumber > ownHours.end);
+  const errorLine = (key: string) =>
+    fieldErrors[key] ? <p className={`text-xs ${toneClass('red')} text-[var(--ce-text)]`}>{fieldErrors[key]}</p> : null;
+  const notice = selectedDateHoliday
+    ? { tone: selectedDateHoliday.kind === 'public' ? 'red' : 'yellow', text: `${selectedDateHoliday.kind === 'public' ? 'Public holiday' : 'Company off day'}: ${selectedDateHoliday.name}` } as const
+    : !selectedDateIsWorking
+      ? { tone: 'yellow', text: 'This date is outside standard company working days.' } as const
+      : outsideWorkingHours
+        ? { tone: 'yellow', text: 'This time is outside your working hours.' } as const
+        : null;
+  const datePicker = (value: string, onValue: (d: string) => void, label: string, first = false) => (
+    <DatePicker
+      variant="property"
+      value={value}
+      onValueChange={onValue}
+      todayIso={todayIso}
+      weekStartsOn={calSettings.weekStartsOn}
+      workingDays={calSettings.workingDays}
+      holidayByDate={holidayByDate}
+      aria-label={label}
+      className={first ? '-ml-2 mr-0' : 'mx-0'}
+    />
+  );
   return (
-  <>
-      <div className="flex items-center justify-between gap-2">
-        <label htmlFor="event-all-day" className="text-xs font-medium text-foreground cursor-pointer">
-          All-day event
+    <PopoverRow icon={<Clock />}>
+      <div className="-my-1 flex flex-wrap items-center gap-x-0.5 tabular-nums">
+        {isAllDay ? (
+          <>
+            {datePicker(eventDate, (d) => {
+              setEventDate(d);
+              if (endDate < d) setEndDate(d);
+            }, 'Start date', true)}
+            <span className="text-muted-foreground">–</span>
+            {datePicker(endDate, setEndDate, 'End date')}
+          </>
+        ) : (
+          <>
+            {datePicker(eventDate, setEventDate, 'Event date', true)}
+            <Select variant="property" value={startHour} onValueChange={onStartHourChange} options={startTimeOptions} aria-label="Start time" className="mx-0" />
+            <span className="text-muted-foreground">·</span>
+            <Select variant="property" value={duration} onValueChange={setDuration} options={availableDurationOptions} aria-label="Event duration" className="mx-0" />
+          </>
+        )}
+        <label className="ml-auto inline-flex cursor-pointer items-center gap-2 text-muted-foreground">
+          All day
+          <Switch checked={isAllDay} onCheckedChange={onToggleAllDay} aria-label="All-day event" />
         </label>
-        <Switch
-          id="event-all-day"
-          checked={isAllDay}
-          onCheckedChange={onToggleAllDay}
-          aria-label="All-day event"
-        />
       </div>
-
-      {isAllDay ? (
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div className="space-y-1.5">
-            <span className="text-xs font-medium text-foreground block">Start Date</span>
-            <DatePicker
-              value={eventDate}
-              onValueChange={(d) => {
-                setEventDate(d);
-                if (endDate < d) setEndDate(d);
-              }}
-              todayIso={todayIso}
-              weekStartsOn={calSettings.weekStartsOn}
-              workingDays={calSettings.workingDays}
-              holidayByDate={holidayByDate}
-              aria-label="Start date"
-              className="w-full"
-            />
-            {fieldErrors.startOn && (
-              <p className="text-xs text-rose-600 dark:text-rose-400">{fieldErrors.startOn}</p>
-            )}
-          </div>
-          <div className="space-y-1.5">
-            <span className="text-xs font-medium text-foreground block">End Date</span>
-            <DatePicker
-              value={endDate}
-              onValueChange={setEndDate}
-              todayIso={todayIso}
-              weekStartsOn={calSettings.weekStartsOn}
-              workingDays={calSettings.workingDays}
-              holidayByDate={holidayByDate}
-              aria-label="End date"
-              className="w-full"
-            />
-            {fieldErrors.endOn && (
-              <p className="text-xs text-rose-600 dark:text-rose-400">{fieldErrors.endOn}</p>
-            )}
-          </div>
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <div className="space-y-1.5">
-            <span className="text-xs font-medium text-foreground block">Date</span>
-            <DatePicker
-              value={eventDate}
-              onValueChange={setEventDate}
-              todayIso={todayIso}
-              weekStartsOn={calSettings.weekStartsOn}
-              workingDays={calSettings.workingDays}
-              holidayByDate={holidayByDate}
-              aria-label="Event date"
-              className="w-full"
-            />
-          </div>
-          <div className="space-y-1.5">
-            <span className="text-xs font-medium text-foreground block">Start Time</span>
-            <Select
-              value={startHour}
-              onValueChange={onStartHourChange}
-              options={startTimeOptions}
-              aria-label="Start time"
-              className="w-full"
-            />
-            {fieldErrors.startLocal && (
-              <p className="text-xs text-rose-600 dark:text-rose-400">{fieldErrors.startLocal}</p>
-            )}
-          </div>
-          <div className="space-y-1.5">
-            <span className="text-xs font-medium text-foreground block">Duration</span>
-            <Select
-              value={duration}
-              onValueChange={setDuration}
-              options={availableDurationOptions}
-              aria-label="Event duration"
-              className="w-full"
-            />
-            {fieldErrors.durationMinutes && (
-              <p className="text-xs text-rose-600 dark:text-rose-400">
-                {fieldErrors.durationMinutes}
-              </p>
-            )}
-          </div>
-        </div>
-      )}
-
-      {(selectedDateHoliday || !selectedDateIsWorking) && (
-        <div
-          className={`flex items-center gap-2 rounded-md border px-3 py-2 text-xs ${
-            selectedDateHoliday?.kind === 'public'
-              ? 'border-rose-500/25 bg-rose-500/10 text-rose-700 dark:text-rose-300'
-              : 'border-amber-500/25 bg-amber-500/10 text-amber-700 dark:text-amber-300'
-          }`}
-        >
-          <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-          <span>
-            {selectedDateHoliday
-              ? `${selectedDateHoliday.kind === 'public' ? 'Public holiday' : 'Company off day'}: ${selectedDateHoliday.name}`
-              : 'This date is outside standard company working days.'}
-          </span>
-        </div>
-      )}
-
-      {outsideWorkingHours && (
-        <div className="flex items-center gap-2 rounded-md border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
-          <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-          <span>This time is outside your working hours.</span>
-        </div>
-      )}
-  </>
+      {errorLine('startOn')}
+      {errorLine('endOn')}
+      {errorLine('startLocal')}
+      {errorLine('durationMinutes')}
+      {notice && <p className={`text-xs ${toneClass(notice.tone)} text-[var(--ce-text)]`}>{notice.text}</p>}
+    </PopoverRow>
   );
 };

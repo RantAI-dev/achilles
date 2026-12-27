@@ -821,7 +821,7 @@ describe('recurring events in the Calendar form and views', () => {
     await user.click(screen.getByRole('button', { name: 'Event date' }));
     const days = await screen.findAllByRole('button', { name: /December 8th/ });
     await user.click(days[days.length - 1]);
-    expect(await screen.findByText('Tue, Dec 8, 2026')).toBeTruthy();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Event date' }).textContent).toContain('Tue, Dec 8'));
   }
 
   function mondaySeriesEvents() {
@@ -842,7 +842,7 @@ describe('recurring events in the Calendar form and views', () => {
     await user.click(await screen.findByRole('button', { name: 'Event date' }));
     const days = await screen.findAllByRole('button', { name: /December 11th/ });
     await user.click(days[days.length - 1]);
-    expect(await screen.findByText('Fri, Dec 11, 2026')).toBeTruthy();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Event date' }).textContent).toContain('Fri, Dec 11'));
 
     await waitFor(() => {
       const availability = calls.filter((c) => c.path === '/v1/calendar/rooms/availability');
@@ -943,7 +943,7 @@ describe('recurring events in the Calendar form and views', () => {
     await user.click(screen.getByRole('button', { name: 'Event date' }));
     const days = await screen.findAllByRole('button', { name: /December 8th/ });
     await user.click(days[days.length - 1]);
-    expect(await screen.findByText('Tue, Dec 8, 2026')).toBeTruthy();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Event date' }).textContent).toContain('Tue, Dec 8'));
 
     // The repeat control was not touched, but its chips and preview now show the Tuesday rule.
     expect(screen.getByRole('button', { name: 'Tue' }).getAttribute('aria-pressed')).toBe('true');
