@@ -7,12 +7,14 @@ import { seedWorkspaceDataSource } from '../../../../../demo/seedDataSource';
 import { AchillesProvider } from '../../../../../store/AchillesContext';
 import { useCalendarUiStore } from '../../../../../store/calendarUiStore';
 import { resetAllStores } from '../../../../../store/resetRegistry';
+import { ServerCatalog } from '../index';
 import {
   CURRENT_USER,
   PRODUCT,
   PRODUCT_B,
   PROJECT,
   ROOT_FEATURE,
+  SNAPSHOT,
   mountCatalog,
   ok,
   page,

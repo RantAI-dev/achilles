@@ -766,7 +766,9 @@ async fn item2_delete_team_detaches_work_and_blocks_open_requests() {
 #[tokio::test]
 async fn item3_kr_metrics_and_observations_require_goal_edit_and_refuse_closed_goal() {
     let env = Env::new().await;
-    let member = env.invite("member@acme.test", OrgRole::Member).await;
+    let kr_owner = env.invite("kr-owner@acme.test", OrgRole::Member).await;
+    let metric_owner = env.invite("metric-owner@acme.test", OrgRole::Member).await;
+    let reader = env.invite("reader@acme.test", OrgRole::Member).await;
 
     let (st, priv_prod) = env
         .post(
@@ -812,7 +814,7 @@ async fn item3_kr_metrics_and_observations_require_goal_edit_and_refuse_closed_g
                 "startsOn": "2026-10-01",
                 "endsOn": "2026-12-31",
                 "status": "active",
-                "keyResults": [{ "title": "Public KR", "ownerId": member.id }]
+                "keyResults": [{ "title": "Public KR", "ownerId": kr_owner.id }]
             }),
         )
         .await;
@@ -823,7 +825,7 @@ async fn item3_kr_metrics_and_observations_require_goal_edit_and_refuse_closed_g
     // Unreadable goal -> 404 not_found.
     let (st, body) = env
         .post(
-            &member,
+            &reader,
             "/v1/metrics",
             json!({
                 "name": "Hidden KR metric",
@@ -838,25 +840,27 @@ async fn item3_kr_metrics_and_observations_require_goal_edit_and_refuse_closed_g
     assert_eq!(st, StatusCode::NOT_FOUND);
     assert_eq!(error_code(&body), "not_found");
 
-    // Readable goal, non-editor member -> 403 permission_denied.
-    let (st, body) = env
-        .post(
-            &member,
-            "/v1/metrics",
-            json!({
-                "name": "Unauthorized KR metric",
-                "unit": "number",
-                "direction": "higher_is_better",
-                "baseline": 0.0,
-                "target": 10.0,
-                "keyResultId": pub_kr_id
-            }),
-        )
-        .await;
-    assert_eq!(st, StatusCode::FORBIDDEN);
-    assert_eq!(error_code(&body), "permission_denied");
+    // Readable goal: neither KR owner nor reader may add a metric to a KR (goal edit right required).
+    for non_editor in [&kr_owner, &reader] {
+        let (st, body) = env
+            .post(
+                non_editor,
+                "/v1/metrics",
+                json!({
+                    "name": "Unauthorized KR metric",
+                    "unit": "number",
+                    "direction": "higher_is_better",
+                    "baseline": 0.0,
+                    "target": 10.0,
+                    "keyResultId": pub_kr_id
+                }),
+            )
+            .await;
+        assert_eq!(st, StatusCode::FORBIDDEN);
+        assert_eq!(error_code(&body), "permission_denied");
+    }
 
-    // Goal owner creates metric (even with member as metric ownerId).
+    // Goal owner creates metric assigned to a distinct metric_owner.
     let (st, metric) = env
         .post(
             &env.owner,
@@ -867,7 +871,7 @@ async fn item3_kr_metrics_and_observations_require_goal_edit_and_refuse_closed_g
                 "direction": "lower_is_better",
                 "baseline": 500.0,
                 "target": 200.0,
-                "ownerId": member.id,
+                "ownerId": metric_owner.id,
                 "keyResultId": pub_kr_id
             }),
         )
@@ -875,26 +879,38 @@ async fn item3_kr_metrics_and_observations_require_goal_edit_and_refuse_closed_g
     assert_eq!(st, StatusCode::CREATED);
     let metric_id = metric["id"].as_str().unwrap();
 
-    // Member cannot record observation on KR metric because they cannot edit the goal.
+    // KR owner (does not own goal or metric) CAN record progress.
+    let (st, obs_kr) = env
+        .post(
+            &kr_owner,
+            &format!("/v1/metrics/{metric_id}/observations"),
+            json!({ "value": 300.0, "observedOn": "2026-12-09" }),
+        )
+        .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let obs_kr_id = obs_kr["id"].as_str().unwrap();
+
+    // Metric owner (does not own goal or KR) CAN record progress / corrections.
+    let (st, obs_metric) = env
+        .post(
+            &metric_owner,
+            &format!("/v1/metrics/{metric_id}/observations"),
+            json!({ "value": 250.0, "observedOn": "2026-12-10", "supersedesId": obs_kr_id }),
+        )
+        .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let obs_id = obs_metric["id"].as_str().unwrap();
+
+    // Plain reader without a role gets 403 permission_denied.
     let (st, body) = env
         .post(
-            &member,
+            &reader,
             &format!("/v1/metrics/{metric_id}/observations"),
-            json!({ "value": 250.0, "observedOn": "2026-12-10" }),
+            json!({ "value": 240.0, "observedOn": "2026-12-10" }),
         )
         .await;
     assert_eq!(st, StatusCode::FORBIDDEN);
     assert_eq!(error_code(&body), "permission_denied");
-
-    let (st, obs) = env
-        .post(
-            &env.owner,
-            &format!("/v1/metrics/{metric_id}/observations"),
-            json!({ "value": 250.0, "observedOn": "2026-12-10" }),
-        )
-        .await;
-    assert_eq!(st, StatusCode::CREATED);
-    let obs_id = obs["id"].as_str().unwrap();
 
     // Close the goal.
     assert_eq!(
@@ -908,7 +924,7 @@ async fn item3_kr_metrics_and_observations_require_goal_edit_and_refuse_closed_g
         StatusCode::OK
     );
 
-    // Goal update, new KR metric, and recording/correcting observations all fail with 409 conflict.
+    // Goal update, new KR metric, and recording/correcting observations on closed goal all fail with 409 conflict.
     let (st, body) = env
         .patch(
             &env.owner,
@@ -936,15 +952,28 @@ async fn item3_kr_metrics_and_observations_require_goal_edit_and_refuse_closed_g
     assert_eq!(st, StatusCode::CONFLICT);
     assert_eq!(error_code(&body), "conflict");
 
+    for actor in [&kr_owner, &metric_owner, &env.owner] {
+        let (st, body) = env
+            .post(
+                actor,
+                &format!("/v1/metrics/{metric_id}/observations"),
+                json!({ "value": 150.0, "observedOn": "2026-12-11", "supersedesId": obs_id }),
+            )
+            .await;
+        assert_eq!(st, StatusCode::CONFLICT);
+        assert_eq!(error_code(&body), "conflict");
+    }
+
+    // Reader without a role still gets 403 on a closed goal.
     let (st, body) = env
         .post(
-            &env.owner,
+            &reader,
             &format!("/v1/metrics/{metric_id}/observations"),
-            json!({ "value": 150.0, "observedOn": "2026-12-11", "supersedesId": obs_id }),
+            json!({ "value": 150.0, "observedOn": "2026-12-11" }),
         )
         .await;
-    assert_eq!(st, StatusCode::CONFLICT);
-    assert_eq!(error_code(&body), "conflict");
+    assert_eq!(st, StatusCode::FORBIDDEN);
+    assert_eq!(error_code(&body), "permission_denied");
     env.finish().await;
 }
 
