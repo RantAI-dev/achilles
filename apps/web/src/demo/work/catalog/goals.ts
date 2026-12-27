@@ -11,7 +11,7 @@ import {
 } from './access';
 import { canReadGoal, canReadInitiative, hydrateGoal, hydrateInitiative } from './hydrate';
 import { getExtras, newId, nowIso, type GoalRecord, type KeyResultRecord, type Schema } from './model';
-import { peekReceipt, replayReceipt, requireIdempotencyKey, saveReceipt } from './receipt';
+import { peekReceipt, requireIdempotencyKey, saveReceipt } from './receipt';
 import { workContext, type WorkRoutes } from '../state';
 import {
   defKeyResults,
@@ -253,6 +253,7 @@ async function handleUpdateGoal(ctx: RequestContext): Promise<Response> {
   if (wc.acl.guest || (goal.ownerId !== wc.caller.userId && !wc.acl.admin)) {
     return deniedResponse(ctx);
   }
+  if (goal.status === 'closed') return conflictResponse(ctx);
   if (goal.version !== body.expectedVersion) return conflictResponse(ctx);
   let newKeyResults: KeyResultRecord[] = [];
   if (body.addKeyResults !== undefined) {
@@ -318,8 +319,13 @@ async function handleCreateInitiative(ctx: RequestContext): Promise<Response> {
   if (wc.acl.guest) return deniedResponse(ctx);
   const extras = getExtras(wc.state);
   const route = '/initiatives';
-  const replay = replayReceipt(wc, ctx, route, parsed.raw, key.value, 201);
-  if (replay) return replay;
+  const replay = peekReceipt<Schema['InitiativeDetail']>(wc, route, parsed.raw, key.value);
+  if (replay.status === 'conflict') return errorResponse('conflict', ctx.requestId);
+  if (replay.status === 'hit') {
+    const record = extras.initiatives.get(replay.response.id);
+    if (!record || !canReadInitiative(wc, record)) return notFoundResponse(ctx);
+    return jsonResponse(hydrateInitiative(wc, record), 201, ctx.requestId);
+  }
   const title = textWithin(body.title, 200);
   if (title === null) return invalidFieldResponse(ctx, '/title', 'Use 1 to 200 characters.');
   if (!lengthOk(body.description, 4000)) return invalidFieldResponse(ctx, '/description');

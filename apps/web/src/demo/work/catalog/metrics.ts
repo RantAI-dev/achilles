@@ -193,6 +193,10 @@ async function handleCreateMetric(ctx: RequestContext): Promise<Response> {
   } else if (keyResultId.value !== null) {
     const goal = findGoalForKeyResult(wc.state, keyResultId.value);
     if (!goal || !canReadGoal(wc, goal)) return notFoundResponse(ctx);
+    if (wc.acl.guest || (goal.ownerId !== wc.caller.userId && !wc.acl.admin)) {
+      return deniedResponse(ctx);
+    }
+    if (goal.status === 'closed') return conflictResponse(ctx);
   }
   const extras = getExtras(wc.state);
   const route = '/metrics';
@@ -304,6 +308,9 @@ async function handleRecordObservation(ctx: RequestContext): Promise<Response> {
     const feature = wc.state.features.get(metric.featureId);
     const product = feature ? wc.state.products.get(feature.productId) : undefined;
     if (product?.isArchived) return conflictResponse(ctx);
+  } else if (metric.keyResultId !== null) {
+    const goal = findGoalForKeyResult(wc.state, metric.keyResultId);
+    if (goal?.status === 'closed') return conflictResponse(ctx);
   }
   const route = `/metrics/${path.value}/observations`;
   const replay = replayReceipt(wc, ctx, route, parsed.raw, key.value, 201);
