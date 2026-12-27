@@ -6,6 +6,11 @@ import { createWorkContextsClient } from '../../../api/clients/work/contexts';
 import { Button } from '../../../components/ui/button';
 import { formatDate } from '../deliveryWork/dates';
 import type { ServerCatalogProps, ServerContextsProps, ServerDeliveryProps } from './contract';
+import {
+  canManageProductCandidate,
+  canManageProjectCandidate,
+  useDirectoryIdentity,
+} from './contexts/identity';
 import { useServerNavigation, useWorkQueryClient } from './navigation';
 import { ServerAgenda, ServerDashboard, ServerDocs } from './ServerHub';
 
@@ -25,6 +30,7 @@ interface PageProps {
 
 export function ServerContextPage({ kind, id, tab, Contexts, Delivery, Catalog, children }: PageProps) {
   const { scope, open } = useServerNavigation();
+  const { currentUser, teams } = useDirectoryIdentity();
   const client = createWorkContextsClient(useFeatureTransport('tasks'));
   const query = useQuery({
     queryKey: ['work', scope, kind, id],
@@ -47,11 +53,18 @@ export function ServerContextPage({ kind, id, tab, Contexts, Delivery, Catalog, 
   const requested = tab === 'all-work' ? 'work' : tab;
   const active = requested && tabs.includes(requested) ? requested : 'overview';
   const readOnly = product ? product.isArchived : project?.state !== 'active';
+  const canManageDocs =
+    !readOnly &&
+    (product
+      ? canManageProductCandidate(currentUser, product)
+      : project
+        ? canManageProjectCandidate(currentUser, project, teams)
+        : false);
   const hub = { id, kind, version: context.version, readOnly };
   function body() {
     switch (active) {
       case 'work': return children;
-      case 'docs': return <ServerDocs {...hub} />;
+      case 'docs': return <ServerDocs {...hub} readOnly={!canManageDocs} />;
       case 'calendar': return <ServerAgenda {...hub} />;
       case 'dashboard': return <ServerDashboard {...hub} />;
       case 'teams':

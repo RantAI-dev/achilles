@@ -43,10 +43,11 @@ function setup() {
 }
 
 describe('work resources demo: review fixes (items 1 and 5)', () => {
-  test('item 1: trashed context doc can be unlinked without asset access while active unreadable asset stays 404', async () => {
+  test('item 1 + r2 p2: context doc writes require manage right and allow unlinking trashed files without Trash access', async () => {
     const { store, org, api } = setup();
-    const { orgId, owner, member, guest } = await org();
+    const { owner, admin, member, guest } = await org();
     const ownerApi = api(owner);
+    const adminApi = api(admin);
     const memberApi = api(member);
     const guestApi = api(guest);
 
@@ -67,10 +68,25 @@ describe('work resources demo: review fixes (items 1 and 5)', () => {
       visibility: 'private',
       leadId: owner.userId,
       ownerTeamId: null,
-      memberIds: [guest.userId],
+      memberIds: [guest.userId, member.userId],
       targetOn: null,
     });
     const privateProjId = (privateProjRes.body as { id: string }).id;
+
+    // Non-manager member cannot add documents to product or project.
+    const memberAsset = (await memberApi('POST', '/v1/workspace/assets', { kind: 'doc', title: 'Member note' })).body as { id: string };
+    const memberAddProd = await memberApi('POST', `/v1/work-contexts/product/${productId}/documents`, {
+      assetId: memberAsset.id,
+      expectedVersion: 1,
+    });
+    expect(memberAddProd.status).toBe(403);
+    expect((memberAddProd.body as { error: { code: string } }).error.code).toBe('permission_denied');
+    const memberAddProj = await memberApi('POST', `/v1/work-contexts/project/${privateProjId}/documents`, {
+      assetId: memberAsset.id,
+      expectedVersion: 1,
+    });
+    expect(memberAddProj.status).toBe(403);
+    expect((memberAddProj.body as { error: { code: string } }).error.code).toBe('permission_denied');
 
     // Owner creates an unshared My Drive doc and links it to the product and project.
     const assetRes = await ownerApi('POST', '/v1/workspace/assets', { kind: 'doc', title: 'Private note' });
@@ -88,20 +104,31 @@ describe('work resources demo: review fixes (items 1 and 5)', () => {
     expect(projLink.status).toBe(201);
     const projLinkId = (projLink.body as { id: string }).id;
 
-    // While active and unshared, member gets 404 trying to unlink.
-    expect((await memberApi('DELETE', `/v1/work-contexts/product/${productId}/documents/${prodLinkId}`)).status).toBe(404);
+    // Non-manager member gets 403 before link lookup (even for a nonexistent link id).
+    const bogusDel = await memberApi(
+      'DELETE',
+      `/v1/work-contexts/product/${productId}/documents/${crypto.randomUUID()}`,
+    );
+    expect(bogusDel.status).toBe(403);
+    expect((bogusDel.body as { error: { code: string } }).error.code).toBe('permission_denied');
+
+    // While active and unshared, admin (who manages the product) gets 404 trying to unlink.
+    expect((await adminApi('DELETE', `/v1/work-contexts/product/${productId}/documents/${prodLinkId}`)).status).toBe(404);
 
     // Move the file to Trash.
     const asset = store.workspace.assets.get(assetId)!;
     asset.trashedAt = store.nowIso();
 
-    // Guest on the private project still gets 403 permission_denied.
+    // Guest and non-manager member still get 403 permission_denied.
     const guestDel = await guestApi('DELETE', `/v1/work-contexts/project/${privateProjId}/documents/${projLinkId}`);
     expect(guestDel.status).toBe(403);
     expect((guestDel.body as { error: { code: string } }).error.code).toBe('permission_denied');
+    const memberDel = await memberApi('DELETE', `/v1/work-contexts/product/${productId}/documents/${prodLinkId}`);
+    expect(memberDel.status).toBe(403);
+    expect((memberDel.body as { error: { code: string } }).error.code).toBe('permission_denied');
 
-    // Member who manages docs in the company product can unlink the trashed file without Trash access.
-    expect((await memberApi('DELETE', `/v1/work-contexts/product/${productId}/documents/${prodLinkId}`)).status).toBe(204);
+    // Admin who manages the product can unlink the trashed file without Trash access.
+    expect((await adminApi('DELETE', `/v1/work-contexts/product/${productId}/documents/${prodLinkId}`)).status).toBe(204);
   });
 
   test('item 5: includeParts=true returns every (part, item) pair of a chat room with partType, partId and cursor paging', async () => {

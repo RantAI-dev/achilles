@@ -130,15 +130,19 @@ async fn check_context_access(
     context_id: Uuid,
     write: bool,
 ) -> Result<i64> {
-    let (version, archived): (i64, bool) = match kind {
+    let (version, archived, manager): (i64, bool, bool) = match kind {
         ContextKind::Project => {
             let lock = if write { " FOR UPDATE OF p" } else { "" };
             let sql = format!(
-                "SELECT p.version, p.state <> 'active' FROM task_projects p
+                "SELECT p.version, p.state <> 'active',
+                        p.lead_id = $2 OR $3 OR (p.visibility <> 'private' AND EXISTS(
+                            SELECT 1 FROM teams WHERE org_id = $1 AND id = p.owner_team_id AND lead_id = $2
+                        ))
+                 FROM task_projects p
                  WHERE p.org_id = $1 AND p.id = $5 AND {}{lock}",
                 access::PROJECT_READ
             );
-            let row: Option<(i64, bool)> = sqlx::query_as(AssertSqlSafe(sql.as_str()))
+            let row: Option<(i64, bool, bool)> = sqlx::query_as(AssertSqlSafe(sql.as_str()))
                 .bind(caller.org_id)
                 .bind(caller.user_id)
                 .bind(caller.is_org_admin())
@@ -152,11 +156,12 @@ async fn check_context_access(
         ContextKind::Product => {
             let lock = if write { " FOR UPDATE OF p" } else { "" };
             let sql = format!(
-                "SELECT p.version, p.is_archived FROM products p
+                "SELECT p.version, p.is_archived, p.owner_id = $2 OR $3
+                 FROM products p
                  WHERE p.org_id = $1 AND p.id = $5 AND {}{lock}",
                 access::PRODUCT_READ
             );
-            let row: Option<(i64, bool)> = sqlx::query_as(AssertSqlSafe(sql.as_str()))
+            let row: Option<(i64, bool, bool)> = sqlx::query_as(AssertSqlSafe(sql.as_str()))
                 .bind(caller.org_id)
                 .bind(caller.user_id)
                 .bind(caller.is_org_admin())
@@ -169,14 +174,18 @@ async fn check_context_access(
         }
         ContextKind::Feature => {
             let fa = load_feature_access(conn, caller, context_id, write).await?;
+            let can_edit = !caller.is_guest()
+                && (fa.feature_owner == caller.user_id
+                    || fa.product_owner == caller.user_id
+                    || caller.is_org_admin());
             if write {
                 crate::catalog::features::require_feature_edit(caller, &fa)?;
             }
-            (fa.version, fa.product_archived)
+            (fa.version, fa.product_archived, can_edit)
         }
     };
     if write {
-        if caller.is_guest() {
+        if caller.is_guest() || !manager {
             return Err(denied());
         }
         if archived {
@@ -184,6 +193,19 @@ async fn check_context_access(
         }
     }
     Ok(version)
+}
+
+/// Returns whether the caller currently has write rights to manage documents on this context.
+pub async fn can_manage_context_documents(
+    pool: &PgPool,
+    caller: &Caller,
+    kind: ContextKind,
+    context_id: Uuid,
+) -> Result<bool> {
+    let mut tx = begin(pool, caller, false).await?;
+    Ok(check_context_access(&mut tx, caller, kind, context_id, true)
+        .await
+        .is_ok())
 }
 
 async fn bump_context_version(
@@ -496,7 +518,9 @@ pub async fn link_context_document(
 }
 
 /// Fetches one direct context document link for source-ACL revalidation before mutation.
-pub async fn get_context_document(
+/// Checks context write access before looking up the link so non-managers get 403 without
+/// probing whether a link id exists.
+pub async fn get_context_document_for_write(
     pool: &PgPool,
     caller: &Caller,
     kind: ContextKind,
@@ -504,7 +528,7 @@ pub async fn get_context_document(
     link_id: Uuid,
 ) -> Result<ContextDocumentRecord> {
     let mut tx = begin(pool, caller, false).await?;
-    let _ = check_context_access(&mut tx, caller, kind, context_id, false).await?;
+    let _ = check_context_access(&mut tx, caller, kind, context_id, true).await?;
     let sql = format!(
         "SELECT {} FROM work_context_documents
          WHERE org_id = $1 AND context_kind = $2 AND context_id = $3 AND id = $4",
