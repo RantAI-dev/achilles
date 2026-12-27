@@ -230,7 +230,7 @@ export function canDecideStep(
       d.acl.admin || isTeamLead(d, step.teamId, d.caller.userId)
     );
   }
-  return canTriageRequest(d, row, steps);
+  return d.acl.admin;
 }
 
 export function canFulfillRequest(
@@ -303,7 +303,7 @@ export function requireDecideStep(
       ? null
       : denied(d.ctx);
   }
-  return requireTriageRequest(d, row, steps);
+  return d.acl.admin ? null : denied(d.ctx);
 }
 
 export function requireFulfillRequest(

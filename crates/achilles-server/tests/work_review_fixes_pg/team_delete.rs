@@ -486,3 +486,147 @@ async fn r2_p1_team_detached_hides_triage_and_finished_requests_from_other_team_
     env.finish().await;
 }
 
+#[tokio::test]
+async fn r2_p3_approved_step_on_open_request_blocks_team_delete_and_orphaned_step_requires_admin() {
+    let env = Env::new().await;
+    let lead_a = env.invite("lead-a-p3@acme.test", OrgRole::Member).await;
+    let lead_b = env.invite("lead-b-p3@acme.test", OrgRole::Member).await;
+    let approver_2 = env.invite("approver2@acme.test", OrgRole::Member).await;
+    let reporter = env.invite("reporter-p3@acme.test", OrgRole::Member).await;
+
+    let (st, team_a) = env
+        .post(
+            &env.owner,
+            "/v1/teams",
+            json!({
+                "name": "Approval Team A",
+                "handle": "approval-a",
+                "description": "",
+                "leadId": lead_a.id,
+                "autoSpace": false
+            }),
+        )
+        .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let team_a_id = team_a["id"].as_str().unwrap();
+
+    let (st, _team_b) = env
+        .post(
+            &env.owner,
+            "/v1/teams",
+            json!({
+                "name": "Other Team B",
+                "handle": "other-b",
+                "description": "",
+                "leadId": lead_b.id,
+                "autoSpace": false
+            }),
+        )
+        .await;
+    assert_eq!(st, StatusCode::CREATED);
+
+    // Multi-step request: step 1 belongs to team_a, step 2 belongs to approver_2.
+    let (st, req) = env
+        .post(
+            &reporter,
+            "/v1/requests",
+            json!({
+                "serviceId": "system_access",
+                "title": "Two-step approval",
+                "description": "",
+                "projectId": null,
+                "destinationTeamId": null,
+                "priority": "medium",
+                "answers": {},
+                "approvers": [
+                    { "name": "Team A Review", "approverId": null, "teamId": team_a_id },
+                    { "name": "Security Review", "approverId": approver_2.id, "teamId": null }
+                ]
+            }),
+        )
+        .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let req_id = req["id"].as_str().unwrap();
+    let step1_id = req["steps"][0]["id"].as_str().unwrap();
+
+    // lead_a approves step 1; request remains pending waiting on step 2.
+    assert_eq!(
+        env.post(
+            &lead_a,
+            &format!("/v1/requests/{req_id}/decisions"),
+            json!({
+                "stepId": step1_id,
+                "expectedVersion": 1,
+                "decision": "approve",
+                "reason": "Team A ok"
+            }),
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+
+    // Even though step 1 is already approved, the request is still open so deleting team_a MUST fail with 409.
+    let (st, body) = env
+        .delete(&env.owner, &format!("/v1/teams/{team_a_id}"))
+        .await;
+    assert_eq!(st, StatusCode::CONFLICT);
+    assert_eq!(error_code(&body), "team_has_open_requests");
+
+    // A step without an approver and without a team cannot be decided by an unrelated team lead (403),
+    // only by an org admin (200).
+    let (st, unowned_req) = env
+        .post(
+            &reporter,
+            "/v1/requests",
+            json!({
+                "serviceId": "time_off",
+                "title": "Unassigned step request",
+                "description": "",
+                "projectId": null,
+                "destinationTeamId": null,
+                "priority": "medium",
+                "answers": {},
+                "approvers": []
+            }),
+        )
+        .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let unowned_req_id = unowned_req["id"].as_str().unwrap();
+    let unowned_step_id = unowned_req["steps"][0]["id"].as_str().unwrap();
+    assert_eq!(unowned_req["steps"][0]["approverId"], Value::Null);
+    assert_eq!(unowned_req["steps"][0]["teamId"], Value::Null);
+
+    let (st, body) = env
+        .post(
+            &lead_b,
+            &format!("/v1/requests/{unowned_req_id}/decisions"),
+            json!({
+                "stepId": unowned_step_id,
+                "expectedVersion": 1,
+                "decision": "approve",
+                "reason": "Unauthorized lead"
+            }),
+        )
+        .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+    assert_eq!(error_code(&body), "permission_denied");
+
+    assert_eq!(
+        env.post(
+            &env.owner,
+            &format!("/v1/requests/{unowned_req_id}/decisions"),
+            json!({
+                "stepId": unowned_step_id,
+                "expectedVersion": 1,
+                "decision": "approve",
+                "reason": "Org admin approved"
+            }),
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    env.finish().await;
+}
+
