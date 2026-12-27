@@ -12,6 +12,7 @@ pub use achilles_contacts::Caller;
 pub use achilles_core::error::ApiError;
 use achilles_core::error::{FieldError, is_lock_timeout, is_pool_timeout};
 use achilles_core::error_codes::ErrorCode;
+pub use items::images::WorkQuotaContributor;
 use sqlx::{PgPool, Postgres, Transaction};
 
 pub type Result<T> = std::result::Result<T, ApiError>;

@@ -4,11 +4,15 @@ pub mod actions;
 pub mod approvals;
 pub mod collab;
 pub mod detail;
+pub mod events;
 mod explorer;
 pub mod facets;
+pub mod images;
 pub mod links;
+pub mod mentions;
 pub mod mutations;
 pub mod query;
+pub mod rank;
 pub mod types;
 pub mod views;
 
@@ -195,6 +199,7 @@ pub fn parse_sort(raw: &str, field: &str) -> Result<types::WorkItemSort> {
         "priority" => types::SortField::Priority,
         "title" => types::SortField::Title,
         "key" => types::SortField::Key,
+        "rank" => types::SortField::Rank,
         "id" => types::SortField::Id,
         _ => return Err(invalid(field)),
     };

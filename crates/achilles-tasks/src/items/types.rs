@@ -33,7 +33,8 @@ pub struct NewWorkItem {
     pub project_id: Option<String>,
     pub team_id: Option<String>,
     pub parent_id: Option<String>,
-    pub assignee_id: String,
+    #[serde(default)]
+    pub assignee_id: Option<String>,
     #[serde(default = "default_priority")]
     pub priority: String,
     pub start_on: Option<String>,
@@ -55,6 +56,8 @@ pub struct NewWorkItem {
     pub labels: Vec<String>,
     #[serde(default)]
     pub checklist: Vec<String>,
+    #[serde(default)]
+    pub image_blob_ids: Vec<String>,
 }
 
 /// Allowed field updates in `PATCH /v1/work-items/{itemId}` and `POST /v1/work-items/bulk-edit`.
@@ -65,7 +68,9 @@ pub struct WorkItemChanges {
     pub description: Option<String>,
     pub acceptance: Option<String>,
     pub priority: Option<String>,
-    pub assignee_id: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_present")]
+    #[schema(value_type = Option<String>, required = false)]
+    pub assignee_id: Option<Option<String>>,
     #[serde(default, deserialize_with = "deserialize_present")]
     #[schema(value_type = Option<String>, required = false)]
     pub team_id: Option<Option<String>>,
@@ -191,7 +196,7 @@ pub struct WorkItemSummary {
     pub project_id: Option<String>,
     pub team_id: Option<String>,
     pub parent_id: Option<String>,
-    pub assignee_id: String,
+    pub assignee_id: Option<String>,
     pub reporter_id: String,
     pub start_on: Option<String>,
     pub due_on: Option<String>,
@@ -258,7 +263,7 @@ pub struct WorkItemDetail {
     pub project_id: Option<String>,
     pub team_id: Option<String>,
     pub parent_id: Option<String>,
-    pub assignee_id: String,
+    pub assignee_id: Option<String>,
     pub reporter_id: String,
     pub start_on: Option<String>,
     pub due_on: Option<String>,
@@ -322,6 +327,8 @@ pub struct NewWorkComment {
     pub reply_to_id: Option<String>,
     #[serde(default)]
     pub attachment_ids: Vec<String>,
+    #[serde(default)]
+    pub mention_ids: Vec<String>,
 }
 
 /// One threaded comment on a work item.
@@ -334,6 +341,7 @@ pub struct WorkComment {
     pub reply_to_id: Option<String>,
     pub body: String,
     pub attachment_ids: Vec<String>,
+    pub mention_ids: Vec<String>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -446,6 +454,7 @@ pub enum SortField {
     Priority,
     Title,
     Key,
+    Rank,
     Id,
 }
 
@@ -475,6 +484,7 @@ pub struct WorkItemsFilter {
     pub due_from_on: Option<String>,
     pub due_to_on: Option<String>,
     pub is_blocked: Option<bool>,
+    pub is_unassigned: Option<bool>,
     pub is_unassigned_to_project: Option<bool>,
     pub is_unassigned_to_team: Option<bool>,
     pub archive: ArchiveFilter,

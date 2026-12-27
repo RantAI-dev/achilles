@@ -30,7 +30,7 @@ struct DetailBaseRow {
     project_id: Option<String>,
     team_id: Option<String>,
     parent_id: Option<String>,
-    assignee_id: String,
+    assignee_id: Option<String>,
     reporter_id: String,
     start_on: Option<String>,
     due_on: Option<String>,
@@ -294,7 +294,11 @@ pub async fn load_detail(
 
     let depth = item_depth(&mut *conn, caller.org_id, id).await?;
     let active_context = !base.is_archived && base.project_state == "active";
-    let is_assignee = base.assignee_id == caller.user_id.to_string();
+    let is_assignee = base
+        .assignee_id
+        .as_deref()
+        .and_then(|s| Uuid::parse_str(s).ok())
+        == Some(caller.user_id);
     let can_edit_base = active_context && (!caller.is_guest() || is_assignee);
     let internal_edit = active_context && !caller.is_guest();
     let can_have_children = internal_edit

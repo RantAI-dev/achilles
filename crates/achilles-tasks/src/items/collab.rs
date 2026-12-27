@@ -25,6 +25,7 @@ struct CommentRow {
     reply_to_id: Option<String>,
     body: String,
     attachment_ids: Vec<String>,
+    mention_ids: Vec<String>,
     created_at: String,
     updated_at: String,
 }
@@ -38,6 +39,7 @@ impl From<CommentRow> for WorkComment {
             reply_to_id: r.reply_to_id,
             body: r.body,
             attachment_ids: r.attachment_ids,
+            mention_ids: r.mention_ids,
             created_at: r.created_at,
             updated_at: r.updated_at,
         }
@@ -58,6 +60,7 @@ pub async fn list_comments(
     let sql = format!(
         "SELECT id::text, item_id::text, actor_id::text, reply_to_id::text, body,
             ARRAY(SELECT x::text FROM unnest(attachment_ids) AS x) AS attachment_ids,
+            ARRAY(SELECT x::text FROM unnest(mention_ids) WITH ORDINALITY AS t(x, ord) ORDER BY ord) AS mention_ids,
             to_char(created_at AT TIME ZONE 'UTC', '{TS_FMT}') AS created_at,
             to_char(updated_at AT TIME ZONE 'UTC', '{TS_FMT}') AS updated_at
          FROM work_comments
@@ -162,12 +165,21 @@ pub async fn create_comment(
         }
     }
 
+    let mention_ids = crate::items::mentions::validate_comment_mentions(
+        &mut tx,
+        caller.org_id,
+        item_id,
+        &input.mention_ids,
+    )
+    .await?;
+
     let id = Uuid::now_v7();
     let sql = format!(
-        "INSERT INTO work_comments (id, org_id, item_id, actor_id, reply_to_id, body, attachment_ids)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)
+        "INSERT INTO work_comments (id, org_id, item_id, actor_id, reply_to_id, body, attachment_ids, mention_ids)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
          RETURNING id::text, item_id::text, actor_id::text, reply_to_id::text, body,
             ARRAY(SELECT x::text FROM unnest(attachment_ids) AS x) AS attachment_ids,
+            ARRAY(SELECT x::text FROM unnest(mention_ids) WITH ORDINALITY AS t(x, ord) ORDER BY ord) AS mention_ids,
             to_char(created_at AT TIME ZONE 'UTC', '{TS_FMT}') AS created_at,
             to_char(updated_at AT TIME ZONE 'UTC', '{TS_FMT}') AS updated_at"
     );
@@ -179,10 +191,19 @@ pub async fn create_comment(
         .bind(reply_to_id)
         .bind(body)
         .bind(&attachments)
+        .bind(&mention_ids)
         .fetch_one(&mut *tx)
         .await
         .map_err(db)?;
     let comment = WorkComment::from(row);
+
+    let comment_seq: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM work_comments WHERE org_id = $1 AND item_id = $2")
+            .bind(caller.org_id)
+            .bind(item_id)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(db)?;
 
     record_history(
         &mut tx,
@@ -205,6 +226,15 @@ pub async fn create_comment(
             serde_json::json!({ "commentId": id }),
         )
         .await?;
+    crate::items::events::emit_item_commented(
+        &mut tx,
+        caller.org_id,
+        item_id,
+        id,
+        caller.user_id,
+        comment_seq,
+    )
+    .await?;
 
     if let Some(ref r) = receipt {
         r.save(&mut tx, &comment).await?;
@@ -760,7 +790,7 @@ pub async fn promote_checklist_entry(
         priority: String,
         project_id: Option<Uuid>,
         team_id: Option<Uuid>,
-        assignee_id: Uuid,
+        assignee_id: Option<Uuid>,
         due_on: Option<String>,
         is_archived: bool,
     }

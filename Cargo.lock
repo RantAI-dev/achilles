@@ -524,6 +524,7 @@ name = "achilles-tasks"
 version = "0.1.0"
 dependencies = [
  "achilles-audit",
+ "achilles-blobs",
  "achilles-contacts",
  "achilles-core",
  "achilles-db",
