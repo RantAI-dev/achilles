@@ -3,32 +3,20 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import React from 'react';
 import { expectAbsent } from '../../../test/expectAbsent';
 import { MarkdownEditor } from '../MarkdownEditor';
-import { resetMermaidLoaderForTest } from '../mermaidLoader';
 import type { MarkdownImages } from '../types';
-
-const mermaidInitCalls: Array<Record<string, unknown>> = [];
-
-mock.module('mermaid', () => ({
-  default: {
-    initialize(config: Record<string, unknown>) {
-      mermaidInitCalls.push(config);
-    },
-    async render(id: string, source: string) {
-      return { svg: `<svg data-testid="editor-mermaid" data-id="${id}"><text>${source}</text></svg>` };
-    },
-  },
-}));
+import { setupFakeMermaidSandbox, type FakeMermaidSandbox } from './fakeMermaidSandbox';
 
 const realIntersectionObserver = globalThis.IntersectionObserver;
+let sandbox: FakeMermaidSandbox;
 
 beforeEach(() => {
   (globalThis as { IntersectionObserver?: unknown }).IntersectionObserver = undefined;
+  sandbox = setupFakeMermaidSandbox();
 });
 
 afterEach(() => {
   globalThis.IntersectionObserver = realIntersectionObserver;
-  mermaidInitCalls.length = 0;
-  resetMermaidLoaderForTest();
+  sandbox.cleanup();
 });
 
 function createDeferred<T>() {
@@ -363,15 +351,14 @@ describe('MarkdownEditor', () => {
     expect(pastedEmitted[pastedEmitted.length - 1]).toBe('[https://linear.app/issue](https://linear.app/issue)');
   });
 
-  test('mermaid block in editor renders live preview beneath source', async () => {
+  test('mermaid block in editor renders live preview as <img> beneath source', async () => {
     const { container } = render(
       <MarkdownEditor value={'```mermaid\ngraph TD\n  A --> B\n```'} onChange={() => {}} ariaLabel="Mermaid editor" />,
     );
 
     expect(container.querySelector('pre code')?.textContent).toContain('graph TD');
-    await waitFor(() => {
-      expect(container.querySelector('[data-testid="editor-mermaid"]')).toBeTruthy();
-    });
-    expect(mermaidInitCalls.some((cfg) => cfg.securityLevel === 'strict')).toBe(true);
+    const previewImg = await screen.findByRole('img', { name: 'Mermaid diagram preview' });
+    expect(previewImg.getAttribute('src')).toMatch(/^(?:blob:|data:image\/svg\+xml)/);
+    expectAbsent(container.querySelector('[data-mermaid-editor-preview] svg'));
   });
 });
