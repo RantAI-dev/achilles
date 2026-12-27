@@ -36,7 +36,7 @@ function previewRows(): string[] {
 }
 
 const FIRST_NOT_IN_RULE = 'The first occurrence must fall on one of the repeat days.';
-const scheduleButton = () => screen.getByRole('button', { name: 'Schedule Event' }) as HTMLButtonElement;
+const scheduleButton = () => screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement;
 
 describe("a new event's weekly day follows the form's date until a weekday is picked", () => {
   it('a date chosen before Weekly follows into the chips, and the save repeats on that day', async () => {
@@ -112,7 +112,7 @@ describe("a new event's weekly day follows the form's date until a weekday is pi
     await choose(desk, 'Repeat', 'Weekly');
     await desk.user.click(weekday('Wed'));
     expect(pressedDays()).toEqual(['Mon', 'Wed']);
-    await desk.user.click(screen.getByRole('button', { name: 'Cancel' }));
+    await desk.user.click(screen.getByRole('button', { name: 'Close dialog' }));
     await waitFor(() => expect(document.querySelector('[role="dialog"]') === null).toBe(true));
 
     await openNewEvent(desk);

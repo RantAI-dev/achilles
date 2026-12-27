@@ -265,7 +265,7 @@ const SCOPES = { following: /This and following events/, all: /All events/ } as 
 
 /** Presses Save, reads what the dialog lists under `scope`, saves that scope and waits for the PATCH. */
 export async function saveFor(desk: Desk, scope: keyof typeof SCOPES): Promise<{ dates: string[]; total: string; patch: Record<string, unknown> }> {
-  await desk.user.click(within(topDialog()).getByText('Save Changes').closest('button')!);
+  await desk.user.click(within(topDialog()).getByText('Save').closest('button')!);
   await waitFor(() => check(topDialog().querySelector('[role="group"][aria-label="Scope"]') !== null, 'no scope dialog'));
   const group = topDialog().querySelector<HTMLElement>('[role="group"][aria-label="Scope"]')!;
   const button = await within(group).findByRole('button', { name: SCOPES[scope] });

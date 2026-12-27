@@ -69,7 +69,7 @@ describe('a changed rule saves what the dialog lists', () => {
     await desk.mount('2026-12-14');
     await openEdit(desk);
     await setNumber(desk, 'Every', 2);
-    await desk.user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await desk.user.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findByRole('button', { name: /All events/ })).toBeTruthy();
     expectAbsent(screen.queryByRole('button', { name: /This event/ }));
   });
@@ -365,7 +365,7 @@ describe('weekday edits over a moved date', () => {
     await choose(desk, 'Repeat', 'Weekly');
     await desk.user.click(weekday('Fri'));
     await choose(desk, 'Repeat', 'Monthly');
-    await desk.user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await desk.user.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findByRole('button', { name: /This event/ })).toBeTruthy();
   });
 });
@@ -380,7 +380,7 @@ describe('while the series itself has not loaded', () => {
     await desk.user.click(await screen.findByRole('button', { name: 'Edit' }));
     await screen.findByRole('combobox', { name: 'Repeat' });
     await setNumber(desk, 'Every', 2);
-    await desk.user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await desk.user.click(screen.getByRole('button', { name: 'Save' }));
     const following = (await screen.findByRole('button', { name: /This and following events/ })) as HTMLButtonElement;
     expect(following.disabled).toBe(true);
     expect(following.textContent?.includes('Loading the series…')).toBe(true);
@@ -395,7 +395,7 @@ describe('while the series itself has not loaded', () => {
     await desk.user.click(await screen.findByRole('button', { name: 'Edit' }));
     await screen.findByRole('combobox', { name: 'Repeat' });
     await desk.user.type(screen.getByLabelText('Title'), ' 2027');
-    await desk.user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await desk.user.click(screen.getByRole('button', { name: 'Save' }));
     const following = (await screen.findByRole('button', { name: /This and following events/ })) as HTMLButtonElement;
     expect(following.disabled).toBe(false);
     expect(following.textContent?.includes('Loading the series…')).toBe(false);
@@ -448,7 +448,7 @@ describe('a room that is taken on a later date', () => {
       await screen.findByText(/Room conflicts:.*Dec 28/);
       const checks = () => desk.sent.filter((s) => s.path === '/v1/calendar/rooms/availability');
       const before = checks().length;
-      await desk.user.click(screen.getByRole('button', { name: 'Save Changes' }));
+      await desk.user.click(screen.getByRole('button', { name: 'Save' }));
       await desk.user.click(await screen.findByRole('button', { name: new RegExp(scope) }));
       await screen.findByText(/already booked/);
       await waitFor(() => expect(checks().length).toBeGreaterThan(before));
@@ -493,7 +493,7 @@ describe('a room that is taken on a later date', () => {
     const checks = () => desk.sent.filter((s) => s.path === '/v1/calendar/rooms/availability');
     await waitFor(() => expect(checks().length).toBeGreaterThan(0));
     const before = checks().length;
-    await desk.user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await desk.user.click(screen.getByRole('button', { name: 'Save' }));
     await desk.user.click(await screen.findByRole('button', { name: /This and following events/ }));
     await screen.findByText(/already booked/);
     await waitFor(() => expect(checks().length).toBeGreaterThan(before));
@@ -520,7 +520,7 @@ describe('a room that is taken on a later date', () => {
     await choose(desk, 'Calendar layer', 'Meeting Rooms');
     await choose(desk, 'Start time', '15:00');
     const checks = () => desk.sent.filter((s) => s.path === '/v1/calendar/rooms/availability');
-    await desk.user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await desk.user.click(screen.getByRole('button', { name: 'Save' }));
     await desk.user.click(await screen.findByRole('button', { name: /This and following events/ }));
     await screen.findByText(/already booked/);
     await waitFor(() => expect(checks().at(-1)!.body).toMatchObject({

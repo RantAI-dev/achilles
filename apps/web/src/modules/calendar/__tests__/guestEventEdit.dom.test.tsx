@@ -185,7 +185,7 @@ async function retitleAndSave(nextTitle: string) {
   const title = await screen.findByLabelText('Title');
   await user.clear(title);
   await user.type(title, nextTitle);
-  await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+  await user.click(screen.getByRole('button', { name: 'Save' }));
   return user;
 }
 
@@ -326,7 +326,7 @@ describe('a guest editing an event they organize', () => {
     await user.click(await screen.findByText('Design review'));
     await user.click(await screen.findByRole('button', { name: 'Edit' }));
     await user.click(await screen.findByRole('switch', { name: 'All-day event' }));
-    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
 
     await waitFor(() => expect(patches(calls).length).toBe(1));
     expect(patches(calls)[0].body).toMatchObject({
@@ -350,7 +350,7 @@ describe('a guest editing an event they organize', () => {
     await user.click(await screen.findByRole('option', { name: 'Never' }));
 
     expect(await screen.findByText(/A repeating meeting room booking needs an end/)).toBeTruthy();
-    expect((screen.getByRole('button', { name: 'Save Changes' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true);
     expect(patches(calls)).toEqual([]);
   });
 
@@ -364,7 +364,7 @@ describe('a guest editing an event they organize', () => {
     await user.click((await screen.findAllByText('Platform standup'))[1]);
     await user.click(await screen.findByRole('button', { name: 'Edit' }));
     await user.click(await screen.findByRole('switch', { name: 'All-day event' }));
-    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
     await user.click(await screen.findByRole('button', { name: /All events/ }));
 
     await waitFor(() => expect(patches(calls).length).toBe(1));
@@ -385,7 +385,7 @@ describe('a guest editing an event they organize', () => {
     await user.click((await screen.findAllByText('Platform standup'))[1]);
     await user.click(await screen.findByRole('button', { name: 'Edit' }));
     await user.click(await screen.findByRole('switch', { name: 'All-day event' }));
-    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
     await user.click(await screen.findByRole('button', { name: /All events/ }));
 
     await waitFor(() => expect(patches(calls).length).toBe(1));
@@ -422,7 +422,7 @@ describe('a guest editing an event they organize', () => {
     const user = userEvent.setup();
     await user.click(await screen.findByText('Design review'));
     await user.click(await screen.findByRole('button', { name: 'Edit' }));
-    await user.click(await screen.findByRole('button', { name: 'Save Changes' }));
+    await user.click(await screen.findByRole('button', { name: 'Save' }));
 
     await waitFor(() => expect(patches(calls).length).toBe(1));
     const sent = patches(calls)[0].body;
