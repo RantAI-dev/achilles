@@ -7,6 +7,14 @@ import type { TeamResponse } from '../../../../api/clients/teams';
 import type { WorkProject } from '../../../../api/clients/work/contexts';
 import type { PersonOption } from './people';
 import { personById } from './people';
+import {
+  anchorForAction,
+  describeReorderMove,
+  type RankAnchor,
+  type ReorderAction,
+} from '../../manualOrder';
+import { ReorderMenu } from '../../ReorderMenu';
+import type { OutlineReorder } from '../../workOutline';
 import { BlockedLabel, DueDate, PersonChip, PriorityBadge, WorkType } from './ItemBits';
 import { canMoveStage, flowLabels, isTerminal, stageIndex, statusLabel } from './labels';
 
@@ -24,6 +32,7 @@ export interface ItemsBoardProps {
   onTransition: (item: WorkItemSummary, category: string) => void;
   selectedIds?: ReadonlySet<string>;
   onToggleSelect?: (id: string, checked: boolean) => void;
+  reorder?: OutlineReorder;
   /** Drawn once per group, so empty columns stay short. */
   compact?: boolean;
 }
@@ -45,10 +54,12 @@ export const ItemsBoard: React.FC<ItemsBoardProps> = ({
   onTransition,
   selectedIds,
   onToggleSelect,
+  reorder,
   compact = false,
 }) => {
   const [dragId, setDragId] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState<number | null>(null);
+  const [cardDrop, setCardDrop] = useState<{ id: string; place: 'before' | 'after' } | null>(null);
   const typeKeys = new Set(items.map((item) => item.typeKey));
   const commonType = typeKeys.size === 1 ? items[0]?.typeKey : undefined;
   const labels: readonly string[] = commonType ? flowLabels(commonType) : SHARED_LABELS;
@@ -105,20 +116,70 @@ export const ItemsBoard: React.FC<ItemsBoardProps> = ({
                 {dragOver === index && canDrop ? 'Drop here' : 'No work'}
               </p>
             ) : (
-              columnItems.map((item) => {
+              columnItems.map((item, cardIndex) => {
                 const lockedReason = moveBlockedReason(item);
                 const pending = transitioningId === item.id;
                 const disabled = !!lockedReason || pending;
                 const assignee = personById(people, item.assigneeId);
                 const columnValue = item.category;
                 const isStageCategory = (STAGE_CATEGORIES as readonly string[]).includes(item.category);
+                const columnIds = columnItems.map((row) => row.id);
+                const canDragCard = (!lockedReason && !pending) || Boolean(reorder?.enabled && !item.isArchived && !pending);
+                const overCard = cardDrop?.id === item.id;
+                const runCardAction = (action: ReorderAction) => {
+                  if (!reorder?.enabled) return;
+                  const anchor = anchorForAction(columnIds, item.id, action);
+                  if (!anchor) return;
+                  const nextPos =
+                    action === 'up' ? cardIndex : action === 'down' ? cardIndex + 2 : action === 'top' ? 1 : columnIds.length;
+                  reorder.onMove(item.id, item.key, anchor, describeReorderMove(item.key, action, nextPos, columnIds.length));
+                };
                 return (
                   <article
                     key={item.id}
+                    data-work-id={item.id}
+                    onDragOver={(event) => {
+                      if (!reorder?.enabled || !event.dataTransfer.types.includes(DRAG_TYPE)) return;
+                      const source = dragId ? items.find((row) => row.id === dragId) : undefined;
+                      if (!source || source.id === item.id || stageIndex(source.category) !== index) return;
+                      event.preventDefault();
+                      event.stopPropagation();
+                      event.dataTransfer.dropEffect = 'move';
+                      const rect = event.currentTarget.getBoundingClientRect();
+                      const place = rect.height > 0 && event.clientY > rect.top + rect.height / 2 ? 'after' : 'before';
+                      if (cardDrop?.id !== item.id || cardDrop.place !== place) setCardDrop({ id: item.id, place });
+                    }}
+                    onDragLeave={(event) => {
+                      if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                        setCardDrop((current) => (current?.id === item.id ? null : current));
+                      }
+                    }}
+                    onDrop={(event) => {
+                      const sourceId = event.dataTransfer.getData(DRAG_TYPE) || dragId;
+                      const source = sourceId ? items.find((row) => row.id === sourceId) : undefined;
+                      if (reorder?.enabled && source && source.id !== item.id && stageIndex(source.category) === index) {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        const sourceIdx = columnIds.indexOf(source.id);
+                        const place =
+                          cardDrop?.id === item.id
+                            ? cardDrop.place
+                            : sourceIdx >= 0 && sourceIdx < cardIndex
+                              ? 'after'
+                              : 'before';
+                        const anchor: RankAnchor = place === 'after' ? { afterId: item.id } : { beforeId: item.id };
+                        reorder.onMove(source.id, source.key, anchor, describeReorderMove(source.key, 'drop'));
+                        setCardDrop(null);
+                        setDragOver(null);
+                        setDragId(null);
+                      }
+                    }}
                     className={cn(
                       'flex flex-col gap-2 rounded-lg border border-border bg-card p-3 transition-[border-color,opacity] duration-150',
                       dragId === item.id && 'opacity-40',
                       selectedIds?.has(item.id) && 'border-primary/50 bg-primary/5',
+                      overCard && cardDrop?.place === 'before' && 'border-t-2 border-t-primary',
+                      overCard && cardDrop?.place === 'after' && 'border-b-2 border-b-primary',
                     )}
                   >
                     <div className="flex items-start gap-2">
@@ -131,7 +192,7 @@ export const ItemsBoard: React.FC<ItemsBoardProps> = ({
                           />
                         </span>
                       )}
-                      {!lockedReason && !pending ? (
+                      {canDragCard ? (
                         <button
                           type="button"
                           draggable
@@ -143,6 +204,7 @@ export const ItemsBoard: React.FC<ItemsBoardProps> = ({
                           onDragEnd={() => {
                             setDragId(null);
                             setDragOver(null);
+                            setCardDrop(null);
                           }}
                           aria-label={`Drag ${item.key}`}
                           className="mt-0.5 inline-flex h-6 w-5 shrink-0 cursor-grab items-center justify-center rounded text-fg-3 pointer-coarse:hidden hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
@@ -171,6 +233,16 @@ export const ItemsBoard: React.FC<ItemsBoardProps> = ({
                           {item.title}
                         </span>
                       </button>
+                      {reorder && (
+                        <ReorderMenu
+                          itemLabel={item.key}
+                          canMoveUp={cardIndex > 0}
+                          canMoveDown={cardIndex < columnItems.length - 1}
+                          disabledReason={reorder.enabled ? null : reorder.disabledReason}
+                          onAction={runCardAction}
+                          className="h-6 w-6 max-md:h-11 max-md:w-11"
+                        />
+                      )}
                     </div>
                     <BlockedLabel blocked={item.isBlocked} restricted={item.hasRestrictedBlockers} />
                     <div className="flex min-h-6 flex-wrap items-center gap-x-2 gap-y-1 text-xs">

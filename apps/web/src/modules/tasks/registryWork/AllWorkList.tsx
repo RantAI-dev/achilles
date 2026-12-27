@@ -3,7 +3,7 @@ import { UserAvatar } from '../../../components/ui/UserAvatar';
 import { formatTaskDueDate, isTaskOverdue } from '../../../lib/taskDates';
 import type { TaskItem, TaskProject, Team, UserProfile } from '../../../types/achilles';
 import { ptsText, STATUS_TONE_CLASS } from '../taskVisuals';
-import { buildOutline, WorkOutline, type OutlineColumn, type OutlineFold, type OutlineItem } from '../workOutline';
+import { buildOutline, WorkOutline, type OutlineColumn, type OutlineFold, type OutlineItem, type OutlineReorder } from '../workOutline';
 import { teamVisual } from '../workTeams/teamVisual';
 import type { ColumnPrefs, CustomWorkType } from './types';
 import { kindOf, stageLabel } from './workflow';
@@ -31,6 +31,7 @@ export interface AllWorkListProps {
   hideTeam?: boolean;
   canAddChild?: (task: TaskItem) => boolean;
   onAddChild?: (task: TaskItem) => void;
+  reorder?: OutlineReorder;
 }
 
 function extraColumns(columns: ColumnPrefs, byId: ReadonlyMap<string, TaskItem>): OutlineColumn[] {
@@ -102,6 +103,7 @@ export const AllWorkList: React.FC<AllWorkListProps> = ({
   hideTeam = false,
   canAddChild,
   onAddChild,
+  reorder,
   ...context
 }) => {
   const byId = new Map([...pool, ...items].map((task) => [task.id, task]));
@@ -124,6 +126,7 @@ export const AllWorkList: React.FC<AllWorkListProps> = ({
       columns={extraColumns(columns, byId)}
       selectedIds={selectedIds}
       onToggleSelect={onToggleSelect}
+      reorder={reorder}
     />
   );
 };

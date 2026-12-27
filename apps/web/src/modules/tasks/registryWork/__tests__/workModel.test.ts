@@ -1,5 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 import type { DemoNotifyDraft } from '../../../../api/demoRuntimeTypes';
+import {
+  anchorForAction,
+  applyOrderMove,
+  reorderDisabledReason,
+} from '../../manualOrder';
+import { moveManualRank, sortByManualOrder, getManualRankOrder } from '../manualRankStore';
 import type { TaskItem, TaskProject, Team, UserProfile } from '../../../../types/achilles';
 import { workChangeError } from '../../../../lib/workHierarchy';
 import { demoWorkMentionCandidates } from '../demoMentionCandidates';
@@ -253,6 +259,29 @@ describe('work registry model', () => {
     expect(first.error).toBeNull();
     expect(createSavedView(first.views, 'u1', '', 'mine', data).error).toBe('Use a unique name.');
     expect(createSavedView(first.views, 'u2', '', 'Mine', data).error).toBeNull();
+  });
+
+  test('manual order helpers compute anchors, apply moves, and report disabled reasons', () => {
+    expect(applyOrderMove(['a', 'b', 'c', 'd'], 'd', { beforeId: 'a' })).toEqual(['d', 'a', 'b', 'c']);
+    expect(applyOrderMove(['a', 'b', 'c', 'd'], 'a', { afterId: 'c' })).toEqual(['b', 'c', 'a', 'd']);
+    expect(anchorForAction(['a', 'b', 'c'], 'b', 'up')).toEqual({ beforeId: 'a' });
+    expect(anchorForAction(['a', 'b', 'c'], 'b', 'down')).toEqual({ afterId: 'c' });
+    expect(anchorForAction(['a', 'b', 'c'], 'c', 'top')).toEqual({ beforeId: 'a' });
+    expect(anchorForAction(['a', 'b', 'c'], 'a', 'bottom')).toEqual({ afterId: 'c' });
+    expect(anchorForAction(['a', 'b', 'c'], 'a', 'up')).toBeNull();
+    expect(anchorForAction(['a', 'b', 'c'], 'c', 'down')).toBeNull();
+
+    expect(reorderDisabledReason({ sort: 'Due date', hasFilter: false, canEdit: true })).toContain('Manual order');
+    expect(reorderDisabledReason({ sort: 'Manual order', hasFilter: true, canEdit: true })).toContain('filter');
+    expect(reorderDisabledReason({ sort: 'Manual order', hasFilter: false, canEdit: false })).toContain('permission');
+    expect(reorderDisabledReason({ sort: 'Manual order', hasFilter: false, canEdit: true })).toBeNull();
+
+    moveManualRank(['x1', 'x2', 'x3'], 'x3', { beforeId: 'x1' });
+    const sorted = sortByManualOrder(
+      [{ id: 'x1' }, { id: 'x2' }, { id: 'x3' }, { id: 'x4' }],
+      getManualRankOrder(),
+    );
+    expect(sorted.map((row) => row.id)).toEqual(['x3', 'x1', 'x2', 'x4']);
   });
 });
 

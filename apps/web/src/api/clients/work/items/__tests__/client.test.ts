@@ -83,6 +83,7 @@ describe('work items client', () => {
     await client.getWorkView('v1', controller.signal);
     await client.patchWorkView('v1', { expectedVersion: 1, layout: 'board' });
     await client.deleteWorkView('v1', 2, controller.signal);
+    await client.rankWorkItem('i1', { beforeId: 'i2' }, undefined, controller.signal);
 
     expect(requests.map((req) => `${req.method} ${req.path}`)).toEqual([
       'GET /v1/work-items?limit=5',
@@ -109,7 +110,9 @@ describe('work items client', () => {
       'GET /v1/work-views/v1',
       'PATCH /v1/work-views/v1',
       'DELETE /v1/work-views/v1?expectedVersion=2',
+      'POST /v1/work-items/i1/rank',
     ]);
+    expect(requests[24]!.body).toEqual({ beforeId: 'i2' });
     expect(requests[6]!.headers).toEqual({ 'Idempotency-Key': 'move-key' });
     expect(requests[17]!.body).toBeUndefined();
     expect(requests[18]!.body).toEqual({ expectedVersion: 4 });

@@ -65,6 +65,7 @@ export function createMockServer(options: MockServerOptions = {}) {
   const fixtures = createFixtures();
   const { directory, teamRows, projects, products, comments, history } = fixtures;
   const { details } = fixtures;
+  const rankOrder: string[] = [...details.keys()];
   const approvalLinks = new Map<string, WorkItemApprovalLink[]>();
   const savedViews = new Map<string, Schemas['SavedWorkView']>();
   const registeredImages = new Map<string, Set<string>>();
@@ -217,7 +218,7 @@ export function createMockServer(options: MockServerOptions = {}) {
       return json({ data: directory, nextCursor: null });
     }
     if (pathname === '/v1/work-items' && method === 'GET') {
-      return listMockItems(search, { details, summaryOf, syncRelations, pageSize: options.pageSize, json });
+      return listMockItems(search, { details, rankOrder, summaryOf, syncRelations, pageSize: options.pageSize, json });
     }
     if (pathname === '/v1/work-items' && method === 'POST') {
       if (role === 'guest') return apiError(403, 'permission_denied', 'Permission denied.');
@@ -258,6 +259,7 @@ export function createMockServer(options: MockServerOptions = {}) {
       if (Array.isArray(input.imageBlobIds) && input.imageBlobIds.length > 0) {
         registeredImages.set(id, new Set(input.imageBlobIds));
       }
+      rankOrder.push(id);
       appendHistory(id, currentUser.id, 'created', 1);
       syncRelations();
       return json(row, 201);
@@ -334,6 +336,25 @@ export function createMockServer(options: MockServerOptions = {}) {
       appendHistory(itemId, currentUser.id, 'updated', row.version);
       syncRelations();
       return json(row);
+    }
+    if (rest === 'rank' && method === 'POST') {
+      const input = body as { beforeId?: string | null; afterId?: string | null };
+      if (role === 'guest' && row.assigneeId !== currentUser.id) {
+        return apiError(403, 'permission_denied', 'Permission denied.');
+      }
+      if (row.isArchived) return apiError(409, 'conflict', 'The request conflicts with the current state.');
+      const hasBefore = typeof input.beforeId === 'string' && input.beforeId.length > 0;
+      const hasAfter = typeof input.afterId === 'string' && input.afterId.length > 0;
+      if (hasBefore === hasAfter) return apiError(400, 'invalid_request', 'Check the highlighted fields.');
+      const anchorId = (hasBefore ? input.beforeId : input.afterId)!;
+      if (anchorId === itemId) return apiError(400, 'invalid_request', 'Check the highlighted fields.');
+      if (!details.has(anchorId)) return apiError(404, 'not_found', 'Not found.');
+      const without = rankOrder.filter((id) => id !== itemId);
+      const pos = without.indexOf(anchorId);
+      if (pos < 0) without.push(itemId);
+      else without.splice(hasBefore ? pos : pos + 1, 0, itemId);
+      rankOrder.splice(0, rankOrder.length, ...without);
+      return new Response(null, { status: 204 });
     }
     if (rest === 'transition' && method === 'POST') {
       const input = body as { expectedVersion: number; category: string; reason?: string | null };

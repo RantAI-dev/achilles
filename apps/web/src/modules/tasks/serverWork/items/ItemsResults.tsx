@@ -7,6 +7,7 @@ import type { WorkProject } from '../../../../api/clients/work/contexts';
 import type { TeamResponse } from '../../../../api/clients/teams';
 import { GroupedResults } from '../../workQuery/ui';
 import type { Grouping, QueryContext, QueryRow } from '../../workQuery/contract';
+import type { OutlineReorder } from '../../workOutline';
 import type { WorkRef } from './queries';
 import type { ColumnPrefs, WorkLayout } from './types';
 import type { PersonOption } from './people';
@@ -38,6 +39,7 @@ export interface ItemsGroupedResultsProps {
   onOpen: (id: string) => void;
   transitioningId: string | null;
   onTransition: (item: WorkItemSummary, category: string) => void;
+  reorder?: OutlineReorder;
   refreshError: unknown;
   onRetryRefresh: () => void;
   nextPageError: unknown;
@@ -67,6 +69,7 @@ export const ItemsGroupedResults: React.FC<ItemsGroupedResultsProps> = ({
   onOpen,
   transitioningId,
   onTransition,
+  reorder,
   refreshError,
   onRetryRefresh,
   nextPageError,
@@ -108,6 +111,7 @@ export const ItemsGroupedResults: React.FC<ItemsGroupedResultsProps> = ({
                 onOpen={onOpen}
                 selectedIds={canBulkEdit ? selectedIds : undefined}
                 onToggleSelect={canBulkEdit ? onToggleSelect : undefined}
+                reorder={reorder}
               />
             );
           }
@@ -126,6 +130,7 @@ export const ItemsGroupedResults: React.FC<ItemsGroupedResultsProps> = ({
                 caption={label || 'Work items'}
                 selectedIds={canBulkEdit ? selectedIds : undefined}
                 onToggleSelect={canBulkEdit ? onToggleSelect : undefined}
+                reorder={reorder}
               />
             );
           }
@@ -142,6 +147,7 @@ export const ItemsGroupedResults: React.FC<ItemsGroupedResultsProps> = ({
                 compact={groups.length > 0}
                 selectedIds={canBulkEdit ? selectedIds : undefined}
                 onToggleSelect={canBulkEdit ? onToggleSelect : undefined}
+                reorder={reorder}
               />
             );
           }

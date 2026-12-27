@@ -3,6 +3,7 @@ import type { WorkDetail } from './mockFixtures';
 
 export interface ListItemsDeps {
   details: Map<string, WorkDetail>;
+  rankOrder?: string[];
   summaryOf: (row: WorkDetail) => Schemas['WorkItemSummary'] & { facets: unknown };
   syncRelations: () => void;
   pageSize?: number;
@@ -57,6 +58,10 @@ export function listMockItems(query: URLSearchParams, d: ListItemsDeps): Respons
     const field = desc ? sort.slice(1) : sort;
     const priorityRank: Record<string, number> = { low: 1, medium: 2, high: 3, urgent: 4 };
     const keyOf = (row: Schemas['WorkItemSummary']): string | number => {
+      if (field === 'rank') {
+        const idx = d.rankOrder ? d.rankOrder.indexOf(row.id) : -1;
+        return idx >= 0 ? idx : Number.MAX_SAFE_INTEGER;
+      }
       if (field === 'priority') return priorityRank[row.priority] ?? 0;
       if (field === 'title') return row.title.toLowerCase();
       if (field === 'key') return row.key;

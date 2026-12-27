@@ -1,7 +1,15 @@
-import React, { useRef } from 'react';
-import { ChevronDown, ChevronRight, Lock, Plus } from 'lucide-react';
+import React, { useRef, useState } from 'react';
+import { ChevronDown, ChevronRight, GripVertical, Lock, Plus } from 'lucide-react';
 import { cn } from '../../../lib/cn';
 import type { TaskPriority } from '../../../types/achilles';
+import {
+  anchorForAction,
+  describeReorderMove,
+  RANK_DRAG_TYPE,
+  type RankAnchor,
+  type ReorderAction,
+} from '../manualOrder';
+import { ReorderMenu } from '../ReorderMenu';
 import { PRIORITY_TEXT, PriorityIcon } from '../taskVisuals';
 import { UnassignedAvatar } from '../UnassignedMark';
 import { teamVisual } from '../workTeams/teamVisual';
@@ -40,6 +48,12 @@ export interface OutlineColumn {
   render: (item: OutlineItem) => React.ReactNode;
 }
 
+export interface OutlineReorder {
+  enabled: boolean;
+  disabledReason?: string | null;
+  onMove: (itemId: string, itemLabel: string, anchor: RankAnchor, announcement: string) => void;
+}
+
 export interface WorkOutlineProps {
   label: string;
   nodes: readonly OutlineNode<OutlineItem>[];
@@ -48,6 +62,7 @@ export interface WorkOutlineProps {
   onAddChild?: (item: OutlineItem) => void;
   /** Row actions beyond opening the item, drawn as one menu button. */
   renderMenu?: (item: OutlineItem) => React.ReactNode;
+  reorder?: OutlineReorder;
   selectedIds?: ReadonlySet<string>;
   onToggleSelect?: (id: string, checked: boolean) => void;
   /** For lists that span projects. The team then waits for 1180px, so titles keep their room. */
@@ -200,6 +215,7 @@ export const WorkOutline: React.FC<WorkOutlineProps> = ({
   onOpen,
   onAddChild,
   renderMenu,
+  reorder,
   selectedIds,
   onToggleSelect,
   showProject = false,
@@ -208,12 +224,15 @@ export const WorkOutline: React.FC<WorkOutlineProps> = ({
   columns = [],
 }) => {
   const root = useRef<HTMLDivElement>(null);
+  const [dragId, setDragId] = useState<string | null>(null);
+  const [dropTarget, setDropTarget] = useState<{ id: string; place: 'before' | 'after' } | null>(null);
   const rows = outlineRows(nodes, fold.isFolded);
   const points = rows.some((row) => row.item.points !== undefined);
   const selecting = !!selectedIds?.size;
+  const hasMenu = Boolean(renderMenu || reorder);
   const teamFrom = showProject ? FROM_2XL : FROM_LG;
   const layout = template({
-    menu: !!renderMenu,
+    menu: hasMenu,
     add: !!onAddChild,
     points,
     project: showProject,
@@ -221,6 +240,44 @@ export const WorkOutline: React.FC<WorkOutlineProps> = ({
     priority: !hidePriority,
     columns,
   });
+
+  const siblingGroupKey = (item: OutlineItem) =>
+    item.parentId ? `p:${item.parentId}` : item.isEpic ? 'root:epic' : 'root:item';
+
+  const siblingsByGroup = new Map<string, string[]>();
+  for (const row of rows) {
+    if (row.context) continue;
+    const key = siblingGroupKey(row.item);
+    const list = siblingsByGroup.get(key);
+    if (list) list.push(row.item.id);
+    else siblingsByGroup.set(key, [row.item.id]);
+  }
+  const draggedRow = dragId ? rows.find((row) => row.item.id === dragId) : undefined;
+  const canDropOn = (target: OutlineRow<OutlineItem>) =>
+    Boolean(
+      reorder?.enabled &&
+        draggedRow &&
+        !target.context &&
+        draggedRow.item.id !== target.item.id &&
+        siblingGroupKey(draggedRow.item) === siblingGroupKey(target.item),
+    );
+
+  const runMenuAction = (row: OutlineRow<OutlineItem>, action: ReorderAction) => {
+    if (!reorder?.enabled) return;
+    const siblings = siblingsByGroup.get(siblingGroupKey(row.item)) ?? [];
+    const anchor = anchorForAction(siblings, row.item.id, action);
+    if (!anchor) return;
+    const index = siblings.indexOf(row.item.id);
+    const nextPos =
+      action === 'up' ? index : action === 'down' ? index + 2 : action === 'top' ? 1 : siblings.length;
+    const labelText = row.item.key || row.item.title;
+    reorder.onMove(
+      row.item.id,
+      labelText,
+      anchor,
+      describeReorderMove(labelText, action, nextPos, siblings.length),
+    );
+  };
 
   const move = (event: React.KeyboardEvent<HTMLElement>, row: OutlineRow<OutlineItem>, index: number) => {
     const target = event.target as HTMLElement;
@@ -258,18 +315,22 @@ export const WorkOutline: React.FC<WorkOutlineProps> = ({
           {columns.map((column) => (
             <span key={column.key} role="columnheader" className={cn('truncate', FROM_LG)}>{column.label}</span>
           ))}
-          <span role="columnheader" className={cn(renderMenu && FROM_SM)}>
+          <span role="columnheader" className={cn(hasMenu && FROM_SM)}>
             <span className="@max-[640px]:sr-only">Assignee</span>
           </span>
           <span role="columnheader" className={FROM_SM}>Due</span>
           {points && <span role="columnheader" className={cn('text-right', FROM_XL)}>Pts</span>}
-          <span role="columnheader" className={cn(!renderMenu && FROM_SM)}><span className="sr-only">Actions</span></span>
+          <span role="columnheader" className={cn(!hasMenu && FROM_SM)}><span className="sr-only">Actions</span></span>
         </div>
         {rows.map((row, index) => {
           const { item } = row;
           const selected = selectedIds?.has(item.id) ?? false;
           // A parent shown only for context is not part of the result, so it cannot be picked.
           const onToggle = row.context ? undefined : onToggleSelect;
+          const siblings = row.context ? [] : (siblingsByGroup.get(siblingGroupKey(item)) ?? []);
+          const siblingIndex = siblings.indexOf(item.id);
+          const draggableRow = Boolean(reorder?.enabled && !row.context && siblings.length > 1);
+          const overHere = dropTarget?.id === item.id;
           return (
             <div
               key={item.id}
@@ -283,11 +344,56 @@ export const WorkOutline: React.FC<WorkOutlineProps> = ({
               aria-expanded={row.hasChildren ? row.expanded : undefined}
               aria-selected={onToggle ? selected : undefined}
               onKeyDown={(event) => move(event, row, index)}
+              onDragOver={(event) => {
+                if (!event.dataTransfer.types.includes(RANK_DRAG_TYPE)) return;
+                if (!canDropOn(row)) return;
+                event.preventDefault();
+                event.dataTransfer.dropEffect = 'move';
+                const rect = event.currentTarget.getBoundingClientRect();
+                const place = rect.height > 0 && event.clientY > rect.top + rect.height / 2 ? 'after' : 'before';
+                if (dropTarget?.id !== item.id || dropTarget.place !== place) {
+                  setDropTarget({ id: item.id, place });
+                }
+              }}
+              onDragLeave={(event) => {
+                if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                  setDropTarget((current) => (current?.id === item.id ? null : current));
+                }
+              }}
+              onDrop={(event) => {
+                if (!event.dataTransfer.types.includes(RANK_DRAG_TYPE)) return;
+                event.preventDefault();
+                const sourceId = event.dataTransfer.getData(RANK_DRAG_TYPE) || dragId;
+                const sourceRow = sourceId ? rows.find((r) => r.item.id === sourceId) : undefined;
+                if (
+                  reorder?.enabled &&
+                  sourceRow &&
+                  !row.context &&
+                  sourceRow.item.id !== item.id &&
+                  siblingGroupKey(sourceRow.item) === siblingGroupKey(item)
+                ) {
+                  const sourceIdx = siblings.indexOf(sourceRow.item.id);
+                  const place =
+                    dropTarget?.id === item.id
+                      ? dropTarget.place
+                      : sourceIdx >= 0 && sourceIdx < siblingIndex
+                        ? 'after'
+                        : 'before';
+                  const anchor: RankAnchor = place === 'after' ? { afterId: item.id } : { beforeId: item.id };
+                  const labelText = sourceRow.item.key || sourceRow.item.title;
+                  reorder.onMove(sourceRow.item.id, labelText, anchor, describeReorderMove(labelText, 'drop'));
+                }
+                setDropTarget(null);
+                setDragId(null);
+              }}
               className={cn(
                 gridClass,
                 'group/row relative min-h-11 border-b border-border px-1 text-[13px] transition-colors duration-150 hover:bg-hover @max-[480px]:py-1.5',
                 item.isEpic && 'bg-muted/45',
                 selected && 'bg-primary/5',
+                dragId === item.id && 'opacity-40',
+                overHere && dropTarget?.place === 'before' && 'border-t-2 border-t-primary',
+                overHere && dropTarget?.place === 'after' && 'border-b-2 border-b-primary',
               )}
             >
               <Branches row={row} />
@@ -299,6 +405,25 @@ export const WorkOutline: React.FC<WorkOutlineProps> = ({
                   row.level >= 2 && 'pl-11',
                 )}
               >
+                {draggableRow && (
+                  <button
+                    type="button"
+                    draggable
+                    onDragStart={(event) => {
+                      event.dataTransfer.setData(RANK_DRAG_TYPE, item.id);
+                      event.dataTransfer.effectAllowed = 'move';
+                      setDragId(item.id);
+                    }}
+                    onDragEnd={() => {
+                      setDragId(null);
+                      setDropTarget(null);
+                    }}
+                    aria-label={`Drag to reorder ${item.key || item.title}`}
+                    className="inline-flex h-6 w-4 shrink-0 cursor-grab items-center justify-center rounded text-fg-3 pointer-coarse:hidden hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                  >
+                    <GripVertical className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                )}
                 {row.hasChildren ? (
                   <button
                     type="button"
@@ -364,7 +489,7 @@ export const WorkOutline: React.FC<WorkOutlineProps> = ({
               {columns.map((column) => (
                 <div key={column.key} role="gridcell" className={cn('min-w-0 truncate text-xs text-fg-2', FROM_LG)}>{column.render(item)}</div>
               ))}
-              <div role="gridcell" className={cn('flex min-w-0 items-center @max-[480px]:col-start-3 @max-[480px]:row-start-1', renderMenu && FROM_SM)} title={item.person?.name ?? 'Unassigned'}>
+              <div role="gridcell" className={cn('flex min-w-0 items-center @max-[480px]:col-start-3 @max-[480px]:row-start-1', hasMenu && FROM_SM)} title={item.person?.name ?? 'Unassigned'}>
                 {item.person ? (
                   <>
                     {item.person.avatar}
@@ -379,8 +504,18 @@ export const WorkOutline: React.FC<WorkOutlineProps> = ({
                 {item.late && <span className="sr-only"> overdue</span>}
               </div>
               {points && <div role="gridcell" className={cn('text-right text-xs tabular-nums text-fg-2', FROM_XL)}>{item.points ?? '–'}</div>}
-              <div role="gridcell" className={cn('flex items-center justify-end @max-[480px]:col-start-3 @max-[480px]:row-span-2 @max-[480px]:row-start-1', !renderMenu && FROM_SM)}>
+              <div role="gridcell" className={cn('flex items-center justify-end @max-[480px]:col-start-3 @max-[480px]:row-span-2 @max-[480px]:row-start-1', !hasMenu && FROM_SM)}>
                 {renderMenu?.(item)}
+                {!renderMenu && reorder && !row.context && (
+                  <ReorderMenu
+                    itemLabel={item.key || item.title}
+                    canMoveUp={siblingIndex > 0}
+                    canMoveDown={siblingIndex >= 0 && siblingIndex < siblings.length - 1}
+                    disabledReason={reorder.enabled ? null : reorder.disabledReason}
+                    onAction={(action) => runMenuAction(row, action)}
+                    className="h-6 w-6 max-md:h-11 max-md:w-11"
+                  />
+                )}
                 {onAddChild && item.canAddChild && row.level < MAX_LEVEL && (
                   <button
                     type="button"
@@ -392,7 +527,7 @@ export const WorkOutline: React.FC<WorkOutlineProps> = ({
                     <Plus className="h-4 w-4" />
                   </button>
                 )}
-                {onAddChild && !(item.canAddChild && row.level < MAX_LEVEL) && renderMenu && <span className={cn('ml-0.5 w-6 shrink-0', FROM_MD)} aria-hidden="true" />}
+                {onAddChild && !(item.canAddChild && row.level < MAX_LEVEL) && hasMenu && <span className={cn('ml-0.5 w-6 shrink-0', FROM_MD)} aria-hidden="true" />}
               </div>
             </div>
           );

@@ -14,7 +14,7 @@ const GROUPS: { value: WorkGroup; label: string }[] = [
   { value: 'Status', label: 'Status' },
 ];
 
-const SORTS: WorkSort[] = ['Due date', 'Priority', 'Title', 'Key', 'Recently updated'];
+const SORTS: WorkSort[] = ['Manual order', 'Due date', 'Priority', 'Title', 'Key', 'Recently updated'];
 
 const COLUMNS: { key: keyof ColumnPrefs; label: string }[] = [
   { key: 'start', label: 'Start date' },

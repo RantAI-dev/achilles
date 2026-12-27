@@ -13,6 +13,7 @@ import {
   type OutlineColumn,
   type OutlineFold,
   type OutlineItem,
+  type OutlineReorder,
   type OutlineSource,
 } from '../../workOutline';
 import { teamVisual } from '../../workTeams/teamVisual';
@@ -49,6 +50,7 @@ export interface ItemsOutlineProps extends ItemsOutlineOptions {
   onOpen: (id: string) => void;
   selectedIds?: ReadonlySet<string>;
   onToggleSelect?: (id: string, checked: boolean) => void;
+  reorder?: OutlineReorder;
 }
 
 const PRIORITIES: readonly string[] = ['urgent', 'high', 'medium', 'low'];
@@ -124,6 +126,7 @@ export const ItemsOutline: React.FC<ItemsOutlineProps> = ({
   onOpen,
   selectedIds,
   onToggleSelect,
+  reorder,
 }) => {
   const unknownName = useUnknownName();
   const pool = grouped ? items : loaded;
@@ -156,6 +159,7 @@ export const ItemsOutline: React.FC<ItemsOutlineProps> = ({
         })}
         selectedIds={selectedIds}
         onToggleSelect={onToggleSelect}
+        reorder={reorder}
         showProject={!hideProject}
         hideTeam={hideTeam}
         hidePriority={!columns.priority}

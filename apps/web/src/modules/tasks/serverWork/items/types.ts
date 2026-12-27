@@ -12,7 +12,7 @@ export interface WorkScope {
 
 export type WorkLayout = 'List' | 'Board' | 'Timeline';
 
-export type WorkSort = 'Due date' | 'Priority' | 'Title' | 'Key' | 'Recently updated';
+export type WorkSort = 'Manual order' | 'Due date' | 'Priority' | 'Title' | 'Key' | 'Recently updated';
 
 export type WorkGroup = '' | 'Project' | 'Team' | 'Assignee' | 'Type' | 'Status';
 
@@ -74,6 +74,7 @@ export interface WorkListContext {
 export const WORK_PAGE_SIZE = 100;
 
 const SORT_PARAM: Record<WorkSort, string> = {
+  'Manual order': 'rank',
   'Due date': 'dueOn',
   Priority: '-priority',
   Title: 'title',
@@ -88,6 +89,7 @@ export function sortToParam(sort: WorkSort): string {
 /** Restores the legacy sort control from a stored server sort key. */
 export function sortFromParam(raw: string): WorkSort {
   const field = raw.startsWith('-') ? raw.slice(1) : raw;
+  if (field === 'rank') return 'Manual order';
   if (field === 'priority') return 'Priority';
   if (field === 'title') return 'Title';
   if (field === 'key') return 'Key';

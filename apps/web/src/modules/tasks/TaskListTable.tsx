@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { User } from 'lucide-react';
+import { GripVertical, User } from 'lucide-react';
 import { CompleteCheck } from '../../components/ui/CompleteCheck';
 import { DataTable, type DataColumn } from '../../components/ui/data-table';
 import { Tooltip } from '../../components/ui/tooltip';
@@ -8,6 +8,15 @@ import { cn } from '../../lib/cn';
 import { formatTaskDueDate, isTaskOverdue } from '../../lib/taskDates';
 import type { TaskItem, TaskProject, UserProfile } from '../../types/achilles';
 import { useElementWidth } from '../../lib/useElementWidth';
+import {
+  anchorForAction,
+  describeReorderMove,
+  RANK_DRAG_TYPE,
+  type RankAnchor,
+  type ReorderAction,
+} from './manualOrder';
+import { ReorderMenu } from './ReorderMenu';
+import type { OutlineReorder } from './workOutline';
 import { PriorityIcon, PriorityLabel, PRIORITY_RANK, PRIORITY_TEXT, ptsText, STATUS_ORDER, STATUS_TEXT, STATUS_TONE_CLASS, StatusIcon, TYPE_TEXT, TypeIcon } from './taskVisuals';
 import { UnassignedAvatar, UnassignedChip } from './UnassignedMark';
 import type { CustomWorkType } from './registryWork/types';
@@ -35,6 +44,7 @@ export interface TaskListTableProps {
   ariaLabel?: string;
   /** Leave out the done checkbox, for lists of other people's work (reported by me). */
   showDone?: boolean;
+  reorder?: OutlineReorder;
 }
 
 /** Status as its icon alone, in the tone colour, with the word in a tooltip. */
@@ -71,8 +81,20 @@ const TitleButton: React.FC<{ task: TaskItem; onOpen: (id: string) => void }> = 
 };
 
 /** Tasks as one-line rows on the shared table: Key · Title · Project · Type · Status · Priority · Assignee · Due · Points. */
-export const TaskListTable: React.FC<TaskListTableProps> = ({ tasks, projects, getUser, selectedId, onOpen, onToggle, empty, showProject = true, extraColumns = [], omitColumns = [], customTypes, headerless, ariaLabel = 'Tasks', showDone = true }) => {
+export const TaskListTable: React.FC<TaskListTableProps> = ({ tasks, projects, getUser, selectedId, onOpen, onToggle, empty, showProject = true, extraColumns = [], omitColumns = [], customTypes, headerless, ariaLabel = 'Tasks', showDone = true, reorder }) => {
   const [box, width] = useElementWidth<HTMLDivElement>();
+  const [dragId, setDragId] = useState<string | null>(null);
+  const [dropTarget, setDropTarget] = useState<{ id: string; place: 'before' | 'after' } | null>(null);
+  const taskIds = tasks.map((row) => row.id);
+  const runReorderAction = (task: TaskItem, action: ReorderAction) => {
+    if (!reorder?.enabled) return;
+    const anchor = anchorForAction(taskIds, task.id, action);
+    if (!anchor) return;
+    const index = taskIds.indexOf(task.id);
+    const nextPos = action === 'up' ? index : action === 'down' ? index + 2 : action === 'top' ? 1 : taskIds.length;
+    const labelText = task.key ?? task.title;
+    reorder.onMove(task.id, labelText, anchor, describeReorderMove(labelText, action, nextPos, taskIds.length));
+  };
   // Below 880 px (a side panel open, a small window) status, priority and assignee keep their icon
   // and move the words to a tooltip, so the title keeps room to be read.
   const tight = width > 0 && width < 880;
@@ -237,12 +259,108 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({ tasks, projects, g
       ),
     },
     ...extraColumns,
+    ...(reorder
+      ? [
+          {
+            id: 'order',
+            header: 'Order',
+            hideHeader: true,
+            width: 52,
+            align: 'right' as const,
+            cell: (t: TaskItem) => {
+              const index = taskIds.indexOf(t.id);
+              const labelText = t.key ?? t.title;
+              return (
+                <span className="inline-flex items-center gap-0.5" onClick={(e) => e.stopPropagation()}>
+                  {reorder.enabled && tasks.length > 1 && (
+                    <button
+                      type="button"
+                      draggable
+                      onDragStart={(event) => {
+                        event.dataTransfer.setData(RANK_DRAG_TYPE, t.id);
+                        event.dataTransfer.effectAllowed = 'move';
+                        setDragId(t.id);
+                      }}
+                      onDragEnd={() => {
+                        setDragId(null);
+                        setDropTarget(null);
+                      }}
+                      aria-label={`Drag to reorder ${labelText}`}
+                      className="inline-flex h-6 w-4 shrink-0 cursor-grab items-center justify-center rounded text-fg-3 pointer-coarse:hidden hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                    >
+                      <GripVertical className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  )}
+                  <ReorderMenu
+                    itemLabel={labelText}
+                    canMoveUp={index > 0}
+                    canMoveDown={index >= 0 && index < tasks.length - 1}
+                    disabledReason={reorder.enabled ? null : reorder.disabledReason}
+                    onAction={(action) => runReorderAction(t, action)}
+                    className="h-7 w-7 max-md:h-11 max-md:w-11"
+                  />
+                </span>
+              );
+            },
+          },
+        ]
+      : []),
   ];
   const columns = allColumns.filter((c) => !omitColumns.includes(c.id));
 
   return (
     <div ref={box}>
       <DataTable
+        rowProps={
+          reorder
+            ? (t) => {
+                const overHere = dropTarget?.id === t.id;
+                const index = taskIds.indexOf(t.id);
+                return {
+                  'data-work-id': t.id,
+                  className: cn(
+                    dragId === t.id && 'opacity-40',
+                    overHere && dropTarget?.place === 'before' && 'border-t-2 border-t-primary',
+                    overHere && dropTarget?.place === 'after' && 'border-b-2 border-b-primary',
+                  ),
+                  onDragOver: (event) => {
+                    if (!reorder.enabled || !event.dataTransfer.types.includes(RANK_DRAG_TYPE)) return;
+                    if (dragId === t.id) return;
+                    event.preventDefault();
+                    event.dataTransfer.dropEffect = 'move';
+                    const rect = event.currentTarget.getBoundingClientRect();
+                    const place = rect.height > 0 && event.clientY > rect.top + rect.height / 2 ? 'after' : 'before';
+                    if (dropTarget?.id !== t.id || dropTarget.place !== place) setDropTarget({ id: t.id, place });
+                  },
+                  onDragLeave: (event) => {
+                    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                      setDropTarget((current) => (current?.id === t.id ? null : current));
+                    }
+                  },
+                  onDrop: (event) => {
+                    if (!event.dataTransfer.types.includes(RANK_DRAG_TYPE)) return;
+                    event.preventDefault();
+                    const sourceId = event.dataTransfer.getData(RANK_DRAG_TYPE) || dragId;
+                    const source = sourceId ? tasks.find((row) => row.id === sourceId) : undefined;
+                    if (reorder.enabled && source && source.id !== t.id) {
+                      const sourceIdx = taskIds.indexOf(source.id);
+                      const place =
+                        dropTarget?.id === t.id
+                          ? dropTarget.place
+                          : sourceIdx >= 0 && sourceIdx < index
+                            ? 'after'
+                            : 'before';
+                      const anchor: RankAnchor = place === 'after' ? { afterId: t.id } : { beforeId: t.id };
+                      const srcLabel = source.key ?? source.title;
+                      reorder.onMove(source.id, srcLabel, anchor, describeReorderMove(srcLabel, 'drop'));
+                    }
+                    setDropTarget(null);
+                    setDragId(null);
+                  },
+                } as React.HTMLAttributes<HTMLTableRowElement>;
+              }
+            : undefined
+        }
         ariaLabel={ariaLabel}
         rows={tasks}
         columns={columns}
