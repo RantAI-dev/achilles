@@ -115,6 +115,7 @@ export async function handleCreateComment(ctx: RequestContext): Promise<Response
     replyToId,
     body: trimmedBody,
     attachmentIds: attachments,
+    mentionIds: [],
     createdAt: now,
     updatedAt: now,
   };

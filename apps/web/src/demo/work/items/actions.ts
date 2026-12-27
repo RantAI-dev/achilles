@@ -84,7 +84,9 @@ export async function handleMoveWorkItem(ctx: RequestContext): Promise<Response>
     }
   }
   if ((row.parentId ?? null) !== null || hasChildren) return conflict(ctx.requestId);
-  const assigneeError = validateAssignee(work, row.assigneeId, destProject, '/projectId');
+  const assigneeError = row.assigneeId
+    ? validateAssignee(work, row.assigneeId, destProject, '/projectId')
+    : null;
   if (assigneeError) return assigneeError;
   for (const release of work.state.releases.values()) {
     if (release.status === 'planned' && release.itemIds.includes(row.id)) return conflict(ctx.requestId);

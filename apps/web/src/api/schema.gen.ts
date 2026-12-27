@@ -3738,6 +3738,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/work-items/{itemId}/images": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Registers a ready raster blob uploaded by the caller as an image of a work item. */
+        post: operations["register_work_item_image"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/work-items/{itemId}/images/{blobId}/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Issues a presigned inline download URL for an image registered on a readable work item. */
+        get: operations["download_work_item_image"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/work-items/{itemId}/links": {
         parameters: {
             query?: never;
@@ -3748,6 +3782,23 @@ export interface paths {
         get?: never;
         /** Atomically replaces direct product, feature, blocker, related, and duplicate links. */
         put: operations["replace_work_item_links"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/work-items/{itemId}/mention-candidates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Lists active members who can read the work item and may be mentioned in its comments. */
+        get: operations["list_work_item_mention_candidates"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -3766,6 +3817,23 @@ export interface paths {
         put?: never;
         /** Moves a standalone work item to another project/team while preserving its immutable key. */
         post: operations["move_work_item"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/work-items/{itemId}/rank": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Moves a work item immediately before or after another readable item in the organization's order. */
+        post: operations["rank_work_item"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6413,6 +6481,12 @@ export interface components {
          * @enum {string}
          */
         MemberRole: "owner" | "admin" | "member";
+        /** @description One active organization member who can be mentioned on a work item. */
+        MentionCandidate: {
+            displayName: string;
+            id: string;
+            isGuest: boolean;
+        };
         MergeProductArea: {
             /** Format: int64 */
             expectedVersion: number;
@@ -6788,12 +6862,13 @@ export interface components {
         NewWorkComment: {
             attachmentIds?: string[];
             body: string;
+            mentionIds?: string[];
             replyToId?: string | null;
         };
         /** @description Request body to create a new work item. `projectId: null` explicitly creates an unscoped item. */
         NewWorkItem: {
             acceptance?: string;
-            assigneeId: string;
+            assigneeId?: string | null;
             checklist?: string[];
             description?: string;
             dueOn?: string | null;
@@ -6801,6 +6876,7 @@ export interface components {
             fieldValues?: {
                 [key: string]: unknown;
             };
+            imageBlobIds?: string[];
             labels?: string[];
             parentId?: string | null;
             priority?: string;
@@ -7103,6 +7179,14 @@ export interface components {
                 restricted: boolean;
                 source?: null | components["schemas"]["ResourceRef"];
                 title?: string | null;
+            }[];
+            nextCursor?: string | null;
+        };
+        Page_MentionCandidate: {
+            data: {
+                displayName: string;
+                id: string;
+                isGuest: boolean;
             }[];
             nextCursor?: string | null;
         };
@@ -7446,6 +7530,7 @@ export interface components {
                 createdAt: string;
                 id: string;
                 itemId: string;
+                mentionIds: string[];
                 replyToId?: string | null;
                 updatedAt: string;
             }[];
@@ -7493,7 +7578,7 @@ export interface components {
         };
         Page_WorkItemSummary: {
             data: {
-                assigneeId: string;
+                assigneeId?: string | null;
                 category: string;
                 /** Format: int64 */
                 childDoneCount: number;
@@ -8115,6 +8200,11 @@ export interface components {
             snippet: string | null;
             threadRootId: string | null;
         };
+        /** @description Request body for `POST /v1/work-items/{itemId}/rank`: exactly one of `beforeId` or `afterId`. */
+        RankWorkItem: {
+            afterId?: string | null;
+            beforeId?: string | null;
+        };
         /** @description Emoji reaction summary on a message. */
         ReactionResponse: {
             /** Format: int64 */
@@ -8178,6 +8268,10 @@ export interface components {
         RegisterImageRequest: {
             blobId: string;
             sourceAssetId?: string | null;
+        };
+        /** @description Request body for `POST /v1/work-items/{itemId}/images`. */
+        RegisterWorkItemImage: {
+            blobId: string;
         };
         ReleaseBlocker: {
             itemId?: string | null;
@@ -9076,6 +9170,7 @@ export interface components {
             createdAt: string;
             id: string;
             itemId: string;
+            mentionIds: string[];
             replyToId?: string | null;
             updatedAt: string;
         };
@@ -9155,7 +9250,7 @@ export interface components {
         /** @description Full work item detail returned on `GET /v1/work-items/{itemId}` and item mutations. */
         WorkItemDetail: {
             acceptance: string;
-            assigneeId: string;
+            assigneeId?: string | null;
             blockedByIds: string[];
             blockingIds: string[];
             capabilities: components["schemas"]["WorkItemCapabilities"];
@@ -9198,9 +9293,20 @@ export interface components {
             version: number;
             watcherIds: string[];
         };
+        /** @description One image registered on a work item. */
+        WorkItemImage: {
+            blobId: string;
+            contentType: string;
+            /** Format: int32 */
+            height: number;
+            /** Format: int64 */
+            sizeBytes: number;
+            /** Format: int32 */
+            width: number;
+        };
         /** @description Summary row returned in `GET /v1/work-items` and bulk edit responses. */
         WorkItemSummary: {
-            assigneeId: string;
+            assigneeId?: string | null;
             category: string;
             /** Format: int64 */
             childDoneCount: number;
@@ -24791,6 +24897,8 @@ export interface operations {
                 dueToOn?: string;
                 /** @description Filter by active blocker state */
                 isBlocked?: boolean;
+                /** @description Filter items with or without an assignee */
+                isUnassigned?: boolean;
                 /** @description Filter items with or without a project */
                 isUnassignedToProject?: boolean;
                 /** @description Filter items with or without a team */
@@ -25731,6 +25839,199 @@ export interface operations {
             };
         };
     };
+    register_work_item_image: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Work item id */
+                itemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RegisterWorkItemImage"];
+            };
+        };
+        responses: {
+            /** @description The work item already had this image */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkItemImage"];
+                };
+            };
+            /** @description Image registered on the work item */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkItemImage"];
+                };
+            };
+            /** @description Invalid body, or the blob is not a JPEG, PNG, WebP or GIF of at most 16384 by 16384 pixels */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Caller cannot edit this work item */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Work item not found or not readable, or blob not uploaded by caller */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Item archived, image cap reached, upload not ready, or org quota full */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Blob exceeds maximum size */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Blob storage failed */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Blob storage is not configured */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before retrying */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Blob storage timed out */
+            504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    download_work_item_image: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Work item id */
+                itemId: string;
+                /** @description Registered image blob id */
+                blobId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Presigned download URL */
+            200: {
+                headers: {
+                    /** @description no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileDownloadResponse"];
+                };
+            };
+            /** @description Invalid item or blob id */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Caller membership is no longer active */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Work item not found or not readable, or image not registered on it */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Blob storage is not configured */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before retrying */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     replace_work_item_links: {
         parameters: {
             query?: never;
@@ -25794,6 +26095,63 @@ export interface operations {
             };
             /** @description Cycle, hidden link protection, duplicate chain, Epic blocker, or stale version */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_work_item_mention_candidates: {
+        parameters: {
+            query?: {
+                /** @description Case-insensitive substring match on displayName (max 200 chars) */
+                q?: string;
+                /** @description Page size (1..=100, default 50) */
+                limit?: number;
+                /** @description Opaque keyset cursor */
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Work item id */
+                itemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Mention candidates page */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_MentionCandidate"];
+                };
+            };
+            /** @description Invalid parameter */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Work item not found or not readable */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -25868,6 +26226,76 @@ export interface operations {
                 };
             };
             /** @description Item has parent/children, stale version, or destination conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    rank_work_item: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Work item id */
+                itemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RankWorkItem"];
+            };
+        };
+        responses: {
+            /** @description Work item ranked */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid id, malformed body, or anchor equals item */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Caller may read but not edit this item */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Item or anchor not found or not readable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Item is archived or its project is not active */
             409: {
                 headers: {
                     [name: string]: unknown;

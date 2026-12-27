@@ -47,7 +47,7 @@ function draftFrom(detail: WorkItemDetail): Draft {
     description: detail.description,
     acceptance: detail.acceptance,
     priority: detail.priority,
-    assigneeId: detail.assigneeId,
+    assigneeId: detail.assigneeId ?? '',
     teamId: detail.teamId ?? '',
     startOn: detail.startOn ?? '',
     dueOn: detail.dueOn ?? '',
@@ -91,7 +91,7 @@ function buildChanges(
   if (draft.description !== detail.description) changes.description = draft.description;
   if (draft.acceptance !== detail.acceptance) changes.acceptance = draft.acceptance;
   if (draft.priority !== detail.priority) changes.priority = draft.priority;
-  if (draft.assigneeId !== detail.assigneeId) changes.assigneeId = draft.assigneeId;
+  if (draft.assigneeId !== (detail.assigneeId ?? '')) changes.assigneeId = draft.assigneeId || null;
   if (draft.teamId !== (detail.teamId ?? '')) changes.teamId = draft.teamId || null;
   if (draft.startOn !== (detail.startOn ?? '')) changes.startOn = draft.startOn || null;
   if (draft.dueOn !== (detail.dueOn ?? '')) changes.dueOn = draft.dueOn || null;

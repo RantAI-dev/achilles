@@ -167,6 +167,7 @@ export function createFixtures() {
       replyToId: null,
       body: 'Please double-check the pricing copy.',
       attachmentIds: [],
+      mentionIds: [],
       createdAt: T0,
       updatedAt: T0,
     },

@@ -189,8 +189,9 @@ export function personOptions(
 export function personName(
   directory: readonly DirectoryEntryResponse[],
   actor: CopilotActor,
-  id: string,
+  id: string | null | undefined,
 ): string {
+  if (!id) return 'Unassigned';
   if (id === actor.id) return actor.name;
   return directory.find((entry) => entry.id === id)?.displayName ?? 'Unknown user';
 }

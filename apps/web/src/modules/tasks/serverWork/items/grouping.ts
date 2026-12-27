@@ -2,7 +2,7 @@ import type { WorkItemSummary } from '../../../../api/clients/work/items';
 import type { WorkProduct, WorkProject } from '../../../../api/clients/work/contexts';
 import type { TeamResponse } from '../../../../api/clients/teams';
 import type { WorkGroup } from './types';
-import type { PersonOption } from './people';
+import { personName, type PersonOption } from './people';
 
 export interface GroupLookups {
   projects: readonly WorkProject[];
@@ -42,7 +42,7 @@ export function groupLabel(
     case 'Team':
       return teamName(lookups, item.teamId);
     case 'Assignee':
-      return lookups.people.find((person) => person.id === item.assigneeId)?.name ?? 'Unknown user';
+      return personName(lookups.people, item.assigneeId);
     case 'Type':
       return item.typeKey;
     case 'Status':

@@ -96,7 +96,7 @@ export interface AssignTaskPreview extends CopilotPreviewBase {
     title: string;
     projectId: string | null;
     projectName: string;
-    currentAssigneeId: string;
+    currentAssigneeId: string | null;
     currentAssigneeName: string;
   };
 }

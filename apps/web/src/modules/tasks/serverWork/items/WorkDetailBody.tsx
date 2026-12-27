@@ -50,7 +50,7 @@ function childDefaults(detail: WorkItemDetail) {
     teamId: detail.teamId ?? '',
     parentId: detail.id,
     parentLabel: `${detail.key} · ${detail.title}`,
-    assigneeId: detail.assigneeId,
+    assigneeId: detail.assigneeId ?? '',
     typeKey,
     dueOn: detail.dueOn ?? '',
   };
