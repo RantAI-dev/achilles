@@ -222,6 +222,14 @@ describe('API-mode Work inspector structure and activity', () => {
 
   it('supports comment @mentions, Ctrl+Enter send, MarkdownView highlights, and preserves mentions on failed send', async () => {
     const server = createMockServer();
+    server.state.directory.push({
+      id: '0193b2c4-1111-7111-8111-222222222222',
+      displayName: 'Casey Member',
+      email: 'casey@rantai.test',
+      role: 'member',
+      teamIds: [],
+      jobTitle: 'Designer',
+    });
     const user = userEvent.setup();
     renderServerItems(server, { props: { itemId: TASK_ID } });
     const aside = await screen.findByRole('complementary', { name: 'WRK-2 details' });
@@ -235,10 +243,10 @@ describe('API-mode Work inspector structure and activity', () => {
     await user.keyboard('{Enter}');
     expect(box.value).toBe('Check this @Jordan Member ');
 
-    // Also pick Taylor Guest, then delete Taylor Guest from text -> only Jordan Member is sent.
-    await user.type(box, '@Tay');
+    // Also pick Casey Member, then delete Casey Member from text -> only Jordan Member is sent.
+    await user.type(box, '@Cas');
     const listbox2 = await screen.findByRole('listbox', { name: 'People to mention' });
-    expect(within(listbox2).getByRole('option', { name: /Taylor Guest/ })).toBeTruthy();
+    expect(within(listbox2).getByRole('option', { name: /Casey Member/ })).toBeTruthy();
     await user.keyboard('{Enter}');
     fireEvent.change(box, { target: { value: 'Check this **bold** @Jordan Member please' } });
 
