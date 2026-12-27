@@ -48,6 +48,13 @@ export function useServerItemImages(itemId: string): MarkdownImages {
   const queryClient = useWorkQueryClient();
   const scope = useWorkScope();
 
+  // Keep fresh client refs so `images` stays stable across renders (useWorkTransport creates a new object each render).
+  const transportRef = useRef(transport);
+  transportRef.current = transport;
+  const itemsRef = useRef(items);
+  itemsRef.current = items;
+  const runtimeRef = useRef(runtime);
+  runtimeRef.current = runtime;
   const limitsRef = useRef(access.uploadLimits);
   limitsRef.current = access.uploadLimits;
   // Blobs whose cached download URL was previously returned and released (e.g. failed img -> Retry)
@@ -64,13 +71,13 @@ export function useServerItemImages(itemId: string): MarkdownImages {
       async upload(file, { signal, onProgress }) {
         let completedBlobId: string | null = null;
         try {
-          const blob = await uploadWorkBlob(transport, runtime.router.external('tasks'), file, {
+          const blob = await uploadWorkBlob(transportRef.current, runtimeRef.current.router.external('tasks'), file, {
             signal,
             onProgress,
           });
           completedBlobId = blob.id;
           if (signal.aborted) throw createAbortError();
-          const registered = await items.registerWorkItemImage(itemId, { blobId: blob.id }, signal);
+          const registered = await itemsRef.current.registerWorkItemImage(itemId, { blobId: blob.id }, signal);
           completedBlobId = null;
           if (signal.aborted) throw createAbortError();
           return {
@@ -80,7 +87,7 @@ export function useServerItemImages(itemId: string): MarkdownImages {
           };
         } catch (err) {
           if (completedBlobId) {
-            void cancelBlob(transport, completedBlobId).catch(() => {});
+            void cancelBlob(transportRef.current, completedBlobId).catch(() => {});
           }
           if (isAbortFailure(err, signal)) throw err;
           throw new Error(formatImageUploadError(err));
@@ -100,7 +107,7 @@ export function useServerItemImages(itemId: string): MarkdownImages {
           queryKey: key,
           queryFn: ({ signal: querySignal }) => {
             const linked = linkSignals(querySignal, signal);
-            return items.getWorkItemImageDownload(itemId, blobId, linked.signal).finally(linked.dispose);
+            return itemsRef.current.getWorkItemImageDownload(itemId, blobId, linked.signal).finally(linked.dispose);
           },
           staleTime: fetchFresh ? 0 : INLINE_URL_STALE_MS,
           gcTime: INLINE_URL_GC_MS,
@@ -110,7 +117,7 @@ export function useServerItemImages(itemId: string): MarkdownImages {
         let resolved: { src: string; revoke: () => void };
         try {
           resolved = await resolveInlineMediaSrc(
-            runtime.router.external('tasks'),
+            runtimeRef.current.router.external('tasks'),
             download.url,
             download.contentType ?? 'image/png',
             signal,
@@ -135,7 +142,7 @@ export function useServerItemImages(itemId: string): MarkdownImages {
         };
       },
     }),
-    [itemId, items, queryClient, runtime, scope, transport],
+    [itemId, queryClient, scope],
   );
 }
 
@@ -149,6 +156,10 @@ export function useServerCreateImages() {
   const { transport } = useWorkClients();
   const runtime = useRuntime();
   const access = useAccess();
+  const transportRef = useRef(transport);
+  transportRef.current = transport;
+  const runtimeRef = useRef(runtime);
+  runtimeRef.current = runtime;
   const limitsRef = useRef(access.uploadLimits);
   limitsRef.current = access.uploadLimits;
   const localFilesRef = useRef(new Map<string, File>());
@@ -156,11 +167,11 @@ export function useServerCreateImages() {
 
   const cancelAll = useCallback(() => {
     for (const id of pendingIdsRef.current) {
-      void cancelBlob(transport, id).catch(() => {});
+      void cancelBlob(transportRef.current, id).catch(() => {});
     }
     pendingIdsRef.current.clear();
     localFilesRef.current.clear();
-  }, [transport]);
+  }, []);
 
   useEffect(() => cancelAll, [cancelAll]);
 
@@ -170,7 +181,7 @@ export function useServerCreateImages() {
       async upload(file, { signal, onProgress }) {
         let uploadedId: string | null = null;
         try {
-          const blob = await uploadWorkBlob(transport, runtime.router.external('tasks'), file, {
+          const blob = await uploadWorkBlob(transportRef.current, runtimeRef.current.router.external('tasks'), file, {
             signal,
             onProgress,
           });
@@ -185,7 +196,7 @@ export function useServerCreateImages() {
           return { src: `${BLOB_SRC_PREFIX}${blob.id}`, width, height };
         } catch (err) {
           if (uploadedId) {
-            void cancelBlob(transport, uploadedId).catch(() => {});
+            void cancelBlob(transportRef.current, uploadedId).catch(() => {});
           }
           if (isAbortFailure(err, signal)) throw err;
           throw new Error(formatImageUploadError(err));
@@ -202,7 +213,7 @@ export function useServerCreateImages() {
         return { url, release };
       },
     }),
-    [runtime, transport],
+    [],
   );
 
   const blobIdsIn = useCallback((markdown: string): string[] => {
@@ -211,19 +222,16 @@ export function useServerCreateImages() {
   }, []);
 
   /** Call only after create succeeded: cancels uploaded blobs no longer referenced in the text. */
-  const onCreateSuccess = useCallback(
-    (usedBlobIds: readonly string[]) => {
-      const used = new Set(usedBlobIds.map((id) => id.toLowerCase()));
-      for (const id of pendingIdsRef.current) {
-        if (!used.has(id)) {
-          void cancelBlob(transport, id).catch(() => {});
-        }
+  const onCreateSuccess = useCallback((usedBlobIds: readonly string[]) => {
+    const used = new Set(usedBlobIds.map((id) => id.toLowerCase()));
+    for (const id of pendingIdsRef.current) {
+      if (!used.has(id)) {
+        void cancelBlob(transportRef.current, id).catch(() => {});
       }
-      pendingIdsRef.current.clear();
-      localFilesRef.current.clear();
-    },
-    [transport],
-  );
+    }
+    pendingIdsRef.current.clear();
+    localFilesRef.current.clear();
+  }, []);
 
   return { images, blobIdsIn, onCreateSuccess, cancelAll };
 }
