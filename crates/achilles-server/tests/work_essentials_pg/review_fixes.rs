@@ -2,12 +2,15 @@
 #![allow(clippy::panic, clippy::indexing_slicing, reason = "tests")]
 //! PostgreSQL tests for round-2 review fixes (items 1-7).
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use achilles_auth::OrgRole;
 use achilles_core::error_codes::ErrorCode;
 use achilles_core::workspace_hooks::StorageQuotaContributor;
 use achilles_notify::NotificationTarget;
+use achilles_perm::{PermissionService, PgPermissionService};
+use achilles_server::storage_boot::{quota_contributors, workspace_hooks};
 use achilles_tasks::items::collab::{create_comment, replace_watchers};
 use achilles_tasks::items::images::{ImageSize, WorkQuotaContributor, register_image};
 use achilles_tasks::items::mutations::{bulk_edit_items, patch_item};
@@ -23,7 +26,9 @@ use achilles_tasks::resources::links::item_link_meta;
 use achilles_tasks::resources::projections::{
     BaseWorkItemsQuery, base_work_items, parse_base_fields,
 };
+use achilles_workspace::{WorkspaceCaller, WorkspaceService};
 use serde_json::{Map, Value};
+use sqlx::Connection as _;
 use uuid::Uuid;
 
 use crate::support::Fixture;
@@ -437,7 +442,7 @@ async fn item4_base_group_by_assignee_paginates_across_unassigned_group() {
 }
 
 #[tokio::test]
-async fn item5_quota_contributor_works_inside_and_outside_tx_without_leaking_setting() {
+async fn item5_quota_contributor_restores_setting_in_tx_and_leaks_nothing_to_pool() {
     let f = Fixture::new().await;
     let owner = f.add_user("Owner", OrgRole::Owner).await;
     let proj = f.create_project(&owner, "QTA", "company").await;
@@ -455,58 +460,180 @@ async fn item5_quota_contributor_works_inside_and_outside_tx_without_leaking_set
         },
         10_000_000,
         1_000_000,
-        &[std::sync::Arc::new(WorkQuotaContributor)],
+        &[Arc::new(WorkQuotaContributor)],
     )
     .await
     .unwrap();
 
-    // Case 1: outside any transaction on a raw pooled connection.
+    // Case 1: inside a transaction without a prior achilles.work_org setting; nothing remains
+    // set inside the transaction and nothing leaks to the pooled connection after commit.
     let mut conn = f.pool().acquire().await.unwrap();
-    let before_outside: Option<String> =
-        sqlx::query_scalar("SELECT current_setting('achilles.work_org', true)")
-            .fetch_one(&mut *conn)
+    {
+        let mut tx = conn.begin().await.unwrap();
+        let used = WorkQuotaContributor
+            .used_bytes(&mut tx, f.org_id)
             .await
             .unwrap();
-    let used_outside = WorkQuotaContributor
-        .used_bytes(&mut conn, f.org_id)
-        .await
-        .unwrap();
-    assert_eq!(used_outside, 4_321);
-    let after_outside: Option<String> =
-        sqlx::query_scalar("SELECT current_setting('achilles.work_org', true)")
+        assert_eq!(used, 4_321);
+        let after_in_tx: Option<String> =
+            sqlx::query_scalar("SELECT nullif(current_setting('achilles.work_org', true), '')")
+                .fetch_one(&mut *tx)
+                .await
+                .unwrap();
+        assert_eq!(
+            after_in_tx, None,
+            "achilles.work_org must not remain set inside a transaction when previously unset"
+        );
+        tx.commit().await.unwrap();
+    }
+    let after_commit: Option<String> =
+        sqlx::query_scalar("SELECT nullif(current_setting('achilles.work_org', true), '')")
             .fetch_one(&mut *conn)
             .await
             .unwrap();
     assert_eq!(
-        after_outside, before_outside,
-        "achilles.work_org must remain unchanged outside a transaction"
+        after_commit, None,
+        "achilles.work_org must not leak to the pooled connection after commit"
     );
-    drop(conn);
 
     // Case 2: inside an outer transaction that already set achilles.work_org to another org.
     let other_org = Uuid::now_v7().to_string();
-    let mut tx = f.pool().begin().await.unwrap();
-    sqlx::query("SELECT set_config('achilles.work_org', $1, true)")
-        .bind(&other_org)
-        .execute(&mut *tx)
-        .await
-        .unwrap();
-    let used_inside = WorkQuotaContributor
-        .used_bytes(&mut tx, f.org_id)
-        .await
-        .unwrap();
-    assert_eq!(used_inside, 4_321);
-    let after_inside: Option<String> =
-        sqlx::query_scalar("SELECT current_setting('achilles.work_org', true)")
-            .fetch_one(&mut *tx)
+    {
+        let mut tx = conn.begin().await.unwrap();
+        sqlx::query("SELECT set_config('achilles.work_org', $1, true)")
+            .bind(&other_org)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        let used_inside = WorkQuotaContributor
+            .used_bytes(&mut tx, f.org_id)
+            .await
+            .unwrap();
+        assert_eq!(used_inside, 4_321);
+        let after_inside: Option<String> =
+            sqlx::query_scalar("SELECT current_setting('achilles.work_org', true)")
+                .fetch_one(&mut *tx)
+                .await
+                .unwrap();
+        assert_eq!(
+            after_inside.as_deref(),
+            Some(other_org.as_str()),
+            "achilles.work_org inside an outer transaction must be restored on success"
+        );
+        tx.rollback().await.unwrap();
+    }
+    let after_rollback: Option<String> =
+        sqlx::query_scalar("SELECT nullif(current_setting('achilles.work_org', true), '')")
+            .fetch_one(&mut *conn)
             .await
             .unwrap();
     assert_eq!(
-        after_inside.as_deref(),
-        Some(other_org.as_str()),
-        "achilles.work_org inside an outer transaction must be restored after nested rollback"
+        after_rollback, None,
+        "achilles.work_org must not leak to the pooled connection after rollback"
     );
-    tx.rollback().await.unwrap();
+    drop(conn);
+
+    f.finish().await;
+}
+
+#[tokio::test]
+async fn item5_get_storage_counts_work_item_images_in_request_transaction() {
+    let f = Fixture::new().await;
+    let owner = f.add_user("Owner", OrgRole::Owner).await;
+    let proj = f.create_project(&owner, "STG", "company").await;
+    let item = f.new_item(&owner, "Storage Image", Some(proj), None).await;
+    let item_id = Uuid::parse_str(&item.id).unwrap();
+
+    let contributors = quota_contributors();
+    let limit: u64 = 1_000_000;
+    let blob_id = f.seed_ready_png(owner.user_id, 4_321).await;
+    register_image(
+        f.pool(),
+        &owner,
+        item_id,
+        blob_id,
+        ImageSize {
+            width: 32,
+            height: 32,
+        },
+        10_000_000,
+        limit,
+        &contributors,
+    )
+    .await
+    .unwrap();
+
+    let hooks = workspace_hooks(limit, &contributors).unwrap();
+    let perm: Arc<dyn PermissionService> = Arc::new(PgPermissionService::new(f.pool().clone()));
+    let ws = WorkspaceService::new(f.pool().clone(), Arc::clone(&perm), hooks);
+    let ws_caller = WorkspaceCaller {
+        user_id: owner.user_id,
+        org_id: f.org_id,
+        role: OrgRole::Owner,
+        request_id: None,
+    };
+
+    // Real boot wiring: `get_storage` counts work item image bytes.
+    let storage = ws.get_storage(&ws_caller).await.unwrap();
+    assert_eq!(storage.used_bytes, 4_321);
+    assert_eq!(storage.active_bytes, 0);
+    assert_eq!(storage.trash_bytes, 0);
+
+    // Also prove `get_storage` runs contributors inside a bounded request transaction even when
+    // TEST_DATABASE_URL connects as a superuser (which bypasses RLS): on a bare connection a
+    // transaction-local `set_config(..., true)` disappears before the next statement, and
+    // `lock_timeout` is not `5s`.
+    struct AssertRequestTxWorkContributor;
+    impl StorageQuotaContributor<sqlx::PgConnection> for AssertRequestTxWorkContributor {
+        fn name(&self) -> &'static str {
+            "work_tx_probe"
+        }
+
+        fn used_bytes<'a>(
+            &'a self,
+            conn: &'a mut sqlx::PgConnection,
+            org_id: Uuid,
+        ) -> achilles_core::workspace_hooks::BoxFuture<
+            'a,
+            Result<u64, achilles_core::workspace_hooks::StorageHookError>,
+        > {
+            Box::pin(async move {
+                let lock_timeout: String =
+                    sqlx::query_scalar("SELECT current_setting('lock_timeout')")
+                        .fetch_one(&mut *conn)
+                        .await
+                        .unwrap();
+                assert_eq!(
+                    lock_timeout, "5s",
+                    "get_storage must open a bounded request transaction"
+                );
+                sqlx::query("SELECT set_config('achilles.tx_probe', 'active', true)")
+                    .execute(&mut *conn)
+                    .await
+                    .unwrap();
+                let probe: Option<String> = sqlx::query_scalar(
+                    "SELECT nullif(current_setting('achilles.tx_probe', true), '')",
+                )
+                .fetch_one(&mut *conn)
+                .await
+                .unwrap();
+                assert_eq!(
+                    probe.as_deref(),
+                    Some("active"),
+                    "get_storage must run contributors inside a transaction so set_config(..., true) persists"
+                );
+                WorkQuotaContributor.used_bytes(conn, org_id).await
+            })
+        }
+    }
+
+    let probe_contributors: achilles_workspace::storage::Contributors =
+        Arc::from(vec![Arc::new(AssertRequestTxWorkContributor)
+            as Arc<dyn StorageQuotaContributor<sqlx::PgConnection>>]);
+    let probe_hooks = workspace_hooks(limit, &probe_contributors).unwrap();
+    let probe_ws = WorkspaceService::new(f.pool().clone(), perm, probe_hooks);
+    let probed = probe_ws.get_storage(&ws_caller).await.unwrap();
+    assert_eq!(probed.used_bytes, 4_321);
 
     f.finish().await;
 }

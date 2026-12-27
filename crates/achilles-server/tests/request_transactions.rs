@@ -33,7 +33,6 @@ const BEGIN_ALLOW: &[(&str, usize, &str)] = &[
     ("achilles-contacts/src/bootstrap.rs", 1, "one-time organization bootstrap command; no request reaches it"),
     ("achilles-server/src/seed_dev/apply.rs", 3, "seed-dev command writes; no request reaches it"),
     ("achilles-calendar/src/settings.rs", 1, "seed_with_id only; the seed-dev command calls it, no request reaches it"),
-    ("achilles-tasks/src/items/images.rs", 1, "read-only nested transaction / savepoint in WorkQuotaContributor::used_bytes for transaction-local set_config"),
     ("achilles-server/src/crdt/revocation_pg_tests.rs", 4, "a test file of its own, built only for tests; no request reaches it"),
 ];
 
