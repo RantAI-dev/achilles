@@ -267,6 +267,10 @@ impl OrgState {
         self.outbox_wake.clone()
     }
 
+    pub(crate) fn workspace_hooks(&self) -> &WorkspaceHooks {
+        &self.workspace_hooks
+    }
+
     /// The calendar event service with this state's conference provisioner and outbox wake.
     pub(crate) fn event_service(&self) -> EventService {
         let service =

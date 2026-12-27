@@ -1,5 +1,6 @@
 //! HTTP handlers for `/v1/work-items*` CRUD, structural actions, links, and bulk edit.
 use super::super::{OrgCaller, OrgState, request_key};
+use super::image_handlers::{StorageLimitErr, probe_create_images};
 use super::{optional_request_key, parse_items_query};
 use crate::middleware::ErrorEnvelope;
 use achilles_tasks::{
@@ -14,6 +15,7 @@ use achilles_tasks::{
     },
     parse_id,
 };
+use achilles_workspace::storage::retry_after_prune;
 use axum::{
     Json,
     extract::{Path, State},
@@ -42,6 +44,7 @@ use axum::{
         ("dueFromOn" = Option<String>, Query, description = "Inclusive start of dueOn date range (YYYY-MM-DD)"),
         ("dueToOn" = Option<String>, Query, description = "Inclusive end of dueOn date range (YYYY-MM-DD)"),
         ("isBlocked" = Option<bool>, Query, description = "Filter by active blocker state"),
+        ("isUnassigned" = Option<bool>, Query, description = "Filter items with or without an assignee"),
         ("isUnassignedToProject" = Option<bool>, Query, description = "Filter items with or without a project"),
         ("isUnassignedToTeam" = Option<bool>, Query, description = "Filter items with or without a team"),
         ("archive" = Option<String>, Query, description = "Archive filter: exclude (default), include, or only"),
@@ -92,7 +95,45 @@ pub(super) async fn create_work_item(
     Json(input): Json<NewWorkItem>,
 ) -> Result<(StatusCode, Json<WorkItemDetail>)> {
     let key = request_key(&headers)?;
-    let detail = mutations::create_item(s.pool(), &c, key, input).await?;
+    let detail = if input.image_blob_ids.is_empty() {
+        mutations::create_item(s.pool(), &c, key, input).await?
+    } else {
+        if let Some(saved) = mutations::replay_create_item(s.pool(), &c, key, &input).await? {
+            return Ok((StatusCode::CREATED, Json(saved)));
+        }
+        let (probed, max_size) = probe_create_images(&s, &c, &input.image_blob_ids).await?;
+        let pool = s.pool();
+        let caller = &c;
+        let hooks = s.workspace_hooks();
+        let quota_limit = hooks.storage_quota_bytes().unwrap_or(u64::MAX);
+        let contributors = hooks.quota_contributors();
+        let input_json = serde_json::to_value(&input).map_err(|_| achilles_tasks::invalid("/"))?;
+        retry_after_prune(pool, caller.org_id, "work.item.create", || {
+            let input_clone = input_json.clone();
+            let probed = &probed;
+            async move {
+                let parsed: NewWorkItem = serde_json::from_value(input_clone)
+                    .map_err(|_| StorageLimitErr(achilles_tasks::invalid("/")))?;
+                mutations::create_item_with_images(
+                    pool,
+                    caller,
+                    key,
+                    parsed,
+                    probed,
+                    max_size,
+                    quota_limit,
+                    contributors,
+                )
+                .await
+                .map_err(StorageLimitErr)
+            }
+        })
+        .await
+        .map_err(|StorageLimitErr(err)| err)?
+    };
+    if let Some(wake) = s.outbox_wake() {
+        wake.notify_one();
+    }
     Ok((StatusCode::CREATED, Json(detail)))
 }
 
@@ -139,7 +180,11 @@ pub(super) async fn patch_work_item(
     Json(input): Json<PatchWorkItem>,
 ) -> Result<Json<WorkItemDetail>> {
     let id = parse_id(&item_id, "itemId")?;
-    Ok(Json(mutations::patch_item(s.pool(), &c, id, input).await?))
+    let detail = mutations::patch_item(s.pool(), &c, id, input).await?;
+    if let Some(wake) = s.outbox_wake() {
+        wake.notify_one();
+    }
+    Ok(Json(detail))
 }
 
 /// Moves a standalone work item to another project/team while preserving its immutable key.
@@ -233,9 +278,11 @@ pub(super) async fn transition_work_item(
 ) -> Result<Json<WorkItemDetail>> {
     let id = parse_id(&item_id, "itemId")?;
     let key = optional_request_key(&headers)?;
-    Ok(Json(
-        mutations::transition_item(s.pool(), &c, id, key, input).await?,
-    ))
+    let detail = mutations::transition_item(s.pool(), &c, id, key, input).await?;
+    if let Some(wake) = s.outbox_wake() {
+        wake.notify_one();
+    }
+    Ok(Json(detail))
 }
 
 /// Atomically replaces direct product, feature, blocker, related, and duplicate links.
@@ -285,7 +332,9 @@ pub(super) async fn bulk_edit_work_items(
     Json(input): Json<BulkEditWorkItems>,
 ) -> Result<Json<BulkEditResult>> {
     let key = optional_request_key(&headers)?;
-    Ok(Json(
-        mutations::bulk_edit_items(s.pool(), &c, key, input).await?,
-    ))
+    let result = mutations::bulk_edit_items(s.pool(), &c, key, input).await?;
+    if let Some(wake) = s.outbox_wake() {
+        wake.notify_one();
+    }
+    Ok(Json(result))
 }

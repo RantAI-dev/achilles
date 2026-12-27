@@ -17,6 +17,8 @@ mod spaces;
 mod storage;
 mod version_history;
 
+pub(crate) use downloads::FileDownloadResponse;
+
 use achilles_contacts::Caller;
 use achilles_core::error::ApiError;
 use achilles_workspace::WorkspaceCaller;
