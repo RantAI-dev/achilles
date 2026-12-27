@@ -174,7 +174,7 @@ describe('the event form keeps typed input while open', () => {
     });
 
     const user = userEvent.setup();
-    await user.click(screen.getByRole('button', { name: 'Schedule Event' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => {
       const post = calls.find((c) => c.method === 'POST' && c.path === '/v1/calendar/events');
       expect((post?.body as { title?: string }).title).toBe(TITLE);
@@ -185,7 +185,7 @@ describe('the event form keeps typed input while open', () => {
     await mountAndType({});
     const user = userEvent.setup();
 
-    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    await user.click(screen.getByRole('button', { name: 'Close dialog' }));
     await waitFor(() => expectAbsent(screen.queryByLabelText('Title')));
     await user.click(await screen.findByRole('button', { name: /New Event/i }));
 

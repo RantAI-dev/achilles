@@ -231,7 +231,7 @@ describe('recurring events in the Calendar form and views', () => {
       'Mon, Dec 21 · 10:00',
     ]);
 
-    await user.click(screen.getByRole('button', { name: 'Schedule Event' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(writes(calls, 'POST').length).toBe(1));
     expect(writes(calls, 'POST')[0]).toEqual({
       method: 'POST',
@@ -259,7 +259,7 @@ describe('recurring events in the Calendar form and views', () => {
     await user.click(await screen.findByRole('option', { name: 'Never' }));
 
     expect(await screen.findByText(/A repeating meeting room booking needs an end/)).toBeTruthy();
-    expect((screen.getByRole('button', { name: 'Schedule Event' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true);
     expect(writes(calls, 'POST')).toEqual([]);
   });
 
@@ -269,7 +269,7 @@ describe('recurring events in the Calendar form and views', () => {
     await user.click(await screen.findByText('Platform standup'));
     await user.click(await screen.findByRole('button', { name: 'Edit' }));
     expectAbsent(screen.queryByRole('combobox', { name: 'Repeat' }));
-    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(writes(calls, 'PATCH').length).toBe(1));
     expect(writes(calls, 'PATCH')[0].body).not.toHaveProperty('editScope');
   });
@@ -297,7 +297,7 @@ describe('recurring events in the Calendar form and views', () => {
     const title = await screen.findByLabelText('Title');
     await user.clear(title);
     await user.type(title, 'Platform sync');
-    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
     await user.click(await screen.findByRole('button', { name: /This and following events/ }));
 
     await waitFor(() => expect(writes(calls, 'PATCH').length).toBe(1));
@@ -317,7 +317,7 @@ describe('recurring events in the Calendar form and views', () => {
     const user = userEvent.setup();
     await user.click((await screen.findAllByText('Platform standup'))[1]);
     await user.click(await screen.findByRole('button', { name: 'Edit' }));
-    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
     await user.click(await screen.findByRole('button', { name: /All events/ }));
 
     await waitFor(() => expect(writes(calls, 'PATCH').length).toBe(1));
@@ -339,7 +339,7 @@ describe('recurring events in the Calendar form and views', () => {
     const count = await screen.findByLabelText('Occurrences');
     await user.clear(count);
     await user.type(count, '4');
-    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
 
     expect(await screen.findByRole('button', { name: /All events/ })).toBeTruthy();
     expectAbsent(screen.queryByRole('button', { name: /This event/ }));
@@ -368,7 +368,7 @@ describe('recurring events in the Calendar form and views', () => {
     await user.click(await screen.findByText('Platform standup'));
     await user.click(await screen.findByRole('button', { name: 'Edit' }));
     expectAbsent(screen.queryByRole('combobox', { name: 'Repeat' }));
-    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
     await user.click(await screen.findByRole('button', { name: /This event/ }));
 
     await waitFor(() => expect(writes(calls, 'PATCH').length).toBe(1));
@@ -417,7 +417,7 @@ describe('recurring events in the Calendar form and views', () => {
     expect(screen.getAllByRole('listitem').map((li) => li.textContent)[0]).toBe('Mon, Dec 7 · 10:00');
 
     await user.click(screen.getByRole('button', { name: 'Mon' }));
-    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
     const allButton = await screen.findByRole('button', { name: /All events/ });
     expect((allButton as HTMLButtonElement).disabled).toBe(false);
     await user.click(allButton);
@@ -442,7 +442,7 @@ describe('recurring events in the Calendar form and views', () => {
     await user.click(await screen.findByRole('button', { name: 'Edit' }));
     await screen.findByText('Next occurrences (6 in total)');
     await user.click(screen.getByRole('button', { name: 'Mon' }));
-    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
     await user.click(await screen.findByRole('button', { name: /This and following events/ }));
 
     await waitFor(() => expect(writes(calls, 'PATCH').length).toBe(1));
@@ -467,7 +467,7 @@ describe('recurring events in the Calendar form and views', () => {
     await user.click(await screen.findByRole('button', { name: 'Edit' }));
     await screen.findByText('Next occurrences (6 in total)');
     await user.click(screen.getByRole('button', { name: 'Thu' }));
-    const save = screen.getByRole('button', { name: 'Save Changes' }) as HTMLButtonElement;
+    const save = screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement;
     expect(save.disabled).toBe(false);
     await user.click(save);
     await user.click(await screen.findByRole('button', { name: /All events/ }));
@@ -487,7 +487,7 @@ describe('recurring events in the Calendar form and views', () => {
     const user = userEvent.setup();
     await user.click((await screen.findAllByText('Platform standup'))[1]);
     await user.click(await screen.findByRole('button', { name: 'Edit' }));
-    await user.click(await screen.findByRole('button', { name: 'Save Changes' }));
+    await user.click(await screen.findByRole('button', { name: 'Save' }));
 
     expect((await screen.findByRole('button', { name: /All events/ }) as HTMLButtonElement).disabled).toBe(true);
     expect(await screen.findByText('Loading the series…')).toBeTruthy();
@@ -502,7 +502,7 @@ describe('recurring events in the Calendar form and views', () => {
     const user = userEvent.setup();
     await user.click((await screen.findAllByText('Platform standup'))[1]);
     await user.click(await screen.findByRole('button', { name: 'Edit' }));
-    await user.click(await screen.findByRole('button', { name: 'Save Changes' }));
+    await user.click(await screen.findByRole('button', { name: 'Save' }));
 
     expect((await screen.findByRole('button', { name: /All events/ }) as HTMLButtonElement).disabled).toBe(true);
     expect(await screen.findByText('The series could not be loaded.')).toBeTruthy();
@@ -550,7 +550,7 @@ describe('recurring events in the Calendar form and views', () => {
     await user.click(await screen.findByRole('button', { name: 'Edit' }));
     await screen.findByLabelText('Title');
     clash = true;
-    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
     await user.click(await screen.findByRole('button', { name: /This event/ }));
 
     expect(await screen.findByText('This room is already booked for the selected time.')).toBeTruthy();
@@ -586,7 +586,7 @@ describe('recurring events in the Calendar form and views', () => {
     await user.click((await screen.findAllByText('Platform standup'))[0]);
     await user.click(await screen.findByRole('button', { name: 'Edit' }));
     clash = true;
-    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
     await user.click(await screen.findByRole('button', { name: /This and following events/ }));
 
     expect(await screen.findByText('This room is already booked for the selected time.')).toBeTruthy();
@@ -636,7 +636,7 @@ describe('recurring events in the Calendar form and views', () => {
     await user.click(await screen.findByRole('button', { name: 'Edit' }));
     await user.click(await screen.findByRole('combobox', { name: 'Start time' }));
     await user.click(await screen.findByRole('option', { name: '11:00' }));
-    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
     await user.click(await screen.findByRole('button', { name: /All events/ }));
 
     await waitFor(() => {
@@ -667,7 +667,7 @@ describe('recurring events in the Calendar form and views', () => {
     await user.click(await screen.findByRole('button', { name: 'Edit' }));
     await user.click(await screen.findByRole('combobox', { name: 'Start time' }));
     await user.click(await screen.findByRole('option', { name: '15:00' }));
-    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
     await user.click(await screen.findByRole('button', { name: /This and following events/ }));
     await screen.findByText('This room is already booked for the selected time.');
 
@@ -730,7 +730,7 @@ describe('recurring events in the Calendar form and views', () => {
     await user.click(screen.getByRole('button', { name: 'Thu' }));
     await user.click(screen.getByRole('button', { name: /Boardroom/i }));
 
-    expect((await screen.findByRole('button', { name: 'Schedule Event' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((await screen.findByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true);
     const footer = await screen.findByText(/Room conflicts: Wed, Dec 16/);
     expect(footer.textContent).toContain('Wed, Dec 16 · 10:00–11:00 · Booked by Grace Hopper');
     const rows = screen.getAllByRole('listitem').map((li) => li.textContent);
@@ -765,7 +765,7 @@ describe('recurring events in the Calendar form and views', () => {
     expect(screen.getByRole('combobox', { name: 'Start time' }).textContent).toContain('23:31');
     expect(await screen.findByText('This time is outside your working hours.')).toBeTruthy();
 
-    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(writes(calls, 'PATCH').length).toBe(1));
     expect(writes(calls, 'PATCH')[0].body).toMatchObject({
       title: 'Night deploy v2',
@@ -802,7 +802,7 @@ describe('recurring events in the Calendar form and views', () => {
     expect(screen.getByRole('combobox', { name: 'Event duration' }).textContent).toContain('3 hours');
     expect(await screen.findByText('This time is outside your working hours.')).toBeTruthy();
 
-    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(writes(calls, 'PATCH').length).toBe(1));
     expect(writes(calls, 'PATCH')[0].body).toMatchObject({
       title: 'Workshop v2',
@@ -851,7 +851,7 @@ describe('recurring events in the Calendar form and views', () => {
       });
     });
 
-    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
     await user.click(await screen.findByRole('button', { name: /All events/ }));
     await waitFor(() => expect(writes(calls, 'PATCH').length).toBe(1));
     const patch = writes(calls, 'PATCH')[0];
@@ -877,7 +877,7 @@ describe('recurring events in the Calendar form and views', () => {
     expect(await screen.findByText('Tue, Jan 12, 2027')).toBeTruthy();
     // The repeat control was not touched, so the moved date must not block the save.
     expectAbsent(screen.queryByText(/cannot move/));
-    expect((screen.getByRole('button', { name: 'Save Changes' }) as HTMLButtonElement).disabled).toBe(false);
+    expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(false);
   }
 
   function monthlyOrdinalSetup() {
@@ -895,7 +895,7 @@ describe('recurring events in the Calendar form and views', () => {
     const { calls } = await monthlyOrdinalSetup();
     const user = userEvent.setup();
     await openMonthlyOrdinalMovedToTuesday(user);
-    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
     await user.click(await screen.findByRole('button', { name: /This event/ }));
 
     await waitFor(() => expect(writes(calls, 'PATCH').length).toBe(1));
@@ -908,7 +908,7 @@ describe('recurring events in the Calendar form and views', () => {
     const { calls } = await monthlyOrdinalSetup();
     const user = userEvent.setup();
     await openMonthlyOrdinalMovedToTuesday(user);
-    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
     await user.click(await screen.findByRole('button', { name: /All events/ }));
 
     expect(await screen.findByText(/cannot move/)).toBeTruthy();
@@ -919,7 +919,7 @@ describe('recurring events in the Calendar form and views', () => {
     const { calls } = await monthlyOrdinalSetup();
     const user = userEvent.setup();
     await openMonthlyOrdinalMovedToTuesday(user);
-    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
     await user.click(await screen.findByRole('button', { name: /This and following events/ }));
 
     expect(await screen.findByText(/cannot move/)).toBeTruthy();
@@ -951,7 +951,7 @@ describe('recurring events in the Calendar form and views', () => {
     expect(await screen.findByText('Next occurrences (6 in total)')).toBeTruthy();
     expect(screen.getAllByRole('listitem').map((li) => li.textContent)[0]).toBe('Tue, Dec 8 · 10:00');
 
-    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
     await user.click(await screen.findByRole('button', { name: /All events/ }));
     await waitFor(() => expect(writes(calls, 'PATCH').length).toBe(1));
     expect(writes(calls, 'PATCH')[0].body).toMatchObject({
@@ -973,7 +973,7 @@ describe('recurring events in the Calendar form and views', () => {
     const user = userEvent.setup();
     await openMondaySeriesEdit(user);
 
-    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
     await user.click(await screen.findByRole('button', { name: /This and following events/ }));
     await waitFor(() => expect(writes(calls, 'PATCH').length).toBe(1));
     expect(writes(calls, 'PATCH')[0].body).toMatchObject({
@@ -1000,7 +1000,7 @@ describe('recurring events in the Calendar form and views', () => {
     });
     const user = userEvent.setup();
     await openMondaySeriesEdit(user);
-    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
     await user.click(await screen.findByRole('button', { name: /All events/ }));
 
     expect(await screen.findByText('The first occurrence must fall on one of the repeat days.')).toBeTruthy();
@@ -1032,7 +1032,7 @@ describe('recurring events in the Calendar form and views', () => {
     await user.click(await screen.findByText('Platform standup'));
     await user.click(await screen.findByRole('button', { name: 'Edit' }));
     expectAbsent(screen.queryByRole('combobox', { name: 'Repeat' }));
-    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
     await user.click(await screen.findByRole('button', { name: /This event/ }));
 
     expect(await screen.findByText('The repeat pattern is not valid.')).toBeTruthy();
@@ -1066,7 +1066,7 @@ describe('recurring events in the Calendar form and views', () => {
     const user = userEvent.setup();
     await user.click(await screen.findByText('Platform standup'));
     await user.click(await screen.findByRole('button', { name: 'Edit' }));
-    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
     await user.click(await screen.findByRole('button', { name: /This event/ }));
 
     expect(await screen.findByText('The repeat pattern is not valid. The reminder is not valid.')).toBeTruthy();
@@ -1083,7 +1083,7 @@ describe('recurring events in the Calendar form and views', () => {
     const user = userEvent.setup();
     await user.click((await screen.findAllByText('Platform standup'))[1]);
     await user.click(await screen.findByRole('button', { name: 'Edit' }));
-    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
     await user.click(await screen.findByRole('button', { name: /All events/ }));
 
     expect(await screen.findByText('The series could not be loaded. Try again.')).toBeTruthy();

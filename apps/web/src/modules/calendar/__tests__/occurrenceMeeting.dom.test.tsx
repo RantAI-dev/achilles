@@ -160,7 +160,7 @@ async function openEdit() {
 }
 
 async function saveWithScope(user: ReturnType<typeof userEvent.setup>, scope: RegExp) {
-  await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+  await user.click(screen.getByRole('button', { name: 'Save' }));
   await user.click(await screen.findByRole('button', { name: scope }));
 }
 
@@ -217,7 +217,7 @@ describe('one occurrence losing or regaining its meeting', () => {
     });
     const user = await openEdit();
     await user.click(screen.getByRole('switch', { name: 'Add Achilles Meeting' }));
-    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
 
     await waitFor(() => expect(patchesTo(calls, EXCEPTION_PATH).length).toBe(1));
     const body = patchBody(calls, EXCEPTION_PATH);
@@ -268,7 +268,7 @@ describe('one occurrence losing or regaining its meeting', () => {
     });
     const user = await openEdit();
     await user.click(screen.getByRole('switch', { name: 'Add Achilles Meeting' }));
-    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
 
     await waitFor(() => expect(patchesTo(calls, EXCEPTION_PATH).length).toBe(1));
     expect(calls.some((c) => c.method === 'GET' && c.path.split('?')[0] === EVENT_PATH)).toBe(true);
@@ -345,7 +345,7 @@ describe('split and series scopes', () => {
     });
     const user = await openEdit();
     await user.click(screen.getByRole('switch', { name: 'Add Achilles Meeting' }));
-    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
     const all = await screen.findByRole('button', { name: /All events/ });
     await waitFor(() => expect((all as HTMLButtonElement).disabled).toBe(false));
     await user.click(all);

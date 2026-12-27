@@ -513,7 +513,7 @@ describe('reminders', () => {
     await user.click(await screen.findByRole('button', { name: /New Event/i }));
     await user.type(await screen.findByLabelText('Title'), 'Design review');
     expect(screen.getByRole('combobox', { name: 'Reminder' }).textContent).toContain('10 minutes before');
-    await user.click(screen.getByRole('button', { name: 'Schedule Event' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
 
     await waitFor(() => expect(callsTo(calls, 'POST', '/v1/calendar/events').length).toBe(1));
     expect((callsTo(calls, 'POST', '/v1/calendar/events')[0].body as Record<string, unknown>).reminderMinutes).toBe(10);
@@ -528,7 +528,7 @@ describe('reminders', () => {
     await user.click(await screen.findByText('Weekly product sync'));
     await user.click(await screen.findByRole('button', { name: 'Edit' }));
     expect(screen.getByRole('combobox', { name: 'Reminder' }).textContent).toContain('30 minutes before');
-    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
 
     await waitFor(() => expect(callsTo(calls, 'PATCH', EVENT_PATH).length).toBe(1));
     expect(callsTo(calls, 'PATCH', EVENT_PATH)[0].body).not.toHaveProperty('reminderMinutes');
@@ -543,7 +543,7 @@ describe('reminders', () => {
     await user.click(await screen.findByText('Weekly product sync'));
     await user.click(await screen.findByRole('button', { name: 'Edit' }));
     expectAbsent(screen.queryByRole('combobox', { name: 'Reminder' }));
-    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
 
     await waitFor(() => expect(callsTo(calls, 'PATCH', EVENT_PATH).length).toBe(1));
     expect(callsTo(calls, 'PATCH', EVENT_PATH)[0].body).not.toHaveProperty('reminderMinutes');
@@ -559,7 +559,7 @@ describe('reminders', () => {
     await user.click(await screen.findByRole('button', { name: 'Edit' }));
     await user.click(screen.getByRole('combobox', { name: 'Reminder' }));
     await user.click(await screen.findByRole('option', { name: '15 minutes before' }));
-    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
 
     expect(await screen.findByText('Reminders apply to the whole series')).toBeTruthy();
     expectAbsent(screen.queryByRole('button', { name: /This event/ }));
@@ -595,7 +595,7 @@ describe('Achilles Meeting on the event form', () => {
     await user.click(await screen.findByText('Weekly product sync'));
     await user.click(await screen.findByRole('button', { name: 'Edit' }));
     expectAbsent(screen.queryByRole('switch', { name: 'Add Achilles Meeting' }));
-    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
 
     await waitFor(() => expect(callsTo(calls, 'PATCH', EVENT_PATH).length).toBe(1));
     expect(calls.filter((c) => c.path.includes('/conference'))).toEqual([]);
@@ -619,7 +619,7 @@ describe('Achilles Meeting on the event form', () => {
     await user.click(await screen.findByRole('button', { name: /New Event/i }));
     await user.type(await screen.findByLabelText('Title'), 'Weekly product sync');
     await user.click(screen.getByRole('switch', { name: 'Add Achilles Meeting' }));
-    await user.click(screen.getByRole('button', { name: 'Schedule Event' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
 
     await waitFor(() => expect(callsTo(calls, 'POST', `/v1/calendar/events/${NEW_EVENT}/conference`).length).toBe(1));
     const created = callsTo(calls, 'POST', '/v1/calendar/events')[0].body as Record<string, unknown>;
@@ -638,7 +638,7 @@ describe('Achilles Meeting on the event form', () => {
     await user.click(await screen.findByText('Weekly product sync'));
     await user.click(await screen.findByRole('button', { name: 'Edit' }));
     await user.click(screen.getByRole('switch', { name: 'Add Achilles Meeting' }));
-    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
 
     await waitFor(() => expect(callsTo(calls, 'DELETE', `${EVENT_PATH}/conference`).length).toBe(1));
     expect(callsTo(calls, 'PATCH', EVENT_PATH)[0].body).not.toHaveProperty('conference');
@@ -654,7 +654,7 @@ describe('Achilles Meeting on the event form', () => {
     await user.click(await screen.findByRole('button', { name: /New Event/i }));
     await user.type(await screen.findByLabelText('Title'), 'Weekly product sync');
     await user.click(screen.getByRole('switch', { name: 'Add Achilles Meeting' }));
-    await user.click(screen.getByRole('button', { name: 'Schedule Event' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
 
     expect(await screen.findByText(MEETINGS_UNAVAILABLE_TOAST)).toBeTruthy();
     expect(callsTo(calls, 'POST', '/v1/calendar/events').length).toBe(1);
@@ -672,7 +672,7 @@ describe('Achilles Meeting on the event form', () => {
     await user.click(await screen.findByRole('button', { name: /New Event/i }));
     await user.type(await screen.findByLabelText('Title'), 'Weekly product sync');
     await user.click(screen.getByRole('switch', { name: 'Add Achilles Meeting' }));
-    await user.click(screen.getByRole('button', { name: 'Schedule Event' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
 
     expect(await screen.findByText('Event saved, but the Achilles Meeting could not be added.')).toBeTruthy();
     expectAbsent(screen.queryByText(MEETINGS_UNAVAILABLE_TOAST));
@@ -691,7 +691,7 @@ describe('Achilles Meeting on the event form', () => {
     await user.click(await screen.findByRole('button', { name: /New Event/i }));
     await user.type(await screen.findByLabelText('Title'), 'Weekly product sync');
     await user.click(screen.getByRole('switch', { name: 'Add Achilles Meeting' }));
-    await user.click(screen.getByRole('button', { name: 'Schedule Event' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
 
     expect(await screen.findByText(MEETINGS_UNAVAILABLE_TOAST)).toBeTruthy();
     expectAbsent(screen.queryByText('Event saved, but the Achilles Meeting could not be added.'));
@@ -712,7 +712,7 @@ describe('Achilles Meeting on the event form', () => {
     await user.click(await screen.findByRole('button', { name: 'Edit' }));
     await user.type(await screen.findByLabelText('Title'), ' notes');
     await user.click(screen.getByRole('switch', { name: 'Add Achilles Meeting' }));
-    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
     await user.click(await screen.findByRole('button', { name: /This and following/ }));
 
     await waitFor(() => expect(callsTo(calls, 'POST', `/v1/calendar/events/${NEW_MASTER}/conference`).length).toBe(1));
@@ -733,7 +733,7 @@ describe('Achilles Meeting on the event form', () => {
     expect(screen.getByRole('switch', { name: 'Add Achilles Meeting' }).getAttribute('aria-checked')).toBe('true');
     await user.type(await screen.findByLabelText('Title'), ' notes');
     await user.click(screen.getByRole('switch', { name: 'Add Achilles Meeting' }));
-    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
     await user.click(await screen.findByRole('button', { name: /This and following/ }));
 
     await waitFor(() => expect(callsTo(calls, 'DELETE', `/v1/calendar/events/${NEW_MASTER}/conference`).length).toBe(1));
@@ -763,7 +763,7 @@ describe('without calendar.rsvp', () => {
     await user.type(await screen.findByLabelText('Title'), 'Design review');
     expectAbsent(screen.queryByRole('combobox', { name: 'Reminder' }));
     expectAbsent(screen.queryByRole('switch', { name: 'Add Achilles Meeting' }));
-    await user.click(screen.getByRole('button', { name: 'Schedule Event' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
 
     await waitFor(() => expect(callsTo(calls, 'POST', '/v1/calendar/events').length).toBe(1));
     const body = callsTo(calls, 'POST', '/v1/calendar/events')[0].body as Record<string, unknown>;

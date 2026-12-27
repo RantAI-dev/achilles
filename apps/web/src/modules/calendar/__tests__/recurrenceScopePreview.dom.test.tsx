@@ -211,7 +211,7 @@ describe('the repeat preview follows the chosen scope', () => {
     const title = await screen.findByLabelText('Title');
     await user.clear(title);
     await user.type(title, 'Platform sync');
-    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
 
     const followingButton = await screen.findByRole('button', { name: /This and following events/ });
     const followingList = await scopeList(followingButton);
@@ -234,7 +234,7 @@ describe('the repeat preview follows the chosen scope', () => {
     await screen.findByText('Next occurrences (6 in total)');
     await user.click(screen.getByRole('combobox', { name: 'Repeat ends' }));
     await user.click(await screen.findByRole('option', { name: 'Never' }));
-    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
 
     const followingList = await scopeList(await screen.findByRole('button', { name: /This and following events/ }));
     expect(listItems(followingList)).toEqual(['Thu, Dec 10 · 10:00', 'Mon, Dec 14 · 10:00', 'Thu, Dec 17 · 10:00']);
@@ -277,7 +277,7 @@ describe('the repeat preview follows the chosen scope', () => {
     expect(every.value).toBe('2');
 
     expect(await screen.findByText(/cannot move/)).toBeTruthy();
-    expect((screen.getByRole('button', { name: 'Save Changes' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true);
     expect(writes(calls, 'PATCH')).toEqual([]);
   });
 
@@ -289,7 +289,7 @@ describe('the repeat preview follows the chosen scope', () => {
     const user = userEvent.setup();
     await user.click((await screen.findAllByText('Platform standup'))[1]);
     await user.click(await screen.findByRole('button', { name: 'Edit' }));
-    await user.click(await screen.findByRole('button', { name: 'Save Changes' }));
+    await user.click(await screen.findByRole('button', { name: 'Save' }));
 
     const followingButton = await screen.findByRole('button', { name: /This and following events/ });
     expect(followingButton.getAttribute('aria-describedby')).toBeNull();
@@ -319,7 +319,7 @@ describe('the repeat preview follows the chosen scope', () => {
     const title = await screen.findByLabelText('Title');
     await user.clear(title);
     await user.type(title, 'Platform sync');
-    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
 
     const followingList = await scopeList(await screen.findByRole('button', { name: /This and following events/ }));
     expect(listItems(followingList)).toEqual(['Thu, Dec 10 · 10:00', 'Mon, Dec 14 · 10:00', 'Thu, Dec 17 · 10:00']);

@@ -150,7 +150,7 @@ async function fillAndSave(user: ReturnType<typeof userEvent.setup>, title: stri
   const input = await screen.findByLabelText('Title');
   await user.clear(input);
   await user.type(input, title);
-  await user.click(screen.getByRole('button', { name: 'Schedule Event' }));
+  await user.click(screen.getByRole('button', { name: 'Save' }));
 }
 
 describe('EventFormModal create idempotency', () => {
@@ -161,7 +161,7 @@ describe('EventFormModal create idempotency', () => {
     await fillAndSave(user, 'Lost reply sync');
     await screen.findByRole('alert');
 
-    await user.click(screen.getByRole('button', { name: 'Schedule Event' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expectAbsent(screen.queryByLabelText('Title')));
 
     expect(posts).toHaveLength(2);
@@ -216,7 +216,7 @@ describe('EventFormModal create idempotency', () => {
     } as RoomResponse;
     act(() => setRoomsOuter([room]));
 
-    await user.click(screen.getByRole('button', { name: 'Schedule Event' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expectAbsent(screen.queryByLabelText('Title')));
 
     expect(posts).toHaveLength(2);
@@ -250,7 +250,7 @@ describe('EventFormModal create idempotency', () => {
     await user.click(screen.getByRole('button', { name: /Boardroom/i }));
 
     (failure === 'a 503' ? failNextPostWith503 : loseNextReply)();
-    await user.click(screen.getByRole('button', { name: 'Schedule Event' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
     await screen.findByRole('alert');
     expect(eventsTitled('Room retry sync')).toHaveLength(1);
 
@@ -259,7 +259,7 @@ describe('EventFormModal create idempotency', () => {
     act(() => releaseHeldAvailability());
     expect(await screen.findAllByText(/Booked by/)).not.toHaveLength(0);
 
-    await user.click(screen.getByRole('button', { name: 'Schedule Event' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expectAbsent(screen.queryByLabelText('Title')));
 
     expect(posts).toHaveLength(2);

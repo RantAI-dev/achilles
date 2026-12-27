@@ -415,7 +415,7 @@ describe('CalendarModule views and transport wiring', () => {
     await user.click(screen.getByRole('button', { name: /Boardroom/i }));
     expect((await screen.findAllByText(/10:00–11:00 · Booked by Grace Hopper/))).toHaveLength(2);
 
-    const saveBtn = screen.getByRole('button', { name: 'Schedule Event' }) as HTMLButtonElement;
+    const saveBtn = screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement;
     expect(saveBtn.disabled).toBe(true);
 
     await user.click(screen.getByRole('button', { name: /Grace Hopper/i }));
@@ -464,17 +464,17 @@ describe('CalendarModule views and transport wiring', () => {
     await user.type(await screen.findByLabelText('Title'), 'Q4 Review');
     await user.click(screen.getByRole('button', { name: /Boardroom/i }));
 
-    await user.click(screen.getByRole('button', { name: 'Schedule Event' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
     expect((await screen.findAllByText(/10:00–11:00 · Booked by Grace Hopper/))).toHaveLength(2);
 
     // Switch to None room and test 409 conflict & 400 invalid_request
     await user.click(screen.getByRole('button', { name: /None \(No physical room\)/i }));
     mode = '409_archived';
-    await user.click(screen.getByRole('button', { name: 'Schedule Event' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findByText('This event was cancelled or its room was archived.')).toBeTruthy();
 
     mode = '400_fields';
-    await user.click(screen.getByRole('button', { name: 'Schedule Event' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findByText('Title is too short')).toBeTruthy();
   });
 
@@ -491,7 +491,7 @@ describe('CalendarModule views and transport wiring', () => {
     await user.click(screen.getByRole('button', { name: /Boardroom/i }));
 
     expect(await screen.findByText('Could not check room availability.')).toBeTruthy();
-    const saveBtn = screen.getByRole('button', { name: 'Schedule Event' }) as HTMLButtonElement;
+    const saveBtn = screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement;
     expect(saveBtn.disabled).toBe(false);
   });
 
@@ -580,7 +580,7 @@ describe('CalendarModule views and transport wiring', () => {
     const titleInput = await screen.findByLabelText('Title');
     await user.clear(titleInput);
     await user.type(titleInput, 'My Updated Event');
-    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => {
       expect(calls.some((c) => c.method === 'PATCH' && c.path === '/v1/calendar/events/ev-mine')).toBe(true);
     });
@@ -648,7 +648,7 @@ describe('CalendarModule views and transport wiring', () => {
     });
     expectAbsent(screen.queryByText('My Event'));
     expectAbsent(screen.queryByLabelText('Title'));
-    expectAbsent(screen.queryByRole('button', { name: 'Schedule Event' }));
+    expectAbsent(screen.queryByRole('button', { name: 'Save' }));
     expect(useCalendarUiStore.getState().createEventModalOpen).toBe(false);
   });
 

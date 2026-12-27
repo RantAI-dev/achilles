@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle } from 'lucide-react';
+import { MapPin } from 'lucide-react';
+import { COLOR_BAR, toneClass } from '../../lib/calendarTone';
 import type { RoomResponse } from '../../api/clients/calendar';
 import type { TeamResponse } from '../../api/clients/teams';
 import { useAccess } from '../../api/AccessProvider';
@@ -9,7 +10,7 @@ import {
   usePatchEvent,
 } from '../../api/queries/useCalendar';
 import { Button } from '../../components/ui/button';
-import { Dialog, DialogContent } from '../../components/ui/dialog';
+import { Dialog, DialogClose, DialogContent, DialogTitle } from '../../components/ui/dialog';
 import { Select, type SelectOption } from '../../components/ui/select';
 import { getWeekday } from '../../lib/schedule';
 import { useAchilles } from '../../store/AchillesContext';
@@ -17,10 +18,11 @@ import type { CreateEventPrefill } from '../../store/calendarUiStore';
 import type { CalendarLayer, CompanyHoliday, OrganizationCalendarSettings } from '../../types/achilles';
 import type { SeriesStart } from '../../lib/rrule';
 import { calendarNowInZone } from './calendarNow';
-import { buildStartLocal, type CalendarViewEvent } from './calendarMappers';
+import { LAYER_COLOR_MAP, buildStartLocal, type CalendarViewEvent } from './calendarMappers';
 import { EventFormRecurrence } from './EventFormRecurrence';
 import { EventFormReminder, DEFAULT_REMINDER, reminderPatch, reminderValueOf } from './EventFormReminder';
 import { EventFormRoomAndAttendees } from './EventFormRoomAndAttendees';
+import { PopoverRow } from './EventPopoverParts';
 import { EventFormWhen } from './EventFormWhen';
 import { RecurrenceScopeDialog } from './RecurrenceScopeDialog';
 import { defaultRepeatState } from './recurrenceRule';
@@ -42,6 +44,8 @@ import {
 } from './useEventFormChecks';
 import { useActingCaller } from '../../store/useActingCaller';
 import { useFormIdempotencyKey } from '../../lib/useFormIdempotencyKey';
+
+const ERROR_LINE = `text-xs ${toneClass('red')} text-[var(--ce-text)]`;
 
 interface EventFormModalProps {
   open: boolean;
@@ -404,41 +408,38 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
   return (
     <>
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent
-        title={editingEvent ? 'Edit Event' : 'New Event'}
-        description={isGuest ? 'Schedule an event.' : 'Schedule an event or reserve a meeting room.'}
-        className="max-w-lg p-0 overflow-hidden max-h-[88vh] flex flex-col"
-      >
+      <DialogContent showCloseButton={false} className="max-w-[560px] rounded-2xl p-0 overflow-hidden max-h-[88vh] flex flex-col">
         <form onSubmit={handleSubmit} className="flex flex-col flex-1 min-h-0 overflow-hidden">
-          <div className="p-5 space-y-4 overflow-y-auto flex-1 min-h-0">
-            {formError && (
-              <div
-                role="alert"
-                className="flex items-center gap-2 rounded-md border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300"
-              >
-                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                <span>{formError}</span>
-              </div>
-            )}
-
-            <div className="space-y-1.5">
-              <label htmlFor="new-event-title" className="text-xs font-medium text-foreground block">
-                Title
-              </label>
-              <input
-                id="new-event-title"
-                type="text"
-                autoFocus
-                required
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                placeholder="Add event title"
-                className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/10"
-              />
-              {fieldErrors.title && (
-                <p className="text-xs text-rose-600 dark:text-rose-400">{fieldErrors.title}</p>
+          <div className="px-5 pt-3.5 pb-2 overflow-y-auto flex-1 min-h-0">
+            <DialogTitle className="sr-only">{editingEvent ? 'Edit Event' : 'New Event'}</DialogTitle>
+            <div className="-mr-2 flex items-center gap-1">
+              {/* A guest cannot change layer: a select stuck on Personal would lie about rooms/team events. */}
+              {!isGuest && (
+                <Select variant="property" value={layer} onValueChange={handleLayerChange} options={layerOptions} aria-label="Calendar layer"
+                  className="-ml-2 mr-0 h-7 text-xs text-muted-foreground"
+                  renderValue={(o) => <span className="inline-flex items-center gap-1.5"><span aria-hidden className={`h-2.5 w-2.5 rounded-[3px] ${COLOR_BAR[LAYER_COLOR_MAP[layer]]}`} />{o?.label}</span>} />
               )}
+              {!isGuest && layer === 'team' && (
+                <Select variant="property" value={teamId} onValueChange={setTeamId} options={teamOptions} aria-label="Team" className="mx-0 h-7 text-xs text-muted-foreground" />
+              )}
+              <span className="flex-1" />
+              <DialogClose />
             </div>
+            {fieldErrors.layer && <p className={ERROR_LINE}>{fieldErrors.layer}</p>}
+            {fieldErrors.teamId && <p className={ERROR_LINE}>{fieldErrors.teamId}</p>}
+            {formError && <p role="alert" className={ERROR_LINE}>{formError}</p>}
+
+            <input
+              type="text"
+              autoFocus
+              required
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              placeholder="Add title"
+              aria-label="Title"
+              className="mt-1 mb-1 w-full bg-transparent py-1 text-xl font-semibold leading-snug outline-none placeholder:text-muted-foreground"
+            />
+            {fieldErrors.title && <p className={ERROR_LINE}>{fieldErrors.title}</p>}
 
             <EventFormWhen
               isAllDay={isAllDay}
@@ -478,63 +479,6 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
               />
             )}
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {/* A guest cannot change layer: a select stuck on Personal would lie about rooms/team events. */}
-              {!isGuest && (
-              <div className="space-y-1.5">
-                <span className="text-xs font-medium text-foreground block">Calendar Layer</span>
-                <Select
-                  value={layer}
-                  onValueChange={handleLayerChange}
-                  options={layerOptions}
-                  aria-label="Calendar layer"
-                  className="w-full"
-                />
-                {fieldErrors.layer && (
-                  <p className="text-xs text-rose-600 dark:text-rose-400">{fieldErrors.layer}</p>
-                )}
-              </div>
-              )}
-
-              <div className={isGuest ? 'space-y-1.5 sm:col-span-2' : 'space-y-1.5'}>
-                <label
-                  htmlFor="new-event-location"
-                  className="text-xs font-medium text-foreground block"
-                >
-                  Location {roomId && !isGuest ? '(Optional override)' : ''}
-                </label>
-                <input
-                  id="new-event-location"
-                  type="text"
-                  value={location}
-                  onChange={(e) => setLocation(e.target.value)}
-                  placeholder="Virtual Link or Address"
-                  className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/10"
-                />
-                {fieldErrors.location && (
-                  <p className="text-xs text-rose-600 dark:text-rose-400">{fieldErrors.location}</p>
-                )}
-              </div>
-            </div>
-
-            {!isGuest && layer === 'team' && (
-              <div className="space-y-1.5">
-                <span className="text-xs font-medium text-foreground block">Team</span>
-                <Select
-                  value={teamId}
-                  onValueChange={setTeamId}
-                  options={teamOptions}
-                  aria-label="Team"
-                  className="w-full"
-                />
-                {fieldErrors.teamId && (
-                  <p className="text-xs text-rose-600 dark:text-rose-400">{fieldErrors.teamId}</p>
-                )}
-              </div>
-            )}
-
-            {showReminder && <EventFormReminder value={reminder} onChange={setReminder} />}
-
             <EventFormRoomAndAttendees
               isGuest={isGuest}
               isAllDay={isAllDay}
@@ -559,20 +503,32 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
               attendeeWarnings={attendeeWarnings}
               existingAttendees={isGuest && editingEvent ? editingEvent.attendees : undefined}
             />
+
+            <PopoverRow icon={<MapPin />}>
+              <input
+                type="text"
+                value={location}
+                onChange={(e) => setLocation(e.target.value)}
+                placeholder={roomId && !isGuest ? 'Add location or link (optional)' : 'Add location or link'}
+                aria-label="Location"
+                className="w-full bg-transparent outline-none placeholder:text-muted-foreground"
+              />
+              {fieldErrors.location && <p className={ERROR_LINE}>{fieldErrors.location}</p>}
+            </PopoverRow>
+
+            {showReminder && <EventFormReminder value={reminder} onChange={setReminder} />}
           </div>
 
-          <div className="px-5 py-3 bg-muted/35 border-t border-border flex items-center justify-end gap-2 shrink-0">
-            {roomConflicts.length > 0 && <p role="alert" className="mr-auto min-w-0 text-xs font-medium text-rose-700 dark:text-rose-300">{roomConflictSummary(roomConflicts, ianaTimeZone)}</p>}
-            <Button type="button" variant="ghost" size="sm" onClick={() => onOpenChange(false)}>
-              Cancel
-            </Button>
+          <div className="px-5 pt-2 pb-4 flex items-center justify-end gap-2 shrink-0">
+            {roomConflicts.length > 0 && <p role="alert" className={`mr-auto min-w-0 ${ERROR_LINE} font-medium`}>{roomConflictSummary(roomConflicts, ianaTimeZone)}</p>}
             <Button
               type="submit"
               variant="default"
               size="sm"
+              className="rounded-full px-4"
               disabled={!title.trim() || (roomConflicts.length > 0 && !series.seriesEdit && !ambiguousCreate) || isSaving || (series.seriesEdit ? series.formError !== null : recurrenceOn && repeat.error !== null)}
             >
-              {isSaving ? 'Saving…' : editingEvent ? 'Save Changes' : 'Schedule Event'}
+              {isSaving ? 'Saving…' : 'Save'}
             </Button>
           </div>
         </form>
