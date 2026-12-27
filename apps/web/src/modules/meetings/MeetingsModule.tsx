@@ -423,9 +423,8 @@ export const MeetingsModule: React.FC = () => {
     <div className="h-full flex flex-col bg-muted/25 overflow-hidden">
       <MeetingHeader
         meeting={meeting}
-        canCreate={canCreate}
-        onNewMeeting={() => setCreateDialogOpen(true)}
-        joinRefused={sessionState.joinRefused ?? false}
+        joinRefused={joinRefused}
+        onOpenCalendarEvent={meeting.calendarEventId ? openCalendarEvent : undefined}
       />
       {showGraceNotice && (
         <p className="shrink-0 border-b border-border bg-card px-3 py-1.5 text-xs text-muted-foreground sm:px-6">
@@ -469,8 +468,9 @@ export const MeetingsModule: React.FC = () => {
               />
             </div>
           ) : (
-          <div className="flex-1 min-h-0 min-w-0 flex flex-col p-3 pb-16 md:p-4 md:pb-16">
-            <div className="flex-1 min-h-0 flex flex-col overflow-hidden rounded-lg border border-border bg-zinc-950">
+          // The call fills the page edge to edge, dark in both themes, as in Google Meet.
+          <div className="flex-1 min-h-0 min-w-0 flex flex-col">
+            <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-zinc-950">
               <div className="flex-1 min-h-0 relative">
                 <MeetingStage
                   meeting={meeting}

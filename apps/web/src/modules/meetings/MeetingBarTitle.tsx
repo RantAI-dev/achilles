@@ -14,13 +14,17 @@ function useClock(): string {
   return formatClock(now);
 }
 
-/** The left zone of the control bar: the meeting title and the clock. Hidden when the bar is narrower than 1280 px. */
-export const MeetingBarTitle: React.FC<{ title: string }> = ({ title }) => {
+/**
+ * The left zone of the control bar, as in Google Meet: the clock and how many are here. The title
+ * is in the page header already. Hidden when the bar is narrower than 896 px.
+ */
+export const MeetingBarTitle: React.FC<{ count: number }> = ({ count }) => {
   const clock = useClock();
   return (
-    <div className="hidden min-w-0 items-center gap-3 @7xl:flex">
-      <span className="truncate text-sm text-zinc-300">{title}</span>
-      <span className="shrink-0 text-sm tabular-nums text-zinc-300">{clock}</span>
+    <div className="hidden min-w-0 items-center gap-3 text-sm text-zinc-300 @4xl:flex">
+      <span className="shrink-0 font-medium tabular-nums text-zinc-100">{clock}</span>
+      <span aria-hidden className="h-4 w-px bg-white/15" />
+      <span className="truncate">{count === 1 ? '1 person' : `${count} people`}</span>
     </div>
   );
 };

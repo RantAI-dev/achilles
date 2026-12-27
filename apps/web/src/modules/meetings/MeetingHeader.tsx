@@ -1,31 +1,28 @@
 import React from 'react';
-import { ArrowLeft, Plus } from 'lucide-react';
+import { ArrowLeft, CalendarDays } from 'lucide-react';
 import type { MeetingDetail } from '../../api/clients/meetings';
 import { Button } from '../../components/ui/button';
+import { Tooltip } from '../../components/ui/tooltip';
 import { setActiveMeetingId } from './state/meetingsNav';
 import { describeMeeting } from './state/meetingPresentation';
 
 interface MeetingHeaderProps {
   meeting: MeetingDetail;
-  canCreate: boolean;
-  onNewMeeting: () => void;
   joinRefused?: boolean;
+  /** Opens the meeting's event in Calendar; omitted when the meeting has none. */
+  onOpenCalendarEvent?: () => void;
 }
 
-/** The slim page header: the title, the status pill and New Meeting. Host actions live in the bar. */
-export const MeetingHeader: React.FC<MeetingHeaderProps> = ({ meeting, canCreate, onNewMeeting, joinRefused = false }) => {
+/**
+ * The slim page header: the title and, beside it, Live or why the meeting is closed. An upcoming
+ * meeting shows no status, since its time is on the page. New Meeting lives in the list.
+ */
+export const MeetingHeader: React.FC<MeetingHeaderProps> = ({ meeting, joinRefused = false, onOpenCalendarEvent }) => {
   const presentation = describeMeeting(meeting, { joinRefused });
-  const statusLabel = presentation.label;
-  const statusPillClass =
-    presentation.tone === 'live'
-      ? 'border-border bg-muted/40 text-rose-600 dark:text-rose-400'
-      : presentation.tone === 'upcoming'
-        ? 'border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300'
-        : 'border-border bg-muted/40 text-muted-foreground';
 
   return (
     <header className="h-14 px-3 sm:px-6 border-b border-border bg-card flex items-center justify-between gap-3 shrink-0">
-      <div className="flex items-center gap-3 min-w-0">
+      <div className="flex items-center gap-2.5 min-w-0">
         {/* Below md the list and the page take turns, so this returns to the list. */}
         <Button
           variant="ghost"
@@ -36,22 +33,30 @@ export const MeetingHeader: React.FC<MeetingHeaderProps> = ({ meeting, canCreate
         >
           <ArrowLeft className="h-4 w-4" />
         </Button>
-        <h1 className="text-lg font-semibold tracking-[-0.02em] text-foreground truncate">
-          {meeting.title}
-        </h1>
-        <span
-          className={`rounded-md border px-2.5 py-1 text-xs font-mono font-semibold tabular-nums shrink-0 ${statusPillClass}`}
-        >
-          {statusLabel}
-        </span>
+        <h1 className="text-[15px] font-semibold tracking-[-0.01em] text-foreground truncate">{meeting.title}</h1>
+        {presentation.tone === 'live' && (
+          <span className="inline-flex shrink-0 items-center gap-1.5 text-[13px] font-medium text-[var(--cal-today)]">
+            <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-current motion-safe:animate-pulse" />
+            {presentation.label}
+          </span>
+        )}
+        {presentation.tone === 'muted' && (
+          <span className="shrink-0 text-[13px] text-muted-foreground">{presentation.label}</span>
+        )}
       </div>
 
-      {/* On a phone the title needs the room, so New Meeting keeps only its icon there. */}
-      {canCreate && (
-        <Button variant="default" size="md" onClick={onNewMeeting} className="shrink-0 max-sm:px-2.5">
-          <Plus className="h-4 w-4" />
-          <span className="max-sm:sr-only">New Meeting</span>
-        </Button>
+      {onOpenCalendarEvent && (
+        <Tooltip content="Open in Calendar">
+          <Button
+            variant="ghost"
+            size="iconSm"
+            aria-label="Open in Calendar"
+            onClick={onOpenCalendarEvent}
+            className="shrink-0 text-muted-foreground"
+          >
+            <CalendarDays className="h-4 w-4" />
+          </Button>
+        </Tooltip>
       )}
     </header>
   );
