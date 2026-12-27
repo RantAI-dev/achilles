@@ -378,42 +378,54 @@ describe('demo work mention candidates and notifications', () => {
     // Assigning to someone else notifies them; assigning to self notifies nobody.
     notifyDemoWorkAssigned(baseCtx, work, member.id);
     notifyDemoWorkAssigned(baseCtx, work, owner.id);
-    expect(sent).toEqual([
+    expect(sent).toMatchObject([
       {
         recipientId: member.id,
         kind: 'work_assigned',
+        source: 'work',
         actorId: owner.id,
         target: { type: 'work_item', id: 'w-1', parentId: null },
         preview: 'WRK-1 Ship release',
+        groupKey: 'assigned:w-1',
+        once: false,
       },
     ]);
+    expect(typeof sent[0]!.groupSeq).toBe('number');
 
     // Comment mentioning assignee sends work_mention to assignee and work_comment to watcher (not actor, not invisible guest).
     sent.length = 0;
-    notifyDemoWorkCommented(baseCtx, work, 'Ready @Jordan Member', [member.id, member.id, owner.id, guest.id]);
-    expect(sent).toEqual([
+    notifyDemoWorkCommented(baseCtx, work, 'Ready @Jordan Member', [member.id, member.id, owner.id, guest.id], 'cmt-1');
+    expect(sent).toMatchObject([
       {
         recipientId: member.id,
         kind: 'work_mention',
+        source: 'work',
         actorId: owner.id,
         target: { type: 'work_item', id: 'w-1', parentId: null },
         preview: 'WRK-1: Ready @Jordan Member',
+        groupKey: 'mention:cmt-1',
+        groupSeq: null,
+        once: true,
       },
       {
         recipientId: other.id,
         kind: 'work_comment',
+        source: 'work',
         actorId: owner.id,
         target: { type: 'work_item', id: 'w-1', parentId: null },
         preview: 'WRK-1: Ready @Jordan Member',
+        groupKey: 'comment:w-1',
+        once: false,
       },
     ]);
+    expect(typeof sent[1]!.groupSeq).toBe('number');
 
     // Status change notifies assignee and visible watchers, never actor or invisible guest.
     sent.length = 0;
     notifyDemoWorkStatusChanged(baseCtx, work, 'in_progress');
-    expect(sent.map((n) => ({ recipientId: n.recipientId, kind: n.kind, preview: n.preview }))).toEqual([
-      { recipientId: member.id, kind: 'work_status', preview: 'WRK-1 Ship release: In progress' },
-      { recipientId: other.id, kind: 'work_status', preview: 'WRK-1 Ship release: In progress' },
+    expect(sent.map((n) => ({ recipientId: n.recipientId, kind: n.kind, source: n.source, groupKey: n.groupKey, preview: n.preview }))).toEqual([
+      { recipientId: member.id, kind: 'work_status', source: 'work', groupKey: 'status:w-1', preview: 'WRK-1 Ship release: In progress' },
+      { recipientId: other.id, kind: 'work_status', source: 'work', groupKey: 'status:w-1', preview: 'WRK-1 Ship release: In progress' },
     ]);
 
     // Bulk assign sends one notification per recipient ("... and N more") and skips archived items.
@@ -426,13 +438,16 @@ describe('demo work mention candidates and notifications', () => {
       { ...baseCtx, projects: [...allProjects, archivedProj] },
       [bulkA, bulkB, bulkArchived],
     );
-    expect(sent).toEqual([
+    expect(sent).toMatchObject([
       {
         recipientId: member.id,
         kind: 'work_assigned',
+        source: 'work',
         actorId: owner.id,
         target: { type: 'work_item', id: 'w-a', parentId: null },
         preview: 'WRK-10 Alpha and 1 more',
+        groupKey: 'assigned:w-a',
+        once: false,
       },
     ]);
 

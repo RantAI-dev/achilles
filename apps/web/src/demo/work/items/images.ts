@@ -192,9 +192,6 @@ export async function handleRegisterWorkItemImage(ctx: RequestContext): Promise<
     );
   }
 
-  if ((work.state.images.get(row.id)?.size ?? 0) >= MAX_ITEM_IMAGES) {
-    return conflict(ctx.requestId);
-  }
   if (!blob || blob.orgId !== work.caller.orgId || blob.ownerUserId !== work.caller.userId) {
     return missing(ctx.requestId);
   }
@@ -202,6 +199,9 @@ export async function handleRegisterWorkItemImage(ctx: RequestContext): Promise<
   if (blob.sizeBytes > MAX_SIZE_BYTES) return errorResponse('payload_too_large', ctx.requestId);
   const raster = probeRaster(blob);
   if (!raster) return notAnImage(ctx.requestId, '/blobId');
+  if ((work.state.images.get(row.id)?.size ?? 0) >= MAX_ITEM_IMAGES) {
+    return conflict(ctx.requestId);
+  }
 
   const files = ctx.store.workspaceFiles;
   const reservation = files.reservations.get(blobId);

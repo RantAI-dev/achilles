@@ -1,6 +1,7 @@
 import type { components } from '../../api/schema.gen';
 import type { CallerContext, RequestContext } from '../handlers/auth';
 import { resolveCaller } from '../handlers/auth';
+import type { DemoStore, OrgRole } from '../store';
 import { randomUuid } from '../../lib/randomUuid';
 
 export type Schema = components['schemas'];
@@ -100,6 +101,62 @@ export function workContext(ctx: RequestContext) {
   return { ok: true as const, caller, state, acl: workAccess(ctx, caller, state) };
 }
 
+/** Single shared project visibility rule for GET, mentions, notifications and mutations. */
+export function canReadWorkProject(
+  store: DemoStore,
+  state: WorkState,
+  orgId: string,
+  projectId: string,
+  userId: string,
+  role: OrgRole,
+): boolean {
+  const project = state.projects.get(projectId);
+  if (!project) return false;
+  const admin = role === 'admin' || role === 'owner';
+  const guest = role === 'guest';
+  const member = project.memberIds.includes(userId) || project.leadId === userId;
+  const ownerTeam = project.ownerTeamId ? store.teams.get(project.ownerTeamId) : undefined;
+  const isLead = ownerTeam?.orgId === orgId && ownerTeam.leadId === userId;
+  const teamMember =
+    project.visibility === 'team' &&
+    store.teamMembers.some(
+      (m) => m.orgId === orgId && m.teamId === project.ownerTeamId && m.userId === userId,
+    );
+  const team = project.visibility === 'team' && (admin || isLead || teamMember);
+  if (project.visibility === 'company') return !guest;
+  return member || team;
+}
+
+/** Single shared item visibility rule (`achilles_tasks::access::item_read_for`), incl. detached teams. */
+export function canReadWorkItem(
+  store: DemoStore,
+  state: WorkState,
+  orgId: string,
+  item: WorkItem,
+  userId: string,
+  role: OrgRole,
+): boolean {
+  if (item.projectId) {
+    return canReadWorkProject(store, state, orgId, item.projectId, userId, role);
+  }
+  const admin = role === 'admin' || role === 'owner';
+  const guest = role === 'guest';
+  if (item.assigneeId !== null && item.assigneeId === userId) return true;
+  if (item.reporterId === userId) return true;
+  if (admin) return true;
+  if (guest) return false;
+  if (item.teamId) {
+    const team = store.teams.get(item.teamId);
+    if (team && team.orgId === orgId && team.leadId === userId) return true;
+  }
+  if (!item.teamId && !state.teamDetachedItems.has(item.id) && item.category === 'triage') {
+    for (const team of store.teams.values()) {
+      if (team.orgId === orgId && team.leadId === userId) return true;
+    }
+  }
+  return false;
+}
+
 export function workAccess(ctx: RequestContext, caller: CallerContext, state: WorkState) {
   const { userId, orgId, role } = caller;
   const admin = role === 'admin' || role === 'owner';
@@ -111,10 +168,7 @@ export function workAccess(ctx: RequestContext, caller: CallerContext, state: Wo
   const project = (id: string, manage = false) => {
     const p = state.projects.get(id);
     if (!p) return false;
-    const member = p.memberIds.includes(userId) || p.leadId === userId;
-    const team = p.visibility === 'team' && (admin || leads(p.ownerTeamId) ||
-      ctx.store.teamMembers.some(m => m.orgId === orgId && m.teamId === p.ownerTeamId && m.userId === userId));
-    const visible = p.visibility === 'company' ? !guest : member || team;
+    const visible = canReadWorkProject(ctx.store, state, orgId, id, userId, role);
     return visible && (!manage || (!guest && (admin || p.leadId === userId ||
       (p.visibility !== 'private' && leads(p.ownerTeamId)))));
   };
@@ -127,9 +181,7 @@ export function workAccess(ctx: RequestContext, caller: CallerContext, state: Wo
   const item = (id: string) => {
     const row = state.items.get(id);
     if (!row) return false;
-    if (row.projectId) return project(row.projectId);
-    return row.assigneeId === userId || row.reporterId === userId || admin || (!guest &&
-      (leads(row.teamId) || (!row.teamId && !state.teamDetachedItems.has(row.id) && row.category === 'triage' && [...ctx.store.teams.values()].some(t => leads(t.id)))));
+    return canReadWorkItem(ctx.store, state, orgId, row, userId, role);
   };
   return { admin, guest, leads, project, product, item };
 }

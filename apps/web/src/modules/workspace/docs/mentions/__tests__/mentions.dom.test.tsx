@@ -372,4 +372,13 @@ describe('a mention in a comment', () => {
     await waitFor(() => expect(doc.bodies.length).toBe(1));
     await waitFor(() => expect(listbox() === null).toBe(true));
   }, 20000);
+
+  it('ignores Ctrl+Enter with keyCode 229 during IME composition', async () => {
+    const doc = await composing();
+    await userEvent.type(field(), 'Composing text');
+    fireEvent.keyDown(field(), { key: 'Enter', ctrlKey: true, keyCode: 229 });
+    await settleFor(60);
+    expect(doc.bodies.length).toBe(0);
+    expect(field().value).toBe('Composing text');
+  }, 20000);
 });

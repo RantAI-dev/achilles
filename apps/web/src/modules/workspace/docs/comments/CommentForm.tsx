@@ -1,6 +1,7 @@
 // The field of a new comment, a reply or an edit.
 import React from 'react';
 import { Button } from '../../../../components/ui/button';
+import { pruneMentions } from '../../../../components/mentions/mentionAt';
 import { cn } from '../../../../lib/cn';
 import { MentionTextarea } from '../mentions/MentionTextarea';
 import { bodyLength, canSend, MAX_BODY_CHARS } from './actions';
@@ -50,15 +51,16 @@ export const CommentForm: React.FC<CommentFormProps> = (props) => {
         value={text}
         readOnly={sending}
         autoFocus={autoFocus}
-        onText={(next, picked) =>
+        onText={(next, picked) => {
+          const combined = picked ? [...mentions.filter((m) => m.id !== picked.id), picked] : mentions;
           store.getState().write(draft, {
             ...keep,
-            mentions: picked ? [...mentions.filter((m) => m.id !== picked.id), picked] : mentions,
+            mentions: pruneMentions(next, combined),
             text: next,
-          })
-        }
+          });
+        }}
         onKeyDown={(event) => {
-          if (event.repeat || event.nativeEvent.isComposing) return;
+          if (event.repeat || event.nativeEvent.isComposing || event.keyCode === 229) return;
           if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
             event.preventDefault();
             submit();

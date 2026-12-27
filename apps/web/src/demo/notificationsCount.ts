@@ -50,7 +50,7 @@ export function isTargetVisible(
     return canViewAsset(store, asset, { userId, orgId, role: membership.role, user, membership, org });
   }
   if (row.source === 'docs') return isDocsTargetVisible(store, row, orgId, userId);
-  if (row.source === 'work') return isWorkTargetVisible(store, row, orgId, userId);
+  if (row.source === 'work' || row.target.type === 'work_item') return isWorkTargetVisible(store, row, orgId, userId);
   return row.source === 'demo';
 }
 

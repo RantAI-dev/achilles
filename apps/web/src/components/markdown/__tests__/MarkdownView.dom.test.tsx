@@ -311,12 +311,65 @@ describe('MarkdownView', () => {
     ]);
   });
 
+  test('shows mentions with Markdown characters literally without breaking other Markdown or touching code', () => {
+    const mentions = [
+      { id: 'u-alice', name: 'Alice *Pro* Smith' },
+      { id: 'u-cara', name: 'Cara [Admin](https://evil.example)' },
+      { id: 'u-eve', name: 'Eve <img src=x onerror=alert(1)>' },
+    ];
+    const source = [
+      'Ping @Alice *Pro* Smith, @Cara [Admin](https://evil.example), and @Eve <img src=x onerror=alert(1)> with **bold**, *italic*, and [docs](https://ok.example).',
+      '',
+      'Inline code `@Alice *Pro* Smith` and `@Cara [Admin](https://evil.example)` stay literal code.',
+      '',
+      '```txt',
+      '@Alice *Pro* Smith',
+      '@Cara [Admin](https://evil.example)',
+      '```',
+      '',
+      '    @Alice *Pro* Smith',
+      '',
+      '[Profile of @Alice *Pro* Smith](https://ok.example/profile)',
+    ].join('\n');
+
+    const { container } = render(<MarkdownView source={source} mentions={mentions} />);
+
+    const spans = Array.from(container.querySelectorAll('[data-mention]'));
+    expect(spans.map((el) => el.getAttribute('data-mention'))).toEqual(['u-alice', 'u-cara', 'u-eve']);
+    expect(spans.map((el) => el.textContent)).toEqual([
+      '@Alice *Pro* Smith',
+      '@Cara [Admin](https://evil.example)',
+      '@Eve <img src=x onerror=alert(1)>',
+    ]);
+
+    const links = Array.from(container.querySelectorAll('a')).map((a) => ({
+      href: a.getAttribute('href'),
+      text: a.textContent,
+    }));
+    expect(links).toEqual([
+      { href: 'https://ok.example', text: 'docs' },
+      { href: 'https://ok.example/profile', text: 'Profile of @Alice *Pro* Smith' },
+    ]);
+    expectAbsent(container.querySelector('img'));
+    expect(container.querySelector('strong')?.textContent).toBe('bold');
+    expect(Array.from(container.querySelectorAll('em')).map((el) => el.textContent)).toEqual(['italic']);
+
+    const inlineCodes = Array.from(container.querySelectorAll('p code')).map((el) => el.textContent);
+    expect(inlineCodes).toEqual(['@Alice *Pro* Smith', '@Cara [Admin](https://evil.example)']);
+    const blockCodes = Array.from(container.querySelectorAll('pre code')).map((el) => el.textContent?.trim());
+    expect(blockCodes).toEqual([
+      '@Alice *Pro* Smith\n@Cara [Admin](https://evil.example)',
+      '@Alice *Pro* Smith',
+    ]);
+  });
+
   test('MarkdownView and its viewer dependencies do not import TipTap or Mermaid JS', async () => {
     const viewerFiles = [
       '../MarkdownView.tsx',
       '../MermaidBlock.tsx',
       '../mermaidLoader.ts',
       '../ViewerImage.tsx',
+      '../mentionShield.ts',
       '../remarkPlugins.ts',
       '../taskListItem.ts',
       '../urlPolicy.ts',
