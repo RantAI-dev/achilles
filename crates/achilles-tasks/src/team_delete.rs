@@ -43,10 +43,10 @@ impl TeamWorkDetach<PgConnection> for PgTeamWorkDetach {
                 .await
                 .map_err(|err| db_err(&err))?;
 
-            // Block deletion if any open request or active-revision approval step
-            // depends on this team. Finished requests (declined, duplicate, or
-            // approved with resolved/cancelled fulfillment) and already-decided
-            // steps do not block.
+            // Block deletion if any open request or any current-revision step of an open
+            // request (pending or changes_requested, regardless of step status) depends on
+            // this team. Finished requests (declined, duplicate, or approved with
+            // resolved/cancelled fulfillment) do not block.
             let has_blocking: bool = sqlx::query_scalar(
                 "SELECT EXISTS (
                     SELECT 1
@@ -67,10 +67,7 @@ impl TeamWorkDetach<PgConnection> for PgTeamWorkDetach {
                     WHERE s.org_id = $1
                       AND s.team_id = $2
                       AND s.revision = r.revision
-                      AND (
-                          (r.decision_status = 'pending' AND s.status = 'pending')
-                          OR r.decision_status = 'changes_requested'
-                      )
+                      AND r.decision_status IN ('pending', 'changes_requested')
                  )",
             )
             .bind(org_id)
