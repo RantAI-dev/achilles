@@ -223,3 +223,126 @@ async fn item1_purge_linked_workspace_asset_and_unlink_trashed_file() {
     );
     env.finish().await;
 }
+
+#[tokio::test]
+async fn item7_archived_work_item_resource_links_disable_detach() {
+    let env = Env::new().await;
+    let (st, proj) = env
+        .post(
+            &env.owner,
+            "/v1/projects",
+            json!({
+                "key": "ARC",
+                "name": "Archive Link Test",
+                "description": "",
+                "color": "#2563eb",
+                "visibility": "company",
+                "leadId": env.owner.id,
+                "ownerTeamId": null,
+                "memberIds": [],
+                "targetOn": null
+            }),
+        )
+        .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let proj_id = proj["id"].as_str().unwrap();
+
+    let (st, asset) = env
+        .post(
+            &env.owner,
+            "/v1/workspace/assets",
+            json!({ "kind": "doc", "title": "Spec" }),
+        )
+        .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let asset_id = asset["id"].as_str().unwrap();
+
+    let (st, item) = env
+        .post(
+            &env.owner,
+            "/v1/work-items",
+            json!({
+                "title": "Linked item",
+                "typeKey": "task",
+                "projectId": proj_id,
+                "priority": "medium"
+            }),
+        )
+        .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let item_id = item["id"].as_str().unwrap();
+    let version = item["version"].as_i64().unwrap();
+
+    let (st, attached) = env
+        .post(
+            &env.owner,
+            &format!("/v1/work-items/{item_id}/resource-links"),
+            json!({
+                "expectedVersion": version,
+                "source": {
+                    "sourceModule": "workspace",
+                    "resourceType": "document",
+                    "resourceId": asset_id
+                }
+            }),
+        )
+        .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let link_id = attached["linkId"].as_str().unwrap();
+    let version_after_attach = attached["itemVersion"].as_i64().unwrap();
+
+    // While active, GET reports hasDetachAccess = true.
+    let (st, list_active) = env
+        .get(
+            &env.owner,
+            &format!("/v1/work-items/{item_id}/resource-links"),
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(list_active["data"][0]["hasDetachAccess"], true);
+    assert_eq!(
+        list_active["data"][0]["capabilities"]["hasDetachAccess"],
+        true
+    );
+
+    // Archive the work item.
+    let (st, archived) = env
+        .patch(
+            &env.owner,
+            &format!("/v1/work-items/{item_id}"),
+            json!({
+                "expectedVersion": version_after_attach,
+                "changes": { "isArchived": true }
+            }),
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK);
+    let archived_version = archived["version"].as_i64().unwrap();
+
+    // GET must now report hasDetachAccess = false, matching DELETE returning 409.
+    let (st, list_archived) = env
+        .get(
+            &env.owner,
+            &format!("/v1/work-items/{item_id}/resource-links"),
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(list_archived["data"][0]["hasDetachAccess"], false);
+    assert_eq!(
+        list_archived["data"][0]["capabilities"]["hasDetachAccess"],
+        false
+    );
+
+    let (st, del_body) = env
+        .delete(
+            &env.owner,
+            &format!(
+                "/v1/work-items/{item_id}/resource-links/{link_id}?expectedVersion={archived_version}"
+            ),
+        )
+        .await;
+    assert_eq!(st, StatusCode::CONFLICT);
+    assert_eq!(error_code(&del_body), "conflict");
+
+    env.finish().await;
+}
