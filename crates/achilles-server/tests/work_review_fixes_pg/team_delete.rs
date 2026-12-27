@@ -635,3 +635,129 @@ async fn r2_p3_approved_step_on_open_request_blocks_team_delete_and_orphaned_ste
     env.finish().await;
 }
 
+#[tokio::test]
+async fn r2_p6_concurrent_team_delete_and_bulk_edit_never_deadlocks() {
+    let env = Env::new().await;
+    let lead = env.invite("conc-lead@acme.test", OrgRole::Member).await;
+
+    let (st, proj) = env
+        .post(
+            &env.owner,
+            "/v1/projects",
+            json!({
+                "key": "CON",
+                "name": "Concurrency",
+                "description": "",
+                "color": "#2563eb",
+                "visibility": "company",
+                "leadId": env.owner.id,
+                "ownerTeamId": null,
+                "memberIds": [],
+                "targetOn": null
+            }),
+        )
+        .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let proj_id = proj["id"].as_str().unwrap().to_owned();
+
+    // Create 12 iterations of (team + 4 items already on the team + 4 items being assigned to it)
+    // and race DELETE /v1/teams/{id} against POST /v1/work-items/bulk-edit setting teamId.
+    for round in 0..12 {
+        let (st, team) = env
+            .post(
+                &env.owner,
+                "/v1/teams",
+                json!({
+                    "name": format!("Race Team {round}"),
+                    "handle": format!("race-{round}"),
+                    "description": "",
+                    "leadId": lead.id,
+                    "autoSpace": false
+                }),
+            )
+            .await;
+        assert_eq!(st, StatusCode::CREATED);
+        let team_id = team["id"].as_str().unwrap().to_owned();
+
+        let mut targets = Vec::new();
+        for idx in 0..4 {
+            let initial_team = if idx % 2 == 0 {
+                Value::String(team_id.clone())
+            } else {
+                Value::Null
+            };
+            let (st, item) = env
+                .post(
+                    &env.owner,
+                    "/v1/work-items",
+                    json!({
+                        "title": format!("Race item {round}-{idx}"),
+                        "typeKey": "task",
+                        "projectId": proj_id,
+                        "teamId": initial_team,
+                        "parentId": null,
+                        "assigneeId": env.owner.id,
+                        "priority": "medium",
+                        "startOn": null,
+                        "dueOn": null,
+                        "publishOn": null,
+                        "productIds": [],
+                        "featureIds": [],
+                        "fieldValues": {}
+                    }),
+                )
+                .await;
+            assert_eq!(st, StatusCode::CREATED);
+            targets.push(json!({
+                "id": item["id"].as_str().unwrap(),
+                "expectedVersion": 1
+            }));
+        }
+
+        let barrier = std::sync::Arc::new(tokio::sync::Barrier::new(2));
+        let b1 = std::sync::Arc::clone(&barrier);
+        let b2 = std::sync::Arc::clone(&barrier);
+        let del_uri = format!("/v1/teams/{team_id}");
+        let bulk_body = json!({
+            "targets": targets,
+            "changes": { "teamId": team_id }
+        });
+
+        let (del_res, bulk_res) = tokio::join!(
+            async {
+                b1.wait().await;
+                env.delete(&env.owner, &del_uri).await
+            },
+            async {
+                b2.wait().await;
+                env.post(&env.owner, "/v1/work-items/bulk-edit", bulk_body)
+                    .await
+            }
+        );
+
+        assert_eq!(
+            del_res.0,
+            StatusCode::NO_CONTENT,
+            "round {round} team delete failed: {:?}",
+            del_res
+        );
+        assert!(
+            matches!(
+                bulk_res.0,
+                StatusCode::OK | StatusCode::NOT_FOUND | StatusCode::CONFLICT
+            ),
+            "round {round} bulk edit returned unexpected status {:?}: {:?}",
+            bulk_res.0,
+            bulk_res.1
+        );
+        assert_ne!(
+            bulk_res.0,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "round {round} deadlocked / returned 500: {:?}",
+            bulk_res.1
+        );
+    }
+
+    env.finish().await;
+}
+

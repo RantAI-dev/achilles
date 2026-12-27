@@ -567,6 +567,18 @@ pub async fn resubmit_request(
         None => row.answers.clone(),
     };
     let next_revision = row.revision + 1;
+    // Lock referenced step teams FOR KEY SHARE in canonical order before writing work_requests
+    // so concurrent team deletion (teams -> work_requests/work_request_steps) cannot deadlock.
+    let mut step_teams: Vec<Uuid> = steps
+        .iter()
+        .filter(|s| s.revision == row.revision)
+        .filter_map(|s| s.team_id)
+        .collect();
+    step_teams.sort_unstable();
+    step_teams.dedup();
+    for tid in step_teams {
+        let _ = team_exists(&mut tx, caller.org_id, tid).await?;
+    }
     sqlx::query(
         "UPDATE work_requests
          SET answers = $4, decision_status = 'pending', decision_reason = $5,
