@@ -1,6 +1,13 @@
 import { describe, expect, test } from 'bun:test';
+import type { DemoNotifyDraft } from '../../../../api/demoRuntimeTypes';
 import type { TaskItem, TaskProject, Team, UserProfile } from '../../../../types/achilles';
 import { workChangeError } from '../../../../lib/workHierarchy';
+import { demoWorkMentionCandidates } from '../demoMentionCandidates';
+import {
+  notifyDemoWorkAssigned,
+  notifyDemoWorkCommented,
+  notifyDemoWorkStatusChanged,
+} from '../demoWorkNotify';
 import { DEFAULT_FILTERS, type CustomWorkType, type SavedView } from '../types';
 import {
   blockerCandidates,
@@ -246,5 +253,122 @@ describe('work registry model', () => {
     expect(first.error).toBeNull();
     expect(createSavedView(first.views, 'u1', '', 'mine', data).error).toBe('Use a unique name.');
     expect(createSavedView(first.views, 'u2', '', 'Mine', data).error).toBeNull();
+  });
+});
+
+describe('demo work mention candidates and notifications', () => {
+  const owner: UserProfile = {
+    id: 'u-owner',
+    name: 'Alex Owner',
+    email: 'alex@acme.test',
+    role: 'Owner',
+    orgRole: 'owner',
+    department: 'Product',
+    avatarInitials: 'AO',
+    avatarColor: '#111',
+    status: 'online',
+  };
+  const member: UserProfile = { ...owner, id: 'u-member', name: 'Jordan Member', orgRole: 'member' };
+  const other: UserProfile = { ...owner, id: 'u-other', name: 'Sam Other', orgRole: 'member' };
+  const guest: UserProfile = { ...owner, id: 'u-guest', name: 'Taylor Guest', orgRole: 'guest' };
+  const allUsers = [owner, member, other, guest];
+  const companyProj = project('p-co', { visibility: 'company', leadId: owner.id, memberIds: [owner.id, member.id] });
+  const privateProj = project('p-priv', { visibility: 'private', leadId: owner.id, memberIds: [owner.id] });
+  const allProjects = [companyProj, privateProj];
+
+  test('mention candidates exclude caller, enforce visibility and apply the guest rule', () => {
+    const companyItem = item('w-1', {
+      projectId: companyProj.id,
+      assigneeId: member.id,
+      reporterId: owner.id,
+      watcherIds: [guest.id],
+    });
+    const privateItem = item('w-2', { projectId: privateProj.id, assigneeId: owner.id, reporterId: owner.id });
+
+    // Owner on company item sees Jordan and Sam (not self; guest cannot view company project unless member).
+    const forOwner = demoWorkMentionCandidates(companyItem, owner, allUsers, allProjects, [], '');
+    expect(forOwner.map((p) => p.id)).toEqual([member.id, other.id]);
+
+    // Private project item: member/other/guest cannot see it, so owner gets no candidates.
+    expect(demoWorkMentionCandidates(privateItem, owner, allUsers, allProjects, [], '')).toEqual([]);
+
+    // Guest caller on a shared item only sees assignee, reporter, watchers and commenters (never Sam Other).
+    const sharedProj = project('p-shared', { visibility: 'company', leadId: owner.id, memberIds: [owner.id, guest.id] });
+    const sharedItem = item('w-3', {
+      projectId: sharedProj.id,
+      assigneeId: member.id,
+      reporterId: owner.id,
+      watcherIds: [],
+      comments: [],
+    });
+    const forGuest = demoWorkMentionCandidates(sharedItem, guest, allUsers, [sharedProj], [], '');
+    expect(forGuest.map((p) => p.id).sort()).toEqual([owner.id, member.id].sort());
+  });
+
+  test('demo notifications respect visibility, exclude actor, deduplicate (mention wins) and gate on route', () => {
+    const sent: DemoNotifyDraft[] = [];
+    const baseCtx = {
+      actorId: owner.id,
+      users: allUsers,
+      projects: allProjects,
+      teams: [] as Team[],
+      route: () => 'demo' as const,
+      notifyDemo: (d: DemoNotifyDraft) => sent.push(d),
+    };
+    const work = item('w-1', {
+      key: 'WRK-1',
+      title: 'Ship release',
+      projectId: companyProj.id,
+      assigneeId: member.id,
+      reporterId: owner.id,
+      watcherIds: [other.id, guest.id],
+      status: 'todo',
+    });
+
+    // Assigning to someone else notifies them; assigning to self notifies nobody.
+    notifyDemoWorkAssigned(baseCtx, work, member.id);
+    notifyDemoWorkAssigned(baseCtx, work, owner.id);
+    expect(sent).toEqual([
+      {
+        recipientId: member.id,
+        kind: 'work_assigned',
+        actorId: owner.id,
+        target: { type: 'work_item', id: 'w-1', parentId: null },
+        preview: 'WRK-1 Ship release',
+      },
+    ]);
+
+    // Comment mentioning assignee sends work_mention to assignee and work_comment to watcher (not actor, not invisible guest).
+    sent.length = 0;
+    notifyDemoWorkCommented(baseCtx, work, 'Ready @Jordan Member', [member.id, member.id, owner.id, guest.id]);
+    expect(sent).toEqual([
+      {
+        recipientId: member.id,
+        kind: 'work_mention',
+        actorId: owner.id,
+        target: { type: 'work_item', id: 'w-1', parentId: null },
+        preview: 'WRK-1: Ready @Jordan Member',
+      },
+      {
+        recipientId: other.id,
+        kind: 'work_comment',
+        actorId: owner.id,
+        target: { type: 'work_item', id: 'w-1', parentId: null },
+        preview: 'WRK-1: Ready @Jordan Member',
+      },
+    ]);
+
+    // Status change notifies assignee and visible watchers, never actor or invisible guest.
+    sent.length = 0;
+    notifyDemoWorkStatusChanged(baseCtx, work, 'in_progress');
+    expect(sent.map((n) => ({ recipientId: n.recipientId, kind: n.kind, preview: n.preview }))).toEqual([
+      { recipientId: member.id, kind: 'work_status', preview: 'WRK-1 Ship release: In progress' },
+      { recipientId: other.id, kind: 'work_status', preview: 'WRK-1 Ship release: In progress' },
+    ]);
+
+    // Gated on notifications route: when routed to api, nothing is written.
+    sent.length = 0;
+    notifyDemoWorkAssigned({ ...baseCtx, route: () => 'api' }, work, member.id);
+    expect(sent).toEqual([]);
   });
 });
