@@ -4,7 +4,7 @@
 //! Integration tests for PR 507 Work code-review fixes against real PostgreSQL and the
 //! in-process Axum router. Needs `--features pg-tests` and `TEST_DATABASE_URL`.
 
-#[path = "../../achilles-perm/tests/support/pg.rs"]
+#[path = "../../../achilles-perm/tests/support/pg.rs"]
 mod pg;
 
 use std::collections::HashSet;
@@ -37,7 +37,7 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use http_body_util::BodyExt;
 use pg::TestDb;
-use serde_json::{Value, json};
+use serde_json::Value;
 use sqlx::{PgConnection, PgPool};
 use tokio::sync::Notify;
 use tower::ServiceExt;
@@ -319,4 +319,3 @@ impl Env {
 pub(crate) fn error_code(body: &Value) -> &str {
     body["error"]["code"].as_str().unwrap_or("")
 }
-

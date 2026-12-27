@@ -303,14 +303,13 @@ pub(crate) async fn team_exists(
 ) -> Result<bool> {
     // Lock the target team FOR KEY SHARE before any Work row lock so concurrent
     // team deletion (teams -> work_requests/work_request_steps/tasks) cannot deadlock.
-    let row: Option<i32> = sqlx::query_scalar(
-        "SELECT 1 FROM teams WHERE org_id = $1 AND id = $2 FOR KEY SHARE",
-    )
-    .bind(org_id)
-    .bind(team_id)
-    .fetch_optional(&mut *conn)
-    .await
-    .map_err(db)?;
+    let row: Option<i32> =
+        sqlx::query_scalar("SELECT 1 FROM teams WHERE org_id = $1 AND id = $2 FOR KEY SHARE")
+            .bind(org_id)
+            .bind(team_id)
+            .fetch_optional(&mut *conn)
+            .await
+            .map_err(db)?;
     Ok(row.is_some())
 }
 

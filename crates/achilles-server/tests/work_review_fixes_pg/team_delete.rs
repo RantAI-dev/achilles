@@ -1,5 +1,5 @@
 use super::common::{Env, error_code};
-use achilles_core::OrgRole;
+use achilles_auth::OrgRole;
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 
@@ -386,7 +386,9 @@ async fn r2_p1_team_detached_hides_triage_and_finished_requests_from_other_team_
 
     // Before delete: unrelated lead_b cannot see either row.
     assert_eq!(
-        env.get(&lead_b, &format!("/v1/work-items/{item_id}")).await.0,
+        env.get(&lead_b, &format!("/v1/work-items/{item_id}"))
+            .await
+            .0,
         StatusCode::NOT_FOUND
     );
     assert_eq!(
@@ -396,14 +398,18 @@ async fn r2_p1_team_detached_hides_triage_and_finished_requests_from_other_team_
 
     // Delete team_a: both rows have their team cleared and team_detached set to true.
     assert_eq!(
-        env.delete(&env.owner, &format!("/v1/teams/{team_a_id}")).await.0,
+        env.delete(&env.owner, &format!("/v1/teams/{team_a_id}"))
+            .await
+            .0,
         StatusCode::NO_CONTENT
     );
 
     // After delete: unrelated lead_b STILL cannot see either detached row via direct GET,
     // list, or isUnassignedToTeam filter.
     assert_eq!(
-        env.get(&lead_b, &format!("/v1/work-items/{item_id}")).await.0,
+        env.get(&lead_b, &format!("/v1/work-items/{item_id}"))
+            .await
+            .0,
         StatusCode::NOT_FOUND
     );
     let (st, list_items) = env
@@ -435,15 +441,21 @@ async fn r2_p1_team_detached_hides_triage_and_finished_requests_from_other_team_
 
     // Assignee/reporter and org admin still retain access.
     assert_eq!(
-        env.get(&assignee, &format!("/v1/work-items/{item_id}")).await.0,
+        env.get(&assignee, &format!("/v1/work-items/{item_id}"))
+            .await
+            .0,
         StatusCode::OK
     );
     assert_eq!(
-        env.get(&assignee, &format!("/v1/requests/{req_id}")).await.0,
+        env.get(&assignee, &format!("/v1/requests/{req_id}"))
+            .await
+            .0,
         StatusCode::OK
     );
     assert_eq!(
-        env.get(&env.owner, &format!("/v1/work-items/{item_id}")).await.0,
+        env.get(&env.owner, &format!("/v1/work-items/{item_id}"))
+            .await
+            .0,
         StatusCode::OK
     );
 
@@ -461,7 +473,9 @@ async fn r2_p1_team_detached_hides_triage_and_finished_requests_from_other_team_
         .await;
     assert_eq!(st, StatusCode::OK);
     assert_eq!(
-        env.get(&lead_b, &format!("/v1/work-items/{item_id}")).await.0,
+        env.get(&lead_b, &format!("/v1/work-items/{item_id}"))
+            .await
+            .0,
         StatusCode::OK
     );
     let ver_reassigned = reassigned["version"].as_i64().unwrap();
@@ -479,7 +493,9 @@ async fn r2_p1_team_detached_hides_triage_and_finished_requests_from_other_team_
         StatusCode::OK
     );
     assert_eq!(
-        env.get(&lead_b, &format!("/v1/work-items/{item_id}")).await.0,
+        env.get(&lead_b, &format!("/v1/work-items/{item_id}"))
+            .await
+            .0,
         StatusCode::OK
     );
     env.finish().await;
@@ -760,4 +776,3 @@ async fn r2_p6_concurrent_team_delete_and_bulk_edit_never_deadlocks() {
 
     env.finish().await;
 }
-

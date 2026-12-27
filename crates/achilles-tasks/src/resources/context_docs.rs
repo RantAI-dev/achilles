@@ -174,10 +174,7 @@ async fn check_context_access(
         }
         ContextKind::Feature => {
             let fa = load_feature_access(conn, caller, context_id, write).await?;
-            let can_edit = !caller.is_guest()
-                && (fa.feature_owner == caller.user_id
-                    || fa.product_owner == caller.user_id
-                    || caller.is_org_admin());
+            let can_edit = crate::catalog::features::require_feature_edit(caller, &fa).is_ok();
             if write {
                 crate::catalog::features::require_feature_edit(caller, &fa)?;
             }
@@ -203,9 +200,11 @@ pub async fn can_manage_context_documents(
     context_id: Uuid,
 ) -> Result<bool> {
     let mut tx = begin(pool, caller, false).await?;
-    Ok(check_context_access(&mut tx, caller, kind, context_id, true)
-        .await
-        .is_ok())
+    Ok(
+        check_context_access(&mut tx, caller, kind, context_id, true)
+            .await
+            .is_ok(),
+    )
 }
 
 async fn bump_context_version(
