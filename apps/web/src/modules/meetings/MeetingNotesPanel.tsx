@@ -13,6 +13,8 @@ import {
 import { clearMeetingActionFocus, useMeetingActionFocus } from './state/meetingActionFocus';
 import { MeetingActionWork } from './MeetingWorkControls';
 
+const HEADING = 'mb-2 text-[13px] font-semibold text-foreground';
+
 interface MeetingNotesPanelProps {
   meetingId: string;
   meetingTitle: string;
@@ -87,123 +89,81 @@ export const MeetingNotesPanel: React.FC<MeetingNotesPanelProps> = ({
         />
       </div>
 
-      <div className="flex-1 overflow-y-auto p-4 pb-24 space-y-5">
+      {/* Headings and lists on the panel, no boxes inside it (DESIGN: no box inside a box). */}
+      <div className="flex-1 overflow-y-auto px-4 pt-4 pb-24">
         {tab === 'minutes' ? (
           <>
-            <div className="rounded-lg border border-border bg-muted/40 p-4">
-              <p className="text-xs font-semibold uppercase tracking-wider text-primary mb-1.5">
-                {isIdle ? 'Agenda & Kickoff Brief' : 'Executive Summary'}
-              </p>
-              <p className="text-sm text-foreground/90 leading-relaxed">
-                {notes.executiveSummary}
-              </p>
-            </div>
+            <h3 className={HEADING}>{isIdle ? 'Agenda' : 'Summary'}</h3>
+            <p className="text-sm leading-relaxed text-foreground/90">{notes.executiveSummary}</p>
 
-            <div>
-              <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-2">
-                Key Decisions
-              </h3>
-              {notes.keyDecisions.length === 0 ? (
-                <div className="rounded-lg border border-dashed border-border bg-muted/20 p-3 text-xs text-muted-foreground">
-                  No key decisions recorded yet.
-                </div>
-              ) : (
-                <ul className="space-y-2">
-                  {notes.keyDecisions.map((d, i) => (
-                    <li
-                      key={i}
-                      className="flex items-start gap-2.5 rounded-lg border border-border bg-muted/35 p-3 text-sm text-foreground/90"
-                    >
-                      <CheckCircle2 className="h-4 w-4 text-emerald-500 mt-0.5 shrink-0" />
-                      <span>{d}</span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-
-            <div>
-              <div className="flex items-center justify-between mb-2">
-                <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                  Action Items (1-Click Sync)
-                </h3>
-                <span className="text-xs font-mono text-muted-foreground">Auto-extracted</span>
-              </div>
-              {notes.actionItems.length === 0 ? (
-                <div className="rounded-lg border border-dashed border-border bg-muted/20 p-3 text-xs text-muted-foreground">
-                  Action items will appear here once extracted by Copilot.
-                </div>
-              ) : (
-                <div className="space-y-2.5">
-                  {notes.actionItems.map((item) => {
-                    const pushed = isMeetingActionPushed(pushedActions, meetingId, item.id);
-                    return (
-                      <div
-                        key={item.id}
-                        data-meeting-action-id={item.id}
-                        data-meeting-action-highlighted={
-                          highlighted?.actionItemId === item.id ? 'true' : undefined
-                        }
-                        tabIndex={-1}
-                        className={cn(
-                          'rounded-lg border bg-background/60 p-3.5 space-y-2.5 outline-none',
-                          highlighted?.actionItemId === item.id
-                            ? 'border-primary/60 ring-2 ring-primary/25'
-                            : 'border-border',
-                        )}
-                      >
-                        <p className="text-sm font-medium text-foreground leading-snug">
-                          {item.title}
-                        </p>
-                        <MeetingActionWork
-                          meetingId={meetingId}
-                          meetingTitle={meetingTitle}
-                          projectId={notes.projectId}
-                          action={item}
-                          isGuest={isGuest}
-                          pushed={pushed}
-                          onPushed={() => markMeetingActionPushed(meetingId, item.id)}
-                          getUserById={getUserById}
-                        />
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          </>
-        ) : (
-          <div className="space-y-3.5">
-            <div className="rounded-md bg-muted/40 border border-border px-3 py-2 text-xs text-muted-foreground">
-              Speaker-tagged transcript synced with verified Achilles accounts.
-            </div>
-            {notes.transcript.length === 0 ? (
-              <div className="rounded-lg border border-dashed border-border bg-muted/20 p-4 text-xs text-muted-foreground text-center">
-                No transcript entries recorded yet.
-              </div>
+            <h3 className={`${HEADING} mt-6`}>Decisions</h3>
+            {notes.keyDecisions.length === 0 ? (
+              <p className="text-sm text-muted-foreground">No decisions recorded yet.</p>
             ) : (
-              notes.transcript.map((entry) => {
-                const speaker = getUserById(entry.speakerId);
-                return (
-                  <div key={entry.id} className="flex items-start gap-2.5">
-                    <UserAvatar user={speaker} size="sm" />
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className="text-sm font-semibold text-foreground">
-                          {speaker.name}
-                        </span>
-                        <span className="text-xs font-mono text-muted-foreground tabular-nums">
-                          {entry.timestamp}
-                        </span>
-                      </div>
-                      <p className="mt-0.5 text-sm text-foreground/85 leading-relaxed">
-                        {entry.text}
-                      </p>
-                    </div>
-                  </div>
-                );
-              })
+              <ul className="space-y-2.5">
+                {notes.keyDecisions.map((d, i) => (
+                  <li key={i} className="flex items-start gap-2.5 text-sm leading-snug text-foreground/90">
+                    <CheckCircle2 aria-hidden className="mt-px h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                    <span>{d}</span>
+                  </li>
+                ))}
+              </ul>
             )}
+
+            <h3 className={`${HEADING} mt-6`}>Action items</h3>
+            {notes.actionItems.length === 0 ? (
+              <p className="text-sm text-muted-foreground">Action items show here once Copilot finds them.</p>
+            ) : (
+              <ul className="-mx-2">
+                {notes.actionItems.map((item) => {
+                  const isHighlighted = highlighted?.actionItemId === item.id;
+                  return (
+                    <li
+                      key={item.id}
+                      data-meeting-action-id={item.id}
+                      data-meeting-action-highlighted={isHighlighted ? 'true' : undefined}
+                      tabIndex={-1}
+                      className={cn(
+                        'space-y-1.5 rounded-lg px-2 py-2 outline-none hover:bg-muted/60',
+                        isHighlighted && 'ring-2 ring-primary/40',
+                      )}
+                    >
+                      <p className="text-sm font-medium leading-snug text-foreground">{item.title}</p>
+                      <MeetingActionWork
+                        meetingId={meetingId}
+                        meetingTitle={meetingTitle}
+                        projectId={notes.projectId}
+                        action={item}
+                        isGuest={isGuest}
+                        pushed={isMeetingActionPushed(pushedActions, meetingId, item.id)}
+                        onPushed={() => markMeetingActionPushed(meetingId, item.id)}
+                        getUserById={getUserById}
+                      />
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </>
+        ) : notes.transcript.length === 0 ? (
+          <p className="py-6 text-center text-sm text-muted-foreground">No transcript yet.</p>
+        ) : (
+          <div className="space-y-4">
+            {notes.transcript.map((entry) => {
+              const speaker = getUserById(entry.speakerId);
+              return (
+                <div key={entry.id} className="flex items-start gap-2.5">
+                  <UserAvatar user={speaker} size="sm" />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-baseline gap-2">
+                      <span className="text-sm font-semibold text-foreground">{speaker.name}</span>
+                      <span className="text-xs text-muted-foreground tabular-nums">{entry.timestamp}</span>
+                    </div>
+                    <p className="mt-0.5 text-sm leading-relaxed text-foreground/85">{entry.text}</p>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         )}
       </div>

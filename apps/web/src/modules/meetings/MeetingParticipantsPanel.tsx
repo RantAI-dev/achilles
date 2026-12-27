@@ -72,8 +72,8 @@ export const MeetingParticipantsPanel: React.FC<MeetingParticipantsPanelProps> =
     <div className="space-y-4">
       {isHost && waitingParticipants.length > 0 && (
         <div className="space-y-2">
-          <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-            Lobby ({waitingParticipants.length})
+          <h3 className="text-[13px] font-semibold text-foreground">
+            Waiting to join ({waitingParticipants.length})
           </h3>
           <div className="space-y-2">
             {waitingParticipants.map((p) => {
@@ -81,7 +81,7 @@ export const MeetingParticipantsPanel: React.FC<MeetingParticipantsPanelProps> =
               return (
                 <div
                   key={p.userId}
-                  className="flex items-center justify-between gap-2 rounded-lg border border-border bg-muted/35 p-2.5"
+                  className="flex items-center justify-between gap-2 rounded-lg bg-muted/60 px-2 py-2"
                 >
                   <div className="flex items-center gap-2 min-w-0">
                     <UserAvatar user={user} size="sm" />
@@ -124,7 +124,7 @@ export const MeetingParticipantsPanel: React.FC<MeetingParticipantsPanelProps> =
       )}
 
       <div className="space-y-2">
-        <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+        <h3 className="text-[13px] font-semibold text-foreground">
           Participants ({rosterParticipants.length})
         </h3>
         {showAddButton && (
@@ -136,7 +136,7 @@ export const MeetingParticipantsPanel: React.FC<MeetingParticipantsPanelProps> =
           </div>
         )}
         {showCalendarHint && (
-          <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-muted/35 p-2.5">
+          <div className="flex items-center justify-between gap-2">
             <p className="text-xs text-muted-foreground">Add people from the calendar event</p>
             {onOpenCalendarEvent && (
               <Button type="button" variant="ghost" size="sm" onClick={onOpenCalendarEvent}>
@@ -145,7 +145,7 @@ export const MeetingParticipantsPanel: React.FC<MeetingParticipantsPanelProps> =
             )}
           </div>
         )}
-        <div className="space-y-2">
+        <div className="-mx-2">
           {rosterParticipants.map((p) => {
             const user = getUserById(p.userId);
             const isParticipantHost = p.userId === meeting.hostId;
@@ -154,7 +154,7 @@ export const MeetingParticipantsPanel: React.FC<MeetingParticipantsPanelProps> =
             return (
               <div
                 key={p.userId}
-                className="flex items-center justify-between gap-2 rounded-lg border border-border bg-background/60 p-2.5"
+                className="flex items-center justify-between gap-2 rounded-lg px-2 py-2 transition-colors duration-150 hover:bg-muted/60"
               >
                 <div className="flex items-center gap-2 min-w-0">
                   <UserAvatar user={user} size="sm" />

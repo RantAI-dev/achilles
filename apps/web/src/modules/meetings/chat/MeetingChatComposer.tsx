@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { Send } from 'lucide-react';
+import { ArrowUp } from 'lucide-react';
 import { Button } from '../../../components/ui/button';
 import { clearDraft, setDraftText, useConversationDraft } from '../../chat/state/composerDrafts';
 import {
@@ -73,9 +73,12 @@ export const MeetingChatComposer: React.FC<MeetingChatComposerProps> = ({
         e.preventDefault();
         submit();
       }}
-      className="shrink-0 border-t border-border bg-card p-3"
+      className="shrink-0 bg-card px-3 pb-3 pt-1"
     >
-      <div className="rounded-lg border border-input bg-background px-2.5 py-1.5 focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/15">
+      {/* The counter shows only near the limit; Enter sends, as in Chat. */}
+      {counter && <p className="mb-1 px-3 text-right text-xs text-muted-foreground tabular-nums">{counter}</p>}
+      {/* The Chat composer's pill: grey, no border, a round send button inside on the right. */}
+      <div className="flex items-end gap-1 rounded-[22px] bg-muted p-1 pl-3">
         <textarea
           ref={setTextareaRef}
           data-meeting-chat-composer
@@ -86,17 +89,17 @@ export const MeetingChatComposer: React.FC<MeetingChatComposerProps> = ({
           placeholder="Message"
           aria-label="Message"
           rows={1}
-          className="max-h-[116px] w-full resize-none bg-transparent text-sm leading-5 text-foreground placeholder:text-muted-foreground read-only:opacity-60 focus:outline-none"
+          className="block max-h-[116px] min-w-0 flex-1 resize-none bg-transparent py-1.5 text-sm leading-5 text-foreground placeholder:text-muted-foreground read-only:opacity-60 focus:outline-none"
         />
-        <div className="mt-1 flex items-center justify-between gap-2">
-          <span className="text-xs text-muted-foreground tabular-nums">
-            {counter ?? <span className="hidden sm:inline">Press Enter to send</span>}
-          </span>
-          <Button type="submit" size="sm" disabled={!canSend} aria-label="Send message">
-            <Send className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Send</span>
-          </Button>
-        </div>
+        <Button
+          type="submit"
+          size="iconSm"
+          disabled={!canSend}
+          aria-label="Send message"
+          className="shrink-0 rounded-full disabled:opacity-30"
+        >
+          <ArrowUp className="h-[18px] w-[18px]" aria-hidden="true" />
+        </Button>
       </div>
     </form>
   );
