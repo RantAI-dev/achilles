@@ -631,6 +631,9 @@ describe('Server Work item resources', () => {
     expect(await screen.findByRole('button', { name: 'Preview spec.txt' })).toBeTruthy();
     expect(initCalls).toBe(1);
     expect(linkAttempts).toBe(2);
+    // The linked file is one row, not a finished upload as well.
+    expect(screen.queryByRole('button', { name: 'Dismiss upload of spec.txt' }) === null).toBe(true);
+    expect(screen.getByText('spec.txt uploaded and linked').getAttribute('role')).toBe('status');
   }, 20000);
 
   it('shows a linked file the viewer cannot open as locked without its name', async () => {
