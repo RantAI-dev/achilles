@@ -1,6 +1,7 @@
 import React from 'react';
 import { ArrowRight, CheckCircle2, Lock, Sparkles } from 'lucide-react';
 import { Checkbox } from '../../components/ui/checkbox';
+import { LoadMoreFooter } from '../../components/ui/LoadMoreFooter';
 import { Tooltip } from '../../components/ui/tooltip';
 import { cn } from '../../lib/cn';
 import { formatTaskDueDate, isTaskDueToday, isTaskOverdue } from '../../lib/taskDates';
@@ -142,16 +143,16 @@ export const HomeWorkRail: React.FC<{
           );
         })
       )}
-      {work.status === 'ready' && work.hasNextPage ? (
-        <div className="px-3.5 py-2 bg-muted/20 text-xs text-muted-foreground">
-          <button
-            type="button"
-            onClick={work.fetchNextPage}
-            disabled={work.isFetchingNextPage}
-            className="font-medium text-primary hover:underline disabled:opacity-60 cursor-pointer"
-          >
-            {work.isFetchingNextPage ? 'Loading…' : 'Load more'}
-          </button>
+      {work.status === 'ready' && (work.hasNextPage || Boolean(work.nextPageError)) ? (
+        <div className="px-3.5 py-2 bg-muted/20">
+          <LoadMoreFooter
+            hasNextPage={work.hasNextPage}
+            loadingMore={work.isFetchingNextPage}
+            error={work.nextPageError}
+            errorMessage="Couldn’t load more work."
+            onLoadMore={work.fetchNextPage}
+            className="pt-0"
+          />
         </div>
       ) : null}
       {work.status === 'ready' && work.hiddenCount > 0 ? (

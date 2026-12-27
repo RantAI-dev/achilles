@@ -168,4 +168,39 @@ describe('ServerRequests list states and isolation', () => {
     expect(screen.getByRole('button', { name: 'Request changes' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Decline request' })).toBeTruthy();
   });
+
+  it('keeps loaded requests when Load more fails and retries with Try again', async () => {
+    const first = requestFixture({
+      id: '0193b2c4-7a1e-7c3f-9d2a-5e8f1b6c4630',
+      requestNumber: 'REQ-201',
+      title: 'First loaded request',
+    });
+    const second = requestFixture({
+      id: '0193b2c4-7a1e-7c3f-9d2a-5e8f1b6c4631',
+      requestNumber: 'REQ-202',
+      title: 'Second loaded request',
+    });
+    let failSecond = true;
+    const routes: Record<string, (body: unknown) => Response | Promise<Response>> = {
+      ...baseRoutes(),
+      'GET /v1/requests?queue=inbox': () => Response.json({ data: [first], nextCursor: 'cursor-2' }),
+      'GET /v1/requests?queue=inbox&cursor=cursor-2': () =>
+        failSecond ? envelope(500, 'internal') : page([second]),
+    };
+    const { runtime } = scriptedRuntime(routes, { migrated: ['approvals', 'tasks', 'contacts'] });
+    runtime.setCapabilities(['approvals', 'tasks', 'contacts']);
+    mountRequests(runtime);
+
+    expect(await screen.findByText('First loaded request')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
+    const retry = await screen.findByRole('button', { name: 'Try again' });
+    expect(screen.getByText('First loaded request')).toBeTruthy();
+    expect(screen.getByRole('alert')).toBeTruthy();
+
+    failSecond = false;
+    fireEvent.click(retry);
+    expect(await screen.findByText('Second loaded request')).toBeTruthy();
+    expect(screen.getByText('First loaded request')).toBeTruthy();
+    expectAbsent(screen.queryByRole('button', { name: 'Try again' }));
+  });
 });
