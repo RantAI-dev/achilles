@@ -609,24 +609,29 @@ impl StorageQuotaContributor<PgConnection> for WorkQuotaContributor {
         org_id: Uuid,
     ) -> BoxFuture<'a, std::result::Result<u64, StorageHookError>> {
         Box::pin(async move {
-            use sqlx::Connection as _;
-
-            // `work_item_images` enforces RLS on `achilles.work_org`. A nested transaction
-            // (savepoint inside an active transaction, real transaction outside one) lets us
-            // use transaction-local `set_config(..., true)` so cancellation never leaks across
-            // pooled requests.
-            let mut tx = conn.begin().await.map_err(hook_failure)?;
+            // `work_item_images` enforces RLS on `achilles.work_org`. The trait runs inside the
+            // caller's transaction, so set it transaction-local and restore the prior value on
+            // success; on an error the caller rolls the transaction back.
+            let previous: Option<String> =
+                sqlx::query_scalar("SELECT current_setting('achilles.work_org', true)")
+                    .fetch_one(&mut *conn)
+                    .await
+                    .map_err(hook_failure)?;
             sqlx::query("SELECT set_config('achilles.work_org', $1, true)")
                 .bind(org_id.to_string())
-                .execute(&mut *tx)
+                .execute(&mut *conn)
                 .await
                 .map_err(hook_failure)?;
             let used: i64 = sqlx::query_scalar(USED_BYTES_SQL)
                 .bind(org_id)
-                .fetch_one(&mut *tx)
+                .fetch_one(&mut *conn)
                 .await
                 .map_err(hook_failure)?;
-            tx.rollback().await.map_err(hook_failure)?;
+            sqlx::query("SELECT set_config('achilles.work_org', $1, true)")
+                .bind(previous.as_deref().unwrap_or(""))
+                .execute(&mut *conn)
+                .await
+                .map_err(hook_failure)?;
             u64::try_from(used).map_err(|_| StorageHookError {
                 hook: HOOK,
                 message: "negative byte total".to_owned(),
