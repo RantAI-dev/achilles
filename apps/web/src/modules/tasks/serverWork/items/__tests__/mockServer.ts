@@ -58,6 +58,7 @@ export function createMockServer(options: MockServerOptions = {}) {
     capabilities: ['tasks', 'contacts'],
     isStorageConfigured: false,
     maxUploadBytes: null,
+    maxMultipartUploadBytes: null,
   };
   const fixtures = createFixtures();
   const { directory, teamRows, projects, products, comments, history } = fixtures;
