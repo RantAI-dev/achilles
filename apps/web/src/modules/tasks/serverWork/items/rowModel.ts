@@ -282,7 +282,7 @@ export function buildQueryData(
         feature: facetFeatures.map((choice) => choice.value),
         sprint: facetSprints.map((choice) => choice.value),
         team: item.teamId ?? null,
-        assignee: item.assigneeId,
+        assignee: item.assigneeId ?? null,
         reporter: item.reporterId,
         parent: item.parentId ?? null,
         status: normalizeStatus(item.category),

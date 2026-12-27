@@ -38,7 +38,7 @@ export function initialCreateDraft(
     projectId: defaults?.projectId !== undefined ? defaults.projectId : context.projectId ?? '',
     parentId: defaults?.parentId ?? '',
     teamId: defaults?.teamId !== undefined ? defaults.teamId : context.teamId ?? '',
-    assigneeId: defaults?.assigneeId ?? currentUserId,
+    assigneeId: defaults?.assigneeId !== undefined ? (defaults.assigneeId ?? '') : currentUserId,
     priority: 'medium',
     startOn: '',
     dueOn: defaults?.dueOn ?? '',
@@ -116,9 +116,6 @@ export function buildCreateWorkBody(
   if (checklist.length > 100) {
     return { ok: false, error: 'Use at most 100 checklist steps.' };
   }
-  if (!draft.assigneeId) {
-    return { ok: false, error: 'Choose an assignee.' };
-  }
   const customResult = validateCustomFields({}, draft.custom, draft.typeKey);
   if (!customResult.ok) {
     return { ok: false, error: customResult.error ?? 'Check the custom fields.' };
@@ -131,7 +128,7 @@ export function buildCreateWorkBody(
       projectId: draft.projectId || null,
       parentId: draft.parentId || null,
       teamId: draft.teamId || null,
-      assigneeId: draft.assigneeId,
+      assigneeId: draft.assigneeId || null,
       priority: draft.priority,
       startOn: draft.startOn || null,
       dueOn: draft.dueOn || null,

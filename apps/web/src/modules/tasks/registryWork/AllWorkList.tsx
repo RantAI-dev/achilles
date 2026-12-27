@@ -62,7 +62,7 @@ export interface WorkRowContext {
 /** One demo item as every work list draws it. */
 export function workTableRow(task: TaskItem, { allItems, projects, teams, getUser, customTypes }: WorkRowContext): OutlineItem {
   const parent = parentOf(task, allItems);
-  const user = getUser(task.assigneeId);
+  const user = task.assigneeId ? getUser(task.assigneeId) : null;
   const readiness = readinessOf(task, allItems);
   const done = task.completed || task.status === 'done';
   const team = teams.find((row) => row.id === task.teamId);
@@ -81,7 +81,7 @@ export function workTableRow(task: TaskItem, { allItems, projects, teams, getUse
     status: { label: stageLabel(task, customTypes), tone: STATUS_TONE_CLASS[task.status] },
     blockedReason: !done && readiness.startsWith('Blocked') ? readiness : undefined,
     priority: task.priority,
-    person: task.assigneeId ? { name: user.name, avatar: <UserAvatar user={user} size="xs" /> } : undefined,
+    person: user ? { name: user.name, avatar: <UserAvatar user={user} size="xs" /> } : undefined,
     due: task.dueDate ? formatTaskDueDate(task.dueDate, { completed: task.completed, status: task.status }) : undefined,
     late: isTaskOverdue(task.dueDate, task.completed, task.status),
     progress: progressOf(task, allItems),

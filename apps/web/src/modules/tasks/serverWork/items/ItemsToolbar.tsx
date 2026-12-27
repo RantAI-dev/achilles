@@ -84,8 +84,11 @@ function filterCaptions(filters: WorkFilterState, context: WorkListContext, proj
     rows.push({ key: 'teamId', caption });
   }
   if (filters.assigneeId && !context.mine) {
-    const person = people.find((row) => row.id === filters.assigneeId);
-    rows.push({ key: 'assigneeId', caption: `Assignee: ${person?.name ?? 'Selected'}` });
+    const caption =
+      filters.assigneeId === '__none__'
+        ? 'Unassigned'
+        : `Assignee: ${people.find((row) => row.id === filters.assigneeId)?.name ?? 'Selected'}`;
+    rows.push({ key: 'assigneeId', caption });
   }
   if (filters.typeKey) rows.push({ key: 'typeKey', caption: `Type: ${typeLabel(filters.typeKey)}` });
   if (filters.category) rows.push({ key: 'category', caption: `Status: ${filters.category === 'open' ? 'Open work' : statusLabel('task', filters.category)}` });

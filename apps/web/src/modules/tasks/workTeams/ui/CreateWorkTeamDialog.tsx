@@ -21,7 +21,7 @@ interface CreateWorkTeamDialogProps {
   defaultContext?: ContextKey | null;
   workTeams: WorkTeams;
   /** When opened from a task, confirm the assignee joins and assign the task after save. */
-  assignTask?: { id: string; key?: string; title: string; assigneeId: string };
+  assignTask?: { id: string; key?: string; title: string; assigneeId: string | null };
 }
 
 /**

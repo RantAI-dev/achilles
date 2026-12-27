@@ -46,7 +46,7 @@ function validateApiDraft(
   if (draft.projectId && !projects.some((project) => project.id === draft.projectId)) {
     return 'Choose an active project you can read, or No project.';
   }
-  if (!draft.assigneeId || !people.some((person) => person.id === draft.assigneeId)) {
+  if (draft.assigneeId && !people.some((person) => person.id === draft.assigneeId)) {
     return 'Choose an active assignee.';
   }
   if (draft.dueDate && !isIsoDate(draft.dueDate)) return 'Choose a valid due date.';
@@ -59,9 +59,15 @@ function apiAudienceNote(
   assignee: WorkAssigneeOption | undefined,
   actorId: string
 ): string {
-  const assigneePart = assignee && assignee.id !== actorId ? ` Assigned to ${assignee.name}.` : '';
+  const assigneePart = !assignee
+    ? ' Unassigned.'
+    : assignee.id !== actorId
+      ? ` Assigned to ${assignee.name}.`
+      : '';
   if (!projectId) {
-    return `Personal work · visible to the assignee, reporter and admins.${assigneePart}`;
+    return assignee
+      ? `Personal work · visible to the assignee, reporter and admins.${assigneePart}`
+      : `Personal work · visible to the reporter and admins.${assigneePart}`;
   }
   const project = projects.find((row) => row.id === projectId);
   if (!project) return `Project work · project members can see it.${assigneePart}`;
@@ -124,11 +130,14 @@ export const WorkCreateDialog: React.FC<WorkCreateDialogProps> = ({
         ? raw.projectId
         : null;
     const options = peopleFor(projectId);
-    const assigneeId = options.some((option) => option.id === raw.assigneeId)
-      ? raw.assigneeId
-      : options.some((option) => option.id === currentUser.id)
-        ? currentUser.id
-        : options[0]?.id ?? currentUser.id;
+    const assigneeId =
+      raw.assigneeId === null
+        ? null
+        : options.some((option) => option.id === raw.assigneeId)
+          ? raw.assigneeId
+          : options.some((option) => option.id === currentUser.id)
+            ? currentUser.id
+            : options[0]?.id ?? currentUser.id;
     return {
       title: raw.title.slice(0, TITLE_MAX),
       projectId,
@@ -278,13 +287,14 @@ export const WorkCreateDialog: React.FC<WorkCreateDialogProps> = ({
               <label className="block text-xs font-medium text-muted-foreground">
                 Assignee
                 <select
-                  value={draft.assigneeId}
+                  value={draft.assigneeId ?? ''}
                   onChange={(event) => {
-                    setDraft((current) => ({ ...current, assigneeId: event.target.value }));
+                    setDraft((current) => ({ ...current, assigneeId: event.target.value || null }));
                     setError(null);
                   }}
                   className="mt-1 h-10 w-full rounded-md border border-border bg-background px-3 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/40 max-md:h-11"
                 >
+                  <option value="">Unassigned</option>
                   {assignees.map((user) => (
                     <option key={user.id} value={user.id}>
                       {user.name}

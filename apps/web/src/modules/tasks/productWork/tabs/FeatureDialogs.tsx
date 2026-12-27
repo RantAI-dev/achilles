@@ -37,7 +37,7 @@ export const TaskRow: React.FC<{
     <WorkStatusBadge item={task} />
     {project && <span className="hidden max-w-24 truncate text-[11px] text-muted-foreground md:inline">{project.name}</span>}
     <span className="hidden max-w-24 truncate text-[11px] text-muted-foreground lg:inline">
-      {getUser(task.assigneeId).name}
+      {task.assigneeId ? getUser(task.assigneeId).name : 'Unassigned'}
     </span>
   </button>
 );
@@ -109,7 +109,7 @@ export const LinkWorkDialog: React.FC<TabBase & {
                       {item.projectId && projectMap.get(item.projectId)?.name
                         ? projectMap.get(item.projectId)!.name
                         : 'No project'}{' '}
-                      · {getUser(item.assigneeId).name}
+                      · {item.assigneeId ? getUser(item.assigneeId).name : 'Unassigned'}
                     </span>
                   </label>
                 </div>

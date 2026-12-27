@@ -6,6 +6,7 @@ import { cn } from '../../lib/cn';
 import { formatTaskDueDate, isTaskOverdue } from '../../lib/taskDates';
 import type { TaskItem, TaskStatus, UserProfile } from '../../types/achilles';
 import { PriorityIcon, PRIORITY_TEXT, ptsText, STATUS_TEXT, STATUS_TONE_CLASS, StatusIcon, TypeIcon } from './taskVisuals';
+import { UnassignedAvatar } from './UnassignedMark';
 
 const COLUMNS: TaskStatus[] = ['todo', 'in_progress', 'in_review', 'done'];
 const DRAG_TYPE = 'application/x-achilles-task';
@@ -40,7 +41,7 @@ const Meta: React.FC<{ icon: React.ReactNode; children: React.ReactNode; label: 
 const BoardCard: React.FC<{
   task: TaskItem;
   epic?: TaskItem;
-  assignee: UserProfile;
+  assignee: UserProfile | null;
   selected: boolean;
   dragging: boolean;
   onOpen: () => void;
@@ -111,9 +112,15 @@ const BoardCard: React.FC<{
             </Meta>
           )}
           {task.storyPoints !== undefined && <span className="text-xs tabular-nums text-fg-3">{ptsText(task.storyPoints)}</span>}
-          <span className="ml-auto inline-flex" aria-label={`Assigned to ${assignee.name}`}>
-            <UserAvatar user={assignee} size="xs" />
-          </span>
+          {assignee ? (
+            <span className="ml-auto inline-flex" aria-label={`Assigned to ${assignee.name}`}>
+              <UserAvatar user={assignee} size="xs" />
+            </span>
+          ) : (
+            <span className="ml-auto inline-flex">
+              <UnassignedAvatar size="xs" />
+            </span>
+          )}
         </span>
       </button>
       {step && (
@@ -195,7 +202,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({ tasks, getUser, epicsById,
                   key={task.id}
                   task={task}
                   epic={task.epicId ? epicsById.get(task.epicId) : undefined}
-                  assignee={getUser(task.assigneeId)}
+                  assignee={task.assigneeId ? getUser(task.assigneeId) : null}
                   selected={selectedId === task.id}
                   dragging={dragId === task.id}
                   onOpen={() => onOpen(task.id)}

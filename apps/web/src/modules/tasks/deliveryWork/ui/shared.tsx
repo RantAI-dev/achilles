@@ -5,6 +5,7 @@ import { Dialog, DialogContent } from '../../../../components/ui/dialog';
 import { UserAvatar } from '../../../../components/ui/UserAvatar';
 import { cn } from '../../../../lib/cn';
 import type { UserProfile } from '../../../../types/achilles';
+import { UnassignedAvatar } from '../../UnassignedMark';
 import type { ProjectHealth } from '../health';
 
 export const inputClass =
@@ -162,7 +163,7 @@ export const AvatarName: React.FC<{ user?: UserProfile; fallback?: string; size?
   size = 'sm',
 }) => (
   <span className="inline-flex min-w-0 items-center gap-2 text-[13px] text-fg-2">
-    {user ? <UserAvatar user={user} size={size} /> : <span className="h-7 w-7 shrink-0 rounded-full bg-muted" aria-hidden="true" />}
+    {user ? <UserAvatar user={user} size={size} /> : <UnassignedAvatar size={size === 'md' ? 'sm' : size} srLabel={false} />}
     <span className="truncate">{user?.name ?? fallback}</span>
   </span>
 );

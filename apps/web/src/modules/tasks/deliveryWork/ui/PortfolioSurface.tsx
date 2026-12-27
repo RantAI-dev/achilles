@@ -449,7 +449,7 @@ const WorkloadView: React.FC<{
                 >
                   <span className="tabular-nums text-xs text-fg-3">{item.key ?? item.id}</span>
                   <span className="min-w-0 flex-1 truncate text-foreground">{item.title}</span>
-                  <AvatarName user={undefined} fallback={userById.get(item.assigneeId)?.name ?? 'Unassigned'} size="xs" />
+                  <AvatarName user={item.assigneeId ? userById.get(item.assigneeId) : undefined} fallback="Unassigned" size="xs" />
                 </button>
               ))
             )}

@@ -279,7 +279,7 @@ export function parseCopilotCommand(raw: string, ctx: ParseContext): ParsedCopil
         draft: {
           title: parsed.draft.title,
           projectId: parsed.draft.projectId ?? null,
-          assigneeId: parsed.draft.assigneeId,
+          assigneeId: parsed.draft.assigneeId ?? ctx.actor.id,
           dueOn: parsed.draft.dueDate ?? null,
           priority: parsed.draft.priority,
         },

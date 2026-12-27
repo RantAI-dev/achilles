@@ -73,7 +73,7 @@ export const AllWorkTab: React.FC<
           ISSUE_TYPE_LABEL[row.task.issueType ?? 'task'],
           TASK_STATUS_LABEL[row.task.status],
           project?.name ?? '',
-          getUser(row.task.assigneeId).name,
+          row.task.assigneeId ? getUser(row.task.assigneeId).name : 'Unassigned',
         ]
           .join(' ')
           .toLowerCase()
@@ -249,7 +249,7 @@ export const AllWorkTab: React.FC<
               issueType: input.issueType,
               priority: input.priority,
               projectId: input.projectId || undefined,
-              assigneeId: input.assigneeId,
+              assigneeId: input.assigneeId || null,
               dueDate: input.dueDate || undefined,
               status: 'todo',
               notes: input.notes,
@@ -336,7 +336,10 @@ const CreateWorkDialog: React.FC<{
               label="Assignee"
               value={assigneeId}
               onChange={setAssigneeId}
-              options={activeUsers.map((user) => ({ value: user.id, label: user.name }))}
+              options={[
+                { value: '', label: 'Unassigned' },
+                ...activeUsers.map((user) => ({ value: user.id, label: user.name })),
+              ]}
             />
             <TextField label="Due date" type="date" value={dueDate} onChange={setDueDate} />
           </div>

@@ -81,7 +81,7 @@ export const ApprovalDialog: React.FC<{
 
 export interface ItemEditPatch {
   title: string;
-  assigneeId: string;
+  assigneeId: string | null;
   startDate: string;
   dueDate: string;
   priority: TaskPriority;
@@ -109,7 +109,7 @@ export const ItemEditDialog: React.FC<{
     if (!open || !item) return;
     setDraft({
       title: item.title,
-      assigneeId: item.assigneeId,
+      assigneeId: item.assigneeId ?? null,
       startDate: item.startDate ?? '',
       dueDate: item.dueDate ?? '',
       priority: item.priority,
@@ -170,9 +170,10 @@ export const ItemEditDialog: React.FC<{
             <select
               id="item-assignee"
               className={selectClass}
-              value={draft.assigneeId}
-              onChange={(event) => setDraft((d) => ({ ...d, assigneeId: event.target.value }))}
+              value={draft.assigneeId ?? ''}
+              onChange={(event) => setDraft((d) => ({ ...d, assigneeId: event.target.value || null }))}
             >
+              <option value="">Unassigned</option>
               {assignable.map((user) => (
                 <option key={user.id} value={user.id}>
                   {user.name}
@@ -281,7 +282,7 @@ export interface AddWorkPayload {
   priority: TaskPriority;
   startDate: string;
   dueDate: string;
-  assigneeId: string;
+  assigneeId: string | null;
   teamId: string;
   parentId: string;
 }
@@ -426,9 +427,10 @@ export const AddWorkDialog: React.FC<{
             <select
               id="work-assignee"
               className={selectClass}
-              value={draft.assigneeId}
-              onChange={(event) => setDraft((d) => ({ ...d, assigneeId: event.target.value }))}
+              value={draft.assigneeId ?? ''}
+              onChange={(event) => setDraft((d) => ({ ...d, assigneeId: event.target.value || null }))}
             >
+              <option value="">Unassigned</option>
               {assignable.map((user) => (
                 <option key={user.id} value={user.id}>
                   {user.name}

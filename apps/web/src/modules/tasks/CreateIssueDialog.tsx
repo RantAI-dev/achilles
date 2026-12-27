@@ -39,7 +39,7 @@ export interface CreatedIssueInput {
   notes?: string;
   status: TaskStatus;
   priority: TaskPriority;
-  assigneeId: string;
+  assigneeId: string | null;
   projectId?: string;
   sprintId?: string;
   epicId?: string;
@@ -106,7 +106,7 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
       notes: draft.notes.trim() || undefined,
       status: draft.type === 'epic' ? (draft.status === 'backlog' ? 'todo' : draft.status) : draft.status,
       priority: draft.priority,
-      assigneeId: draft.assigneeId,
+      assigneeId: draft.assigneeId === '__unassigned__' ? null : draft.assigneeId,
       projectId: draft.projectId === '__none__' ? undefined : draft.projectId,
       sprintId: draft.type === 'epic' || draft.sprintId === '__backlog__' ? undefined : draft.sprintId,
       epicId: draft.type === 'epic' || draft.epicId === '__none__' ? undefined : draft.epicId,
@@ -194,7 +194,17 @@ export const CreateIssueDialog: React.FC<CreateIssueDialogProps> = ({
 
               <div className="space-y-1.5">
                 <span className="text-xs font-medium text-muted-foreground block">Assignee</span>
-                <Select value={draft.assigneeId} onValueChange={(assigneeId) => patch({ assigneeId })} options={assigneeOptions} aria-label="Assignee" className="w-full" />
+                <Select
+                  value={draft.assigneeId || '__unassigned__'}
+                  onValueChange={(assigneeId) => patch({ assigneeId })}
+                  options={
+                    assigneeOptions.some((o) => o.value === '__unassigned__')
+                      ? assigneeOptions
+                      : [{ value: '__unassigned__', label: 'Unassigned' }, ...assigneeOptions]
+                  }
+                  aria-label="Assignee"
+                  className="w-full"
+                />
               </div>
 
               {showTeam && (

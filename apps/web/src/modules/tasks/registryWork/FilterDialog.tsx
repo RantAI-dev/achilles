@@ -107,6 +107,7 @@ export const FilterDialog: React.FC<FilterDialogProps> = ({
               <span>Assignee</span>
               <select value={filters.assignee} onChange={(event) => set('assignee', event.target.value)} className={inputClass}>
                 <option value="">Anyone</option>
+                <option value="__none__">Unassigned</option>
                 {users.map((user) => (
                   <option key={user.id} value={user.id}>
                     {user.name}

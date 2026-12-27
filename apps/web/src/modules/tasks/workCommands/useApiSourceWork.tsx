@@ -354,12 +354,19 @@ export function useApiSourceWork(options: ApiSourceWorkOptions) {
           : options.defaultProjectId ?? null;
       const visible = rawProject && projectRows.some((row) => row.id === rawProject && row.state !== 'archived');
       const rawAssignee =
-        overrides?.assigneeId ?? options.defaultAssigneeId ?? app.currentUser.id;
-      const assigneeId = people.some((person) => person.id === rawAssignee)
-        ? rawAssignee
-        : people.some((person) => person.id === app.currentUser.id)
-          ? app.currentUser.id
-          : people[0]?.id ?? app.currentUser.id;
+        overrides && 'assigneeId' in overrides
+          ? overrides.assigneeId ?? null
+          : options.defaultAssigneeId !== undefined
+            ? options.defaultAssigneeId
+            : app.currentUser.id;
+      const assigneeId =
+        rawAssignee === null
+          ? null
+          : people.some((person) => person.id === rawAssignee)
+            ? rawAssignee
+            : people.some((person) => person.id === app.currentUser.id)
+              ? app.currentUser.id
+              : people[0]?.id ?? app.currentUser.id;
       const rawDue =
         overrides && 'dueDate' in overrides
           ? overrides.dueDate ?? null
@@ -379,7 +386,10 @@ export function useApiSourceWork(options: ApiSourceWorkOptions) {
     () => ({
       title: (options.defaultTitle ?? '').slice(0, 160),
       projectId: options.defaultProjectId ?? null,
-      assigneeId: options.defaultAssigneeId ?? app.currentUser.id,
+      assigneeId:
+        options.defaultAssigneeId !== undefined
+          ? options.defaultAssigneeId
+          : app.currentUser.id,
       dueDate:
         options.defaultDueDate && isIsoDate(options.defaultDueDate)
           ? options.defaultDueDate
