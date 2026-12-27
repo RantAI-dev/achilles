@@ -21,6 +21,7 @@ import { NewProjectDialog } from '../../modules/tasks/deliveryWork/ui/NewProject
 import { ServerCreateContext } from '../../modules/tasks/serverWork/ServerCreateContext';
 import { canManageProjectCandidate } from '../../modules/tasks/serverWork/contexts/identity';
 import { useServerPicker } from '../../modules/tasks/serverWork/useServerPicker';
+import { useWorkFocusSetter } from '../../modules/tasks/useWorkFocus';
 import { useWorkNavigation } from '../../modules/tasks/workShell/workNavStore';
 import { useWorkSurface } from '../../modules/tasks/workShell/useWorkSurface';
 import { useWorkTeams } from '../../modules/tasks/workTeams/useWorkTeams';
@@ -55,7 +56,8 @@ interface PickerRow {
 export const ProjectScopeMenu: React.FC = () => {
   const app = useAchilles();
   const access = useAccess();
-  const { activeModule, currentUser, teams: orgTeams, projects, setActiveProjectScope } = app;
+  const { activeModule, currentUser, teams: orgTeams, projects } = app;
+  const { setFocus } = useWorkFocusSetter();
   const workDemo = access.canAccess('tasks') && access.route('tasks') === 'demo';
   const accessTeams = useWorkTeams();
   const localNav = useWorkNavigation();
@@ -164,13 +166,7 @@ export const ProjectScopeMenu: React.FC = () => {
   );
 
   const applyFocus = (key: string | null) => {
-    if (server.enabled) {
-      server.nav.setFocus(key as `product:${string}` | `project:${string}` | null);
-    } else if (accessTeams.enabled) {
-      accessTeams.setFocus(key as `product:${string}` | `project:${string}` | null);
-    } else {
-      setActiveProjectScope(key?.startsWith('project:') ? key.slice('project:'.length) : null);
-    }
+    setFocus(key as `product:${string}` | `project:${string}` | null);
   };
 
   const selectFocus = (key: string | null) => {

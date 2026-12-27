@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
-import { canViewProject } from '../../../lib/permissions';
 import { useAchilles } from '../../../store/AchillesContext';
+import { resolveVisibleProjectScope } from '../../../store/resolveProjectScope';
 import { registerStoreReset } from '../../../store/resetRegistry';
 import { createFallbackQueryClient, useFeatureQueryClient } from '../../../api/queries/queryClients';
 import { useWorkScope, snapshotWorkNav, subscribeWorkNav, writeWorkNav } from '../workShell/workNavStore';
@@ -42,16 +42,12 @@ export function useServerNavigation() {
 
   function setFocus(key: ContextKey | null) {
     const nextProjectId = key?.startsWith('project:') ? key.slice(8) : null;
-    const nextScope =
-      nextProjectId &&
-      app.projects.some(
-        (project) =>
-          project.id === nextProjectId &&
-          project.status !== 'archived' &&
-          canViewProject(app.currentUser, project, app.teams),
-      )
-        ? nextProjectId
-        : null;
+    const nextScope = resolveVisibleProjectScope(
+      nextProjectId,
+      app.projects,
+      app.currentUser,
+      app.teams,
+    );
     if (nextScope !== app.activeProjectScope) {
       app.setActiveProjectScope(nextScope);
     }
