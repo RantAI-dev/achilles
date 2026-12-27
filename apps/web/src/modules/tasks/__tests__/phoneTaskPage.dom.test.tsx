@@ -111,6 +111,24 @@ describe('a phone task page in the Tasks module', () => {
     expect(within(taskPage()!).getByRole('button', { name: 'Edit' })).toBeTruthy();
   });
 
+  it('keeps a typed comment when the page closes, for that task only, then empties and announces it once posted', async () => {
+    const { task, row } = await start();
+    fireEvent.click(row());
+    fireEvent.change(commentBox(), { target: { value: 'Looks good' } });
+
+    const other = store.tasks.find((t) => t.projectId === task.projectId && t.id !== task.id)!;
+    act(() => requestOpenWorkItem(other.id));
+    await waitFor(() => expect(taskPage()!.getAttribute('aria-label')).toContain(other.key ?? other.title));
+    expect(commentBox().value).toBe('');
+    act(() => requestOpenWorkItem(task.id));
+    await waitFor(() => expect(commentBox().value).toBe('Looks good'));
+
+    fireEvent.submit(commentBox().form!);
+    await waitFor(() => expect(commentBox().value).toBe(''));
+    expect(within(taskPage()!).getByText('Looks good')).toBeTruthy();
+    expect([...taskPage()!.querySelectorAll('[role="status"]')].some((el) => el.textContent?.includes('Comment posted'))).toBe(true);
+  });
+
   it('takes focus, leaves the module out of reach, and ‹ returns focus to the row', async () => {
     const { row } = await start();
     fireEvent.click(row());
