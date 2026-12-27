@@ -67,7 +67,13 @@ function useInvalidateMeeting() {
   const epoch = useSessionEpoch();
   return (id?: string, detail?: MeetingDetail) => {
     if (id && detail) {
-      queryClient.setQueryData(meetingKeys.detail(epoch, id), detail);
+      // The answer to a change can be older than what the page knows of the recording. Only a fetched meeting or an
+      // event about a recording says what is recorded, so that field stays as it was, and the fetch below renews it.
+      // Without a copy the field is left out, which says nothing, as from a server that does not send it.
+      const { activeRecording: _answered, ...changed } = detail;
+      queryClient.setQueryData<MeetingDetail>(meetingKeys.detail(epoch, id), (before) =>
+        (before && 'activeRecording' in before ? { ...changed, activeRecording: before.activeRecording } : changed) as MeetingDetail
+      );
     }
     return Promise.all([
       queryClient.invalidateQueries({ queryKey: meetingKeys.list(epoch) }),

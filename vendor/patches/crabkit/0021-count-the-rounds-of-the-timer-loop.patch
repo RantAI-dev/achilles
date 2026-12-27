@@ -1,0 +1,79 @@
+diff --git a/crates/rtc/src/tests/timers.rs b/crates/rtc/src/tests/timers.rs
+index a899a70cb..1e6e304ea 100644
+--- a/crates/rtc/src/tests/timers.rs
++++ b/crates/rtc/src/tests/timers.rs
+@@ -1,5 +1,6 @@
+ //! The list of when each connection next wants a timeout.
+ 
++use super::wire::{nets, s};
+ use super::*;
+ use crate::pc::PcId;
+ 
+@@ -85,3 +86,16 @@ fn a_timeout_is_set_again_for_the_same_instant() {
+     e.set_timer(pc, Some(at));
+     assert_eq!(e.take_due(at), Some(pc), "and due again");
+ }
++
++/// The pacer may fill the line with a burst every 5 ms, which takes two rounds. The estimator looks 40
++/// times a second. Nothing asks more often, also when nobody reports and a round trip takes no time.
++#[test]
++fn the_timer_loop_rests_when_a_call_is_quiet() {
++    for mut net in nets() {
++        for second in 0..3 {
++            let rounds = net.rounds(s(1.0));
++            assert!(!rounds.is_empty());
++            assert!(rounds.iter().all(|(_, [paced, other])| *paced < 450 && *other < 100), "second {second}: {rounds:?}");
++        }
++    }
++}
+diff --git a/crates/rtc/src/tests/wire.rs b/crates/rtc/src/tests/wire.rs
+index 76d95e2bf..2744a2717 100644
+--- a/crates/rtc/src/tests/wire.rs
++++ b/crates/rtc/src/tests/wire.rs
+@@ -12,6 +12,7 @@ use str0m::{Candidate, Event, Input, Output, Rtc, RtcConfig};
+ 
+ use super::*;
+ use crate::engine::MediaSocket;
++use crate::pc::PcId;
+ use crate::udp::{TxBatch, bind_media_socket};
+ 
+ const STEP: Duration = Duration::from_millis(20);
+@@ -293,9 +294,37 @@ impl Net {
+         }
+     }
+ 
++    /// When the connections of the servers want a timeout, and what for.
++    fn wanted(&self) -> String {
++        let pcs = self.engines.iter().flat_map(|e| &e.pcs);
++        let wanted = pcs.filter_map(|(id, pc)| Some((id, pc.next_timeout?.saturating_duration_since(self.now), pc.rtc.last_timeout_reason())));
++        format!("{:?}", wanted.collect::<Vec<_>>())
++    }
++
++    /// How often each connection is due in `time`, while the clients send nothing: for its pacer, and
++    /// for all else. The clock moves on, and a sleep takes a millisecond at least, as it does with tokio.
++    pub fn rounds(&mut self, time: Duration) -> Vec<(PcId, [usize; 2])> {
++        let (start, end) = (self.now, self.now + time);
++        self.now = end;
++        let count = |e: &mut Engine| {
++            let (mut now, mut rounds) = (start, std::collections::HashMap::<PcId, [usize; 2]>::new());
++            while let Some(at) = e.next_deadline().filter(|at| *at < end) {
++                now = at.max(now + Duration::from_millis(1));
++                for (id, pc) in e.pcs.iter().filter(|(_, pc)| pc.next_timeout.is_some_and(|at| at <= now)) {
++                    let paced = matches!(pc.rtc.last_timeout_reason(), str0m::Reason::Pacer(_));
++                    rounds.entry(*id).or_default()[usize::from(!paced)] += 1;
++                }
++                e.on_timeout(now);
++            }
++            rounds
++        };
++        self.engines.iter_mut().flat_map(count).collect()
++    }
++
+     /// Everything that is due now, until nothing moves any more.
+     pub fn settle(&mut self) {
+-        loop {
++        for round in 0.. {
++            assert!(round < 10_000, "nothing settles: {}", self.wanted());
+             let mut moved = false;
+             for i in 0..self.clients.len() {
+                 moved |= self.step(i);

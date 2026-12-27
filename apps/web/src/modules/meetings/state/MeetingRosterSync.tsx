@@ -11,13 +11,16 @@ import { meetingKeys, useMeetingQueryClient } from '../../../api/queries/meeting
 import { useRuntime, useSessionEpoch } from '../../../api/RuntimeProvider';
 import { noopWs } from '../../../api/ws';
 import { asRecord } from '../../../lib/frameRecord';
+import { patchRecordingDeletable } from './recordingDeletable';
 import {
   parseMeetingRecordingChangedFrame,
   parseMeetingRecordingDeletedFrame,
   parseMeetingRecordingReadyFrame,
+  parseOlderRecordingReadyFrame,
   type MeetingRecordingChangedFrame,
   type MeetingRecordingDeletedFrame,
 } from './recordingFrame';
+import { noteReconnectHold } from './recordingReconnectHold';
 import {
   frameToMonotonicEntry,
   isRecordingUpdateAtLeastAsNew,
@@ -61,6 +64,8 @@ export function MeetingRosterSync(): null {
   useEffect(() => {
     if (!allowed) return;
     let patchingRecordingDetail = false;
+    // The recording that each cached meeting names, to tell a write that changes it from one that leaves it as it was.
+    const namedIn = new Map<string, string | null>();
 
     const offCache = queryClient.getQueryCache().subscribe((event) => {
       const key = event.query.queryKey;
@@ -76,6 +81,12 @@ export function MeetingRosterSync(): null {
         return;
       }
       const meetingId = key[3];
+      const names = (): boolean => {
+        const named = getActiveRecording(event.query.state.data as WithActiveRecording<MeetingDetail> | undefined)?.id ?? null;
+        const isSame = namedIn.has(meetingId) && namedIn.get(meetingId) === named;
+        namedIn.set(meetingId, named);
+        return !isSame;
+      };
       if (event.type === 'added') {
         if (event.query.state.status === 'success' && !patchingRecordingDetail) {
           markDetailSetData(epoch, meetingId);
@@ -86,10 +97,15 @@ export function MeetingRosterSync(): null {
       if (event.action.type === 'fetch') {
         markDetailFetchStarted(epoch, meetingId);
       } else if (event.action.type === 'success') {
+        const namesAnother = names();
         if (event.action.manual) {
-          if (!patchingRecordingDetail) markDetailSetData(epoch, meetingId);
+          // A write by the page that leaves the recording as it was says nothing about it: the time of the server's
+          // last answer stays. One that changes it has no time at which the server was asked.
+          if (namesAnother && !patchingRecordingDetail) markDetailSetData(epoch, meetingId);
         } else {
-          markDetailFetchSucceeded(epoch, meetingId);
+          const fetched = event.query.state.data as WithActiveRecording<MeetingDetail> | undefined;
+          noteReconnectHold(epoch, meetingId, fetched);
+          markDetailFetchSucceeded(epoch, meetingId, undefined, getActiveRecording(fetched));
         }
       }
     });
@@ -181,6 +197,8 @@ export function MeetingRosterSync(): null {
         }
       }
 
+      // Outside `accepted`: that orders the meeting's active recording, not each listed row.
+      patchRecordingDeletable(queryClient, recordingsKey, frame);
       void queryClient.invalidateQueries({ queryKey: recordingsKey });
       void queryClient.invalidateQueries({ queryKey: detailKey });
     };
@@ -227,7 +245,7 @@ export function MeetingRosterSync(): null {
         applyRecordingChangedFrame(recordingChanged);
         return;
       }
-      const recordingReady = parseMeetingRecordingReadyFrame(frame);
+      const recordingReady = parseMeetingRecordingReadyFrame(frame) ?? parseOlderRecordingReadyFrame(frame);
       if (recordingReady) {
         void queryClient.invalidateQueries({
           queryKey: meetingKeys.recordings(epoch, recordingReady.meetingId),

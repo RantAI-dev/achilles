@@ -1,0 +1,14 @@
+upstream = "https://github.com/AlakazamLabs/vp8"
+commit = "28844d61964caca87961e0ea3ee92cd624d4b8d4"
+version = "0.1.3"
+licence = "(MIT OR Apache-2.0) AND BSD-3-Clause"
+left_out = [
+  ".github", ".gitignore", "crates/vp8-decoder/CHANGELOG.md", "crates/vp8-encoder/CHANGELOG.md",
+  "crates/vp8-encoder/examples",
+]
+added = []
+# The feature "conformance" is off. Its test reads the official streams from a folder the copy does not
+# have. crates/achilles-media-codecs/tests/official_vectors.rs runs the same streams, and the vendor
+# part starts it.
+tests = true
+security = "https://github.com/AlakazamLabs/vp8/security/advisories"

@@ -75,8 +75,8 @@ function openFile(ctx: RequestContext, session: Session): Checked<AssetRecord> {
   const refuse = (response: Response) => ({ ok: false as const, response });
   const asset = viewedAsset(ctx.store, session.caller, session.assetId);
   if (!asset) return refuse(errorResponse('not_found', ctx.requestId));
-  const role = assetAccess(ctx.store, asset, session.caller).role;
-  if (role !== 'owner' && role !== 'editor') return refuse(errorResponse('permission_denied', ctx.requestId));
+  // Not the role: the owner of a file in a view-only Space may not edit it, and `canRename` says so.
+  if (!assetAccess(ctx.store, asset, session.caller).canRename) return refuse(errorResponse('permission_denied', ctx.requestId));
   if (asset.kind !== 'file' || !ctx.store.workspaceFiles.versionsByAsset.has(asset.id)) {
     return refuse(errorResponse('conflict', ctx.requestId));
   }
@@ -139,6 +139,15 @@ function result(ctx: RequestContext, asset: AssetRecord, caller: CallerContext, 
 
 type NewContent = Pick<FileVersionRecord, 'blobId' | 'thumbnailBlobId' | 'filename' | 'restoredFromVersion' | 'uploadedBlobId'>;
 
+/** What every audit row about one version carries. */
+function auditFacts(ctx: RequestContext, version: FileVersionRecord) {
+  return {
+    versionNumber: version.versionNumber,
+    blobId: version.blobId,
+    sizeBytes: ctx.store.chat.blobs.get(version.blobId)?.sizeBytes ?? 0,
+  };
+}
+
 /** Writes the file's next version and makes it current. */
 function addVersion(ctx: RequestContext, caller: CallerContext, asset: AssetRecord, content: NewContent): Response {
   const files = ctx.store.workspaceFiles;
@@ -154,12 +163,11 @@ function addVersion(ctx: RequestContext, caller: CallerContext, asset: AssetReco
     createdAt: now,
   };
   files.history.push(version);
-  asset.updatedAt = now;
+  // Two changes can share a millisecond here; a new version must still move the file forward.
+  asset.updatedAt = new Date(Math.max(Date.parse(now), Date.parse(asset.updatedAt) + 1)).toISOString();
   const restored = version.restoredFromVersion !== null;
   ctx.store.audit(caller.orgId, `workspace.file_version_${restored ? 'restored' : 'created'}`, 'asset', asset.id, {
-    versionNumber: version.versionNumber,
-    blobId: version.blobId,
-    sizeBytes: ctx.store.chat.blobs.get(version.blobId)?.sizeBytes ?? 0,
+    ...auditFacts(ctx, version),
     ...(restored ? { restoredFromVersion: version.restoredFromVersion } : {}),
   });
   applyRetention(ctx, asset);
@@ -330,7 +338,7 @@ async function handlePinVersion(ctx: RequestContext): Promise<Response> {
       isPinned ? 'workspace.file_version_pinned' : 'workspace.file_version_unpinned',
       'asset',
       asset.id,
-      { versionNumber: version.versionNumber },
+      auditFacts(ctx, version),
     );
   }
   return jsonResponse(

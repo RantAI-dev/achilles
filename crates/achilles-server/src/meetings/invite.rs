@@ -70,7 +70,7 @@ pub(crate) async fn add_participants(
         user_ids: req.user_ids,
     };
     match state.service().add_participants(&caller, id, input).await {
-        Ok(detail) => (StatusCode::OK, Json(MeetingDetailResponse::from(detail))).into_response(),
+        Ok(detail) => (StatusCode::OK, Json(state.detail_response(detail))).into_response(),
         Err(err) => ApiError::from(err).into_response(),
     }
 }

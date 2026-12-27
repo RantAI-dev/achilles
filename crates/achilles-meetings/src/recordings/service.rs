@@ -11,16 +11,21 @@ use sqlx::{PgPool, Row};
 use tokio::sync::Notify;
 use uuid::Uuid;
 
+use super::consent::{check_connection_id, insert_host_stay};
 use super::finish::valid_egress_id;
+use super::log_crypto::LogKeyring;
+use super::start_limits::check_rust_start_limits;
 use super::transitions::{
-    NewRecording, ReasonRule, bind_egress_id, fetch_recording_row, insert_starting, lock_recording,
-    lock_recording_for_meeting, to_failed, to_recording, to_stopping,
+    NewRecording, ReasonRule, RecordingRow, StartBackend, bind_egress_id, fetch_recording_row,
+    insert_starting, lock_recording, lock_recording_for_meeting, to_failed, to_recording,
+    to_stopping,
 };
-use super::types::{MeetingRecording, RecordingEndReason, RecordingStatus, recording_storage_key};
+use super::types::{MeetingRecording, RecorderBackend, RecordingEndReason, RecordingStatus};
 use crate::caller::Caller;
 use crate::egress::{EgressJob, EgressPlane, EgressStatus};
 use crate::error::MeetingError;
 use crate::media::MediaError;
+use crate::queries::find_active_org_members;
 use crate::service::{require_host, require_participant};
 use crate::types::{MeetingKind, MeetingStatus};
 
@@ -58,7 +63,7 @@ impl RecordingWakes {
     }
 }
 
-/// Service starting and stopping LiveKit Egress recordings on live meetings.
+/// Service starting and stopping the recordings of live meetings.
 #[derive(Clone)]
 pub struct RecordingService {
     pub(super) pool: PgPool,
@@ -66,6 +71,8 @@ pub struct RecordingService {
     egress: Option<Arc<dyn EgressPlane>>,
     config: RecordingConfig,
     pub(super) wakes: RecordingWakes,
+    /// Set when new recordings use the `rust` recorder.
+    rust_keyring: Option<Arc<LogKeyring>>,
 }
 
 impl fmt::Debug for RecordingService {
@@ -73,6 +80,7 @@ impl fmt::Debug for RecordingService {
         f.debug_struct("RecordingService")
             .field("pool", &self.pool)
             .field("egress_configured", &self.egress.is_some())
+            .field("starts_rust", &self.rust_keyring.is_some())
             .field("config", &self.config)
             .finish_non_exhaustive()
     }
@@ -95,36 +103,73 @@ impl RecordingService {
             egress,
             config: *config,
             wakes,
+            rust_keyring: None,
         }
     }
 
-    /// Starts recording a live meeting (host only).
+    /// Makes new recordings use the `rust` recorder, whose logs are sealed with keys derived from
+    /// `keyring`. They need no Egress plane, and the Egress switch does not apply to them.
+    #[must_use]
+    pub fn with_rust_recorder(mut self, keyring: Arc<LogKeyring>) -> Self {
+        self.rust_keyring = Some(keyring);
+        self
+    }
+
+    /// Starts recording a live meeting (host only) and stores no answer for the host.
     pub async fn start(
         &self,
         caller: &Caller,
         meeting_id: Uuid,
     ) -> Result<MeetingRecording, MeetingError> {
-        if !self.config.egress_enabled {
-            return Err(MeetingError::Unavailable);
-        }
-        let egress = self
-            .egress
-            .as_ref()
-            .ok_or(MeetingError::Unavailable)?
-            .clone();
+        self.start_from_connection(caller, meeting_id, None).await
+    }
+
+    /// Starts recording a live meeting (host only). With the host's `connection_id` the start
+    /// also stores that the host stays, because the host asked for the recording.
+    pub async fn start_from_connection(
+        &self,
+        caller: &Caller,
+        meeting_id: Uuid,
+        connection_id: Option<&str>,
+    ) -> Result<MeetingRecording, MeetingError> {
+        connection_id.map_or(Ok(()), check_connection_id)?;
+        // Only a recording of Go Egress needs the switch and a plane to call.
+        let egress = if self.rust_keyring.is_some() {
+            None
+        } else {
+            if !self.config.egress_enabled {
+                return Err(MeetingError::Unavailable);
+            }
+            Some(Arc::clone(
+                self.egress.as_ref().ok_or(MeetingError::Unavailable)?,
+            ))
+        };
 
         require_participant(self.perm.as_ref(), caller, meeting_id).await?;
         require_host(self.perm.as_ref(), caller, meeting_id).await?;
 
-        let (recording_id, room_name, storage_key) =
-            self.begin_start_tx1(caller, meeting_id).await?;
+        let row = self
+            .begin_start_tx1(caller, meeting_id, connection_id)
+            .await?;
+        // A `rust` recorder finds its work in the database, so the start is complete.
+        let Some(egress) = egress else {
+            return Ok(row.to_meeting_recording());
+        };
 
         // Run the Egress RPC and TX 2 in a spawned task so dropping the request future cannot skip
         // recording the returned egress_id or settling the starting row.
         let pool = self.pool.clone();
         let wakes = self.wakes.clone();
         let handle = tokio::spawn(async move {
-            finish_start_after_tx1(pool, egress, wakes, recording_id, room_name, storage_key).await
+            finish_start_after_tx1(
+                pool,
+                egress,
+                wakes,
+                row.id,
+                row.livekit_room_name,
+                row.storage_key,
+            )
+            .await
         });
         handle.await.map_err(|err| MeetingError::Internal {
             cause: format!("recording start task failed: {err}"),
@@ -136,8 +181,34 @@ impl RecordingService {
         &self,
         caller: &Caller,
         meeting_id: Uuid,
-    ) -> Result<(Uuid, String, String), MeetingError> {
+        connection_id: Option<&str>,
+    ) -> Result<RecordingRow, MeetingError> {
+        let sealing = match &self.rust_keyring {
+            Some(keyring) => {
+                let salt = keyring.new_salt().map_err(|err| MeetingError::Internal {
+                    cause: err.to_string(),
+                    retry: achilles_core::error::RetryClass::Refused,
+                })?;
+                Some((salt, keyring.master_key_id()))
+            }
+            None => None,
+        };
+        let backend = match &sealing {
+            Some((key_salt, master_key_id)) => StartBackend::Rust {
+                key_salt,
+                master_key_id,
+            },
+            None => StartBackend::Egress,
+        };
         let mut tx = achilles_db::begin_request(&self.pool).await?;
+
+        // As for an answer: holds back a deactivation of the caller, which locks the membership
+        // before the meeting.
+        let active =
+            find_active_org_members(&mut tx, caller.org_id, &[caller.user_id], true).await?;
+        if active.is_empty() {
+            return Err(MeetingError::NotFound);
+        }
 
         let pre_row = sqlx::query(
             "SELECT org_id, kind \
@@ -206,7 +277,6 @@ impl RecordingService {
                 .await?;
 
         let recording_id = Uuid::now_v7();
-        let storage_key = recording_storage_key(org_id, recording_id);
         let inserted = insert_starting(
             &mut tx,
             &NewRecording {
@@ -214,9 +284,10 @@ impl RecordingService {
                 org_id,
                 meeting_id,
                 session_number,
-                livekit_room_name: room_name.clone(),
+                livekit_room_name: room_name,
                 started_by: Some(caller.user_id),
             },
+            backend,
         )
         .await?;
         if !inserted {
@@ -246,6 +317,21 @@ impl RecordingService {
         if used >= self.config.org_quota_bytes {
             return Err(MeetingError::RecordingStorageLimitReached);
         }
+        if sealing.is_some() {
+            check_rust_start_limits(&mut tx).await?;
+        }
+
+        if let Some(connection_id) = connection_id {
+            insert_host_stay(
+                &mut tx,
+                caller,
+                org_id,
+                meeting_id,
+                recording_id,
+                connection_id,
+            )
+            .await?;
+        }
 
         achilles_audit::record(
             &mut tx,
@@ -265,9 +351,12 @@ impl RecordingService {
         )
         .await?;
 
+        let row = fetch_recording_row(&mut tx, recording_id)
+            .await?
+            .ok_or(MeetingError::NotFound)?;
         tx.commit().await?;
         self.wakes.wake_outbox();
-        Ok((recording_id, room_name, storage_key))
+        Ok(row)
     }
 
     /// Stops an active recording of `meeting_id` (host only, idempotent once `stopping`).
@@ -277,12 +366,6 @@ impl RecordingService {
         meeting_id: Uuid,
         recording_id: Uuid,
     ) -> Result<MeetingRecording, MeetingError> {
-        let egress = self
-            .egress
-            .as_ref()
-            .ok_or(MeetingError::Unavailable)?
-            .clone();
-
         require_participant(self.perm.as_ref(), caller, meeting_id).await?;
         let host_check = require_host(self.perm.as_ref(), caller, meeting_id).await;
 
@@ -346,6 +429,14 @@ impl RecordingService {
             return Err(MeetingError::NotFound);
         };
         host_check?;
+        // The row's recorder decides, not the setting. Only a recording of Go Egress needs a
+        // plane: a `rust` recorder reads the stop from the database.
+        let egress = match row.recorder_backend {
+            RecorderBackend::Egress => Some(Arc::clone(
+                self.egress.as_ref().ok_or(MeetingError::Unavailable)?,
+            )),
+            RecorderBackend::Rust => None,
+        };
 
         let (final_row, transitioned) = match row.status {
             RecordingStatus::Starting | RecordingStatus::Recording => {
@@ -376,7 +467,10 @@ impl RecordingService {
                 (updated, changed)
             }
             RecordingStatus::Stopping => (row, false),
-            RecordingStatus::Processing | RecordingStatus::Ready | RecordingStatus::Failed => {
+            RecordingStatus::Composing
+            | RecordingStatus::Processing
+            | RecordingStatus::Ready
+            | RecordingStatus::Failed => {
                 return Err(MeetingError::RecordingNotActive);
             }
         };
@@ -386,10 +480,11 @@ impl RecordingService {
             self.wakes.wake_outbox();
         }
 
-        if let Some(ref egress_id) = final_row.egress_id {
-            stop_egress_logged(&egress, egress_id, Some(&self.wakes)).await;
-        } else {
-            self.wakes.wake_reconcile();
+        match (&egress, &final_row.egress_id) {
+            (Some(egress), Some(egress_id)) => {
+                stop_egress_logged(egress, egress_id, Some(&self.wakes)).await;
+            }
+            _ => self.wakes.wake_reconcile(),
         }
 
         Ok(final_row.to_meeting_recording())
@@ -498,7 +593,8 @@ async fn finish_start_after_tx1(
                         stop_after_commit = true;
                     }
                     RecordingStatus::Recording => {}
-                    RecordingStatus::Processing
+                    RecordingStatus::Composing
+                    | RecordingStatus::Processing
                     | RecordingStatus::Ready
                     | RecordingStatus::Failed => {
                         if !job.status.is_terminal() {
@@ -572,6 +668,7 @@ async fn finish_start_after_tx1(
                 }
                 RecordingStatus::Stopping => false,
                 RecordingStatus::Recording
+                | RecordingStatus::Composing
                 | RecordingStatus::Processing
                 | RecordingStatus::Ready => {
                     tx.commit().await?;

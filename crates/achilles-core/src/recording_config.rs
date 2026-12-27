@@ -1,12 +1,17 @@
 //! Meeting recording settings (`ACHILLES_LIVEKIT_EGRESS_ENABLED`,
-//! `ACHILLES_RECORDING_ORG_QUOTA_BYTES`, `ACHILLES_RECORDING_TEMPLATE_URL`), part of
+//! `ACHILLES_RECORDING_ORG_QUOTA_BYTES`, `ACHILLES_RECORDING_TEMPLATE_URL`,
+//! `ACHILLES_RECORDING_LOG_KEY`, `ACHILLES_RECORDING_BACKEND`), part of
 //! [`crate::config::Config`].
+
+use std::fmt;
 
 use crate::config::{ConfigError, MediaConfig, S3Config, parse_origin, parse_u64_range};
 
 const VAR_EGRESS_ENABLED: &str = "ACHILLES_LIVEKIT_EGRESS_ENABLED";
 const VAR_ORG_QUOTA_BYTES: &str = "ACHILLES_RECORDING_ORG_QUOTA_BYTES";
 const VAR_TEMPLATE_URL: &str = "ACHILLES_RECORDING_TEMPLATE_URL";
+const VAR_LOG_KEY: &str = "ACHILLES_RECORDING_LOG_KEY";
+const VAR_BACKEND: &str = "ACHILLES_RECORDING_BACKEND";
 
 const TEMPLATE_URL_MAX_BYTES: usize = 2048;
 const ORG_QUOTA_BYTES_MIN: u64 = 1;
@@ -18,6 +23,31 @@ const DEFAULT_ORG_QUOTA_BYTES: u64 = 53_687_091_200;
 pub struct RecordingConfig {
     pub egress_enabled: bool,
     pub org_quota_bytes: u64,
+}
+
+/// Which recorder makes a new recording. A recording keeps the one it started with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecordingBackend {
+    Egress,
+    Rust,
+}
+
+/// The text of `ACHILLES_RECORDING_LOG_KEY`, a secret: its `Debug` never shows the value.
+#[derive(Clone, PartialEq, Eq)]
+pub struct RecordingLogKeyText(String);
+
+impl RecordingLogKeyText {
+    /// The secret itself, for the one place that decodes it.
+    #[must_use]
+    pub fn expose_secret(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for RecordingLogKeyText {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("RecordingLogKeyText(..)")
+    }
 }
 
 /// Parses `ACHILLES_LIVEKIT_EGRESS_ENABLED` and `ACHILLES_RECORDING_ORG_QUOTA_BYTES`.
@@ -80,6 +110,34 @@ pub(crate) fn parse(
     })
 }
 
+/// Parses `ACHILLES_RECORDING_BACKEND`, `egress` when unset or empty. `rust` needs the media
+/// plane, S3 and the log key.
+pub(crate) fn parse_backend(
+    non_empty: &impl Fn(&str) -> Option<String>,
+    media: Option<&MediaConfig>,
+    s3: Option<&S3Config>,
+    log_key: Option<&RecordingLogKeyText>,
+) -> Result<RecordingBackend, ConfigError> {
+    match non_empty(VAR_BACKEND).as_deref() {
+        None | Some("egress") => return Ok(RecordingBackend::Egress),
+        Some("rust") => {}
+        Some(_) => return Err(ConfigError::new(VAR_BACKEND, "must be egress or rust")),
+    }
+    if media.is_none() || s3.is_none() {
+        return Err(ConfigError::new(
+            VAR_BACKEND,
+            "rust requires a complete media plane and S3 configuration",
+        ));
+    }
+    if log_key.is_none() {
+        return Err(ConfigError::new(
+            VAR_LOG_KEY,
+            "is required when ACHILLES_RECORDING_BACKEND is rust",
+        ));
+    }
+    Ok(RecordingBackend::Rust)
+}
+
 /// Parses `ACHILLES_RECORDING_TEMPLATE_URL`, the page Egress loads for a recording.
 /// Empty means unset. The value is stored as given, after validation.
 pub(crate) fn parse_template_url(
@@ -90,6 +148,15 @@ pub(crate) fn parse_template_url(
     };
     validate_template_url(&raw)?;
     Ok(Some(raw))
+}
+
+/// Reads `ACHILLES_RECORDING_LOG_KEY` without decoding it. Empty or only white space means unset.
+pub(crate) fn parse_log_key(
+    non_empty: &impl Fn(&str) -> Option<String>,
+) -> Option<RecordingLogKeyText> {
+    non_empty(VAR_LOG_KEY)
+        .filter(|text| !text.trim().is_empty())
+        .map(RecordingLogKeyText)
 }
 
 fn validate_template_url(raw: &str) -> Result<(), ConfigError> {
@@ -243,6 +310,85 @@ mod tests {
             let err = load(&[("ACHILLES_RECORDING_ORG_QUOTA_BYTES", bad)]).unwrap_err();
             assert_eq!(err.variable(), VAR_ORG_QUOTA_BYTES, "input: {bad}");
             assert!(!err.to_string().contains(bad));
+        }
+    }
+
+    #[test]
+    fn the_recorder_is_egress_unless_rust_is_named() {
+        for pairs in [
+            &[][..],
+            &[(VAR_BACKEND, "")][..],
+            &[(VAR_BACKEND, "egress")][..],
+        ] {
+            let cfg = load(pairs).unwrap();
+            assert_eq!(cfg.recording_backend, RecordingBackend::Egress, "{pairs:?}");
+        }
+    }
+
+    #[test]
+    fn rust_with_the_media_plane_s3_and_the_log_key_is_accepted() {
+        let mut pairs = LIVEKIT.to_vec();
+        pairs.extend_from_slice(&S3);
+        pairs.push((VAR_BACKEND, "rust"));
+        pairs.push((VAR_LOG_KEY, "a-made-up-value"));
+        let cfg = load(&pairs).unwrap();
+        assert_eq!(cfg.recording_backend, RecordingBackend::Rust);
+        // The switch of Go Egress stays its own.
+        assert!(!cfg.recording.egress_enabled);
+    }
+
+    #[test]
+    fn rust_without_what_it_needs_stops_the_start_and_names_the_variable() {
+        let key = (VAR_LOG_KEY, "a-made-up-value");
+        let backend = (VAR_BACKEND, "rust");
+
+        let mut no_media = S3.to_vec();
+        no_media.extend([backend, key]);
+        let err = load(&no_media).unwrap_err();
+        assert_eq!(err.variable(), VAR_BACKEND);
+        assert!(err.to_string().contains("media"), "{err}");
+
+        let mut no_s3 = LIVEKIT.to_vec();
+        no_s3.extend([backend, key]);
+        let err = load(&no_s3).unwrap_err();
+        assert_eq!(err.variable(), VAR_BACKEND);
+        assert!(err.to_string().contains("S3"), "{err}");
+
+        let mut no_key = LIVEKIT.to_vec();
+        no_key.extend_from_slice(&S3);
+        no_key.extend([backend, (VAR_LOG_KEY, " ")]);
+        let err = load(&no_key).unwrap_err();
+        assert_eq!(err.variable(), VAR_LOG_KEY);
+    }
+
+    #[test]
+    fn any_other_recorder_stops_the_start_without_showing_the_value() {
+        for bad in ["Rust", "EGRESS", "go", "rust ", "off"] {
+            let err = load(&[(VAR_BACKEND, bad)]).unwrap_err();
+            assert_eq!(err.variable(), VAR_BACKEND, "input: {bad}");
+            assert!(!err.to_string().contains(bad), "input: {bad}");
+        }
+    }
+
+    #[test]
+    fn log_key_unset_and_blank_mean_none() {
+        assert_eq!(load(&[]).unwrap().recording_log_key, None);
+        for blank in ["", " ", "\t\n"] {
+            let cfg = load(&[(VAR_LOG_KEY, blank)]).unwrap();
+            assert_eq!(cfg.recording_log_key, None, "input: {blank:?}");
+        }
+    }
+
+    #[test]
+    fn log_key_is_kept_as_given_and_never_shown_by_debug() {
+        // Not a key: the text is opaque here, so a bad value passes too.
+        let value = "a-made-up-value+not/decoded=";
+        let cfg = load(&[(VAR_LOG_KEY, value)]).unwrap();
+        let key = cfg.recording_log_key.as_ref().unwrap();
+        assert_eq!(key.expose_secret(), value);
+        for printed in [format!("{cfg:?}"), format!("{cfg:#?}")] {
+            assert!(printed.contains("RecordingLogKeyText(..)"), "{printed}");
+            assert!(!printed.contains("made-up-value"), "{printed}");
         }
     }
 

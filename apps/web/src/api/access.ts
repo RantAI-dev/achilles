@@ -1,6 +1,7 @@
 import type { AdminTab } from '../store/types';
 import type { ModuleId, WorkspaceAssetType } from '../types/achilles';
 import type { ApiMode } from './config';
+import { SERVER_ONLY_FEATURES } from './migratedModules';
 import type { UploadLimits } from './uploadLimits';
 
 /**
@@ -20,9 +21,13 @@ export type FeatureKey =
   | 'contacts.groups'
   // Comment threads and mentions on a document.
   | 'docs.comments'
+  // Comment threads on a slide or an object of a deck.
+  | 'slides.comments'
   // The version history of a document.
   | 'docs.versions'
-  // The version history of a Drive file. Not in MIGRATED_MODULES until the server has the routes.
+  // Download of a document as a Word file; server only, the demo builds none.
+  | 'docs.export'
+  // The version history of a Drive file.
   | 'drive.versions'
   // Calendar settings, holidays and rooms (W3-2w); the module itself is the `calendar` ModuleId.
   | 'calendar.settings'
@@ -40,6 +45,10 @@ export type FeatureKey =
   | 'calendar.notifications'
   // The Workspace module: Drive, Spaces, settings, sharing and share links (W4-2w).
   | 'workspace'
+  // Import of Office files into Drive; server only, the demo builds none.
+  | 'office.import'
+  // CSV download of a sheet; server only, the demo builds none.
+  | 'sheets.export'
   // One file kind's editor (W4-2w). Not in MIGRATED_MODULES and not a server capability yet, so the
   // demo door and a hybrid door show them, and a server door without hybrid hides them.
   | 'workspace.doc'
@@ -79,7 +88,8 @@ export interface RouteContext {
 /** Where one feature's calls go (docs/cutover.md, "Two doors"). */
 export function routeFeature(key: FeatureKey, ctx: RouteContext): FeatureRoute {
   if (ctx.mode === 'demo') return 'demo';
-  if (ctx.capabilities.includes(key) && ctx.migrated.includes(key)) return 'api';
+  const backed = ctx.migrated.includes(key) || SERVER_ONLY_FEATURES.includes(key);
+  if (ctx.capabilities.includes(key) && backed) return 'api';
   return ctx.hybrid ? 'demo' : 'hidden';
 }
 

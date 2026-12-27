@@ -81,3 +81,10 @@ export function docOf(data: DocData): Y.Doc {
   });
   return doc;
 }
+
+/** The same document again, as another client. */
+export function copyOf(doc: Y.Doc): Y.Doc {
+  const copy = new Y.Doc();
+  Y.applyUpdate(copy, Y.encodeStateAsUpdate(doc));
+  return copy;
+}

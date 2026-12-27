@@ -371,4 +371,27 @@ mod tests {
         assert_eq!(json["error"]["code"], "rate_limited");
         assert_eq!(json["error"]["message"], ErrorCode::RateLimited.message());
     }
+
+    #[tokio::test]
+    async fn a_full_recording_queue_renders_503_with_its_code_and_retry_after() {
+        // The meetings handlers turn a `MeetingError` into a response the same way.
+        let full = Router::new().route(
+            "/full",
+            get(|| async {
+                ApiError::from(achilles_meetings::MeetingError::RecordingQueueFull).into_response()
+            }),
+        );
+        let state = AppState::new(Arc::new(OkProbe), Duration::from_millis(100));
+        let app = build_router_with(state, full);
+        let res = app
+            .oneshot(Request::builder().uri("/full").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+
+        assert_eq!(res.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(res.headers().get(header::RETRY_AFTER).unwrap(), "300");
+        let bytes = res.into_body().collect().await.unwrap().to_bytes();
+        let json: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(json["error"]["code"], "recording_queue_full");
+    }
 }

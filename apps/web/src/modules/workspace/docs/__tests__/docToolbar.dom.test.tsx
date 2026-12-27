@@ -122,6 +122,20 @@ describe('the toolbar', () => {
     expect(tool('Block type: Heading 5')).toBeTruthy();
   }, 20000);
 
+  it.each([
+    ['Bulleted list', 0, 'ul'],
+    ['Quote', 0, 'blockquote'],
+  ])('sets the checked type again from the block menu, which lifts the block out of a %s', async (around, row, gone) => {
+    await opened();
+    select(1);
+    await userEvent.click(tool(around));
+    expect(text().querySelector(gone) === null).toBe(false);
+    await userEvent.click(tool('Block type: Text'));
+    await userEvent.click((await screen.findAllByRole('menuitemradio'))[row]);
+    expect(text().querySelector(gone) === null).toBe(true);
+    expect(text().querySelector('p')?.textContent).toBe('Launch plan');
+  }, 20000);
+
   it('does nothing while the document cannot be edited', async () => {
     const doc = await opened();
     doc.h.room.nextUpdate({ refuse: 4400 });

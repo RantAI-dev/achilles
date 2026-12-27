@@ -29,6 +29,7 @@ use crate::sigv4::{self, Credentials};
 use crate::sniff;
 use crate::store::{BoxFuture, ObjectStore, StoreError};
 use crate::validation::{self, ContentDisposition, content_disposition, content_disposition_for};
+use crate::verifier::{VerifierState, VerifierStats};
 
 #[path = "service/complete_work.rs"]
 mod complete_work;
@@ -36,6 +37,22 @@ mod complete_work;
 mod download;
 #[path = "service/exports.rs"]
 mod exports;
+#[path = "service/multipart_complete.rs"]
+mod multipart_complete;
+#[path = "service/multipart_end.rs"]
+mod multipart_end;
+#[path = "service/multipart_expiry.rs"]
+mod multipart_expiry;
+#[path = "service/multipart_finish.rs"]
+mod multipart_finish;
+#[path = "service/multipart_queue.rs"]
+mod multipart_queue;
+#[path = "service/multipart_start.rs"]
+mod multipart_start;
+#[path = "service/multipart_upload.rs"]
+mod multipart_upload;
+#[path = "service/multipart_verify.rs"]
+mod multipart_verify;
 #[path = "service/quota_create.rs"]
 mod quota_create;
 #[path = "service/raster.rs"]
@@ -51,7 +68,11 @@ use stored_row::{StoredBlob, row_to_stored, row_to_stored_and_now};
 
 pub use download::DownloadOptions;
 pub use exports::{EXPORT_DOWNLOAD_TTL, ExportObject, export_key};
-pub use raster::{RasterImage, is_raster_type};
+pub use multipart_expiry::{MultipartExpiryReport, run_multipart_expiry_once};
+pub use multipart_start::NewMultipartUpload;
+use multipart_start::record_new_blob;
+pub use multipart_upload::{MultipartState, MultipartUpload, PartUrl, PartUrls, UploadedPart};
+pub use raster::{RasterImage, is_raster_type, raster_image_of};
 pub(crate) use server_object::egress_key_lock_name;
 pub use server_object::{
     MAX_SERVER_OBJECT_BYTES, NewServerObject, SERVER_OBJECT_FRAME_IDLE_TIMEOUT,
@@ -208,6 +229,7 @@ pub struct BlobService {
     scan_hook: Arc<dyn BlobScanHook>,
     export_limiter: Arc<ExportLimiter>,
     commit_seam: Option<CommitSeam>,
+    verifier: VerifierState,
 }
 
 /// Test seam around the completion transaction's commit: replaces `tx.commit()` so a
@@ -262,6 +284,7 @@ impl BlobService {
             scan_hook: Arc::new(NoScan),
             export_limiter: Arc::new(ExportLimiter::new()),
             commit_seam: None,
+            verifier: VerifierState::default(),
         }
     }
 
@@ -329,11 +352,6 @@ impl BlobService {
         reserve_quota: bool,
     ) -> Result<CreatedBlob, BlobError> {
         let validated = validation::validate_new_blob(input, self.config.max_size_bytes)?;
-        let org = caller.org()?;
-        let subject = caller.subject()?;
-        let actor = caller.actor()?;
-        let audit_ctx = caller.audit_context()?;
-
         let blob_id = Uuid::now_v7();
         let upload_ttl_secs = i64::try_from(self.config.upload_ttl.as_secs())
             .map_err(|_| BlobError::Internal("upload ttl overflow".to_owned()))?;
@@ -376,39 +394,13 @@ impl BlobService {
                 .await?;
         }
 
-        let blob_ref = blob_object_ref(blob_id)?;
-        let owner_rel = Relation::new("owner").map_err(BlobError::from)?;
-        let viewer_rel = Relation::new("viewer").map_err(BlobError::from)?;
-        let tuples = [
-            Tuple {
-                object: blob_ref.clone(),
-                relation: owner_rel,
-                subject: TupleSubject::Subject(subject),
-            },
-            Tuple {
-                object: blob_ref,
-                relation: viewer_rel,
-                subject: TupleSubject::Subject(subject),
-            },
-        ];
-        PgTupleWriter::write(&mut tx, org, &audit_ctx, &tuples).await?;
-
-        achilles_audit::record(
+        record_new_blob(
             &mut tx,
-            &AuditEvent {
-                org_id: Some(caller.org_id),
-                actor,
-                request_id: caller.request_id.clone(),
-                action: "blob.created".to_owned(),
-                object_type: Some("blob".to_owned()),
-                object_id: Some(blob_id),
-                outcome: Outcome::Succeeded,
-                metadata: json!({
-                    "filename": validated.filename,
-                    "contentType": validated.content_type,
-                    "sizeBytes": validated.size_bytes,
-                }),
-            },
+            caller,
+            blob_id,
+            &validated.filename,
+            &validated.content_type,
+            validated.size_bytes,
         )
         .await?;
 
@@ -844,16 +836,28 @@ impl BlobService {
         }
     }
 
-    async fn best_effort_delete(&self, key: &str) {
+    /// `false` when the object may still be there.
+    async fn best_effort_delete(&self, key: &str) -> bool {
         let limit = self.config.timeout.min(BEST_EFFORT_DELETE_CAP);
         match tokio::time::timeout(limit, self.store.delete(key)).await {
-            Ok(Ok(())) => {}
+            Ok(Ok(())) => return true,
             Ok(Err(err)) => {
                 tracing::warn!(key, error = %err, "best-effort S3 delete failed");
             }
             Err(_elapsed) => {
                 tracing::warn!(key, "best-effort S3 delete timed out");
             }
+        }
+        false
+    }
+
+    async fn commit_through_seam(
+        &self,
+        tx: sqlx::Transaction<'static, sqlx::Postgres>,
+    ) -> Result<(), sqlx::Error> {
+        match &self.commit_seam {
+            Some(seam) => seam(tx).await,
+            None => tx.commit().await,
         }
     }
 

@@ -9,6 +9,7 @@ import {
   type MediaTrackSource,
   type MeetingReaction,
 } from './mediaSession';
+import { applyHandMessage } from './raisedHand';
 import { PRESENCE_TTL_MS, type PresenceHints } from './roomPresence';
 import type { LinkTransport } from './localLinkMonitor';
 
@@ -304,6 +305,23 @@ export function participantState(
 
 const dataDecoder = new TextDecoder();
 
+/**
+ * Who sent a presence or hand message. The sender may not be in remoteParticipants yet: then
+ * participant is undefined and the asserted identity arrives as the sixth argument. Null for the
+ * own identity (another tab of the same person) and for a recorder.
+ */
+function peerSender(
+  lk: LiveKitModule,
+  room: Pick<Room, 'localParticipant' | 'remoteParticipants'>,
+  participant: RecorderCandidate | undefined,
+  participantIdentity: string | undefined
+): string | null {
+  const identity = participant?.identity ?? participantIdentity;
+  if (!identity || identity === room.localParticipant.identity) return null;
+  if (identity.startsWith('EG_') || isRecorderParticipant(lk, room.remoteParticipants.get(identity))) return null;
+  return identity;
+}
+
 export function handleRoomDataReceived(params: {
   lk: LiveKitModule;
   room: Pick<Room, 'localParticipant' | 'remoteParticipants'>;
@@ -336,16 +354,8 @@ export function handleRoomDataReceived(params: {
   } = params;
   if (participant && isRecorderParticipant(lk, participant)) return;
   if (topic === MEDIA_TOPICS.presence) {
-    // The sender may not be in remoteParticipants yet, when participant is undefined but
-    // the asserted identity still arrives as the sixth argument.
-    const senderIdentity = participant?.identity ?? participantIdentity;
-    if (!senderIdentity || senderIdentity === room.localParticipant.identity) return;
-    if (
-      senderIdentity.startsWith('EG_') ||
-      isRecorderParticipant(lk, room.remoteParticipants.get(senderIdentity))
-    ) {
-      return;
-    }
+    const senderIdentity = peerSender(lk, room, participant, participantIdentity);
+    if (!senderIdentity) return;
     let parsed: unknown;
     try {
       parsed = JSON.parse(dataDecoder.decode(payload));
@@ -381,6 +391,13 @@ export function handleRoomDataReceived(params: {
     emit();
     return;
   }
+  if (topic === MEDIA_TOPICS.hand) {
+    const from = peerSender(lk, room, participant, participantIdentity);
+    if (!from) return;
+    const ownHandUp = handRaisedByIdentity.has(room.localParticipant.identity);
+    if (applyHandMessage(room.localParticipant, payload, from, ownHandUp, handRaisedByIdentity)) emit();
+    return;
+  }
   if (!participant) return;
   const senderIdentity = participant.identity;
 
@@ -391,18 +408,6 @@ export function handleRoomDataReceived(params: {
     return;
   }
   if (!parsed || typeof parsed !== 'object') return;
-
-  if (topic === MEDIA_TOPICS.hand) {
-    const raised = (parsed as { raised?: unknown }).raised;
-    if (typeof raised !== 'boolean') return;
-    if (raised) {
-      handRaisedByIdentity.add(senderIdentity);
-    } else {
-      handRaisedByIdentity.delete(senderIdentity);
-    }
-    emit();
-    return;
-  }
 
   if (topic === MEDIA_TOPICS.reaction) {
     const reaction = (parsed as { reaction?: unknown }).reaction;

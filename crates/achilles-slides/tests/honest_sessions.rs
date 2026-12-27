@@ -601,6 +601,7 @@ fn session(seed: u64, stored: &[u8], tally: &mut Tally) {
         "seed {seed}: the stored document is refused"
     );
     assert_eq!(room.structure(), again.structure(), "seed {seed}");
+    assert_eq!(room.counts(), again.counts(), "seed {seed}");
     let txn = again.doc.transact();
     assert!(txn.state_vector().len() > 1, "seed {seed}: nobody wrote");
 }

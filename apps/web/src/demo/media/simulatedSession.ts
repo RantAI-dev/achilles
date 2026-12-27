@@ -12,6 +12,7 @@ import {
 } from '../../api/media/mediaSession';
 import { createSimulatedDevices } from './simulatedDevices';
 import type { HostActionEvent, MeetingRosterSource } from './rosterSource';
+import { randomUuid } from '../../lib/randomUuid';
 
 const REACTION_TTL_MS = 4000;
 const MAX_REACTIONS = 20;
@@ -128,7 +129,9 @@ export function createSimulatedAdapter(roster: MeetingRosterSource): MediaSessio
       // The simulated remotes are on the stage too, so the participant list should show them connected.
       for (const p of participants) roster.markConnected(options.meetingId, p.userId, true);
 
+      const connectionId = `PA_${randomUuid()}`;
       let snapshot: MediaSessionSnapshot = {
+        connectionId,
         connection,
         participants: participants.map((p) => ({ ...p })),
         reactions: [],
@@ -140,6 +143,7 @@ export function createSimulatedAdapter(roster: MeetingRosterSource): MediaSessio
 
       function emit(): void {
         snapshot = {
+          connectionId,
           connection,
           participants: participants.map((p) => ({ ...p })),
           reactions: [...reactions],

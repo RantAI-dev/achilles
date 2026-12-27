@@ -37,6 +37,7 @@ in_cidr() { # ip cidr
   [ $(($(ip_int "$1") & mask)) -eq $(($(ip_int "$net") & mask)) ]
 }
 
+stg_check_media_server || exit 1
 config="$(stg_compose config --format json)" || stg_die "compose config failed"
 net="$(jq -r '.networks.achilles.name' <<<"$config")"
 # An unset or empty field prints as "-", so `read` keeps the three fields in place.
@@ -115,6 +116,13 @@ case "$mode" in
 esac
 
 stg_lock
+rec_rc=0
+stg_recorder_has_containers || rec_rc=$?
+if [ "$rec_rc" -eq 2 ]; then
+  stg_die "refusing to recreate network $net: could not inspect recorder containers"
+elif [ "$rec_rc" -eq 0 ]; then
+  stg_die "refusing to recreate network $net while recorder project $STG_RECORDER_PROJECT has containers; run recorder.sh down first"
+fi
 stg_save_mail_links
 stg_log "taking the stack down so the next deploy creates $net from compose.yaml (volumes stay)"
 # Never -v: the volumes hold the database, the uploads and Caddy's CA. Include optional profiles

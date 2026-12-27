@@ -7,7 +7,7 @@ import { checkMentionList, guestVisibleIds, mentionRefusal, notifyShape } from '
 import { charLength, errorResponse, type FieldError, fieldError, hasControlChars, jsonResponse, noContentResponse } from '../http';
 import { comparePosition, decodeWorkspaceCursor, encodeWorkspaceCursor } from '../workspaceLists';
 import type { RequestContext } from './auth';
-import { claimKey, openRequest, queryValue, readShaped } from './docCommentsRequest';
+import { claimKey, type CommentFamily, openRequest, queryValue, readShaped } from './docCommentsRequest';
 import { IDEMPOTENCY_KEY_MESSAGE, readOptionalIdempotencyKey } from './idempotencyKey';
 
 const PAGE_SIZE = 10;
@@ -16,17 +16,19 @@ const ASK_LIMIT = 200;
 const MAX_QUERY_CHARS = 200;
 const CURSOR_SCOPE = 'doc-candidates';
 
-export function handleListMentionCandidates(ctx: RequestContext): Response {
+export function handleListMentionCandidates(ctx: RequestContext, family: CommentFamily): Response {
   const open = openRequest(ctx, 'assetId');
   if (!open.ok) return open.response;
   const [assetId] = open.ids;
   const { caller } = open;
   const invalid = (errors: FieldError[]) => errorResponse('invalid_request', ctx.requestId, { errors });
   const scope = queryValue(ctx, 'scope') || 'comments';
-  if (scope !== 'comments' && scope !== 'document') {
-    return invalid([fieldError('scope', 'invalid', 'Scope must be comments or document.')]);
+  if (scope !== 'comments' && !(scope === 'document' && family.bodyMentions)) {
+    const message = family.bodyMentions ? 'Scope must be comments or document.' : 'Scope must be comments.';
+    return invalid([fieldError('scope', 'invalid', message)]);
   }
-  const gate = readDoc(ctx.store, caller, assetId, scope === 'comments' ? 'commenter' : 'editor', ctx.requestId);
+  const atLeast = scope === 'comments' ? 'commenter' : 'editor';
+  const gate = readDoc(ctx.store, caller, assetId, atLeast, ctx.requestId, family.kind);
   if (!gate.ok) return gate.response;
 
   const errors: FieldError[] = [];

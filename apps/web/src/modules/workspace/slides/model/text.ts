@@ -31,6 +31,16 @@ export function readBody(body: Y.XmlFragment | null): RawParagraph[] {
   return out.length > 0 ? out : [{ attrs: {}, items: [] }];
 }
 
+/** What a stored body counts against its limit of units: its text, and one for each break, slide number and empty text node. */
+export function bodyUnits(body: Y.XmlFragment | null): number {
+  let units = 0;
+  for (const node of body?.toArray() ?? []) {
+    if (!(node instanceof Y.XmlElement)) continue;
+    for (const child of node.toArray()) units += child instanceof Y.XmlText ? Math.max(child.length, 1) : 1;
+  }
+  return units;
+}
+
 /** One paragraph at most and nothing in it (R7): a break or a slide number is something. */
 export const isBlank = (paragraphs: readonly RawParagraph[]): boolean => paragraphs.length <= 1 && paragraphs.every(({ items }) => items.length === 0);
 

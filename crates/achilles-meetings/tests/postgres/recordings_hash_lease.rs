@@ -816,6 +816,7 @@ async fn set_status_keeping_lease(
             Some(insert_ready_blob(pool, org_id).await),
         ),
         RecordingStatus::Processing => panic!("the row is already processing"),
+        RecordingStatus::Composing => panic!("an egress row is never composing"),
     };
     let mut query = sqlx::query(sql).bind(recording_id);
     if let Some(blob_id) = blob_id {

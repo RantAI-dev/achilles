@@ -59,12 +59,12 @@ describeContract("docs.versions", (target) => {
       expect(fieldsOf(await expectErrorEnvelope(both, "invalid_request"))).toEqual(["/assetId", "/versionId"]);
     });
 
-    test("3: a stranger, a missing, foreign, trashed, slide or form asset is 404 on every route", async () => {
+    test("3: a stranger, a missing, foreign, trashed, base or form asset is 404 on every route", async () => {
       const { owner, asset } = await ownedDoc(target());
       const { id } = await nameLive(target(), owner, asset.id, "Kickoff");
       const stranger = await person(target(), "member", owner.orgId);
       const foreign = await ownedDoc(target());
-      const slide = await createAsset(target(), owner, "slide");
+      const base = await createAsset(target(), owner, "base");
       const form = await createAsset(target(), owner, "form");
       const trashed = await createAsset(target(), owner, "doc");
       await trashAsset(target(), trashed.id);
@@ -73,7 +73,7 @@ describeContract("docs.versions", (target) => {
         { who: owner, assetId: Bun.randomUUIDv7() },
         { who: owner, assetId: foreign.asset.id },
         { who: owner, assetId: trashed.id },
-        { who: owner, assetId: slide.id },
+        { who: owner, assetId: base.id },
         { who: owner, assetId: form.id },
       ];
       for (const { who, assetId } of cases) {

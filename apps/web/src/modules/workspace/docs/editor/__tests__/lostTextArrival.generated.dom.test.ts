@@ -32,7 +32,8 @@ describe('reports of lost text', () => {
     expect((await ran(seed, { hand: deliverTogether, write: letters })).lost).toEqual(once.lost);
   });
 
-  test.each(seeds(71, 110))('are the same when the newest update arrives first (seed %d)', async (seed) => {
+  // Seeds that once failed. 3098: a report named letters of the first text, which were gone.
+  test.each([...seeds(71, 110), 3098])('are the same when the newest update arrives first (seed %d)', async (seed) => {
     const once = await ran(seed, { hand: inOrder });
     expect(once.faults).toEqual(none);
     expect(await ran(seed, { hand: deliverReversed })).toEqual(once);

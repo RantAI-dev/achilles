@@ -42,7 +42,7 @@ export type Inset = readonly [left: number, top: number, right: number, bottom: 
 export type Crop = readonly [left: number, top: number, right: number, bottom: number];      // shares, may be negative
 export interface TextBox {
   paragraphs: readonly Paragraph[];     // at least one
-  empty: boolean;                       // no text at all
+  empty: boolean;                       // one paragraph at most and nothing in it (R7)
   inset: Inset; vAlign: VAlign;
   fit: 'none' | 'grow' | readonly [fontScale: number, spaceCut: number];
 }

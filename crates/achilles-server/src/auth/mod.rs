@@ -22,6 +22,7 @@ pub use extract::{Session, SessionCookie};
 /// The module names this server backs, returned as `capabilities` by `/me`, sign-in and invite
 /// acceptance. Module tickets append to it; W1-4 added `admin` and `contacts`, W2-7 the department
 /// tree and user groups, in Contacts and as Admin tabs, W4-2w `workspace` (Spaces, settings, assets).
+/// `drive.versions` is the version history of a Drive file.
 pub const CAPABILITIES: &[&str] = &[
     "admin",
     "chat",
@@ -39,7 +40,9 @@ pub const CAPABILITIES: &[&str] = &[
     "calendar.notifications",
     "workspace",
     "docs.comments",
+    "slides.comments",
     "docs.versions",
+    "drive.versions",
     "tasks",
     "approvals",
 ];
@@ -56,6 +59,8 @@ pub struct AuthState {
     /// The blob size limit in bytes from the same S3 configuration the blob service enforces;
     /// `None` when object storage is not configured, so uploads answer `503`.
     pub(crate) upload_max_bytes: Option<u64>,
+    /// The limit of an upload in parts; `None` with `upload_max_bytes`.
+    pub(crate) multipart_upload_max_bytes: Option<u64>,
 }
 
 impl AuthState {
@@ -76,6 +81,7 @@ impl AuthState {
             gateway: None,
             capabilities: CAPABILITIES.iter().map(|name| (*name).to_owned()).collect(),
             upload_max_bytes: None,
+            multipart_upload_max_bytes: None,
         }
     }
 
@@ -98,6 +104,13 @@ impl AuthState {
     #[must_use]
     pub fn with_upload_max_bytes(mut self, upload_max_bytes: Option<u64>) -> Self {
         self.upload_max_bytes = upload_max_bytes;
+        self
+    }
+
+    /// Sets the limit of an upload in parts, returned beside the single one.
+    #[must_use]
+    pub fn with_multipart_upload_max_bytes(mut self, max_bytes: Option<u64>) -> Self {
+        self.multipart_upload_max_bytes = max_bytes;
         self
     }
 }

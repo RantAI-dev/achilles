@@ -11,7 +11,9 @@ export type ServerFrame =
   | { type: 'ack'; generation: number; seq: number }
   | { type: 'awareness'; peer: PeerAwareness }
   | { type: 'error'; code: string }
-  | { type: 'comments'; threadId: string; change: 'created' | 'updated' | 'deleted' };
+  | { type: 'comments'; threadId: string; change: 'created' | 'updated' | 'deleted' }
+  /** What this member may do from now on, told to a socket that stays. */
+  | { type: 'role'; role: DocRole };
 
 /** Who sent it comes from the server. `state` is what that person's client sent, so it is untrusted. */
 export interface PeerAwareness {
@@ -172,10 +174,18 @@ export interface DocSession {
   dismissRecovery(): void;
   /** The unsent changes as text while they are still queued, for "Copy unsaved text". */
   unsentCopy(): RecoveryCopy | null;
+  /**
+   * False while a restore runs, and while the copy on screen is old: what `recovery` will hold is not
+   * decided yet. It turns true together with a new snapshot.
+   */
+  settled(): boolean;
+  /** Puts the unsent changes in the tab's store now, for a page that goes away. */
+  storeUnsent(): void;
   restoreStarted(): void;
   restoreSettled(outcome: RestoreOutcome): void;
   /** Sends the caret and flags of this person, at most every 100 ms. Null clears. */
   setAwareness(state: Record<string, unknown> | null): void;
+  /** A new listener is told at once what each connection said last. */
   onAwareness(run: (peer: PeerAwareness) => void): () => void;
   /** A comment changed, or the socket joined again and a hint may be missed (`null`). */
   onComments(run: (threadId: string | null) => void): () => void;

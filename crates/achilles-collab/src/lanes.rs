@@ -13,7 +13,7 @@ use crate::manager::lock;
 use crate::transport::BoxFuture;
 
 /// The counted cost past which an apply needs a slot. An ordinary edit stays far below it.
-pub(crate) const HEAVY: u64 = 1 << 20;
+pub const HEAVY: u64 = 1 << 20;
 /// How long an update waits for its lane and its slot. Below the idle timeout, so no socket that
 /// stops reading while it waits is closed as idle.
 pub(crate) const MAX_WAIT: Duration = Duration::from_secs(30);

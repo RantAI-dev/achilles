@@ -1,0 +1,9 @@
+upstream = "https://github.com/stephenberry/opus-pure"
+commit = "06c585ee101304e4801974f8cb931bf253518028"
+version = "0.2.6"
+licence = "BSD-3-Clause"
+left_out = [".github", ".gitignore", "CHANGELOG.md", "docs", "examples", "fuzz", "reference"]
+# Upstream has no lock file. The crate has no dependency.
+added = ["Cargo.lock"]
+tests = true
+security = "https://github.com/stephenberry/opus-pure/security/advisories"

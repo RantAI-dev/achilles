@@ -133,6 +133,35 @@ impl OfficeImportService {
         Ok(claimed)
     }
 
+    /// Gives the claim `claim_id` a fresh lease, for work that may take longer than one. `false`
+    /// when the job no longer runs under it, after a cancel or a recovery.
+    ///
+    /// A transaction of its own that holds the job row and no other lock.
+    pub async fn extend_claim(
+        &self,
+        org_id: Uuid,
+        job_id: Uuid,
+        claim_id: Uuid,
+    ) -> Result<bool, OfficeError> {
+        let mut tx = begin_request(self.pool()).await?;
+        let extended = sqlx::query(
+            "UPDATE office_import_jobs \
+             SET lease_expires_at = clock_timestamp() + make_interval(secs => $4) \
+             WHERE org_id = $1 AND id = $2 AND claim_id = $3 AND status = 'running'",
+        )
+        .bind(org_id)
+        .bind(job_id)
+        .bind(claim_id)
+        .bind(self.lease_ttl().as_secs_f64())
+        .execute(&mut *tx)
+        .await?;
+        if extended.rows_affected() == 0 {
+            return Ok(false);
+        }
+        tx.commit().await?;
+        Ok(true)
+    }
+
     /// [`Self::recover_expired_running_jobs`] for every organization that has an expired
     /// claim.
     pub async fn recover_expired(&self) -> Result<u64, OfficeError> {

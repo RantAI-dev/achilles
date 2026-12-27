@@ -17,6 +17,7 @@ import { SessionState } from './sessionState';
 import { SnapshotStore } from './snapshot';
 import {
   type DocOpenOptions,
+  type DocRole,
   type DocSession,
   type DocSocket,
   type DocSyncDeps,
@@ -231,6 +232,19 @@ export function createDocSession(options: {
     backoff.recordLive(deps.clock.now());
   }
 
+  function takeRole(role: DocRole): void {
+    // Before SYNC there is nothing to change: SYNC brings the role.
+    if (!joined || role === state.role) return;
+    state.role = role;
+    if (role === 'editor') {
+      // The server has said itself that this person may edit, so earlier losses say nothing now.
+      socketEnd.forgetLosses();
+      if (state.notice?.kind === 'accessLost') state.notice = null;
+    }
+    emit();
+    pumpQueue();
+  }
+
   function handleMessage(ws: DocSocket, id: number, data: ArrayBuffer): void {
     if (!isCurrent(id) || ws !== activeSocket) return;
     const frame = decodeServerFrame(data);
@@ -244,6 +258,7 @@ export function createDocSession(options: {
     if (frame.type === 'error') return socketEnded(ws, id, { code: 1006, error: frame.code });
     if (frame.type === 'awareness') return presence.emitAwareness(frame.peer);
     if (frame.type === 'comments') return presence.emitComment(frame.threadId);
+    if (frame.type === 'role') return takeRole(frame.role);
     if (frame.type === 'update') {
       if (state.phase === 'draining') waitingUpdates.push(frame.update);
       else if (!applyServer(frame.update)) loseSocket(ws, id);
@@ -280,7 +295,9 @@ export function createDocSession(options: {
     flows.synced();
     limit.onSync();
     state.role = frame.role;
+    if (frame.role === 'editor' && state.notice?.kind === 'accessLost') state.notice = null;
     joined = true;
+    socketEnd.joinedAs(frame.role);
 
     if (refused) return flows.refuse({ kind: 'accessLost', canRead: true }, 'join');
 
@@ -433,6 +450,7 @@ export function createDocSession(options: {
     getSnapshot: () => store.get(),
     subscribe: (run: () => void) => store.subscribe(run),
     textStored: () => unsentSaver.stored,
+    storeUnsent: () => unsentSaver.flush(),
     continueEditing() {
       if (destroyed) return;
       if (state.notice?.kind === 'changeRefused') state.dismissNotice();
@@ -458,6 +476,7 @@ export function createDocSession(options: {
       const unsent = state.unsent().map((entry) => entry.bytes);
       return state.doc && unsent.length > 0 ? buildUnsentCopy(state.doc, unsent, reader.read) : null;
     },
+    settled: () => !restore.isRunning && !(state.stale && !state.stale.shown),
     restoreStarted() {
       if (destroyed) return;
       restore.start();

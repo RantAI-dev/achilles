@@ -79,21 +79,21 @@ describeContract(DOC_SYNC, (target) => {
   });
 
   // Item 3.
-  test("no access, an unknown id, another organization, the trash, a slide and a form are all not found", async () => {
+  test("no access, an unknown id, another organization, the trash, a base and a form are all not found", async () => {
     const { owner, asset } = await ownedDoc(target());
     await docTicket(target(), owner, asset.id);
     const colleague = await person(target(), "member", owner.orgId);
     const foreign = await ownedDoc(target());
     const trashed = await createAsset(target(), owner, "doc", "Old roadmap");
     await json(await api(target(), "POST", `${ASSETS}/${trashed.id}/trash`, { cookie: owner.cookie }), 200);
-    const slide = await createAsset(target(), owner, "slide", "Kickoff");
+    const base = await createAsset(target(), owner, "base", "Kickoff");
     const form = await createAsset(target(), owner, "form", "Signup");
     const cases: [string, Person, string][] = [
       ["a colleague without a grant", colleague, asset.id],
       ["an unknown id", owner, Bun.randomUUIDv7()],
       ["another organization's document", owner, foreign.asset.id],
       ["a trashed document", owner, trashed.id],
-      ["a slide", owner, slide.id],
+      ["a base", owner, base.id],
       ["a form", owner, form.id],
     ];
     for (const [name, who, id] of cases) {

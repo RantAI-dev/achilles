@@ -1,0 +1,532 @@
+diff --git a/crates/rtc/src/away.rs b/crates/rtc/src/away.rs
+index 2b08d2a65..00b52eac9 100644
+--- a/crates/rtc/src/away.rs
++++ b/crates/rtc/src/away.rs
+@@ -93,6 +93,10 @@ impl Heard {
+         self.resumed = now;
+     }
+ 
++    pub fn is_up(&self) -> bool {
++        self.link == Link::Up
++    }
++
+     /// The state of the connection, if it is another one than at the last look.
+     pub fn look(&mut self, now: Instant) -> Option<Link> {
+         let last = self.packet.min(self.check + CHECKED_FOR);
+diff --git a/crates/rtc/src/fanout.rs b/crates/rtc/src/fanout.rs
+index 8ad45d651..cef434282 100644
+--- a/crates/rtc/src/fanout.rs
++++ b/crates/rtc/src/fanout.rs
+@@ -112,6 +112,9 @@ pub enum Relay {
+     Signal { sub: SubId, msg: Box<pb::SignalResponse> },
+     KeyframeReq { track: TrackRef, layer: u8, codec: Option<Codec> },
+     SubState { sub: SubId, connected: bool },
++    /// the client had its time to answer an offer for this connection, and why its last
++    /// answer was refused, if one came
++    NoAnswer { sub: SubId, refused: Option<&'static str> },
+     /// the network of the client went away or came back
+     SubLink { sub: SubId, link: crate::away::Link },
+     SubStats { sub: SubId, loss: f32, rtt_ms: u32 },
+@@ -259,9 +262,9 @@ impl Engine {
+                         pc.ice_restart_needed = true;
+                         pc.heard.resumed(now);
+                         if let Some(pending) = &mut pc.pending {
+-                            pc.offer_id += 1;
+-                            pending.offer.id = pc.offer_id;
++                            (pending.waited, pending.refused) = (Duration::ZERO, None);
+                         }
++                        pc.renew_offer();
+                     }
+                     // an offer the client may never have got comes first; its answer
+                     // starts the next one (LiveKit: "ice restart pending")
+@@ -306,6 +309,7 @@ impl Engine {
+                 self.request_codec_keyframe(track.key, layer, codec, now)
+             }
+             Relay::SubState { sub, connected } => self.on_sub_state(sub.pid, connected, now),
++            Relay::NoAnswer { sub, refused } => self.on_no_answer(sub.pid, refused),
+             Relay::SubLink { sub, link } => self.on_client_link(sub.pid, true, link, now),
+             Relay::SubStats { sub, loss, rtt_ms } => self.on_sub_stats(sub.pid, loss, rtt_ms),
+             Relay::DownState { sub, track, state } => {
+@@ -579,7 +583,6 @@ impl Engine {
+         let Some((offer, pending)) = api.apply() else { return };
+         pc.offer_id += 1;
+         let offer_id = pc.offer_id;
+-        pc.negotiation_started = Some(now);
+         let mid_to_track_id =
+             s.downtracks.values().filter_map(|dt| dt.mid.map(|m| (m.to_string(), dt.meta.track_sid.clone()))).collect();
+         let offer = pb::SessionDescription {
+@@ -588,7 +591,8 @@ impl Engine {
+             id: offer_id,
+             mid_to_track_id,
+         };
+-        pc.pending = Some(PendingOffer { change: pending, offer: Box::new(offer), first_id: offer_id });
++        let (first_id, waited, refused) = (offer_id, Duration::ZERO, None);
++        pc.pending = Some(PendingOffer { change: pending, offer: Box::new(offer), first_id, waited, refused });
+         if let Some(ufrag) = new_ufrag {
+             // keep the previous ufrag routable until the client switches over
+             self.add_ufrag(pc_id, ufrag);
+@@ -598,7 +602,7 @@ impl Engine {
+     }
+ 
+     /// The offer that has no answer yet, if there is one.
+-    fn send_offer(&mut self, sub: SubId, pc_id: PcId, now: Instant) {
++    pub(crate) fn send_offer(&mut self, sub: SubId, pc_id: PcId, now: Instant) {
+         let Some(pending) = self.pcs.get(&pc_id).and_then(|pc| pc.pending.as_ref()) else { return };
+         let offer = Resp::Offer((*pending.offer).clone());
+         self.sub_signal(sub, offer, now);
+@@ -617,8 +621,13 @@ impl Engine {
+     fn sub_answer(&mut self, sub: SubId, id: u32, sdp: &str, now: Instant) {
+         let Some(pc_id) = self.subs.get(&sub).map(|s| s.pc) else { return };
+         let Some(pc) = self.pcs.get_mut(&pc_id) else { return };
+-        if let Err(e) = pc.accept_answer(id, sdp) {
+-            tracing::warn!(?sub, "subscriber answer: {e}");
++        if !pc.awaits(id) {
++            tracing::debug!(?sub, id, "an answer to another offer");
++            return;
++        }
++        if let Err(why) = pc.accept_answer(sdp) {
++            tracing::debug!(?sub, why, "an answer is refused");
++            self.answer_refused(sub, pc_id, why, now);
+             return;
+         }
+         let Some(s) = self.subs.get_mut(&sub) else { return };
+diff --git a/crates/rtc/src/lib.rs b/crates/rtc/src/lib.rs
+index 2e3b03144..e72560c57 100644
+--- a/crates/rtc/src/lib.rs
++++ b/crates/rtc/src/lib.rs
+@@ -26,6 +26,7 @@ mod early_settings;
+ mod engine;
+ pub mod ids;
+ mod media;
++mod offers;
+ pub mod pc;
+ pub mod queue;
+ mod request_checks;
+diff --git a/crates/rtc/src/offers.rs b/crates/rtc/src/offers.rs
+new file mode 100644
+index 000000000..db4ce51bf
+--- /dev/null
++++ b/crates/rtc/src/offers.rs
+@@ -0,0 +1,70 @@
++//! An offer that gets no answer, or none that can be applied. Everything that changes later
++//! waits behind it, so the client gets the offer once more, and in the end it has to start anew.
++
++use std::time::{Duration, Instant};
++
++use crabkit_proto as pb;
++use pb::signal_response::Message as Resp;
++
++use crate::engine::Engine;
++use crate::fanout::{Relay, SubId};
++use crate::pc::{Pc, PcId};
++use crate::session::leave_request;
++use crate::state::Pid;
++
++/// LiveKit: `negotiationFailedTimeout`, pkg/rtc/transport.go:79. There an answer that is refused
++/// ends the session at once (:2550). Here it does not: a client starts anew without a pause, so
++/// one whose answers are always refused would join and leave all the time.
++pub(crate) const ANSWER_WITHIN: Duration = Duration::from_secs(15);
++
++impl Pc {
++    /// The pending offer gets another id, to go out again.
++    pub(crate) fn renew_offer(&mut self) {
++        if let Some(pending) = &mut self.pending {
++            self.offer_id += 1;
++            pending.offer.id = self.offer_id;
++        }
++    }
++}
++
++impl Engine {
++    /// The client has one more try, in the time it has.
++    pub(crate) fn answer_refused(&mut self, sub: SubId, id: PcId, why: &'static str, now: Instant) {
++        let Some(pc) = self.pcs.get_mut(&id) else { return };
++        if pc.pending.as_mut().is_some_and(|p| p.refused.replace(why).is_none()) {
++            pc.renew_offer();
++            self.send_offer(sub, id, now);
++        }
++    }
++
++    /// Tick: which clients had their time. It passes while the connection is up. The first one
++    /// can not come up without a good answer.
++    pub(crate) fn offers_tick(&mut self, passed: Duration, now: Instant) {
++        let mut late = Vec::new();
++        for (id, pc) in &mut self.pcs {
++            let Some(p) = pc.pending.as_mut().filter(|p| pc.connected || p.refused.is_some()) else { continue };
++            if pc.heard.is_up() {
++                p.waited += passed;
++            }
++            if p.waited >= ANSWER_WITHIN {
++                p.waited = Duration::ZERO;
++                late.extend(self.sub_by_pc.get(id).map(|sub| (*sub, p.refused)));
++            }
++        }
++        for (sub, refused) in late {
++            self.relay(sub.home, Relay::NoAnswer { sub, refused }, now);
++        }
++    }
++
++    /// Home side: LiveKit's `IssueFullReconnect`, pkg/rtc/participant.go:4468. Its look at the
++    /// last message of the client (:4534) decides only about a line in the log. While one of the
++    /// connections is lost, `crate::away` decides.
++    pub(crate) fn on_no_answer(&mut self, pid: Pid, refused: Option<&'static str>) {
++        let Some(p) = self.parts.get(&pid).filter(|p| !p.closed && !p.away.is_lost()) else { return };
++        let answer = refused.unwrap_or("none came");
++        tracing::warn!(room = %p.room, sid = %p.sid, answer, "no good answer to an offer, the client has to start anew");
++        let reason = pb::DisconnectReason::StateMismatch;
++        p.send(Resp::Leave(leave_request(p.protocol(), reason, pb::leave_request::Action::Reconnect)));
++        self.close_participant(pid, reason, false);
++    }
++}
+diff --git a/crates/rtc/src/pc.rs b/crates/rtc/src/pc.rs
+index 81b8fad72..839a13bcb 100644
+--- a/crates/rtc/src/pc.rs
++++ b/crates/rtc/src/pc.rs
+@@ -86,6 +86,10 @@ pub struct PendingOffer {
+     pub offer: Box<crabkit_proto::SessionDescription>,
+     /// it was sent under every id from this one to the one in `offer`
+     pub first_id: u32,
++    /// how long the client had for a good answer, since the offer was made or it resumed
++    pub waited: Duration,
++    /// why its last answer since then was refused
++    pub refused: Option<&'static str>,
+ }
+ 
+ pub struct Pc {
+@@ -110,7 +114,6 @@ pub struct Pc {
+     pub ufrags: Vec<String>,
+     /// publisher ssrcs learned on this connection (`ssrc_map` keys)
+     pub ssrcs: Vec<u32>,
+-    pub negotiation_started: Option<Instant>,
+     pub local_candidates: Vec<Candidate>,
+     /// m-lines to stop in the next server offer
+     pub pending_stops: Vec<Mid>,
+@@ -183,7 +186,6 @@ impl Pc {
+             remote_addrs: Vec::new(),
+             ufrags: Vec::new(),
+             ssrcs: Vec::new(),
+-            negotiation_started: None,
+             local_candidates: local,
+             pending_stops: Vec::new(),
+             want_server_channels: false,
+@@ -245,27 +247,24 @@ impl Pc {
+         self.rtc.media(mid).is_some_and(|m| m.direction().is_receiving())
+     }
+ 
+-    /// Accept the client's answer to our pending offer. `id` is the id of the offer it
+-    /// answers, 0 from a client that does not say.
+-    ///
+-    /// An answer to another offer changes nothing (LiveKit logs it and goes on,
+-    /// pkg/rtc/transport.go:3160). Nor does one that can not be read or applied: the offer
+-    /// stays and goes out again when the client resumes. A new offer would not do, because
+-    /// the client may have the sections of this one already.
+-    pub fn accept_answer(&mut self, id: u32, sdp: &str) -> Result<(), String> {
+-        let Some(pending) = &self.pending else { return Err("no pending offer".into()) };
+-        let ids = pending.first_id..=pending.offer.id;
+-        if id != 0 && !ids.contains(&id) {
+-            return Err(format!("the answer is for offer {id}, not for {ids:?}"));
+-        }
+-        let answer = SdpAnswer::from_sdp_string(sdp).map_err(|e| format!("bad answer: {e}"))?;
++    /// Whether an answer to the offer `id` is one to our pending offer. The id is 0 from a
++    /// client that does not say. An answer to another offer changes nothing (LiveKit logs it
++    /// and goes on, pkg/rtc/transport.go:3160).
++    pub fn awaits(&self, id: u32) -> bool {
++        self.pending.as_ref().is_some_and(|p| id == 0 || (p.first_id..=p.offer.id).contains(&id))
++    }
++
++    /// Accept the client's answer to our pending offer. One that can not be read or applied
++    /// changes nothing: the offer stays, to go out again. A new offer would not do, because
++    /// the client may have the sections of this one already. The error is only the kind of
++    /// what is wrong: all else that str0m says may quote the client.
++    pub fn accept_answer(&mut self, sdp: &str) -> Result<(), &'static str> {
++        let Some(pending) = &self.pending else { return Err("no offer waits") };
++        let answer = SdpAnswer::from_sdp_string(sdp).map_err(|_| "it can not be read")?;
+         let api = self.rtc.sdp_api();
+-        api.check_answer(&pending.change, &answer).map_err(|e| format!("wrong answer: {e}"))?;
+-        let Some(pending) = self.pending.take() else { return Err("no pending offer".into()) };
+-        api.accept_answer(pending.change, answer)
+-            .map_err(|e| format!("accept answer: {e}"))?;
+-        self.negotiation_started = None;
+-        Ok(())
++        api.check_answer(&pending.change, &answer).map_err(|_| "it does not fit the offer")?;
++        let Some(pending) = self.pending.take() else { return Err("no offer waits") };
++        api.accept_answer(pending.change, answer).map_err(|_| "it can not be applied")
+     }
+ 
+     pub fn local_candidates_json(&self) -> Vec<String> {
+diff --git a/crates/rtc/src/session.rs b/crates/rtc/src/session.rs
+index 4b41895fa..82e791e72 100644
+--- a/crates/rtc/src/session.rs
++++ b/crates/rtc/src/session.rs
+@@ -892,7 +892,7 @@ impl Engine {
+     /// Periodic housekeeping (call ~every 100 ms): idle rooms, speakers,
+     /// room updates, signal ping timeouts.
+     pub fn tick(&mut self, now: Instant) {
+-        self.last_tick = now;
++        let passed = now.saturating_duration_since(std::mem::replace(&mut self.last_tick, now));
+         // idle rooms
+         let to_close: Vec<String> = self
+             .rooms
+@@ -929,6 +929,7 @@ impl Engine {
+             self.close_participant(pid, pb::DisconnectReason::JoinFailure, true);
+         }
+         self.away_tick(now);
++        self.offers_tick(passed, now);
+         self.ask_for_kept_keyframes(now);
+         self.update_speakers(now);
+         self.update_connection_quality(now);
+diff --git a/crates/rtc/src/tests/answers.rs b/crates/rtc/src/tests/answers.rs
+index 5d2738c26..230535c78 100644
+--- a/crates/rtc/src/tests/answers.rs
++++ b/crates/rtc/src/tests/answers.rs
+@@ -2,7 +2,7 @@
+ 
+ use str0m::media::MediaKind::Audio;
+ 
+-use super::wire::{DEWI, MAYA, Net, ROOM, UP, call, hears, resume, s};
++use super::wire::{DEWI, DOWN, MAYA, Net, ROOM, UP, call, hears, resume, s};
+ use super::*;
+ 
+ /// Those the server makes offers to.
+@@ -84,40 +84,214 @@ fn with_other(sdp: &str, start: &str, end: &str) -> String {
+     sdp.lines().map(|l| if l.starts_with(start) { format!("{start}{end}\r\n") } else { format!("{l}\r\n") }).collect()
+ }
+ 
++/// `good`, the answer to the last offer, made wrong in several ways.
++fn wrong(good: &str, earlier: &str) -> [(&'static str, String); 8] {
++    let last = good.rfind("a=mid:").expect("a section");
++    let first = good.find("a=mid:").expect("a section");
++    let mid = |at: usize| good[at..].lines().next().expect("a line");
++    let same_mid_twice = format!("{}{}{}", &good[..last], mid(first), &good[last + mid(last).len()..]);
++    let mut parts: Vec<&str> = good.split_inclusive("\r\nm=").collect();
++    parts.swap(1, 2);
++    let group = good.lines().find(|l| l.starts_with("a=group:BUNDLE")).expect("a group");
++    let mut mids: Vec<&str> = group.split(' ').collect();
++    mids.swap(1, 2);
++    [
++        ("nothing", String::new()),
++        ("no description", "hello".into()),
++        ("a section less", earlier.into()),
++        ("no credentials", with_other(good, "a=ice-ufrag:", "").replace("a=ice-ufrag:\r\n", "")),
++        ("new credentials", with_other(good, "a=ice-ufrag:", "other")),
++        ("a section twice", same_mid_twice),
++        ("another order", parts.concat().replace(group, &mids.join(" "))),
++        ("an unknown section", format!("{}a=mid:other{}", &good[..last], &good[last + mid(last).len()..])),
++    ]
++}
++
++/// Maya answers the last offer, but not well.
++fn answer_wrong(net: &mut Net) {
++    let last = net.clients[MAYA].answers.last().expect("an answer").clone();
++    net.signal(MAYA, Req::Answer(pb::SessionDescription { sdp: "hello".into(), ..last }));
++    net.settle();
++}
++
++fn last_id(net: &Net) -> u32 {
++    net.clients[MAYA].answers.last().expect("an answer").id
++}
++
++/// The offer of a connection that waits for an answer.
++fn waiting(net: &Net) -> Option<u32> {
++    net.engines.iter().flat_map(|e| e.pcs.values()).find_map(|pc| Some(pc.pending.as_ref()?.offer.id))
++}
++
++/// Maya has to start anew: her client is told, and her session is over.
++fn has_to_start_anew(net: &Net) -> bool {
++    let actions: Vec<_> = net.clients[MAYA].leaves.iter().map(|(_, l)| (l.action(), l.reason())).collect();
++    let is_told = actions == [(pb::leave_request::Action::Reconnect, pb::DisconnectReason::StateMismatch)];
++    assert_eq!((net.is_there(MAYA), net.clients[MAYA].closed.is_some()), (!is_told, is_told), "{actions:?}");
++    is_told
++}
++
++/// The offer comes once more, and the client answers it well. What changed meanwhile comes too.
+ #[test]
+ fn an_offer_waits_for_an_answer_that_fits() {
+-    for mut net in with_offers() {
++    for case in 0..8 {
++        // half of them over two shards
++        let mut net = call(if case % 2 == 0 { Net::new() } else { Net::two_shards() });
+         raka_speaks(&mut net);
+         let good = net.clients[MAYA].answers.last().expect("an answer").clone();
+         let earlier = net.clients[MAYA].answers.iter().rev().nth(1).expect("another answer").sdp.clone();
+-        let last = good.sdp.rfind("a=mid:").expect("a section");
+-        let first = good.sdp.find("a=mid:").expect("a section");
+-        let mid = |at: usize| good.sdp[at..].lines().next().expect("a line");
+-        let same_mid_twice = format!("{}{}{}", &good.sdp[..last], mid(first), &good.sdp[last + mid(last).len()..]);
+-        let mut parts: Vec<&str> = good.sdp.split_inclusive("\r\nm=").collect();
+-        parts.swap(1, 2);
+-        let group = good.sdp.lines().find(|l| l.starts_with("a=group:BUNDLE")).expect("a group");
+-        let mut mids: Vec<&str> = group.split(' ').collect();
+-        mids.swap(1, 2);
+-        let other_order = parts.concat().replace(group, &mids.join(" "));
+-        for (what, sdp) in [
+-            ("nothing", String::new()),
+-            ("no description", "hello".into()),
+-            ("a section less", earlier),
+-            ("no credentials", with_other(&good.sdp, "a=ice-ufrag:", "").replace("a=ice-ufrag:\r\n", "")),
+-            ("new credentials", with_other(&good.sdp, "a=ice-ufrag:", "other")),
+-            ("a section twice", same_mid_twice),
+-            ("another order", other_order),
+-            ("an unknown section", format!("{}a=mid:other{}", &good.sdp[..last], &good.sdp[last + mid(last).len()..])),
+-        ] {
+-            assert_ne!(sdp, good.sdp, "{what}");
+-            net.signal(MAYA, Req::Answer(pb::SessionDescription { sdp, ..good.clone() }));
+-            let is_waiting =
+-                |e: &Engine| e.pcs.values().any(|pc| pc.pending.as_ref().is_some_and(|p| p.offer.id == good.id));
+-            net.settle();
+-            assert!(net.engines.iter().any(is_waiting), "{what}: the offer still waits");
++        let (what, sdp) = wrong(&good.sdp, &earlier)[case].clone();
++        assert_ne!(sdp, good.sdp, "{what}");
++        net.signal(MAYA, Req::Answer(pb::SessionDescription { sdp, ..good.clone() }));
++        net.settle();
++        assert_eq!((last_id(&net), waiting(&net)), (good.id + 1, Some(good.id + 1)), "{what}: the offer again");
++        answer(&mut net, 0);
++        assert_eq!((waiting(&net), has_to_start_anew(&net)), (None, false), "{what}");
++    }
++}
++
++#[test]
++fn what_changes_while_an_answer_is_missing_comes_after_it() {
++    for mut net in with_offers() {
++        raka_speaks(&mut net);
++        let budi = net.join(ROOM, "budi");
++        net.publish(budi, Audio);
++        answer_wrong(&mut net);
++        net.talk(s(1.0));
++        answer(&mut net, 0);
++        net.clients[MAYA].keeps_answers = false;
++        // the offer for Budi came with the answer
++        answer(&mut net, 0);
++        net.talk(s(1.0));
++        for silent in [DEWI, budi - 1] {
++            net.cut(silent, &[UP], true);
++        }
++        net.pass(s(0.5));
++        let since = net.now;
++        net.talk(s(2.0));
++        assert!(hears(&net, MAYA, since)[0], "Budi is not heard");
++        assert!(!has_to_start_anew(&net));
++    }
++}
++
++/// Maya answers wrong `count` times, in the six seconds after the offer. Only the first of them
++/// brings the offer once more.
++fn answers_wrong(net: &mut Net, count: u32) {
++    let id = last_id(net);
++    for n in 0..3 {
++        net.talk(s(2.0));
++        if n < count {
++            answer_wrong(net);
++        }
++        // an answer to another offer is not one of them
++        net.signal(MAYA, Req::Answer(pb::SessionDescription { id: id + 7, ..Default::default() }));
++    }
++    assert_eq!(last_id(net), id + count.min(1));
++}
++
++/// The time is the same without an answer and with wrong ones, and with the second try.
++#[test]
++fn a_client_without_a_good_answer_for_15_seconds_starts_anew() {
++    for wrong in 0..3 {
++        for mut net in with_offers() {
++            raka_speaks(&mut net);
++            answers_wrong(&mut net, wrong);
++            net.talk(s(7.5));
++            assert!(!has_to_start_anew(&net), "earlier than LiveKit, {wrong} wrong");
++            net.talk(s(1.0));
++            assert!(has_to_start_anew(&net), "{wrong} wrong");
+         }
++    }
++}
++
++#[test]
++fn a_good_answer_just_before_the_end_is_in_time() {
++    for wrong in 0..3 {
++        for mut net in with_offers() {
++            raka_speaks(&mut net);
++            answers_wrong(&mut net, wrong);
++            net.talk(s(7.5));
++            net.clients[MAYA].keeps_answers = false;
++            answer(&mut net, 0);
++            assert_hears_raka(&mut net);
++            assert!(!has_to_start_anew(&net), "{wrong} wrong");
++        }
++    }
++}
++
++/// The connection that receives is lost for 13.5 s, which the engine sees after 10, and comes back
++/// by itself. The client has the rest of its time.
++#[test]
++fn the_time_for_an_answer_stands_still_while_the_connection_is_lost() {
++    for mut net in with_offers() {
++        raka_speaks(&mut net);
++        net.cut(MAYA, &[DOWN], true);
++        net.talk(s(13.5));
++        net.cut(MAYA, &[DOWN], false);
++        net.talk(s(3.0));
++        assert!(!has_to_start_anew(&net));
++        net.talk(s(6.0));
++        assert!(has_to_start_anew(&net));
++    }
++}
++
++/// After a resume the client has all its time and both tries.
++#[test]
++fn a_client_that_was_away_has_its_time_after_the_resume() {
++    for mut net in with_offers() {
++        raka_speaks(&mut net);
++        answer_wrong(&mut net);
++        net.lose(MAYA);
++        net.talk(s(18.0));
++        net.restore(MAYA);
++        resume(&mut net);
++        net.talk(s(1.0));
++        let id = last_id(&net);
++        answer_wrong(&mut net);
++        assert_eq!(last_id(&net), id + 1, "the offer again");
++        net.talk(s(13.0));
++        let is_told_to_start = |l: &pb::LeaveRequest| l.action() == pb::leave_request::Action::Reconnect;
++        assert!(net.is_there(MAYA) && !net.clients[MAYA].leaves.iter().any(|(_, l)| is_told_to_start(l)));
++        net.clients[MAYA].keeps_answers = false;
+         answer(&mut net, 0);
+         assert_hears_raka(&mut net);
+     }
+ }
++
++/// The connection that receives is well and its client owes an answer, but the one that sends is
++/// lost: the rules for a lost connection decide.
++#[test]
++fn a_client_with_a_lost_connection_is_not_told_to_start_anew() {
++    for mut net in with_offers() {
++        net.clients[MAYA].keeps_answers = true;
++        net.cut(MAYA, &[UP], true);
++        net.talk(s(1.0));
++        raka_speaks(&mut net);
++        net.talk(s(14.5));
++        assert!(net.is_there(MAYA) && net.clients[MAYA].leaves.is_empty());
++        net.talk(s(6.5));
++        let actions: Vec<_> = net.clients[MAYA].leaves.iter().map(|(_, l)| l.action()).collect();
++        assert_eq!((actions, net.is_there(MAYA)), (vec![pb::leave_request::Action::Resume], false));
++    }
++}
++
++/// Every answer of Maya is wrong, from the first on, and she joins again as soon as she is told.
++#[test]
++fn a_client_whose_answers_are_all_wrong_does_not_join_all_the_time() {
++    for mut net in with_offers() {
++        for _ in 0..3 {
++            let (who, start, mut answered) = (net.join(ROOM, "maya"), net.now, 0);
++            net.clients[who].keeps_answers = true;
++            while net.clients[who].leaves.is_empty() {
++                assert!(net.now - start < s(16.0), "nothing ends the session");
++                net.pass(s(0.1));
++                while let Some(good) = net.clients[who].answers.get(answered).cloned() {
++                    net.signal(who, Req::Answer(pb::SessionDescription { sdp: "hello".into(), ..good }));
++                    answered += 1;
++                }
++            }
++            assert_eq!(net.clients[who].leaves[0].1.action(), pb::leave_request::Action::Reconnect);
++            assert!(net.now - start > s(14.8) && answered == 2, "{:?}, {answered} answers", net.now - start);
++        }
++    }
++}

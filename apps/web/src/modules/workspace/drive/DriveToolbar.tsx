@@ -38,6 +38,8 @@ interface DriveToolbarProps {
   /** Whether the New menu offers Upload here (creating allowed, never a guest into My Drive). */
   canUpload: boolean;
   onUploadFiles: (files: FileList) => void;
+  /** Where the New menu's imports land, and how their result opens. */
+  importPlace: { spaceId: string | null; onOpenAsset: (assetId: string) => void };
   /** Whether the Sort by select shows. Recent is always newest first, so it never does. */
   showSort: boolean;
   /** In Trash neither the layout toggle nor the New menu (nor its read-only stand-in) shows. */
@@ -61,6 +63,7 @@ export const DriveToolbar: React.FC<DriveToolbarProps> = ({
   onOpenBaseTemplate,
   canUpload,
   onUploadFiles,
+  importPlace,
   showSort,
   inTrash = false,
   inSpace,
@@ -113,6 +116,7 @@ export const DriveToolbar: React.FC<DriveToolbarProps> = ({
         onOpenBaseTemplate={onOpenBaseTemplate}
         canUpload={canUpload}
         onUploadFiles={onUploadFiles}
+        importPlace={importPlace}
       />
     )}
   </div>

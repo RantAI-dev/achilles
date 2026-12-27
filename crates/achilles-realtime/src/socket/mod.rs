@@ -52,6 +52,12 @@ pub trait Transport: Send + 'static {
 
     /// Sends one outbound frame. Implementations may be non-cancel-safe.
     fn send(&mut self, frame: Outbound) -> BoxFuture<'_, Result<(), TransportClosed>>;
+
+    /// After a close it sent, reads and throws away what the peer still sends, until the peer's own
+    /// close. Returns at once when it sent none, or when there is no connection to keep.
+    fn linger(&mut self) -> BoxFuture<'_, ()> {
+        Box::pin(async {})
+    }
 }
 
 /// Counts a ready socket out of presence when dropped, so a panic or an aborted task can never leave
@@ -71,16 +77,31 @@ impl Drop for ReadyPresence {
     }
 }
 
+/// Runs one gateway socket to its close, then waits for the client's own close.
 pub(crate) async fn run_socket<T: Transport>(
     gateway: Arc<Gateway>,
     mut admission: Admission,
     mut transport: T,
     ctx: SocketContext,
 ) {
+    serve_socket(&gateway, &mut admission, &mut transport, &ctx).await;
+    // The person's lease and presence are released by now. A socket refused before it was
+    // authenticated still holds its waiting slot, so the limit on those covers this wait too.
+    let shutdown = gateway.subscribe_shutdown();
+    gateway.lingering.wait(shutdown, transport.linger()).await;
+}
+
+/// Everything up to the close frame. The lease and the presence end with it.
+async fn serve_socket<T: Transport>(
+    gateway: &Arc<Gateway>,
+    admission: &mut Admission,
+    transport: &mut T,
+    ctx: &SocketContext,
+) {
     let settings = &gateway.settings;
     let mut shutdown_rx = gateway.subscribe_shutdown();
     if gateway.is_shutting_down() {
-        close_going_away(&mut transport, Instant::now() + settings.close_budget).await;
+        close_going_away(transport, Instant::now() + settings.close_budget).await;
         return;
     }
 
@@ -88,8 +109,8 @@ pub(crate) async fn run_socket<T: Transport>(
     let auth_deadline = Instant::now() + settings.auth_timeout;
 
     let Some(ticket) = recv_auth_ticket(
-        &mut transport,
-        &ctx,
+        transport,
+        ctx,
         settings,
         auth_deadline,
         &mut rate,
@@ -102,7 +123,7 @@ pub(crate) async fn run_socket<T: Transport>(
 
     let Ok(ticket_session) = gateway.tickets.redeem(&ticket, &ctx.origin) else {
         close_with_error(
-            &mut transport,
+            transport,
             ErrorCode::Unauthenticated,
             CLOSE_UNAUTHENTICATED,
             &ctx.request_id,
@@ -114,12 +135,12 @@ pub(crate) async fn run_socket<T: Transport>(
 
     let lease = match gateway
         .registry()
-        .claim(&admission, SocketKind::Gateway, &ticket_session)
+        .claim(admission, SocketKind::Gateway, &ticket_session)
     {
         Ok(lease) => lease,
         Err(ClaimError::LimitReached) => {
             close_with_error(
-                &mut transport,
+                transport,
                 ErrorCode::RateLimited,
                 CLOSE_RATE_LIMITED,
                 &ctx.request_id,
@@ -129,16 +150,16 @@ pub(crate) async fn run_socket<T: Transport>(
             return;
         }
         Err(ClaimError::ShuttingDown) => {
-            close_going_away(&mut transport, Instant::now() + settings.close_budget).await;
+            close_going_away(transport, Instant::now() + settings.close_budget).await;
             return;
         }
     };
     let mut disconnect_rx = lease.disconnect_rx();
 
     let Some(session) = verify_session_for_auth(
-        &gateway,
-        &mut transport,
-        &ctx,
+        gateway,
+        transport,
+        ctx,
         ticket_session.session_id,
         &mut shutdown_rx,
         &mut disconnect_rx,
@@ -149,12 +170,12 @@ pub(crate) async fn run_socket<T: Transport>(
     };
 
     if gateway.is_shutting_down() {
-        close_going_away(&mut transport, Instant::now() + settings.close_budget).await;
+        close_going_away(transport, Instant::now() + settings.close_budget).await;
         return;
     }
     if lease.update_session_and_is_disconnected(&session) {
         close_with_error(
-            &mut transport,
+            transport,
             ErrorCode::Unauthenticated,
             CLOSE_UNAUTHENTICATED,
             &ctx.request_id,
@@ -172,7 +193,7 @@ pub(crate) async fn run_socket<T: Transport>(
         .presence
         .socket_ready(session.user_id, &*gateway.bus);
     let presence_guard = ReadyPresence {
-        gateway: Arc::clone(&gateway),
+        gateway: Arc::clone(gateway),
         user_id: session.user_id,
     };
     let ready_started_at = Instant::now();
@@ -185,7 +206,7 @@ pub(crate) async fn run_socket<T: Transport>(
     .to_text();
 
     let end_reason = match send_frame(
-        &mut transport,
+        transport,
         Outbound::Text(ready_text),
         settings.write_timeout,
         settings.close_budget,
@@ -198,8 +219,8 @@ pub(crate) async fn run_socket<T: Transport>(
             run_ready(
                 transport,
                 ReadyInputs {
-                    gateway: &gateway,
-                    ctx: &ctx,
+                    gateway,
+                    ctx,
                     session: session.clone(),
                     lease: &lease,
                     user_sub,
@@ -212,7 +233,7 @@ pub(crate) async fn run_socket<T: Transport>(
         }
         Err(WriteStop::Shutdown(deadline)) => {
             drop(user_sub);
-            close_going_away(&mut transport, deadline).await;
+            close_going_away(transport, deadline).await;
             ready::SocketEndReason {
                 code: "going_away",
                 close_code: Some(CLOSE_GOING_AWAY),
@@ -221,7 +242,7 @@ pub(crate) async fn run_socket<T: Transport>(
         Err(WriteStop::Disconnect(deadline)) => {
             drop(user_sub);
             close_with_error(
-                &mut transport,
+                transport,
                 ErrorCode::Unauthenticated,
                 CLOSE_UNAUTHENTICATED,
                 &ctx.request_id,
@@ -261,7 +282,6 @@ pub(crate) async fn run_socket<T: Transport>(
         "ws socket closed"
     );
     drop(lease);
-    drop(admission);
 }
 
 async fn recv_auth_ticket<T: Transport>(

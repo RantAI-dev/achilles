@@ -1,0 +1,135 @@
+diff --git a/crates/rtc/src/away.rs b/crates/rtc/src/away.rs
+index 00b52eac9..b7d322d4e 100644
+--- a/crates/rtc/src/away.rs
++++ b/crates/rtc/src/away.rs
+@@ -93,13 +93,18 @@ impl Heard {
+         self.resumed = now;
+     }
+ 
+-    pub fn is_up(&self) -> bool {
+-        self.link == Link::Up
++    /// Whether the client was there a moment ago: one that only listens sends the checks alone.
++    pub fn is_recent(&self, now: Instant) -> bool {
++        now.saturating_duration_since(self.last()) <= CHECKED_FOR
++    }
++
++    fn last(&self) -> Instant {
++        self.packet.min(self.check + CHECKED_FOR)
+     }
+ 
+     /// The state of the connection, if it is another one than at the last look.
+     pub fn look(&mut self, now: Instant) -> Option<Link> {
+-        let last = self.packet.min(self.check + CHECKED_FOR);
++        let last = self.last();
+         let link = if now.saturating_duration_since(last) < SILENT_AFTER {
+             Link::Up
+         } else if now.saturating_duration_since(last.max(self.resumed)) < FAILED_AFTER {
+diff --git a/crates/rtc/src/offers.rs b/crates/rtc/src/offers.rs
+index db4ce51bf..6e928a674 100644
+--- a/crates/rtc/src/offers.rs
++++ b/crates/rtc/src/offers.rs
+@@ -37,15 +37,16 @@ impl Engine {
+         }
+     }
+ 
+-    /// Tick: which clients had their time. It passes while the connection is up. The first one
+-    /// can not come up without a good answer.
++    /// Tick: which clients had their time. It passes while the client is heard: [`crate::away`]
++    /// sees a loss much later. One that never came up is not heard, and needs a good answer for it.
+     pub(crate) fn offers_tick(&mut self, passed: Duration, now: Instant) {
+         let mut late = Vec::new();
+         for (id, pc) in &mut self.pcs {
+             let Some(p) = pc.pending.as_mut().filter(|p| pc.connected || p.refused.is_some()) else { continue };
+-            if pc.heard.is_up() {
+-                p.waited += passed;
++            if pc.ever_connected && !pc.heard.is_recent(now) {
++                continue;
+             }
++            p.waited += passed;
+             if p.waited >= ANSWER_WITHIN {
+                 p.waited = Duration::ZERO;
+                 late.extend(self.sub_by_pc.get(id).map(|sub| (*sub, p.refused)));
+diff --git a/crates/rtc/src/tests/answers.rs b/crates/rtc/src/tests/answers.rs
+index 230535c78..ca4378f70 100644
+--- a/crates/rtc/src/tests/answers.rs
++++ b/crates/rtc/src/tests/answers.rs
+@@ -219,8 +219,8 @@ fn a_good_answer_just_before_the_end_is_in_time() {
+     }
+ }
+ 
+-/// The connection that receives is lost for 13.5 s, which the engine sees after 10, and comes back
+-/// by itself. The client has the rest of its time.
++/// The connection that receives is lost for 13.5 s and comes back by itself. The client has the rest
++/// of its time, which is over 6 s after the last packet at the latest.
+ #[test]
+ fn the_time_for_an_answer_stands_still_while_the_connection_is_lost() {
+     for mut net in with_offers() {
+@@ -228,9 +228,66 @@ fn the_time_for_an_answer_stands_still_while_the_connection_is_lost() {
+         net.cut(MAYA, &[DOWN], true);
+         net.talk(s(13.5));
+         net.cut(MAYA, &[DOWN], false);
+-        net.talk(s(3.0));
++        net.talk(s(7.0));
+         assert!(!has_to_start_anew(&net));
+-        net.talk(s(6.0));
++        net.talk(s(4.0));
++        assert!(has_to_start_anew(&net));
++    }
++}
++
++/// The network goes away 5.5 s after the offer. The client resumes, as without an offer.
++#[test]
++fn a_client_that_is_lost_while_it_owes_an_answer_can_resume() {
++    for mut net in with_offers() {
++        raka_speaks(&mut net);
++        net.talk(s(4.5));
++        net.lose(MAYA);
++        net.talk(s(10.5));
++        assert!(net.is_there(MAYA), "ended while the network was gone");
++        net.restore(MAYA);
++        resume(&mut net);
++        net.settle();
++        net.clients[MAYA].keeps_answers = false;
++        answer(&mut net, 0);
++        assert_hears_raka(&mut net);
++        assert!(!has_to_start_anew(&net));
++    }
++}
++
++/// A computer sleeps for 12 s, from 3 s after the offer on, and answers 5 s after it woke up.
++#[test]
++fn a_client_that_slept_has_time_left_for_its_answer() {
++    for mut net in with_offers() {
++        raka_speaks(&mut net);
++        net.talk(s(2.0));
++        net.lose(MAYA);
++        net.talk(s(12.0));
++        net.restore(MAYA);
++        net.talk(s(5.0));
++        assert!(!has_to_start_anew(&net));
++        net.clients[MAYA].keeps_answers = false;
++        answer(&mut net, 0);
++        assert_hears_raka(&mut net);
++        assert!(!has_to_start_anew(&net));
++    }
++}
++
++/// All that comes from a browser that only listens is a check, every 4 to 6 s (RFC 7675, section
++/// 5.1). Its time is as long as that of the others.
++#[test]
++fn a_client_that_only_listens_has_the_same_time() {
++    for mut net in with_offers() {
++        raka_speaks(&mut net);
++        net.cut(MAYA, &[DOWN], true);
++        for wait in [6.0, 4.0] {
++            net.talk(s(wait));
++            let now = net.now;
++            let mut pcs = net.engines.iter_mut().flat_map(|e| e.pcs.values_mut());
++            pcs.find(|pc| pc.pending.is_some()).expect("an offer").heard.check(now);
++        }
++        net.talk(s(3.5));
++        assert!(!has_to_start_anew(&net));
++        net.talk(s(1.0));
+         assert!(has_to_start_anew(&net));
+     }
+ }

@@ -1,0 +1,332 @@
+diff --git a/crates/rtc/src/fanout.rs b/crates/rtc/src/fanout.rs
+index 30df2a11f..8ad45d651 100644
+--- a/crates/rtc/src/fanout.rs
++++ b/crates/rtc/src/fanout.rs
+@@ -29,7 +29,7 @@ use str0m::Candidate;
+ 
+ use crate::engine::Engine;
+ use crate::media::{red_pt_of, resolve_codec};
+-use crate::pc::{ChannelKind, Pc, PcId, PcRole};
++use crate::pc::{ChannelKind, Pc, PcId, PcRole, PendingOffer};
+ use crate::state::{Pid, TrackKey};
+ 
+ /// How long to send blank frames on a silent new downtrack (LiveKit: 5 s).
+@@ -98,7 +98,8 @@ pub enum Relay {
+     AddDown { sub: SubId, track: TrackRef, meta: Box<DownMeta> },
+     RemoveDown { sub: SubId, track: TrackRef },
+     Settings { sub: SubId, track: TrackRef, disabled: bool, desired_max: Option<u8> },
+-    Answer { sub: SubId, sdp: String },
++    /// `id` says which offer it answers
++    Answer { sub: SubId, id: u32, sdp: String },
+     Trickle { sub: SubId, candidate: String },
+     IceRestart { sub: SubId },
+     Data { sub: SubId, kind: ChannelKind, payload: Bytes },
+@@ -250,16 +251,16 @@ impl Engine {
+             Relay::Settings { sub, track, disabled, desired_max } => {
+                 self.sub_settings(sub, track, disabled, desired_max, now)
+             }
+-            Relay::Answer { sub, sdp } => self.sub_answer(sub, &sdp, now),
++            Relay::Answer { sub, id, sdp } => self.sub_answer(sub, id, &sdp, now),
+             Relay::Trickle { sub, candidate } => self.sub_trickle(sub, &candidate),
+             Relay::IceRestart { sub } => {
+                 if let Some(pc_id) = self.subs.get(&sub).map(|s| s.pc) {
+                     if let Some(pc) = self.pcs.get_mut(&pc_id) {
+                         pc.ice_restart_needed = true;
+                         pc.heard.resumed(now);
+-                        if let Some((_, offer)) = &mut pc.pending {
++                        if let Some(pending) = &mut pc.pending {
+                             pc.offer_id += 1;
+-                            offer.id = pc.offer_id;
++                            pending.offer.id = pc.offer_id;
+                         }
+                     }
+                     // an offer the client may never have got comes first; its answer
+@@ -587,7 +588,7 @@ impl Engine {
+             id: offer_id,
+             mid_to_track_id,
+         };
+-        pc.pending = Some((pending, Box::new(offer)));
++        pc.pending = Some(PendingOffer { change: pending, offer: Box::new(offer), first_id: offer_id });
+         if let Some(ufrag) = new_ufrag {
+             // keep the previous ufrag routable until the client switches over
+             self.add_ufrag(pc_id, ufrag);
+@@ -598,8 +599,8 @@ impl Engine {
+ 
+     /// The offer that has no answer yet, if there is one.
+     fn send_offer(&mut self, sub: SubId, pc_id: PcId, now: Instant) {
+-        let Some((_, offer)) = self.pcs.get(&pc_id).and_then(|pc| pc.pending.as_ref()) else { return };
+-        let offer = Resp::Offer((**offer).clone());
++        let Some(pending) = self.pcs.get(&pc_id).and_then(|pc| pc.pending.as_ref()) else { return };
++        let offer = Resp::Offer((*pending.offer).clone());
+         self.sub_signal(sub, offer, now);
+         let cands = self.pcs.get(&pc_id).map(|pc| pc.local_candidates_json()).unwrap_or_default();
+         let n = cands.len();
+@@ -613,10 +614,10 @@ impl Engine {
+         }
+     }
+ 
+-    fn sub_answer(&mut self, sub: SubId, sdp: &str, now: Instant) {
++    fn sub_answer(&mut self, sub: SubId, id: u32, sdp: &str, now: Instant) {
+         let Some(pc_id) = self.subs.get(&sub).map(|s| s.pc) else { return };
+         let Some(pc) = self.pcs.get_mut(&pc_id) else { return };
+-        if let Err(e) = pc.accept_answer(sdp) {
++        if let Err(e) = pc.accept_answer(id, sdp) {
+             tracing::warn!(?sub, "subscriber answer: {e}");
+             return;
+         }
+diff --git a/crates/rtc/src/pc.rs b/crates/rtc/src/pc.rs
+index 02f46793b..81b8fad72 100644
+--- a/crates/rtc/src/pc.rs
++++ b/crates/rtc/src/pc.rs
+@@ -79,6 +79,15 @@ pub struct RtcSettings {
+     pub ice_lite: bool,
+ }
+ 
++/// An offer the client has not answered yet.
++pub struct PendingOffer {
++    pub change: SdpPendingOffer,
++    /// what the client was sent last
++    pub offer: Box<crabkit_proto::SessionDescription>,
++    /// it was sent under every id from this one to the one in `offer`
++    pub first_id: u32,
++}
++
+ pub struct Pc {
+     pub rtc: Rtc,
+     pub role: PcRole,
+@@ -88,9 +97,8 @@ pub struct Pc {
+     pub connected: bool,
+     pub ever_connected: bool,
+     pub heard: crate::away::Heard,
+-    /// server-originated offer awaiting the client's answer (subscriber), and
+-    /// what the client was sent
+-    pub pending: Option<(SdpPendingOffer, Box<crabkit_proto::SessionDescription>)>,
++    /// server-originated offer awaiting the client's answer (subscriber)
++    pub pending: Option<PendingOffer>,
+     pub offer_id: u32,
+     /// something changed that requires a new server offer
+     pub negotiation_needed: bool,
+@@ -237,15 +245,24 @@ impl Pc {
+         self.rtc.media(mid).is_some_and(|m| m.direction().is_receiving())
+     }
+ 
+-    /// Accept the client's answer to our pending offer.
+-    pub fn accept_answer(&mut self, sdp: &str) -> Result<(), String> {
+-        let Some((pending, _)) = self.pending.take() else {
+-            return Err("no pending offer".into());
+-        };
++    /// Accept the client's answer to our pending offer. `id` is the id of the offer it
++    /// answers, 0 from a client that does not say.
++    ///
++    /// An answer to another offer changes nothing (LiveKit logs it and goes on,
++    /// pkg/rtc/transport.go:3160). Nor does one that can not be read or applied: the offer
++    /// stays and goes out again when the client resumes. A new offer would not do, because
++    /// the client may have the sections of this one already.
++    pub fn accept_answer(&mut self, id: u32, sdp: &str) -> Result<(), String> {
++        let Some(pending) = &self.pending else { return Err("no pending offer".into()) };
++        let ids = pending.first_id..=pending.offer.id;
++        if id != 0 && !ids.contains(&id) {
++            return Err(format!("the answer is for offer {id}, not for {ids:?}"));
++        }
+         let answer = SdpAnswer::from_sdp_string(sdp).map_err(|e| format!("bad answer: {e}"))?;
+-        self.rtc
+-            .sdp_api()
+-            .accept_answer(pending, answer)
++        let api = self.rtc.sdp_api();
++        api.check_answer(&pending.change, &answer).map_err(|e| format!("wrong answer: {e}"))?;
++        let Some(pending) = self.pending.take() else { return Err("no pending offer".into()) };
++        api.accept_answer(pending.change, answer)
+             .map_err(|e| format!("accept answer: {e}"))?;
+         self.negotiation_started = None;
+         Ok(())
+diff --git a/crates/rtc/src/signal.rs b/crates/rtc/src/signal.rs
+index 6a2fdaaa9..689b8107d 100644
+--- a/crates/rtc/src/signal.rs
++++ b/crates/rtc/src/signal.rs
+@@ -28,7 +28,7 @@ impl Engine {
+             Req::Answer(sd) => {
+                 if let Some(host) = self.parts[&pid].sub_host {
+                     let sub = self.sub_id(pid);
+-                    self.relay(host, crate::fanout::Relay::Answer { sub, sdp: sd.sdp }, now);
++                    self.relay(host, crate::fanout::Relay::Answer { sub, id: sd.id, sdp: sd.sdp }, now);
+                 }
+             }
+             Req::Trickle(t) => self.on_trickle(pid, t),
+diff --git a/crates/rtc/src/tests.rs b/crates/rtc/src/tests.rs
+index ae9c266d4..b1e882e7f 100644
+--- a/crates/rtc/src/tests.rs
++++ b/crates/rtc/src/tests.rs
+@@ -19,6 +19,7 @@ use crate::pc::{ChannelKind, RtcSettings};
+ use crate::session::JoinParams;
+ use crate::state::{Pid, PublishedTrack, TrackKey};
+ 
++mod answers;
+ mod assign;
+ mod away;
+ mod keyframes;
+diff --git a/crates/rtc/src/tests/answers.rs b/crates/rtc/src/tests/answers.rs
+new file mode 100644
+index 000000000..5d2738c26
+--- /dev/null
++++ b/crates/rtc/src/tests/answers.rs
+@@ -0,0 +1,123 @@
++//! Which offer of the server an answer belongs to (see `Pc::accept_answer`).
++
++use str0m::media::MediaKind::Audio;
++
++use super::wire::{DEWI, MAYA, Net, ROOM, UP, call, hears, resume, s};
++use super::*;
++
++/// Those the server makes offers to.
++fn with_offers() -> [Net; 2] {
++    [call(Net::new()), call(Net::two_shards())]
++}
++
++/// Raka joins and speaks. Maya got the offer for it and has not answered yet.
++fn raka_speaks(net: &mut Net) {
++    net.clients[MAYA].keeps_answers = true;
++    let raka = net.join(ROOM, "raka");
++    let before = net.clients[MAYA].answers.len();
++    net.publish(raka, Audio);
++    net.talk(s(1.0));
++    assert_eq!(net.clients[MAYA].answers.len(), before + 1, "one offer");
++}
++
++/// Maya sends her answer to the offer with this place among all she got, from the last one.
++fn answer(net: &mut Net, from_last: usize) {
++    let answers = &net.clients[MAYA].answers;
++    let answer = answers[answers.len() - 1 - from_last].clone();
++    net.signal(MAYA, Req::Answer(answer));
++    net.settle();
++}
++
++/// Maya hears Raka, with nobody else speaking, long after all that went before.
++fn assert_hears_raka(net: &mut Net) {
++    net.talk(s(30.0));
++    net.cut(DEWI, &[UP], true);
++    net.pass(s(0.5));
++    let since = net.now;
++    net.talk(s(2.0));
++    assert!(hears(net, MAYA, since)[0], "Raka is not heard");
++}
++
++#[test]
++fn an_answer_to_an_earlier_offer_leaves_the_next_one() {
++    for mut net in with_offers() {
++        raka_speaks(&mut net);
++        answer(&mut net, 1);
++        answer(&mut net, 0);
++        assert_hears_raka(&mut net);
++    }
++}
++
++/// The offer went out again after the resume, under a new id, and the client answered both.
++#[test]
++fn a_second_answer_to_one_offer_leaves_the_ice_restart() {
++    for mut net in with_offers() {
++        raka_speaks(&mut net);
++        resume(&mut net);
++        net.settle();
++        let ids: Vec<u32> = net.clients[MAYA].answers.iter().rev().take(2).map(|a| a.id).collect();
++        assert_eq!(ids[0], ids[1] + 1, "the same offer again");
++        answer(&mut net, 1);
++        net.pass(s(0.2));
++        // the third is the one of the ICE restart
++        assert_eq!(net.clients[MAYA].answers.last().map(|a| a.id), Some(ids[0] + 1));
++        answer(&mut net, 1);
++        answer(&mut net, 0);
++        net.clients[MAYA].keeps_answers = false;
++        assert_hears_raka(&mut net);
++    }
++}
++
++/// A client that does not number its answers.
++#[test]
++fn an_answer_without_an_id_is_for_the_offer_that_waits() {
++    for mut net in with_offers() {
++        raka_speaks(&mut net);
++        net.clients[MAYA].answers.last_mut().expect("an answer").id = 0;
++        answer(&mut net, 0);
++        assert_hears_raka(&mut net);
++    }
++}
++
++/// The lines of `sdp` that start with `start` get another end.
++fn with_other(sdp: &str, start: &str, end: &str) -> String {
++    sdp.lines().map(|l| if l.starts_with(start) { format!("{start}{end}\r\n") } else { format!("{l}\r\n") }).collect()
++}
++
++#[test]
++fn an_offer_waits_for_an_answer_that_fits() {
++    for mut net in with_offers() {
++        raka_speaks(&mut net);
++        let good = net.clients[MAYA].answers.last().expect("an answer").clone();
++        let earlier = net.clients[MAYA].answers.iter().rev().nth(1).expect("another answer").sdp.clone();
++        let last = good.sdp.rfind("a=mid:").expect("a section");
++        let first = good.sdp.find("a=mid:").expect("a section");
++        let mid = |at: usize| good.sdp[at..].lines().next().expect("a line");
++        let same_mid_twice = format!("{}{}{}", &good.sdp[..last], mid(first), &good.sdp[last + mid(last).len()..]);
++        let mut parts: Vec<&str> = good.sdp.split_inclusive("\r\nm=").collect();
++        parts.swap(1, 2);
++        let group = good.sdp.lines().find(|l| l.starts_with("a=group:BUNDLE")).expect("a group");
++        let mut mids: Vec<&str> = group.split(' ').collect();
++        mids.swap(1, 2);
++        let other_order = parts.concat().replace(group, &mids.join(" "));
++        for (what, sdp) in [
++            ("nothing", String::new()),
++            ("no description", "hello".into()),
++            ("a section less", earlier),
++            ("no credentials", with_other(&good.sdp, "a=ice-ufrag:", "").replace("a=ice-ufrag:\r\n", "")),
++            ("new credentials", with_other(&good.sdp, "a=ice-ufrag:", "other")),
++            ("a section twice", same_mid_twice),
++            ("another order", other_order),
++            ("an unknown section", format!("{}a=mid:other{}", &good.sdp[..last], &good.sdp[last + mid(last).len()..])),
++        ] {
++            assert_ne!(sdp, good.sdp, "{what}");
++            net.signal(MAYA, Req::Answer(pb::SessionDescription { sdp, ..good.clone() }));
++            let is_waiting =
++                |e: &Engine| e.pcs.values().any(|pc| pc.pending.as_ref().is_some_and(|p| p.offer.id == good.id));
++            net.settle();
++            assert!(net.engines.iter().any(is_waiting), "{what}: the offer still waits");
++        }
++        answer(&mut net, 0);
++        assert_hears_raka(&mut net);
++    }
++}
+diff --git a/crates/rtc/src/tests/wire.rs b/crates/rtc/src/tests/wire.rs
+index deb21de12..21f26bcbe 100644
+--- a/crates/rtc/src/tests/wire.rs
++++ b/crates/rtc/src/tests/wire.rs
+@@ -159,6 +159,10 @@ pub struct Client {
+     pub closed: Option<Instant>,
+     /// its signal connection takes nothing and brings nothing
+     pub is_mute: bool,
++    /// it does not send its answers, a test does
++    pub keeps_answers: bool,
++    /// to every offer of the server
++    pub answers: Vec<pb::SessionDescription>,
+     /// one connection for both directions: sections it still has to offer
+     sections: Vec<MediaKind>,
+     /// the last description the server gave of what it sends
+@@ -270,6 +274,8 @@ impl Net {
+             others: Default::default(),
+             closed: None,
+             is_mute: false,
++            keeps_answers: false,
++            answers: Vec::new(),
+             sections: Vec::new(),
+             sdp: String::new(),
+             mic: None,
+@@ -664,7 +670,11 @@ impl Net {
+                 let offer = SdpOffer::from_sdp_string(&o.sdp).expect("offer");
+                 let answer = c.peers[DOWN].rtc.sdp_api().accept_offer(offer).expect("accept the offer");
+                 let sdp = answer.to_sdp_string();
+-                self.signal(who, Req::Answer(pb::SessionDescription { r#type: "answer".into(), sdp, id: o.id, ..Default::default() }));
++                let answer = pb::SessionDescription { r#type: "answer".into(), sdp, id: o.id, ..Default::default() };
++                c.answers.push(answer.clone());
++                if !c.keeps_answers {
++                    self.signal(who, Req::Answer(answer));
++                }
+             }
+             Some(Resp::ConnectionQuality(q)) => {
+                 c.quality.extend(q.updates.into_iter().map(|u| (now, u.participant_sid.clone(), u.quality())));

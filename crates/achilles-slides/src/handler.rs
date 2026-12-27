@@ -1,30 +1,86 @@
-//! `SlidesHandler`: the Slides kind's compaction extractor and live-room handler, as far as the
-//! grammar goes. What is not built yet refuses: it never says yes unread.
+//! `SlidesHandler`: the Slides kind's compaction extractor and live-room handler. Each trait
+//! method delegates to the module that owns its rule.
 
 use std::any::Any;
 use std::collections::BTreeSet;
 
 use achilles_core::asset_kind::AssetKind;
 use achilles_crdt::{
-    BlobCheckError, BoxFuture, Changes, CompactionExtractor, CrdtAssetHandler, ExtractError,
-    ExtractedContent, HandlerLimits, HandlerViolation, RootKind, WireUpdate, index_behind_document,
+    BlobCheckError, BlockEstimate, BlockLimits, BoxFuture, Changes, CompactionExtractor,
+    CrdtAssetHandler, ExtractError, ExtractedContent, HandlerLimits, HandlerViolation, RootKind,
+    WireUpdate, check_asset_images, check_first_content, check_org_blobs, index_behind_document,
     resolve_update,
 };
-use achilles_slide_codec::limits::{MAX_DOCUMENT_BYTES, MAX_UPDATE_BYTES};
+use achilles_slide_codec::limits::{MAX_BLOCKS, MAX_DOCUMENT_BYTES, MAX_UPDATE_BYTES};
+use sqlx::PgPool;
 use uuid::Uuid;
 use yrs::Doc;
 
 use crate::room_state::{SlidesRoomState, Staged};
 use crate::schema::DECLARED;
-use crate::{grammar, room_state, validate};
+use crate::{grammar, room_state, search_text, update_cost, validate};
 
-/// The Slides handler. The server does not register it yet.
-#[derive(Debug, Default)]
-pub struct SlidesHandler;
+/// The estimated blocks that pass between two counts of a document at its block limit.
+const BLOCK_RECOUNT_INTERVAL: usize = 30_000;
+
+/// The Slides handler.
+#[derive(Debug)]
+pub struct SlidesHandler {
+    /// Where the pictures registered on a deck are looked up. Without it no picture is taken.
+    pool: Option<PgPool>,
+    blocks: BlockLimits,
+    /// The most one update may cost to apply.
+    cost: u64,
+}
+
+impl Default for SlidesHandler {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 impl SlidesHandler {
+    /// The handler with the limits of `achilles_slide_codec::limits` and no database, so it
+    /// takes no picture.
     pub fn new() -> Self {
-        Self
+        Self {
+            pool: None,
+            blocks: BlockLimits {
+                max: MAX_BLOCKS,
+                recount_interval: BLOCK_RECOUNT_INTERVAL,
+            },
+            cost: update_cost::MAX_UPDATE_COST,
+        }
+    }
+
+    /// The handler that looks up in `pool` the pictures registered on a deck.
+    #[must_use]
+    pub fn with_database(pool: PgPool) -> Self {
+        Self {
+            pool: Some(pool),
+            ..Self::new()
+        }
+    }
+
+    /// The handler with a small block limit, so a test reaches it with a small document.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn with_block_limits(max: usize, recount_interval: usize) -> Self {
+        Self {
+            blocks: BlockLimits {
+                max,
+                recount_interval,
+            },
+            ..Self::new()
+        }
+    }
+
+    /// The handler with a small cost limit, so a test reaches it with a small update.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn with_cost_limit(cost: u64) -> Self {
+        Self {
+            cost,
+            ..Self::new()
+        }
     }
 }
 
@@ -33,9 +89,9 @@ impl CompactionExtractor for SlidesHandler {
         AssetKind::Slide
     }
 
-    /// The reading of a deck is not built yet, so it is never compacted.
-    fn extract(&self, _doc: &Doc) -> Result<ExtractedContent, ExtractError> {
-        Err(ExtractError("slides have no search text yet".into()))
+    /// The search text of the deck the document reads as, and the blobs of its pictures.
+    fn extract(&self, doc: &Doc) -> Result<ExtractedContent, ExtractError> {
+        search_text::extract(doc)
     }
 }
 
@@ -56,8 +112,8 @@ impl CrdtAssetHandler for SlidesHandler {
     }
 
     /// Drops any staged set a previous check left uncommitted, refuses a poisoned room, then
-    /// resolves the places and runs the grammar. Nothing is applied on an error and the committed
-    /// state still matches the document.
+    /// checks the seed rule, resolves the places, runs the grammar and counts the cost, which it
+    /// returns. Nothing is applied on an error and the committed state still matches the document.
     fn check_update(
         &self,
         doc: &Doc,
@@ -75,15 +131,18 @@ impl CrdtAssetHandler for SlidesHandler {
             state.poisoned = true;
             return Err(HandlerViolation::Structural);
         }
-        // The first content, the counts and the cost bound are checked here once built.
+        check_first_content(crate::SEED, state.empty, &state.index, update)?;
         let mut resolution = resolve_update(doc, &state.index, update)?;
         let additions = grammar::check_wire(&state.index, &state.structure, update, &resolution)?;
+        let blocks = update_cost::check(doc, state, update, &resolution, self.cost)?;
+        let cost = blocks.cost();
         state.staged = Some(Staged {
             places: resolution.take_staged(),
             additions,
+            index: blocks,
+            blocks: BlockEstimate::of_update(update),
         });
-        // The cost is not counted yet, and an uncounted update must not pass as an ordinary one.
-        Ok(u64::MAX)
+        Ok(cost)
     }
 
     fn validate_changes(
@@ -92,20 +151,40 @@ impl CrdtAssetHandler for SlidesHandler {
         changes: &Changes,
         state: &mut (dyn Any + Send),
     ) -> Result<BTreeSet<Uuid>, HandlerViolation> {
-        validate::validate_changes(doc, changes, state)
+        validate::validate_changes(doc, changes, state, self.blocks)
     }
 
-    /// The blob check is not built yet, so no picture is taken: only an empty set passes.
     fn check_blobs<'a>(
         &'a self,
-        _org_id: Uuid,
+        org_id: Uuid,
         ids: &'a BTreeSet<Uuid>,
     ) -> BoxFuture<'a, Result<(), BlobCheckError>> {
-        let answer = if ids.is_empty() {
-            Ok(())
-        } else {
-            Err(BlobCheckError::NotInOrg)
+        let Some(pool) = &self.pool else {
+            return without_database(ids);
         };
-        Box::pin(std::future::ready(answer))
+        Box::pin(check_org_blobs(pool, org_id, ids))
     }
+
+    /// A picture must be registered on the very deck that names it.
+    fn check_asset_blobs<'a>(
+        &'a self,
+        org_id: Uuid,
+        asset_id: Uuid,
+        ids: &'a BTreeSet<Uuid>,
+    ) -> BoxFuture<'a, Result<(), BlobCheckError>> {
+        let Some(pool) = &self.pool else {
+            return without_database(ids);
+        };
+        Box::pin(check_asset_images(pool, org_id, asset_id, ids))
+    }
+}
+
+/// What a handler without a database answers: it never says yes unread.
+fn without_database(ids: &BTreeSet<Uuid>) -> BoxFuture<'_, Result<(), BlobCheckError>> {
+    let answer = if ids.is_empty() {
+        Ok(())
+    } else {
+        Err(BlobCheckError::NotInOrg)
+    };
+    Box::pin(std::future::ready(answer))
 }

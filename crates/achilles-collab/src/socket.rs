@@ -70,15 +70,11 @@ pub async fn run_document_socket<T: DocTransport>(
     // The person's slot is free and the room is left by now. A socket refused before it was
     // authenticated keeps its waiting slot, so that the limit on such connections covers this wait
     // too. Neither may hold up a shutdown.
-    let Some(_place) = ctx.manager.linger_place() else {
-        return;
-    };
-    let mut shutdown = ctx.registry.subscribe_shutdown();
-    tokio::select! {
-        biased;
-        () = wait_true(&mut shutdown) => {}
-        () = transport.linger() => {}
-    }
+    let shutdown = ctx.registry.subscribe_shutdown();
+    ctx.manager
+        .lingering()
+        .wait(shutdown, transport.linger())
+        .await;
 }
 
 /// What one socket needs from the server while it handshakes.

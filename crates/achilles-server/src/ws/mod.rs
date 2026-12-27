@@ -3,6 +3,15 @@
 
 pub(crate) mod deps;
 pub(crate) mod handlers;
+pub(crate) mod linger;
+#[cfg(test)]
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    reason = "tests"
+)]
+mod linger_tests;
 mod transport;
 
 use std::sync::Arc;

@@ -437,6 +437,7 @@ pub async fn create_recording_in_status(
                     .unwrap()
             );
         }
+        RecordingStatus::Composing => panic!("an egress row is never composing"),
         RecordingStatus::Processing => {
             assert!(to_recording(&mut tx, id).await.unwrap());
             assert!(

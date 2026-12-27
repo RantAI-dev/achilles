@@ -149,6 +149,9 @@ export const insertTable: Command = (state, dispatch) => {
   return true;
 };
 
+/** For the toolbar's button and the item of the `/` menu. A table may stand in a table cell. */
+export const canAddTable = (editor: Editor): boolean => editor.isEditable;
+
 export function addTable(editor: Editor): void {
   if (runChecked(editor, insertTable)) editor.view.focus();
 }

@@ -8,9 +8,9 @@
 //! streaming megabytes is refused when the counter crosses the limit.
 //!
 //! Limits, all [`OfficeError::PayloadTooLarge`] (`413 payload_too_large`) unless noted:
-//! compressed input over `max_compressed_bytes`; more than `max_entries` entries (2,000);
-//! cumulative decompressed bytes over `max_decompressed_bytes`; and, once more than 1 MiB has
-//! decompressed, a cumulative expansion ratio over 100:1 against the compressed input.
+//! compressed input over `max_compressed_bytes`; more than `max_entries` entries (2,000, a pptx
+//! 5,000); cumulative decompressed bytes over `max_decompressed_bytes`; and, once more than 1 MiB
+//! has decompressed, a cumulative expansion ratio over 100:1 against the compressed input.
 //! Unsafe entry paths (traversal, absolute, NUL) and corrupt archives are
 //! [`OfficeError::Invalid`] (`400 invalid_request`); bytes that are not a ZIP at all are
 //! [`OfficeError::UnsupportedMediaType`] (`415 unsupported_media_type`).
@@ -156,7 +156,7 @@ pub fn check_raw_size(data: &[u8], format: OfficeFormat) -> Result<(), OfficeErr
     Ok(())
 }
 
-fn check_totals(
+pub(crate) fn check_totals(
     total_decompressed: u64,
     compressed_bytes: u64,
     limits: &ZipLimits,
@@ -206,7 +206,10 @@ const CD_HEADER_FIXED_BYTES: u64 = 46;
 /// equal the declared count, and every raw and Unicode-path (`0x7075`) name must be valid
 /// and unique (`400`). Both passes use only checked offsets into `data`. Returns the
 /// physical header count for the parity check against `zip` in [`SafeZipArchive::open`].
-fn prescan_central_directory(data: &[u8], limits: &ZipLimits) -> Result<usize, OfficeError> {
+pub(crate) fn prescan_central_directory(
+    data: &[u8],
+    limits: &ZipLimits,
+) -> Result<usize, OfficeError> {
     let (cd_offset, cd_size, declared_entries, footer_start) = central_directory_location(data)?;
     if limits.max_entries > 0
         && declared_entries > u64::try_from(limits.max_entries).unwrap_or(u64::MAX)

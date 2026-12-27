@@ -333,7 +333,8 @@ describe('recording consent state machine', () => {
 
   it('reconnect into unconsented recording: disables mic/cam/screen before Stay, restores mic (unless mutedByHost) & cam, keeps screen share off', async () => {
     const user = userEvent.setup();
-    const h = createHarness({ meeting: makeMeeting() });
+    let running = makeActiveRec('rec-reconn-1');
+    const h = createHarness({ meeting: makeMeeting(), onGetMeeting: () => makeMeeting({ activeRecording: running }) });
     await h.openSocket();
 
     await user.click(screen.getByRole('button', { name: 'Join' }));
@@ -353,9 +354,10 @@ describe('recording consent state machine', () => {
     });
 
     await waitFor(() => expect(screen.getByTestId('prompt-reason').textContent).toBe('reconnect'));
-    expect(sess.micCalls).toEqual([false]);
-    expect(sess.camCalls).toEqual([false]);
-    expect(sess.screenCalls).toEqual([false]);
+    // Once with the snapshot after the cut, and once more when the notice opens.
+    expect(sess.micCalls).toEqual([false, false]);
+    expect(sess.camCalls).toEqual([false, false]);
+    expect(sess.screenCalls).toEqual([false, false]);
     expect(screen.getByTestId('prompt-mic').textContent).toBe('true');
     expect(screen.getByTestId('prompt-cam').textContent).toBe('true');
     expect(screen.getByTestId('prompt-screen').textContent).toBe('true');
@@ -363,9 +365,9 @@ describe('recording consent state machine', () => {
     // Stay restores mic & cam, leaves screen share off.
     await user.click(screen.getByRole('button', { name: 'Stay' }));
     await waitFor(() => expect(screen.getByTestId('prompt-reason').textContent).toBe('none'));
-    expect(sess.micCalls).toEqual([false, true]);
-    expect(sess.camCalls).toEqual([false, true]);
-    expect(sess.screenCalls).toEqual([false]);
+    expect(sess.micCalls).toEqual([false, false, true]);
+    expect(sess.camCalls).toEqual([false, false, true]);
+    expect(sess.screenCalls).toEqual([false, false]);
     expect(screen.getByTestId('local-screen').textContent).toBe('false');
 
     // First recording ends before a second recording starts while disconnected.
@@ -376,6 +378,7 @@ describe('recording consent state machine', () => {
     // Now simulate second reconnect into a new recording where host muted the user.
     sess.micCalls.length = 0;
     sess.camCalls.length = 0;
+    running = makeActiveRec('rec-reconn-2', 'recording', '2026-12-14T10:07:00.000Z');
     await h.receiveWs(
       wsRec('ev-rec-reconn-2', 'rec-reconn-2', 'recording', '2026-12-14T10:07:00.000Z', {
         startedAt: '2026-12-14T10:07:00.000Z',
@@ -390,8 +393,8 @@ describe('recording consent state machine', () => {
 
     await user.click(screen.getByRole('button', { name: 'Stay' }));
     await waitFor(() => expect(screen.getByTestId('prompt-reason').textContent).toBe('none'));
-    expect(sess.micCalls).toEqual([false]); // NOT re-enabled because mutedByHost
-    expect(sess.camCalls).toEqual([false, true]);
+    expect(sess.micCalls).toEqual([false, false]); // NOT re-enabled because mutedByHost
+    expect(sess.camCalls).toEqual([false, false, true]);
     h.stop();
   });
 
@@ -471,6 +474,7 @@ describe('recording consent state machine', () => {
             id: 'rec-sync', meetingId: MEETING_ID, sessionNumber: 1, status: 'ready',
             startedBy: HOST_ID, startedAt: T2, endedAt: T2, endReason: 'host_stopped',
             durationSeconds: 30, sizeBytes: 1024, contentType: 'video/mp4', createdAt: T2, updatedAt: T2,
+            isDeletable: true, isDelayed: false, expectedReadyAt: null, hasMissingPeople: false, hasMissingPictures: false,
           },
         },
       },
@@ -683,7 +687,8 @@ describe('recording consent state machine', () => {
 
     await h.receiveWs({ type: 'event', event: { id: 'er2a', type: 'meeting.recording_changed', occurredAt: '2026-12-14T10:04:30.000Z', tenantId: 'o', data: { meetingId: MEETING_ID, recordingId: 'r2', sessionNumber: 2, status: 'recording', startedBy: HOST_ID, startedAt: T2, endedAt: null, endReason: null, updatedAt: '2026-12-14T10:04:30.000Z' } } });
     await act(async () => { h.getLastSession()!.emitPatch({ isRecording: false }); });
-    h.qc.setQueryData(meetingKeys.detail(0, MEETING_ID), makeMeeting({ activeRecording: null, updatedAt: T1 }));
+    // The fresh detail is a fetched one: a bare write into the cache says nothing about the recording.
+    await act(() => h.qc.fetchQuery({ queryKey: meetingKeys.detail(0, MEETING_ID), queryFn: async () => makeMeeting({ activeRecording: null, updatedAt: T1 }), staleTime: 0 }));
     h.rerenderMeeting(makeMeeting({ activeRecording: null, updatedAt: T1 }));
     await waitFor(() => expect(screen.getByTestId('effective-active').textContent).toBe('false'));
     h.stop();
@@ -793,6 +798,11 @@ describe('recording consent state machine', () => {
     expect(h.getConnectCalls()[0].isRecordingConsented?.(true)).toBe(true);
     await h.receiveWs(wsRec('e5-1', 'r1', 'recording'));
     await h.receiveWs(wsRec('e5-2', 'r1', 'processing', T3, { endReason: 'host_stopped', endedAt: T3 }));
+    // The event makes the page fetch the meeting again, and that answer says that nothing is being recorded.
+    expect(h.getConnectCalls()[0].isRecordingConsented?.(true)).toBe(false);
+    await act(async () => {
+      await h.qc.fetchQuery({ queryKey: meetingKeys.detail(0, MEETING_ID), queryFn: async () => makeMeeting(), staleTime: 0 });
+    });
     expect(h.getConnectCalls()[0].isRecordingConsented?.(true)).toBe(true);
     // #5: Network disconnect -> r1 ends -> rejoin recording room without id MUST show connect_race prompt without false error.
     await act(async () => { h.getLastSession()!.emitPatch({ disconnectReason: 'connection_lost' }); });
@@ -807,7 +817,10 @@ describe('recording consent state machine', () => {
   it('round-2 #7 & #8: reconnect during connect_race preserves mic/cam on Stay, and unexpected end processing->ready notifies host once', async () => {
     const user = userEvent.setup();
     const T3 = '2026-12-14T10:02:00.000Z';
-    const h7 = createHarness({ meeting: makeMeeting(), initialMediaRecording: true });
+    const h7 = createHarness({
+      meeting: makeMeeting(), initialMediaRecording: true,
+      onGetMeeting: () => makeMeeting({ activeRecording: makeActiveRec('r7') }),
+    });
     await h7.openSocket();
     await user.click(screen.getByRole('button', { name: 'Join' }));
     await waitFor(() => expect(screen.getByTestId('prompt-reason').textContent).toBe('connect_race'));

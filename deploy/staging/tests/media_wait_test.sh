@@ -201,7 +201,7 @@ if [ ! -f "$BIN/media.sh" ]; then
   fail "missing $BIN/media.sh"
 else
   got_svcs="$(bash -c ". '$BIN/lib.sh'; . '$BIN/media.sh'; printf '%s ' \"\${STG_MEDIA_SERVICES[@]}\"" 2>/dev/null || true)"
-  [ "$got_svcs" = "caddy livekit egress valkey seaweedfs " ] || fail "STG_MEDIA_SERVICES is '$got_svcs', want 'caddy livekit egress valkey seaweedfs '"
+  [ "$got_svcs" = "caddy livekit media egress valkey seaweedfs " ] || fail "STG_MEDIA_SERVICES is '$got_svcs', want 'caddy livekit media egress valkey seaweedfs '"
 fi
 teardown
 

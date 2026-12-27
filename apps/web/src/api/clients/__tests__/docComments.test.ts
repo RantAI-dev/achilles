@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import type { Transport, TransportRequest } from '../../http';
+import { commentKeys } from '../../queries/docCommentKeys';
 import {
   createCommentThread,
   createThreadComment,
@@ -12,6 +13,7 @@ import {
   listThreadComments,
   notifyDocMentions,
   setCommentThreadResolved,
+  slideComments,
 } from '../docComments';
 
 function recordingTransport() {
@@ -90,5 +92,66 @@ describe('docs comments client', () => {
       undefined,
     ]);
     expect(requests[2]?.body).toEqual({ userIds: ['u'] });
+  });
+});
+
+describe('slide comments client', () => {
+  it('asks each route of a deck under /v1/slides, with the same queries and escaped ids', async () => {
+    const { transport, requests } = recordingTransport();
+
+    await slideComments.listThreads(transport, 'a/1', { status: 'resolved', limit: 50 });
+    await slideComments.getThread(transport, 'a/1', 't 1');
+    await slideComments.setResolved(transport, 'a', 't', false);
+    await slideComments.listComments(transport, 'a', 't', { cursor: 'n' });
+    await slideComments.getComment(transport, 'a', 'c');
+    await slideComments.editComment(transport, 'a', 'c', { body: 'Sudah dicek' });
+    await slideComments.deleteComment(transport, 'a', 'c');
+    await slideComments.listMentionCandidates(transport, 'a', { scope: 'comments', q: 'Sari' });
+
+    expect(sent(requests)).toEqual([
+      'GET /v1/slides/a%2F1/comment-threads?status=resolved&limit=50',
+      'GET /v1/slides/a%2F1/comment-threads/t%201',
+      'PATCH /v1/slides/a/comment-threads/t',
+      'GET /v1/slides/a/comment-threads/t/comments?cursor=n',
+      'GET /v1/slides/a/comments/c',
+      'PATCH /v1/slides/a/comments/c',
+      'DELETE /v1/slides/a/comments/c',
+      'GET /v1/slides/a/mention-candidates?scope=comments&q=Sari',
+    ]);
+    expect(requests[2]?.body).toEqual({ isResolved: false });
+  });
+
+  it('sends the anchor of a slide as given, and the idempotency key on both creates', async () => {
+    const { transport, requests } = recordingTransport();
+    const onObject = { anchor: { pageId: 's1', elementId: 'title' }, quotedText: 'Rencana kuartal', body: 'b' };
+    const onSlide = { anchor: { pageId: 's2' }, body: 'b' };
+
+    await slideComments.createThread(transport, 'a', onObject, 'k1');
+    await slideComments.createThread(transport, 'a', onSlide);
+    await slideComments.createComment(transport, 'a', 't', { body: 'r' }, 'k2');
+
+    expect(sent(requests)).toEqual([
+      'POST /v1/slides/a/comment-threads',
+      'POST /v1/slides/a/comment-threads',
+      'POST /v1/slides/a/comment-threads/t/comments',
+    ]);
+    expect(requests.map((r) => r.body)).toEqual([onObject, onSlide, { body: 'r' }]);
+    expect(requests.map((r) => r.headers)).toEqual([{ 'Idempotency-Key': 'k1' }, undefined, { 'Idempotency-Key': 'k2' }]);
+  });
+});
+
+describe('comment query keys', () => {
+  it('differ between a Doc and a deck of the same id', () => {
+    const of = (family: 'docs' | 'slides') => [
+      commentKeys[family].all(3, 'a'),
+      commentKeys[family].list(3, 'a', 'open'),
+      commentKeys[family].thread(3, 'a', 't'),
+      commentKeys[family].comments(3, 'a', 't'),
+      commentKeys[family].candidates(3, 'a', 'comments', ''),
+    ];
+    const slideKeys = of('slides').map((key) => JSON.stringify(key));
+    for (const key of of('docs')) expect(slideKeys).not.toContain(JSON.stringify(key));
+    // Both stay under `workspace`, which a persona switch drops.
+    expect([of('docs')[0]![0], of('slides')[0]![0]]).toEqual(['workspace', 'workspace']);
   });
 });

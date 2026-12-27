@@ -2,7 +2,7 @@
 // text with abort, Office card, media elements), the share-link download for a link-opened
 // file, and the link-end line when the link has ended. The minter and the byte fetch are
 // injected; the shell-level share-link cases live in shareLinkOpen*.dom.test.tsx.
-import { afterEach, describe, expect, it } from 'bun:test';
+import { afterEach, describe, expect, it, beforeEach } from 'bun:test';
 import { expectAbsent } from '../../../../test/expectAbsent';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
@@ -272,6 +272,45 @@ describe('a refused mint re-reads the open file', () => {
     await waitFor(() => expect(attachmentAsked).toBe(true));
     await new Promise((resolve) => setTimeout(resolve, 30));
     expect(assetReadInvalidated()).toBe(false);
+  });
+});
+
+describe('a Download the store would show', () => {
+  const realClick = HTMLAnchorElement.prototype.click;
+  let clicked: { href: string; target: string }[] = [];
+  beforeEach(() => {
+    clicked = [];
+    HTMLAnchorElement.prototype.click = function record(this: HTMLAnchorElement) {
+      clicked.push({ href: this.href, target: this.target });
+    };
+  });
+  afterEach(() => {
+    HTMLAnchorElement.prototype.click = realClick;
+  });
+
+  const link = 'https://files.test/img-1.png';
+  const opened = [{ href: link, target: '_blank' }];
+
+  it('leaves the page where it is from the file view', async () => {
+    const mint: MintFileDownload = () => Promise.resolve(downloadAnswer(link, 'photo.png'));
+    mount(imageAsset(), mint);
+    await screen.findByAltText('photo.png');
+    fireEvent.click(screen.getByRole('button', { name: 'Download' }));
+    await waitFor(() => expect(clicked).toEqual(opened));
+  });
+
+  it('leaves the page where it is from the list', async () => {
+    const answering: Transport = { request: <T,>() => Promise.resolve(downloadAnswer(link, 'photo.png') as T) };
+    const runtime: RuntimeHandle = {
+      router: { auth: answering, forFeature: () => answering, external: () => noFetch },
+      setActingUser: () => {},
+      resetDemo: () => {},
+    };
+    const view = renderHook(() => useAssetDownload(() => {}), {
+      wrapper: ({ children }) => <RuntimeProvider runtime={runtime}>{children}</RuntimeProvider>,
+    });
+    view.result.current({ id: 'asset-1' });
+    await waitFor(() => expect(clicked).toEqual(opened));
   });
 });
 

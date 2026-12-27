@@ -215,7 +215,8 @@ impl RecordingService {
                     "Recording cannot be deleted while it is processing.",
                 ));
             }
-            RecordingStatus::Ready | RecordingStatus::Failed => {}
+            // A composing recording has ended, and its file may still be days away.
+            RecordingStatus::Composing | RecordingStatus::Ready | RecordingStatus::Failed => {}
         }
 
         sqlx::query(

@@ -2,10 +2,11 @@ import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Loader2 } from 'lucide-react';
 import {
   getRecordingDownload,
+  isPreparingRecording,
   triggerRecordingDownload,
   type MeetingRecordingResponse,
 } from '../../api/clients/meetingRecordings';
-import { formatUserFacingError } from '../../api/errors';
+import { formatUserFacingError, isApiError } from '../../api/errors';
 import { useDeleteRecording, useMeetingRecordings } from '../../api/queries/useMeetingRecordings';
 import { useFeatureTransport, useRuntime } from '../../api/RuntimeProvider';
 import { Button } from '../../components/ui/button';
@@ -45,8 +46,11 @@ export function formatRecordingDate(iso: string, timeZone: string): string {
   }
 }
 
-export function recordingDownloadFilename(recording: Pick<MeetingRecordingResponse, 'id'>): string {
-  return `meeting-recording-${recording.id}.mp4`;
+export function recordingDownloadFilename(
+  recording: Pick<MeetingRecordingResponse, 'id' | 'contentType'>
+): string {
+  const extension = recording.contentType === 'video/webm' ? 'webm' : 'mp4';
+  return `meeting-recording-${recording.id}.${extension}`;
 }
 
 export interface MeetingRecordingsPanelProps {
@@ -56,12 +60,31 @@ export interface MeetingRecordingsPanelProps {
   showToast?: RecordingToast;
 }
 
+/** What a `processing` recording says about itself. */
+function processingText(recording: MeetingRecordingResponse): string {
+  if (!isPreparingRecording(recording)) return 'Processing...';
+  if (recording.isDelayed) return 'Preparing takes longer than usual';
+  if (!recording.expectedReadyAt) return 'Preparing...';
+  // The server names the time in steps of 5 minutes and moves it on while it works.
+  const steps = Math.round((Date.parse(recording.expectedReadyAt) - Date.now()) / (5 * 60_000));
+  return `Preparing, ready in about ${Math.max(1, steps) * 5} minutes`;
+}
+
+/** What the recorder had to leave out. It names nobody and gives no reason. */
+function missingSentences(recording: MeetingRecordingResponse): string[] {
+  if (recording.status === 'failed') return [];
+  return [
+    recording.hasMissingPeople ? 'Some people are missing from this recording.' : null,
+    recording.hasMissingPictures ? 'Some pictures are missing from this recording.' : null,
+  ].filter((sentence) => sentence !== null);
+}
+
 function stateBadge(recording: MeetingRecordingResponse) {
   if (recording.status === 'processing') {
     return (
       <span className="inline-flex items-center gap-1 rounded-full border border-border px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
-        <Loader2 aria-hidden="true" className="h-3 w-3 animate-spin motion-reduce:animate-none" />
-        Processing...
+        <Loader2 aria-hidden="true" className="h-3 w-3 shrink-0 animate-spin motion-reduce:animate-none" />
+        {processingText(recording)}
       </span>
     );
   }
@@ -116,6 +139,7 @@ export const MeetingRecordingsPanel: React.FC<MeetingRecordingsPanelProps> = ({
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [remoteDeletedNotice, setRemoteDeletedNotice] = useState(false);
   const panelRef = useRef<HTMLDivElement | null>(null);
+  const deleteTriggerRef = useRef<HTMLElement | null>(null);
   const activeMeetingIdRef = useRef<string | null>(meetingId);
   activeMeetingIdRef.current = meetingId;
   // Bumps when the server confirms a recording delete over the live socket, so the effect below
@@ -125,6 +149,7 @@ export const MeetingRecordingsPanel: React.FC<MeetingRecordingsPanelProps> = ({
   const playing = playingEntry && playingEntry.meetingId === meetingId ? playingEntry.recording : null;
   const recordings = query.data?.pages.flatMap((page) => page.data) ?? [];
   const deleting = deleteMutation.isPending;
+  const isPendingDeletable = recordings.some((r) => r.id === pendingDelete?.id && r.isDeletable);
   const locallyDeletedRef = useRef<Set<string>>(new Set());
   // Tracks a playing recording closed silently while this viewer had a local delete in flight,
   // so if that local delete fails after a remote delete frame landed, the viewer still gets notice.
@@ -175,6 +200,12 @@ export const MeetingRecordingsPanel: React.FC<MeetingRecordingsPanelProps> = ({
     };
   }, [meetingId]);
 
+  // The confirmation belongs to a row that offers Delete. Once it does not, nothing may be sent.
+  // A request already on its way is left to its own outcome.
+  useEffect(() => {
+    if (pendingDelete && !isPendingDeletable && !deleting) setPendingDelete(null);
+  }, [pendingDelete, isPendingDeletable, deleting]);
+
   const handlePlay = (recording: MeetingRecordingResponse) => {
     setRemoteDeletedNotice(false);
     setPlayingEntry({ meetingId, recording });
@@ -195,7 +226,8 @@ export const MeetingRecordingsPanel: React.FC<MeetingRecordingsPanelProps> = ({
       await triggerRecordingDownload(
         runtime.router.external('meetings'),
         res.download.url,
-        recordingDownloadFilename(recording)
+        recordingDownloadFilename(res.recording),
+        res.recording.contentType
       );
     } catch (err) {
       showToast?.(
@@ -232,6 +264,11 @@ export const MeetingRecordingsPanel: React.FC<MeetingRecordingsPanelProps> = ({
         return;
       }
       if (activeMeetingIdRef.current !== targetMeetingId) return;
+      // 409: the recording can no longer be deleted, so the list on screen is out of date.
+      if (isApiError(err) && err.status === 409) {
+        setPendingDelete((current) => (current?.id === target.id ? null : current));
+        void query.refetch();
+      }
       showToast?.(
         'Delete failed',
         formatUserFacingError(err, 'Could not delete the recording. Please try again.'),
@@ -280,7 +317,7 @@ export const MeetingRecordingsPanel: React.FC<MeetingRecordingsPanelProps> = ({
               recording.status === 'failed'
                 ? (formatUnexpectedRecordingEnd('failed', recording.endReason) ?? 'Recording failed.')
                 : null;
-            const showDelete = isHost && (recording.status === 'ready' || recording.status === 'failed');
+            const showDelete = isHost && recording.isDeletable;
             return (
               <li
                 key={recording.id}
@@ -294,6 +331,11 @@ export const MeetingRecordingsPanel: React.FC<MeetingRecordingsPanelProps> = ({
                 </div>
                 {meta && <p className="mt-1 text-xs text-muted-foreground">{meta}</p>}
                 {failureReason && <p className="mt-1 text-xs text-muted-foreground">{failureReason}</p>}
+                {missingSentences(recording).map((sentence) => (
+                  <p key={sentence} className="mt-1 text-xs text-muted-foreground">
+                    {sentence}
+                  </p>
+                ))}
                 {(recording.status === 'ready' || showDelete) && (
                   <div className="mt-2 flex flex-wrap items-center gap-2">
                     {recording.status === 'ready' && (
@@ -323,7 +365,10 @@ export const MeetingRecordingsPanel: React.FC<MeetingRecordingsPanelProps> = ({
                         variant="ghost"
                         size="sm"
                         className="text-destructive hover:text-destructive"
-                        onClick={() => setPendingDelete(recording)}
+                        onClick={(event) => {
+                          deleteTriggerRef.current = event.currentTarget;
+                          setPendingDelete(recording);
+                        }}
                       >
                         Delete
                       </Button>
@@ -358,6 +403,7 @@ export const MeetingRecordingsPanel: React.FC<MeetingRecordingsPanelProps> = ({
         <DialogContent
           title="Delete recording?"
           description="This permanently deletes the recording for everyone in the meeting."
+          finalFocus={() => (deleteTriggerRef.current?.isConnected ? true : findFocusFallbackTarget())}
         >
           <div className={cn('flex justify-end gap-2 px-5 py-4')}>
             <Button

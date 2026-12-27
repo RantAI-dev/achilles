@@ -154,7 +154,7 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
     setEventDate(initialDate);
     setEndDate(initialDate);
     setRoomId(preferredRoomId);
-    setLayer(isGuest ? 'personal' : preferredRoomId ? 'rooms' : 'personal');
+    setLayer(isGuest ? 'personal' : (prefill?.layer ?? (preferredRoomId ? 'rooms' : 'personal')));
     setTeamId(callerTeams[0]?.id ?? '');
     setLocation('');
     setAttendeeIds(isGuest ? [] : (prefill?.attendeeIds ?? []));

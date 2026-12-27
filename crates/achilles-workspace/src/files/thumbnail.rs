@@ -266,13 +266,28 @@ impl WorkspaceService {
 
     /// The compensating transaction of a failed thumbnail commit: release the thumbnail's
     /// upload reservation (taking the org row only when one exists) and schedule the blob's
-    /// reclaim, in one short committed transaction.
+    /// reclaim, in one short committed transaction. An upload in parts that is not ready keeps
+    /// its reservation.
     pub async fn compensate_thumbnail(
         &self,
         org_id: Uuid,
         thumbnail_blob_id: Uuid,
     ) -> Result<(), WorkspaceError> {
         let mut tx = achilles_db::begin_request(&self.pool).await?;
+        // The caller may name any blob as a thumbnail. Releasing an upload in parts that is not
+        // ready would free the space it still needs. It only moves towards ready, and both the
+        // release and the reclaim of a ready blob are allowed, so no lock is needed here.
+        let running_upload: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM blobs WHERE org_id = $1 AND id = $2 \
+             AND upload_kind = 'multipart' AND status <> 'ready')",
+        )
+        .bind(org_id)
+        .bind(thumbnail_blob_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if running_upload {
+            return Ok(());
+        }
         self.hooks
             .reservation_releaser()
             .release_pinned(&mut tx, org_id, &[thumbnail_blob_id])

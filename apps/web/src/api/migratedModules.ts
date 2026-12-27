@@ -59,8 +59,16 @@ export const MIGRATED_MODULES: readonly string[] = [
   'workspace-downloads',
   // Docs comment threads and mentions on both doors; the screens come with the editor.
   'docs.comments',
+  // Comment threads on a slide of a deck or an object of it, on both doors.
+  'slides.comments',
   // The version history of a document on both doors; the panel comes with it.
   'docs.versions',
+  // The version history of a Drive file on both doors: the panel, restore, pins and a new version.
+  'drive.versions',
   // The sheet on the document socket; no capability, only its contract suite.
   'crdt-sheet',
 ];
+
+// Features with web code for the server and no demo handlers. Not in the list above on purpose: a
+// contract suite of a listed name is also run against the demo transport.
+export const SERVER_ONLY_FEATURES: readonly string[] = ['office.import', 'sheets.export', 'docs.export'];

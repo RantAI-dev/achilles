@@ -9,9 +9,11 @@ import { useVersionHistory } from './useVersionHistory';
 import { VersionList } from './VersionList';
 import { VersionMessages } from './VersionMessages';
 import { VersionPreviewPane } from './VersionPreviewPane';
+import type { VersionNoun } from './versionText';
 
 interface VersionHistoryBodyProps {
   assetId: string;
+  noun?: VersionNoun;
   open: boolean;
   /** Preview and list side by side; otherwise one of them at a time. */
   wide: boolean;
@@ -26,6 +28,7 @@ interface VersionHistoryBodyProps {
 /** What is inside the open panel. It mounts with each opening, so each one starts afresh. */
 export const VersionHistoryBody: React.FC<VersionHistoryBodyProps> = ({
   assetId,
+  noun,
   open,
   wide,
   onClose,
@@ -38,6 +41,7 @@ export const VersionHistoryBody: React.FC<VersionHistoryBodyProps> = ({
   const [root, focus] = usePanelFocus();
   const history = useVersionHistory({
     assetId,
+    noun,
     wide,
     focus,
     onRestored,

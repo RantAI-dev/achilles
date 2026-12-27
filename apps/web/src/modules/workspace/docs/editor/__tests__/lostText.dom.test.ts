@@ -346,6 +346,56 @@ describe('updates as they may arrive', () => {
     expect(a.lost).toEqual([]);
   });
 
+  test('a loss is told although a change before it never arrives', async () => {
+    const [a, b] = await two(p('hello'), p('end'));
+    typeAfter(a, 'hello', ' world');
+    typeAfter(b, 'end', ' more');
+    // This one is lost on its way.
+    b.out.splice(0);
+    wrap(b, 'hello');
+    applyServerBytes(a.doc, b.out.splice(0));
+    pass(a, 5000);
+    expect(a.editor.getText()).not.toContain('world');
+    expect(a.lost).toEqual([]);
+    pass(a, 5000);
+    pass(a, 1000);
+    expect(a.lost).toEqual([[' world']]);
+  });
+
+  test('one that takes the old place of a move that has not arrived waits for it', async () => {
+    const [a, b] = await two(block('blockquote', [p('hello')]), p('end'));
+    typeAfter(a, 'hello', ' world');
+    sync(a, b);
+    caret(b.editor, after(b, 'hello'));
+    b.editor.commands.toggleCodeBlock();
+    const moved = b.out.splice(0);
+    drop(b);
+    applyServerBytes(a.doc, b.out.splice(0));
+    applyServerBytes(a.doc, moved);
+    pass(a, 5000);
+    expect(a.editor.getText()).not.toContain('world');
+    expect(a.lost).toEqual([]);
+  });
+
+  test('a write made while one is applied does not hide what it deleted', async () => {
+    const [a, b] = await two(p('hello'), p('end'));
+    typeAfter(a, 'hello', ' world');
+    sync(a, b);
+    select(b, after(b, 'hello'), after(b, 'hello world'));
+    b.editor.commands.deleteSelection();
+    // As when the editor has to correct what arrived, which it writes back at once.
+    const fragment = a.doc.getXmlFragment('default');
+    const correct = () => {
+      fragment.unobserveDeep(correct);
+      a.doc.transact(() => fragment.push([new Y.XmlElement('paragraph')]));
+    };
+    fragment.observeDeep(correct);
+    sync(a, b);
+    pass(a, 5000);
+    expect(a.editor.getText()).not.toContain('world');
+    expect(a.lost).toEqual([]);
+  });
+
   test('one that cannot be read leaves the editor working', async () => {
     const [a] = await two(p('hello'), p('end'));
     expect(applyServerBytes(a.doc, [new Uint8Array([255, 255, 255, 255, 255])])).toBe(false);

@@ -20,6 +20,9 @@ async function insert(attrs: Record<string, unknown>) {
 
 describe('a stored image', () => {
   it('shows its picture in a box of its size, and writes nothing to do so', async () => {
+    // Its address is asked for once it is near, so the box stands until this test says so.
+    viewport.restore();
+    viewport = observeViewport(false);
     const doc = await opened();
     const { src } = await uploadImage(LAUNCH_ID);
     let updates = 0;
@@ -31,6 +34,7 @@ describe('a stored image', () => {
     const box = named('Venue plan')!;
     expect(box.style.aspectRatio).toBe('640 / 480');
     expect(box.style.width).toBe('640px');
+    act(() => viewport.arrive());
     await waitFor(() => expect(images()).toHaveLength(1));
     await doc.settle();
     const [image] = images();

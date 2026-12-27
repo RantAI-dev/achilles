@@ -6,6 +6,7 @@ import React from 'react';
 import { API_ONLY } from '../../../auth/__tests__/fakeServer';
 import { createFakeBrowserWs, tick } from '../../../api/__tests__/fakeSocket';
 import { AccessProvider } from '../../../api/AccessProvider';
+import { ApiError } from '../../../api/errors';
 import { RuntimeProvider, type RuntimeHandle } from '../../../api/RuntimeProvider';
 import { expectAbsent } from '../../../test/expectAbsent';
 import { MeetingRecordingsPanel } from '../MeetingRecordingsPanel';
@@ -23,7 +24,7 @@ import {
   type FakeRecordingServer,
   type ToastCall,
 } from './recordingListPlayerHarness';
-import { setupMeetingPageEnvironment, teardownMeetingPageEnvironment } from './meetingPageHarness';
+import { ALEX_ID, setupMeetingPageEnvironment, teardownMeetingPageEnvironment } from './meetingPageHarness';
 
 beforeEach(setupMeetingPageEnvironment);
 afterEach(teardownMeetingPageEnvironment);
@@ -444,5 +445,103 @@ describe('non-deletion edge cases stay accurate', () => {
 
     expect(deletedToasts(toasts)).toHaveLength(0);
     expect(toasts.filter((t) => t.title === 'Delete failed')).toHaveLength(0);
+  }, 20000);
+});
+
+function changedFrame(recordingId: string, isDeletable: boolean, updatedAt: string) {
+  return {
+    type: 'event',
+    event: {
+      id: `ev-changed-${recordingId}-${updatedAt}`,
+      type: 'meeting.recording_changed',
+      occurredAt: updatedAt,
+      tenantId: 'org-1',
+      data: {
+        meetingId: MEETING_ID,
+        recordingId,
+        sessionNumber: 1,
+        status: 'processing',
+        isDeletable,
+        startedBy: ALEX_ID,
+        startedAt: T1,
+        endedAt: T1,
+        endReason: 'host_stopped',
+        updatedAt,
+      },
+    },
+  };
+}
+
+describe('the delete confirmation follows the row it was opened for', () => {
+  const processing = { status: 'processing', durationSeconds: null, sizeBytes: null, isDeletable: true } as const;
+
+  async function openConfirm() {
+    const fakeWs = createFakeBrowserWs();
+    const server = createFakeServer([makeRecording({ id: 'rec-confirm', ...processing })], 10);
+    const panel = renderLivePanel(server, fakeWs, true);
+    const socket = await fakeWs.connectAndOpen();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Delete' }));
+    const dialog = await screen.findByRole('dialog');
+    const receive = async (frame: unknown) => {
+      await act(async () => {
+        socket.receive(frame);
+        await tick();
+      });
+    };
+    return { ...panel, server, user, dialog, receive };
+  }
+
+  function expectFocusInPanel(view: LivePanel['view']) {
+    const stage = view.container.querySelector('[data-stage-box]')!;
+    expect(document.activeElement !== document.body && stage.contains(document.activeElement)).toBe(true);
+  }
+
+  it('closes when a frame says the recording is no longer deletable, and sends nothing', async () => {
+    const { view, server, receive } = await openConfirm();
+    server.heldListGate = new Promise<void>(() => {});
+
+    await receive(changedFrame('rec-confirm', false, '2026-12-14T15:01:00.000Z'));
+    await waitFor(() => expectAbsent(screen.queryByRole('dialog')));
+    await waitFor(() => expectFocusInPanel(view));
+
+    // Deletable again: the closed dialog does not come back on its own.
+    await receive(changedFrame('rec-confirm', true, '2026-12-14T15:02:00.000Z'));
+    expect(await screen.findByRole('button', { name: 'Delete' })).toBeTruthy();
+    expectAbsent(screen.queryByRole('dialog'));
+    expect(server.deleteCalls).toEqual([]);
+  }, 20000);
+
+  it('closes when the recording leaves the list, and sends nothing', async () => {
+    const { qc, server } = await openConfirm();
+
+    server.recordings = [];
+    await invalidateRecordings(qc);
+
+    await waitFor(() => expectAbsent(screen.queryByRole('dialog')));
+    expect(server.deleteCalls).toEqual([]);
+  }, 20000);
+
+  it('closes and refetches the list when the server answers the delete with 409', async () => {
+    const { server, user, dialog, toasts } = await openConfirm();
+    server.nextDeleteError = new ApiError({ status: 409, code: 'conflict', message: 'Refused.' });
+    const listCallsBefore = server.listCalls;
+
+    await user.click(within(dialog).getByRole('button', { name: 'Delete' }));
+
+    await waitFor(() => expectAbsent(screen.queryByRole('dialog')));
+    await waitFor(() => expect(server.listCalls).toBeGreaterThan(listCallsBefore));
+    expect(server.deleteCalls).toEqual(['rec-confirm']);
+    expect(toasts.map((t) => t.title)).toEqual(['Delete failed']);
+  }, 20000);
+
+  it('stays open for a retry when the delete fails for another reason', async () => {
+    const { server, user, dialog, toasts } = await openConfirm();
+    server.failNextDelete = true;
+
+    await user.click(within(dialog).getByRole('button', { name: 'Delete' }));
+
+    await waitFor(() => expect(toasts.map((t) => t.title)).toEqual(['Delete failed']));
+    expect(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete' })).toBeTruthy();
   }, 20000);
 });

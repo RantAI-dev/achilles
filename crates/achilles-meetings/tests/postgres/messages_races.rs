@@ -20,7 +20,7 @@ use uuid::Uuid;
 use crate::pg::TestDb;
 use crate::support::{FakeMediaPlane, caller, insert_member, insert_org, make_service};
 
-async fn backend_pid(conn: &mut PgConnection) -> i32 {
+pub(crate) async fn backend_pid(conn: &mut PgConnection) -> i32 {
     sqlx::query_scalar("SELECT pg_backend_pid()")
         .fetch_one(&mut *conn)
         .await

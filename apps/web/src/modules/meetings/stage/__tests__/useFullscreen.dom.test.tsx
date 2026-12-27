@@ -168,6 +168,23 @@ describe('useFullscreen', () => {
     expect(latest?.isFullscreen).toBe(false);
   });
 
+  it.each([
+    ['first', [true, false]],
+    ['second', [false, true]],
+  ])('exits fullscreen on unmount when it asked twice and the %s was refused', async (_which, refusals) => {
+    stubFullscreen(true);
+    const { unmount } = render(<Harness />);
+    for (const refused of refusals) {
+      requestRefused = refused;
+      await act(async () => {
+        await latest?.enter();
+      });
+    }
+    unmount();
+    await Promise.resolve();
+    expect(exitCalls).toBe(1);
+  });
+
   it('exits fullscreen when the element unmounts while it is fullscreen', async () => {
     stubFullscreen(true);
     const { unmount } = render(<Harness />);

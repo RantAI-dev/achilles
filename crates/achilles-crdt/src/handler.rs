@@ -154,4 +154,16 @@ pub trait CrdtAssetHandler: CompactionExtractor {
         org_id: Uuid,
         ids: &'a BTreeSet<Uuid>,
     ) -> BoxFuture<'a, Result<(), BlobCheckError>>;
+
+    /// Whether an update of the asset `asset_id` of `org_id` may name these blobs. The room asks
+    /// this one. A kind that registers its pictures on the asset checks the registration; the
+    /// others check the organization.
+    fn check_asset_blobs<'a>(
+        &'a self,
+        org_id: Uuid,
+        _asset_id: Uuid,
+        ids: &'a BTreeSet<Uuid>,
+    ) -> BoxFuture<'a, Result<(), BlobCheckError>> {
+        self.check_blobs(org_id, ids)
+    }
 }

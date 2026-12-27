@@ -70,6 +70,10 @@ export function useFileVersionHistory({ assetId, wide, focus, onStopped }: Optio
   const [busy, setBusy] = useState(false);
   // The question whose Yes is on its way. Cancel and Escape clear it: the answer is then only told.
   const confirmed = useRef<FileVersionQuestion | null>(null);
+  // Gone, and told to someone who had left its change: its preview stays, as it may hold their focus,
+  // and offers no change to it.
+  const [toldGone, setToldGone] = useState<string | null>(null);
+  const gone = shown !== null && shown.id === toldGone;
 
   const pinnedCount = list.data?.pages[0]?.pinnedCount ?? null;
   const pinLimit = list.data?.pages[0]?.pinLimit ?? 200;
@@ -81,6 +85,7 @@ export function useFileVersionHistory({ assetId, wide, focus, onStopped }: Optio
 
   const pick = (version: FileVersion | null) => {
     chosenId.current = version?.id ?? null;
+    setToldGone(null);
     setChosen(version);
     setQuestion(null);
   };
@@ -96,11 +101,15 @@ export function useFileVersionHistory({ assetId, wide, focus, onStopped }: Optio
     return text !== null;
   };
 
-  const versionGone = (versionId: string) => {
-    if (chosenId.current !== versionId) return;
-    pick(null);
+  const versionGone = (versionId: string, letGo = false) => {
+    // Its row goes with it, and focus left on that row would fall to the page.
+    const onItsRow = document.activeElement?.getAttribute('data-focus') === `row:${versionId}`;
+    const chosenIt = chosenId.current === versionId;
+    if (!chosenIt && !onItsRow) return;
+    if (chosenIt && letGo) setToldGone(versionId);
+    else if (chosenIt) pick(null);
     setDone(null);
-    fail(VERSION_TEXT.gone);
+    fail(VERSION_TEXT.gone, letGo && !onItsRow);
     void list.refetch();
   };
 
@@ -112,9 +121,14 @@ export function useFileVersionHistory({ assetId, wide, focus, onStopped }: Optio
 
   const back = () => {
     const id = chosenId.current;
+    // A version that is gone has no row to go back to, or is about to lose it.
+    const left = versions.filter((version) => version.id !== toldGone);
+    const target = left.find((version) => version.id === id) ?? left[0];
     pick(null);
     quiet();
-    if (id) focus(`row:${id}`);
+    if (!id) return;
+    if (target) focus(`row:${target.id}`);
+    else fail(VERSION_TEXT.gone);
   };
 
   // Wide screens open on the current version; a choice that is cleared later stays cleared.
@@ -128,6 +142,7 @@ export function useFileVersionHistory({ assetId, wide, focus, onStopped }: Optio
   // With every page read, a chosen version that is not in them was deleted.
   useEffect(() => {
     if (!chosen || !list.data || list.isFetching || list.hasNextPage || list.isError) return;
+    if (toldGone === chosen.id) return;
     if (!versions.some((version) => version.id === chosen.id)) versionGone(chosen.id);
   }, [list.data, list.isFetching]);
 
@@ -197,9 +212,10 @@ export function useFileVersionHistory({ assetId, wide, focus, onStopped }: Optio
       setQuestion(null);
       focus('pin');
     } catch (error) {
-      if (stop(error) || chosenId.current !== version.id) return;
+      if (stop(error)) return;
+      if (chosenId.current !== version.id) return void (statusOf(error) === 404 && versionGone(version.id, true));
       if (!letGo()) setQuestion(null);
-      if (statusOf(error) === 404) return versionGone(version.id);
+      if (statusOf(error) === 404) return versionGone(version.id, letGo());
       if (isApiError(error, 'conflict')) return fail(FILE_VERSION_TEXT.full(pinLimit), letGo());
       if (!isUncertain(error)) return fail(formatMutationError(error), letGo());
       await list.refetch();
@@ -211,7 +227,7 @@ export function useFileVersionHistory({ assetId, wide, focus, onStopped }: Optio
   };
 
   const togglePin = () => {
-    if (!shown) return;
+    if (!shown || gone) return;
     if (!shown.isPinned) {
       if (pinnedCount !== null && pinnedCount >= pinLimit) return;
       void setPinned(shown, true);
@@ -226,7 +242,7 @@ export function useFileVersionHistory({ assetId, wide, focus, onStopped }: Optio
 
   const askRestore = () => {
     const current = versions.find((version) => version.isCurrent);
-    if (!shown || !current) return;
+    if (!shown || !current || gone) return;
     quiet();
     setQuestion({ kind: 'restore', versionId: shown.id, expectedCurrentVersionId: current.id });
     focus('cancelRestore');
@@ -258,9 +274,12 @@ export function useFileVersionHistory({ assetId, wide, focus, onStopped }: Optio
       focus('restored');
     } catch (error) {
       if (stop(error)) return;
-      if (chosenId.current !== versionId) return void list.refetch();
+      if (chosenId.current !== versionId) {
+        if (statusOf(error) === 404) versionGone(versionId, true);
+        return void list.refetch();
+      }
       if (!letGo()) setQuestion(null);
-      if (statusOf(error) === 404) return versionGone(versionId);
+      if (statusOf(error) === 404) return versionGone(versionId, letGo());
       if (isApiError(error, 'conflict')) {
         void list.refetch();
         fail(FILE_VERSION_TEXT.newer, letGo());
@@ -300,6 +319,7 @@ export function useFileVersionHistory({ assetId, wide, focus, onStopped }: Optio
     list,
     versions,
     shown,
+    gone,
     pinnedCount,
     pinLimit,
     question,

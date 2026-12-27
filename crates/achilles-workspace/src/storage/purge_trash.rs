@@ -218,7 +218,7 @@ pub async fn run_purge_trash_loop(
 }
 
 /// Resolves when `shutdown` is `true` or its sender is gone.
-async fn wait_for_shutdown(shutdown: &mut watch::Receiver<bool>) {
+pub(crate) async fn wait_for_shutdown(shutdown: &mut watch::Receiver<bool>) {
     loop {
         if *shutdown.borrow() {
             return;

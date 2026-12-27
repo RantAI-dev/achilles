@@ -53,7 +53,7 @@ export const FileVersionPreviewPane: React.FC<FileVersionPreviewPaneProps> = ({
   renderPreview,
   className,
 }) => {
-  const { shown: version, question, busy, pinnedCount, pinLimit } = history;
+  const { shown: version, gone, question, busy, pinnedCount, pinLimit } = history;
   const fullId = useId();
   if (!version) {
     return (
@@ -129,7 +129,7 @@ export const FileVersionPreviewPane: React.FC<FileVersionPreviewPaneProps> = ({
                 variant="outline"
                 size="sm"
                 data-focus="pin"
-                aria-disabled={full || busy}
+                aria-disabled={full || busy || gone}
                 aria-describedby={full ? fullId : undefined}
                 className="aria-disabled:opacity-50"
                 onClick={history.togglePin}
@@ -140,7 +140,7 @@ export const FileVersionPreviewPane: React.FC<FileVersionPreviewPaneProps> = ({
                 <Button
                   size="sm"
                   data-focus="restore"
-                  aria-disabled={busy}
+                  aria-disabled={busy || gone}
                   className="aria-disabled:opacity-50"
                   onClick={() => void (busy || history.askRestore())}
                 >

@@ -40,6 +40,7 @@ pub enum ErrorCode {
     RecordingBusy,
     RecordingStorageLimitReached,
     RecordingNotActive,
+    RecordingQueueFull,
     WorkspaceStorageLimitReached,
     AssetTrashed,
     ShareRecipientNotFound,
@@ -51,6 +52,7 @@ pub enum ErrorCode {
     SpaceNotEmpty,
     SpaceLegalHold,
     UpdateTooCostly,
+    RecordingWithdrawalNotSupported,
 }
 
 #[rustfmt::skip]
@@ -92,6 +94,7 @@ impl ErrorCode {
         ErrorCode::RecordingBusy,
         ErrorCode::RecordingStorageLimitReached,
         ErrorCode::RecordingNotActive,
+        ErrorCode::RecordingQueueFull,
         ErrorCode::WorkspaceStorageLimitReached,
         ErrorCode::AssetTrashed,
         ErrorCode::ShareRecipientNotFound,
@@ -103,6 +106,7 @@ impl ErrorCode {
         ErrorCode::SpaceNotEmpty,
         ErrorCode::SpaceLegalHold,
         ErrorCode::UpdateTooCostly,
+        ErrorCode::RecordingWithdrawalNotSupported,
     ];
 
     /// The string sent to clients.
@@ -144,6 +148,7 @@ impl ErrorCode {
             Self::RecordingBusy => "recording_busy",
             Self::RecordingStorageLimitReached => "recording_storage_limit_reached",
             Self::RecordingNotActive => "recording_not_active",
+            Self::RecordingQueueFull => "recording_queue_full",
             Self::WorkspaceStorageLimitReached => "workspace_storage_limit_reached",
             Self::AssetTrashed => "asset_trashed",
             Self::ShareRecipientNotFound => "share_recipient_not_found",
@@ -155,6 +160,7 @@ impl ErrorCode {
             Self::SpaceNotEmpty => "space_not_empty",
             Self::SpaceLegalHold => "space_legal_hold",
             Self::UpdateTooCostly => "update_too_costly",
+            Self::RecordingWithdrawalNotSupported => "recording_withdrawal_not_supported",
         }
     }
 
@@ -198,6 +204,7 @@ impl ErrorCode {
             Self::RecordingBusy => 503,
             Self::RecordingStorageLimitReached => 409,
             Self::RecordingNotActive => 409,
+            Self::RecordingQueueFull => 503,
             Self::WorkspaceStorageLimitReached => 409,
             Self::AssetTrashed => 409,
             Self::ShareRecipientNotFound => 404,
@@ -209,6 +216,7 @@ impl ErrorCode {
             Self::SpaceNotEmpty => 409,
             Self::SpaceLegalHold => 409,
             Self::UpdateTooCostly => 413,
+            Self::RecordingWithdrawalNotSupported => 409,
         }
     }
 
@@ -252,6 +260,7 @@ impl ErrorCode {
             Self::RecordingBusy => "Another meeting is being recorded right now. Try again in a few minutes.",
             Self::RecordingStorageLimitReached => "Your organization has reached its recording storage limit. Delete older recordings before starting a new one.",
             Self::RecordingNotActive => "This recording is no longer running.",
+            Self::RecordingQueueFull => "Earlier recordings are still being prepared. Try again later.",
             Self::WorkspaceStorageLimitReached => "Your organization has reached its Workspace storage limit. Delete files or empty Trash to free space.",
             Self::AssetTrashed => "This file is in Trash. Restore it before you change it.",
             Self::ShareRecipientNotFound => "No active person or group in this organization matches that. Check the email address or group and try again.",
@@ -263,6 +272,7 @@ impl ErrorCode {
             Self::SpaceNotEmpty => "This Space still contains files. Remove them, including files in Trash, before deleting it.",
             Self::SpaceLegalHold => "This Space is under a legal hold and cannot be deleted.",
             Self::UpdateTooCostly => "The change is too costly to apply.",
+            Self::RecordingWithdrawalNotSupported => "This recording does not support withdrawing consent. Leave the meeting instead.",
         }
     }
 }

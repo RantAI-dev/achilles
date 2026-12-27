@@ -11,6 +11,9 @@ export interface UploadSource {
   type: string;
   size: number;
   arrayBuffer(): Promise<ArrayBuffer>;
+  /** A File has both; an upload in parts reads it one slice at a time. */
+  slice?(start: number, end: number): Blob;
+  lastModified?: number;
 }
 
 export interface UploadFileOptions {
@@ -27,7 +30,7 @@ export function createAbortError(): Error {
   return err;
 }
 
-async function sha256Hex(bytes: ArrayBuffer): Promise<string> {
+export async function sha256Hex(bytes: ArrayBuffer): Promise<string> {
   const digest = await requireSubtle().digest('SHA-256', bytes);
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
 }

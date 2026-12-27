@@ -7,6 +7,8 @@ FROM rust:1.97-slim-bookworm AS builder
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
+# Path dependencies point into it, and cargo does not load the workspace without them.
+COPY vendor ./vendor
 # sqlx::migrate! embeds migrations/ at compile time, so the image's binary cannot drift from its
 # schema; the runtime image carries them inside the binary.
 COPY migrations ./migrations

@@ -15,10 +15,10 @@ const BYTES: &[u8] = b"never finished";
 /// The Workspace ledger tables, written as `PgBlobQuotaGuard` writes them (achilles-workspace
 /// depends on this crate, so its guard cannot be used here).
 #[derive(Default)]
-struct LedgerGuard {
+pub(super) struct LedgerGuard {
     /// Run once from `lock_org_storage`, between the candidate read and the row lock.
     on_lock: Mutex<Option<(PgPool, String)>>,
-    fail_release_of: Mutex<Option<Uuid>>,
+    pub(super) fail_release_of: Mutex<Option<Uuid>>,
     /// Every `drop_registrations` call, as `(org, blob)`.
     dropped: Mutex<Vec<(Uuid, Uuid)>>,
 }

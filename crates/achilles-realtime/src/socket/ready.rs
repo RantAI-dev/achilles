@@ -43,7 +43,7 @@ pub(crate) struct ReadyInputs<'a> {
 }
 
 pub(crate) async fn run_ready<T: Transport>(
-    mut transport: T,
+    transport: &mut T,
     inputs: ReadyInputs<'_>,
 ) -> SocketEndReason {
     let ReadyInputs {
@@ -84,7 +84,7 @@ pub(crate) async fn run_ready<T: Transport>(
             res = shutdown_rx.changed() => {
                 if res.is_ok() && *shutdown_rx.borrow() {
                     queue.clear_and_close();
-                    close_going_away(&mut transport, Instant::now() + settings.close_budget).await;
+                    close_going_away(transport, Instant::now() + settings.close_budget).await;
                     break SocketEndReason { code: "going_away", close_code: Some(CLOSE_GOING_AWAY) };
                 }
             }
@@ -92,7 +92,7 @@ pub(crate) async fn run_ready<T: Transport>(
                 if res.is_ok() && *disconnect_rx.borrow() {
                     queue.clear_and_close();
                     close_with_error(
-                        &mut transport,
+                        transport,
                         ErrorCode::Unauthenticated,
                         CLOSE_UNAUTHENTICATED,
                         &ctx.request_id,
@@ -111,7 +111,7 @@ pub(crate) async fn run_ready<T: Transport>(
                 };
                 if let Some(reason) = revalidate_tick(
                     &mut ctrl,
-                    &mut transport,
+                    transport,
                     &mut session,
                     &mut watched_order,
                     &mut watchers,
@@ -128,7 +128,7 @@ pub(crate) async fn run_ready<T: Transport>(
             // still counts, and the idle close before the queue so a busy queue cannot starve it.
             _ = ping_interval.tick() => {
                 let res = send_frame(
-                    &mut transport,
+                    transport,
                     Outbound::Ping,
                     settings.write_timeout,
                     settings.close_budget,
@@ -136,7 +136,7 @@ pub(crate) async fn run_ready<T: Transport>(
                     disconnect_rx,
                 ).await;
                 if let Err(stop) = res {
-                    break finish_write_stop(&mut transport, &queue, ctx, stop).await;
+                    break finish_write_stop(transport, &queue, ctx, stop).await;
                 }
                 // Count the next interval from the end of this write, so a write slower than the
                 // interval cannot leave the tick always ready.
@@ -152,7 +152,7 @@ pub(crate) async fn run_ready<T: Transport>(
                 {
                     queue.clear_and_close();
                     close_with_error(
-                        &mut transport,
+                        transport,
                         ErrorCode::PayloadTooLarge,
                         CLOSE_TOO_LARGE,
                         &ctx.request_id,
@@ -163,7 +163,7 @@ pub(crate) async fn run_ready<T: Transport>(
                 if !matches!(inbound, Inbound::Pong) && !rate.check_and_record(Instant::now()) {
                     queue.clear_and_close();
                     close_with_error(
-                        &mut transport,
+                        transport,
                         ErrorCode::RateLimited,
                         CLOSE_RATE_LIMITED,
                         &ctx.request_id,
@@ -176,7 +176,7 @@ pub(crate) async fn run_ready<T: Transport>(
                     Inbound::Binary => {
                         queue.clear_and_close();
                         close_with_error(
-                            &mut transport,
+                            transport,
                             ErrorCode::InvalidRequest,
                             CLOSE_INVALID,
                             &ctx.request_id,
@@ -187,7 +187,7 @@ pub(crate) async fn run_ready<T: Transport>(
                     Inbound::Text(text) => match ClientFrame::parse(&text) {
                         Some(ClientFrame::Ping {}) => {
                             let res = send_frame(
-                                &mut transport,
+                                transport,
                                 Outbound::Text(ServerFrame::Pong.to_text()),
                                 settings.write_timeout,
                                 settings.close_budget,
@@ -195,7 +195,7 @@ pub(crate) async fn run_ready<T: Transport>(
                                 disconnect_rx,
                             ).await;
                             if let Err(stop) = res {
-                                break finish_write_stop(&mut transport, &queue, ctx, stop).await;
+                                break finish_write_stop(transport, &queue, ctx, stop).await;
                             }
                         }
                         Some(ClientFrame::PresenceWatch { user_ids }) => {
@@ -208,7 +208,7 @@ pub(crate) async fn run_ready<T: Transport>(
                             };
                             if let Some(reason) = handle_presence_watch(
                                 &mut ctrl,
-                                &mut transport,
+                                transport,
                                 &session,
                                 &user_ids,
                                 &mut watched_order,
@@ -221,7 +221,7 @@ pub(crate) async fn run_ready<T: Transport>(
                         Some(ClientFrame::Auth { .. }) | None => {
                             queue.clear_and_close();
                             close_with_error(
-                                &mut transport,
+                                transport,
                                 ErrorCode::InvalidRequest,
                                 CLOSE_INVALID,
                                 &ctx.request_id,
@@ -235,7 +235,7 @@ pub(crate) async fn run_ready<T: Transport>(
             () = &mut idle_sleep => {
                 queue.clear_and_close();
                 close_with_error(
-                    &mut transport,
+                    transport,
                     ErrorCode::Timeout,
                     CLOSE_TIMEOUT,
                     &ctx.request_id,
@@ -246,7 +246,7 @@ pub(crate) async fn run_ready<T: Transport>(
             () = wait_queue(&queue) => {
                 if let Some(frame) = queue.pop() {
                     let res = send_frame(
-                        &mut transport,
+                        transport,
                         Outbound::Text(frame.to_text()),
                         settings.write_timeout,
                         settings.close_budget,
@@ -254,7 +254,7 @@ pub(crate) async fn run_ready<T: Transport>(
                         disconnect_rx,
                     ).await;
                     if let Err(stop) = res {
-                        break finish_write_stop(&mut transport, &queue, ctx, stop).await;
+                        break finish_write_stop(transport, &queue, ctx, stop).await;
                     }
                 }
             }

@@ -80,6 +80,23 @@ if [ -n "$rm_lines" ] && grep -qvE -- '^docker rm -[a-z]*v[a-z]* achilles-stagin
 fi
 teardown
 
+setup "every database dump leaves out the recording log keys"
+# The fake logs no pg_dump arguments, so a wrapper records the argv of each docker call first.
+mkdir -p "$T/real"; mv "$T/fakebin/docker" "$T/real/docker"
+cat >"$T/fakebin/docker" <<WRAPPER
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >>"$T/docker-argv"
+exec "$T/real/docker" "\$@"
+WRAPPER
+chmod +x "$T/fakebin/docker"
+run; expect_pass
+dumps="$(grep -E '(^| )pg_dump ' "$T/docker-argv" || true)"
+[ -n "$dumps" ] || fail "no pg_dump call was recorded"
+if grep -qvE -- ' --exclude-table-data=public\.meeting_recording_log_keys( |$)' <<<"$dumps"; then
+  fail "a pg_dump without the exclusion of the recording log keys: $dumps"
+fi
+teardown
+
 # --- restore.sh ------------------------------------------------------------------------------
 
 setup "restore validates the dump before creating the scratch database"

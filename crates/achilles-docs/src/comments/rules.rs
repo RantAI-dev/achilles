@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use super::CommentsError;
+use super::{CommentsError, SlideAnchor};
 
 /// Maximum comment body length in Unicode scalar values after trimming.
 pub const MAX_BODY_CHARS: usize = 4000;
@@ -231,6 +231,32 @@ pub fn thread_create_request_hash(
     hash_slice(&mut hasher, anchor_end);
     hasher.update(generation.to_le_bytes());
     hash_slice(&mut hasher, quoted_text.as_bytes());
+    hash_slice(&mut hasher, trimmed_body.as_bytes());
+    hash_uuids(&mut hasher, mention_user_ids);
+    hasher.finalize().into()
+}
+
+/// Canonical SHA-256 hash for `POST .../comment-threads` of a deck. It shares the scope of the
+/// Docs one; the asset id and the kind of the anchor keep the two apart.
+#[must_use]
+pub fn slide_thread_create_request_hash(
+    asset_id: Uuid,
+    anchor: &SlideAnchor,
+    quoted_text: Option<&str>,
+    trimmed_body: &str,
+    mention_user_ids: &[Uuid],
+) -> [u8; 32] {
+    let mut hasher = Sha256::new();
+    hash_slice(&mut hasher, b"doc_comment_thread_create");
+    hasher.update(asset_id.as_bytes());
+    hash_slice(&mut hasher, b"slide");
+    hash_slice(&mut hasher, anchor.page_id.as_bytes());
+    // An absent value hashes apart from every text: no id or quote is empty.
+    hash_slice(
+        &mut hasher,
+        anchor.element_id.as_deref().unwrap_or_default().as_bytes(),
+    );
+    hash_slice(&mut hasher, quoted_text.unwrap_or_default().as_bytes());
     hash_slice(&mut hasher, trimmed_body.as_bytes());
     hash_uuids(&mut hasher, mention_user_ids);
     hasher.finalize().into()

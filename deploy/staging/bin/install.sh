@@ -57,8 +57,9 @@ fi
 # as before. Validated below, before any file is touched.
 external_s3=0
 
-# Validate ACHILLES_LIVEKIT_EGRESS_ENABLED before touching any directory or file.
+# Validate ACHILLES_LIVEKIT_EGRESS_ENABLED and app-side recording settings before touching any directory or file.
 egress_enabled=""
+recording_backend=""
 if [ -f "$STG_ENV_FILE" ]; then
   [ -r "$STG_ENV_FILE" ] || stg_die "$STG_ENV_FILE is unreadable"
   egress_enabled="$(env_get ACHILLES_LIVEKIT_EGRESS_ENABLED)"
@@ -66,6 +67,14 @@ if [ -f "$STG_ENV_FILE" ]; then
     ""|false|true) ;;
     *) stg_die "invalid ACHILLES_LIVEKIT_EGRESS_ENABLED in $STG_ENV_FILE: expected empty, false, or true" ;;
   esac
+  recording_backend="$(env_get ACHILLES_RECORDING_BACKEND)"
+  stg_check_recording_config || exit 1
+  stg_check_media_server || exit 1
+  rec_uid_check="$(env_get ACHILLES_RECORDER_UID)"
+  if [ -n "$rec_uid_check" ]; then
+    [[ "$rec_uid_check" =~ ^[1-9][0-9]*$ ]] \
+      || stg_die "invalid ACHILLES_RECORDER_UID in $STG_ENV_FILE: must be a positive non-zero integer"
+  fi
   # Validate egress tuning now, before any file is rendered below: an invalid value must
   # exit without leaving partially rendered config behind (empty means the render default).
   for egress_var in ACHILLES_EGRESS_CPUS ACHILLES_EGRESS_ENCODER_THREADS ACHILLES_EGRESS_MAX_MEMORY; do
@@ -100,6 +109,18 @@ if [ -f "$STG_ENV_FILE" ]; then
         || stg_die "external S3 mode (ACHILLES_S3_ENDPOINT is set) requires $required_var in $STG_ENV_FILE; run use-external-s3.sh or add the line, then re-run install.sh"
     done
     stg_xtrace_restore
+  fi
+fi
+
+# Check recorder containers before touching any directory or file so an inspect failure stops install.
+recorder_has_containers=0
+if [ "$egress_enabled" != "true" ] && [ "$recording_backend" != "rust" ]; then
+  rec_rc=0
+  stg_recorder_has_containers || rec_rc=$?
+  if [ "$rec_rc" -eq 2 ]; then
+    stg_die "could not inspect recorder containers in $STG_RECORDER_PROJECT"
+  elif [ "$rec_rc" -eq 0 ]; then
+    recorder_has_containers=1
   fi
 fi
 
@@ -174,6 +195,38 @@ ensure_env_defaults() {
     fi
   done
   stg_xtrace_restore
+  # If ACHILLES_RECORDING_LOG_KEY= is present but empty, fill it in like a missing line without
+  # printing the value or overwriting any existing non-empty key. Check under xtrace off so bash -x
+  # never prints an existing filled key.
+  local key_is_empty=0
+  stg_xtrace_off
+  if [ -r "$STG_ENV_FILE" ] && grep -q '^ACHILLES_RECORDING_LOG_KEY=' "$STG_ENV_FILE" \
+    && [ -z "$(env_get ACHILLES_RECORDING_LOG_KEY)" ]; then
+    key_is_empty=1
+  fi
+  stg_xtrace_restore
+  if [ "$key_is_empty" -eq 1 ]; then
+    if [ "$dry_run" -eq 1 ]; then
+      printf '[dry-run] generate value for empty ACHILLES_RECORDING_LOG_KEY in %s\n' "$STG_ENV_FILE"
+    else
+      stg_xtrace_off
+      new_log_key="$(openssl rand -base64 32 | tr -d '\n')"
+      (
+        umask 077
+        NEW_KEY="$new_log_key" awk '
+          index($0, "ACHILLES_RECORDING_LOG_KEY=") == 1 && !done {
+            print "ACHILLES_RECORDING_LOG_KEY=" ENVIRON["NEW_KEY"]; done = 1; next
+          }
+          { print }
+        ' "$STG_ENV_FILE" >"$STG_ENV_FILE.tmp"
+        chmod 600 "$STG_ENV_FILE.tmp"
+        chown root:root "$STG_ENV_FILE.tmp"
+        mv -f "$STG_ENV_FILE.tmp" "$STG_ENV_FILE"
+      )
+      stg_xtrace_restore
+      stg_log "generated ACHILLES_RECORDING_LOG_KEY in $STG_ENV_FILE"
+    fi
+  fi
   [ "${#missing[@]}" -gt 0 ] || return 0
   if [ "$dry_run" -eq 1 ]; then
     printf '[dry-run] append missing env vars to %s: %s\n' "$STG_ENV_FILE" "${missing[*]}"
@@ -427,6 +480,24 @@ else
           password: env.VK_PASS
         }
       }' >"$lk_cfg_file.tmp"
+    elif [ "$recording_backend" = "rust" ] || [ "$recorder_has_containers" -eq 1 ]; then
+      LK_HOST="$lk_host" LK_KEY="$lk_key" LK_SECRET="$lk_secret" jq -n '{
+        port: 7880,
+        rtc: {
+          node_ip: env.LK_HOST,
+          advertise_internal_ip: true,
+          use_external_ip: false,
+          tcp_port: 7881,
+          udp_port: 7882
+        },
+        keys: {
+          (env.LK_KEY): env.LK_SECRET
+        },
+        webhook: {
+          api_key: env.LK_KEY,
+          urls: ["http://server:8080/internal/webhooks/livekit"]
+        }
+      }' >"$lk_cfg_file.tmp"
     else
       LK_HOST="$lk_host" LK_KEY="$lk_key" LK_SECRET="$lk_secret" jq -n '{
         port: 7880,
@@ -605,6 +676,12 @@ for script in "$SRC_DIR"/bin/*.sh; do
   base="$(basename "$script")"
   run_action "install script $STG_HOME/bin/$base (755)" \
     install -m 755 -o root -g root "$script" "$STG_HOME/bin/$base"
+done
+for data in "$SRC_DIR"/bin/*.tsv "$SRC_DIR"/bin/*.py "$SRC_DIR"/bin/*.sql; do
+  [ -f "$data" ] || continue
+  base="$(basename "$data")"
+  run_action "install data file $STG_HOME/bin/$base (644)" \
+    install -m 644 -o root -g root "$data" "$STG_HOME/bin/$base"
 done
 
 # 7. Install systemd units

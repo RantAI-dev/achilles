@@ -137,11 +137,7 @@ fn place(axis: &AxisIndex<'_>, coord: &Coord) -> Option<u32> {
     }
 }
 
-/// The numbers of a range on one axis: the ends move inwards past deleted ids, and the range is
-/// gone when they cross.
+/// The numbers of a range on one axis.
 fn span(axis: &AxisIndex<'_>, first: &Coord, last: &Coord) -> Option<(u32, u32)> {
-    let (first, last) = (place(axis, first)?, place(axis, last)?);
-    let low = axis.live_before(first.min(last)).saturating_add(1);
-    let high = axis.live_through(first.max(last));
-    (low <= high).then_some((low, high))
+    axis.span(place(axis, first)?, place(axis, last)?)
 }

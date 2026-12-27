@@ -8,6 +8,8 @@ import { cleanAttrs } from './attributeRules';
 import { fromBinding } from './ownChanges';
 
 type Range = [from: number, to: number];
+/** The attributes of a node or mark with only allowed values, `attrs` itself when they all are, null when it has to go. */
+type CleanAttrs = (type: string, attrs: Readonly<Record<string, unknown>>) => Readonly<Record<string, unknown>> | null;
 
 /** What one step made new, in the document after it. */
 function madeBy(step: Step): Range[] {
@@ -31,13 +33,13 @@ function changedRanges(transactions: readonly Transaction[]): Range[] {
 }
 
 /** The mark itself, another with allowed attributes, or null when it has to go. */
-function cleanMark(mark: Mark): Mark | null {
-  const attrs = cleanAttrs(mark.type.name, mark.attrs);
+function cleanMark(mark: Mark, clean: CleanAttrs): Mark | null {
+  const attrs = clean(mark.type.name, mark.attrs);
   if (attrs === null) return null;
   return attrs === mark.attrs ? mark : mark.type.create(attrs);
 }
 
-function repair(state: EditorState, ranges: Range[]): Transaction | null {
+function repair(state: EditorState, ranges: Range[], clean: CleanAttrs): Transaction | null {
   const { tr, doc } = state;
   const gone = new Map<number, Node>();
   const attrs: [pos: number, name: string, value: unknown][] = [];
@@ -46,7 +48,7 @@ function repair(state: EditorState, ranges: Range[]): Transaction | null {
   const marks = (node: Node, from: number, to: number, inCode: boolean) => {
     for (const mark of node.marks) {
       const excluded = node.marks.some((other) => other !== mark && other.type.excludes(mark.type));
-      const next = inCode || excluded || !node.isText ? null : cleanMark(mark);
+      const next = inCode || excluded || !node.isText ? null : cleanMark(mark, clean);
       if (next === mark) continue;
       tr.removeMark(from, to, mark);
       if (next) tr.addMark(from, to, next);
@@ -61,7 +63,7 @@ function repair(state: EditorState, ranges: Range[]): Transaction | null {
         return;
       }
       if (!opened) return;
-      const next = cleanAttrs(node.type.name, node.attrs);
+      const next = clean(node.type.name, node.attrs);
       if (next === null) {
         gone.set(pos, node);
         return;
@@ -81,7 +83,7 @@ function repair(state: EditorState, ranges: Range[]): Transaction | null {
   return tr.setStoredMarks(state.storedMarks).setMeta('preventAutolink', true);
 }
 
-export const CleanDocument = Extension.create({
+export const cleanDocument = (clean: CleanAttrs) => Extension.create({
   name: 'cleanDocument',
   // Last, so that what other plugins append to a change is repaired too.
   priority: 1,
@@ -91,8 +93,10 @@ export const CleanDocument = Extension.create({
       appendTransaction(transactions, _oldState, state) {
         const root: Transaction = transactions[0].getMeta('appendedTransaction') ?? transactions[0];
         if (fromBinding(root) || !root.docChanged) return null;
-        return repair(state, changedRanges(transactions));
+        return repair(state, changedRanges(transactions), clean);
       },
     }),
   ],
 });
+
+export const CleanDocument = cleanDocument(cleanAttrs);

@@ -16,9 +16,17 @@
 //!
 //! Every writer of `workspace_blob_refs`, `workspace_file_versions` or a file asset's
 //! `trashed_at` locks the org's `workspace_org_storage` row `FOR UPDATE` before it writes its ledger
-//! delta. W4-2d must follow this rule, and the daily reconciliation depends on it. Every writer of
+//! delta. W4-2d must follow this rule, and the daily reconciliation depends on it. A pin or unpin of
+//! a version (`files::versions`) is the one exception: it stops after the access rows, because it
+//! changes no number. Every writer of
 //! a version row also holds its file's `workspace_assets` row, locked or inserted in the same
-//! transaction, so version rows need no lock of their own.
+//! transaction, so no writer locks a version row by itself. But a `DELETE FROM blobs` does, without
+//! the file: its foreign key check takes `FOR KEY SHARE` on the version rows that refer to the blob,
+//! and waits for one that is being deleted. A cancelled upload and the upload of a new version try
+//! that delete while they hold the org storage row. So a transaction takes the org storage row before it deletes a version row. The
+//! hourly pass that deletes old versions (`files::versions`) locks the organization row, then the
+//! file `FOR UPDATE`, chooses the versions, and only then takes the org storage row, because every
+//! upload of the organization waits for that row.
 //!
 //! Doc and Slide image uploads reserve through the same upload-init route. Compaction
 //! releases the reservation through [`PgUploadReservationReleaser`]. W4-2d passes the same releaser
@@ -52,8 +60,9 @@ pub use ledger::{
     OrgStorage, RefDelta, apply_ref_delta, apply_ref_deltas, lock_org_storage, take_reservation,
     used_bytes,
 };
-pub(crate) use ledger::{lock_organization_row, reserve_uncounted};
+pub(crate) use ledger::{lock_organization_row, read_row, reserve_uncounted};
 pub use prune::{PruneOutcome, prune_expired, prune_expired_committed};
+pub(crate) use purge_trash::wait_for_shutdown;
 pub use purge_trash::{
     PURGE_TRASH_FIRST_DELAY, PURGE_TRASH_INTERVAL, PURGE_TRASH_PAGE_SQL, PurgeTrashReport,
     run_purge_trash_loop, run_purge_trash_once,

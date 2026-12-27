@@ -6,14 +6,14 @@ use achilles_workspace::assets::AssetRole;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use super::anchor::encode_anchor_bytes;
 use super::rules::{
     CommentCursor, ThreadCursor, can_delete_comment, can_delete_thread, can_edit_comment,
     can_resolve_thread, encode_comment_cursor, encode_thread_cursor,
 };
+use super::thread_anchor::{AnchorColumns, CheckedAnchor};
 use super::{
-    Anchor, Comment, CommentAccess, CommentPage, CommentsError, Page, PersonRef, Thread,
-    ThreadAccess, ThreadFilter, ThreadPage,
+    Comment, CommentAccess, CommentPage, CommentsError, Page, PersonRef, Thread, ThreadAccess,
+    ThreadFilter, ThreadPage,
 };
 
 /// Locked row of `doc_comment_threads`.
@@ -42,10 +42,11 @@ pub struct RawCandidate {
 struct ThreadRow {
     id: Uuid,
     asset_id: Uuid,
-    anchor_start: Vec<u8>,
-    anchor_end: Vec<u8>,
-    generation: i64,
-    quoted_text: String,
+    anchor_start: Option<Vec<u8>>,
+    anchor_end: Option<Vec<u8>>,
+    generation: Option<i64>,
+    quoted_text: Option<String>,
+    anchor_object: Option<String>,
     created_by: Option<Uuid>,
     resolved_by: Option<Uuid>,
     resolved_at: Option<String>,
@@ -79,7 +80,7 @@ struct CommentRow {
 macro_rules! thread_select {
     () => {
         "SELECT t.id, t.asset_id, t.anchor_start, t.anchor_end, t.generation, t.quoted_text, \
-             t.created_by, t.resolved_by, \
+             t.anchor_object::text AS anchor_object, t.created_by, t.resolved_by, \
              to_char(t.resolved_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS resolved_at, \
              to_char(t.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at, \
              to_char(t.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS updated_at, \
@@ -152,7 +153,16 @@ fn hydrate_thread(
     users: &HashMap<Uuid, String>,
     caller_id: Uuid,
     caller_role: AssetRole,
-) -> Thread {
+) -> Result<Thread, sqlx::Error> {
+    let anchor = AnchorColumns {
+        start: row.anchor_start,
+        end: row.anchor_end,
+        generation: row.generation,
+        quoted_text: row.quoted_text,
+        object: row.anchor_object,
+    }
+    .read()
+    .ok_or_else(|| sqlx::Error::Decode("a comment thread without a whole anchor".into()))?;
     let root_comment = Comment {
         id: row.root_id,
         thread_id: row.id,
@@ -167,15 +177,10 @@ fn hydrate_thread(
             can_delete: can_delete_comment(caller_role, row.root_author_id, caller_id),
         },
     };
-    Thread {
+    Ok(Thread {
         id: row.id,
         asset_id: row.asset_id,
-        anchor: Anchor {
-            start: encode_anchor_bytes(&row.anchor_start),
-            end: encode_anchor_bytes(&row.anchor_end),
-        },
-        generation: row.generation,
-        quoted_text: row.quoted_text,
+        anchor,
         is_resolved: row.resolved_at.is_some(),
         resolved_at: row.resolved_at,
         resolved_by: person_ref(row.resolved_by, users),
@@ -188,7 +193,7 @@ fn hydrate_thread(
             can_resolve: can_resolve_thread(caller_role, row.created_by, caller_id),
             can_delete: can_delete_thread(caller_role, row.root_author_id, caller_id),
         },
-    }
+    })
 }
 
 fn hydrate_comment(
@@ -218,32 +223,34 @@ fn hydrate_comment(
     clippy::too_many_arguments,
     reason = "inserts every column of thread and root comment"
 )]
-pub async fn insert_thread(
+pub(crate) async fn insert_thread(
     conn: &mut PgConnection,
     org_id: Uuid,
     asset_id: Uuid,
     thread_id: Uuid,
     root_comment_id: Uuid,
-    anchor_start: &[u8],
-    anchor_end: &[u8],
-    generation: i64,
-    quoted_text: &str,
+    anchor: &CheckedAnchor,
     author_id: Uuid,
     body: &str,
     mention_user_ids: &[Uuid],
 ) -> Result<(), sqlx::Error> {
+    let anchor = anchor
+        .columns()
+        .map_err(|err| sqlx::Error::Encode(err.into()))?;
     sqlx::query(
         "INSERT INTO doc_comment_threads \
-         (id, org_id, asset_id, anchor_start, anchor_end, generation, quoted_text, created_by) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+         (id, org_id, asset_id, anchor_start, anchor_end, generation, quoted_text, anchor_object, \
+          created_by) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9)",
     )
     .bind(thread_id)
     .bind(org_id)
     .bind(asset_id)
-    .bind(anchor_start)
-    .bind(anchor_end)
-    .bind(generation)
-    .bind(quoted_text)
+    .bind(anchor.start)
+    .bind(anchor.end)
+    .bind(anchor.generation)
+    .bind(anchor.quoted_text)
+    .bind(anchor.object)
     .bind(author_id)
     .execute(&mut *conn)
     .await?;
@@ -566,7 +573,7 @@ pub async fn fetch_thread(
     }
     user_ids.extend(row.root_mentions.iter().copied());
     let users = load_users_map(conn, &user_ids).await?;
-    Ok(Some(hydrate_thread(row, &users, caller_id, caller_role)))
+    hydrate_thread(row, &users, caller_id, caller_role).map(Some)
 }
 
 /// Lists threads on `(org_id, asset_id)` newest first, keyset-paged.
@@ -639,7 +646,7 @@ pub async fn list_threads(
     let data = rows
         .into_iter()
         .map(|row| hydrate_thread(row, &users, caller_id, caller_role))
-        .collect();
+        .collect::<Result<_, _>>()?;
     Ok(Page { data, next_cursor })
 }
 

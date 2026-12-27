@@ -1,6 +1,5 @@
 import type { QueryClient } from '@tanstack/react-query';
-import { getMeeting, type MeetingDetail } from '../../../api/clients/meetings';
-import type { Transport } from '../../../api/http';
+import type { MeetingDetail } from '../../../api/clients/meetings';
 import type { MediaSession, MediaSessionSnapshot } from '../../../api/media/mediaSession';
 import { meetingKeys } from '../../../api/queries/meetingKeys';
 import type { WithActiveRecording } from '../../../api/clients/meetingRecordings';
@@ -9,16 +8,22 @@ import {
   bindConsentedRecordingToRun,
   bindLivekitConsentIfReady,
   createLivekitRunTracker,
+  getRoomRecording,
+  isServerNoneTooOld,
   isUnconsentedRecording,
   type LivekitConsentToken,
   type LivekitRunTracker,
+  type ServerAnswer,
 } from './recordingConsentRunTracker';
 import {
   getDetailFetchedStamp, getEffectiveActiveRecording, getTerminalRecordingSeq, hasRecordingConsent, hasRecordingEnded,
   isHostRecordingStartPending, markRecordingConsented, nextRecordingClockSeq,
-  type DetailFetchStamp,
+  type DetailFetchStamp, type EffectiveActiveRecording,
 } from './recordingState';
 import { disableLocalSessionTracks } from './consentSessionTracks';
+import { fitNoticeToRecorder, leavesOutInRoom, leavesOutUntilStay } from './recordingNoticeDevices';
+import { createRoomCheck, resetRoomCheck, waitsForAnswer, type RoomCheck } from './recordingRoomCheck';
+import type { SendingHold } from './recordingSendingWait';
 
 export {
   advanceLivekitRun,
@@ -48,6 +53,8 @@ export interface RecordingConsentPrompt {
   willEnableCamera: boolean;
   screenShareStopped: boolean;
   openedAtTerminalSeq?: number;
+  /** The recorder leaves the person out until Stay, so this notice keeps no device off. */
+  leftOutUntilStay?: boolean;
 }
 
 export interface LocalMediaFlags {
@@ -78,8 +85,23 @@ export interface SessionConsentState {
   lastReconnectEpoch: number;
   runTracker: LivekitRunTracker;
   propDetail: PropDetailTracker<MeetingDetail>;
-  reconnectVerifySeq: number;
-  reconnectVerifyInFlight: boolean;
+  roomCheck: RoomCheck;
+  /** Pending while the page's own turning off has not reached the media session. */
+  turningOff: Promise<void> | null;
+  /** The withdrawal that the person pressed last, until the page has dealt with its answer, a Stay or the end of its recording. */
+  withdrawal: FollowedWithdrawal | null;
+  /** The recording that the page last saw stopping. */
+  stoppingRecordingId: string | null;
+  /** Set from a press on Withdraw on, also after a refusal: nothing of the person goes out meanwhile. */
+  sendingHold: SendingHold | null;
+}
+
+export interface FollowedWithdrawal {
+  recordingId: string;
+  /** `lastReconnectEpoch` at the press, to tell whether the connection was cut since. */
+  atReconnect: number;
+  /** A try could not be sent, so the page turned the devices off. */
+  isOff: boolean;
 }
 
 export function createSessionConsentState(): SessionConsentState {
@@ -92,8 +114,11 @@ export function createSessionConsentState(): SessionConsentState {
     lastReconnectEpoch: 0,
     runTracker: createLivekitRunTracker(),
     propDetail: { key: '', meeting: undefined, stamp: null },
-    reconnectVerifySeq: 0,
-    reconnectVerifyInFlight: false,
+    roomCheck: createRoomCheck(),
+    turningOff: null,
+    withdrawal: null,
+    stoppingRecordingId: null,
+    sendingHold: null,
   };
 }
 
@@ -101,8 +126,13 @@ export function resetLiveSessionConsent(state: SessionConsentState): void {
   state.livekitToken = null;
   state.preReconnectMedia = null;
   state.lastReconnectEpoch = 0;
-  state.reconnectVerifySeq += 1;
-  state.reconnectVerifyInFlight = false;
+  state.turningOff = null;
+  state.withdrawal = null;
+  state.stoppingRecordingId = null;
+  // Not released: the session is on its way out, and sends nothing more until it is gone.
+  clearTimeout(state.sendingHold?.namedTimer);
+  state.sendingHold = null;
+  resetRoomCheck(state.roomCheck);
   state.runTracker = createLivekitRunTracker();
 }
 
@@ -116,7 +146,7 @@ export function resetSessionConsentState(state: SessionConsentState): void {
 export function buildConsentPrompt(
   recordingId: string | null,
   reason: RecordingConsentReason,
-  opts?: { willEnableMic?: boolean; willEnableCamera?: boolean; screenShareStopped?: boolean; openedAtTerminalSeq?: number }
+  opts?: Partial<Omit<RecordingConsentPrompt, 'recordingId' | 'reason'>>
 ): RecordingConsentPrompt {
   return {
     recordingId,
@@ -125,10 +155,11 @@ export function buildConsentPrompt(
     willEnableCamera: opts?.willEnableCamera ?? false,
     screenShareStopped: opts?.screenShareStopped ?? false,
     ...(opts?.openedAtTerminalSeq !== undefined ? { openedAtTerminalSeq: opts.openedAtTerminalSeq } : {}),
+    ...(opts?.leftOutUntilStay ? { leftOutUntilStay: true } : {}),
   };
 }
 
-function resolveReconnectMediaBase(
+export function resolveReconnectMediaBase(
   prevMedia: LocalMediaFlags | null,
   pendingConnectRestore: { micOn: boolean; cameraOn: boolean } | null | undefined,
   local?: { micOn: boolean; cameraOn: boolean; screenSharing: boolean; screenShareAudioOn?: boolean }
@@ -156,21 +187,25 @@ export function evaluateReconnectConsent(params: {
   reconnectIncremented: boolean;
   hasOpenPrompt: boolean;
   openPromptReason?: RecordingConsentReason | null;
+  /** The open notice keeps no device off. */
+  isLeftOut?: boolean;
+  /** The devices wait for the server's answer after a cut. */
+  isWaiting?: boolean;
   prevMedia: LocalMediaFlags | null;
   pendingConnectRestore?: { micOn: boolean; cameraOn: boolean } | null;
-  reconnectVerifying?: boolean;
   detailFetched?: { atMs?: number | null; seq?: number | null } | null;
 }): ReconnectConsentDecision {
   const {
     meeting, epoch, snapshot, livekitToken, tracker, reconnectIncremented,
-    hasOpenPrompt, openPromptReason, prevMedia, pendingConnectRestore, detailFetched,
+    hasOpenPrompt, openPromptReason, isLeftOut, isWaiting, prevMedia, pendingConnectRestore, detailFetched,
   } = params;
   const effective = getEffectiveActiveRecording(meeting, epoch, Boolean(snapshot.isRecording), null, detailFetched);
   const unconsented = isUnconsentedRecording(effective, livekitToken, meeting.id, epoch, tracker.runId, tracker.boundByRun);
+  const holdsDevices = unconsented && (isWaiting || !leavesOutInRoom(effective, { epoch, meetingId: meeting.id, tracker }));
   const local = snapshot.participants.find((p) => p.isLocal);
 
   if (reconnectIncremented) {
-    if (unconsented && !isHostRecordingStartPending(meeting.id)) {
+    if (holdsDevices && !isHostRecordingStartPending(meeting.id)) {
       const prev = resolveReconnectMediaBase(prevMedia, pendingConnectRestore, local);
       const willEnableMic = prev.micOn && !snapshot.mutedByHost;
       const willEnableCamera = prev.cameraOn;
@@ -195,7 +230,7 @@ export function evaluateReconnectConsent(params: {
 
   const promptReason = openPromptReason ?? null;
   if (
-    (promptReason === 'reconnect' || promptReason === 'connect_race') &&
+    (promptReason === 'reconnect' || promptReason === 'connect_race' || (promptReason === 'live_start' && holdsDevices)) &&
     local &&
     (local.micOn || local.cameraOn || local.screenSharing || local.screenShareAudioOn)
   ) {
@@ -211,7 +246,7 @@ export function evaluateReconnectConsent(params: {
     };
   }
 
-  if (snapshot.connection === 'connected' && !hasOpenPrompt && !unconsented && local) {
+  if (snapshot.connection === 'connected' && (!hasOpenPrompt || isLeftOut) && !holdsDevices && local) {
     return {
       prompt: null,
       restore: null,
@@ -226,6 +261,27 @@ export function evaluateReconnectConsent(params: {
   return { prompt: null, restore: null, nextPreReconnect: prevMedia, shouldDisableLocal: null };
 }
 
+/** A notice that keeps the devices off since the page connected, or came back after a cut. */
+const waitsSinceConnection = (prompt: RecordingConsentPrompt): boolean =>
+  prompt.reason === 'reconnect' || prompt.reason === 'connect_race';
+
+/**
+ * Nothing is being recorded any more, as far as such a notice may go by it: the server has said so, or the room has
+ * stopped while no recording had a name. A word that another recording ended is not enough, and the page can draw the
+ * meeting from before the answer that opened the notice.
+ */
+function isSaidToBeOver(
+  prompt: RecordingConsentPrompt,
+  effective: EffectiveActiveRecording,
+  livekitRecording: boolean,
+  detailFetched: ServerAnswer | null | undefined,
+  tracker: LivekitRunTracker
+): boolean {
+  if (effective.isActive) return false;
+  if (prompt.recordingId === null && !livekitRecording && tracker.fellSeq !== null) return true;
+  return Boolean(detailFetched?.fromFetchStart) && !detailFetched?.namesActive && !isServerNoneTooOld(effective, detailFetched, tracker);
+}
+
 export function evaluateConnectedRecording(params: {
   meeting: WithActiveRecording<{ id: string; kind?: string; updatedAt?: string }>;
   epoch: number;
@@ -233,19 +289,23 @@ export function evaluateConnectedRecording(params: {
   livekitToken: LivekitConsentToken | null;
   tracker: LivekitRunTracker;
   openPrompt: RecordingConsentPrompt | null;
-  detailFetched?: { atMs?: number | null; seq?: number | null } | null;
-  livekitRose?: { atMs?: number | null; seq?: number | null } | null;
+  detailFetched?: ServerAnswer | null;
+  roomCheck?: RoomCheck;
 }): { nextLivekitToken: LivekitConsentToken | null; nextPrompt: RecordingConsentPrompt | null } {
-  const { meeting, epoch, livekitRecording, livekitToken, tracker, openPrompt, detailFetched, livekitRose } = params;
-  const effective = getEffectiveActiveRecording(meeting, epoch, livekitRecording, null, detailFetched, livekitRose);
+  const { meeting, epoch, livekitRecording, livekitToken, tracker, openPrompt, detailFetched, roomCheck } = params;
+  const effective = getRoomRecording(meeting, epoch, livekitRecording, detailFetched, tracker);
+  // What the page knew before a cut says nothing about the recording that runs after it.
+  const leavesOut = leavesOutInRoom(effective, { epoch, meetingId: meeting.id, tracker }) && !(roomCheck && waitsForAnswer(roomCheck));
   const nextLivekitToken = bindLivekitConsentIfReady({ effective, livekitToken, meetingId: meeting.id, epoch, livekitRecording, tracker });
 
-  // A live_start prompt asks about one recording. Once the server reports that recording ended, the prompt closes
+  // A prompt inside the room asks about one recording. Once the server reports that recording ended, the prompt closes
   // even while LiveKit still reports isRecording. LiveKit-only activity right after that is the same recording, so it
   // opens nothing; a different recording opens its own prompt below. The rise stamp makes a terminal state received
   // after LiveKit rose end the LiveKit fallback too, so a prompt with no id closes and nothing reopens it.
   // Known limit, as for REC (recordingState.ts:408-411): a late terminal frame of the previous recording after a new LiveKit rise, before that recording's starting frame, delays the new prompt to the next frame or poll; a hidden tab does not poll.
-  const promptRecordingId = openPrompt?.reason === 'live_start' ? openPrompt.recordingId : null;
+  // While the room still records, a connect_race prompt waits for the server's next word, and Stay moves it to the next recording.
+  const isAboutOne = openPrompt?.reason === 'live_start' || openPrompt?.reason === 'reconnect' || (openPrompt?.reason === 'connect_race' && !livekitRecording);
+  const promptRecordingId = isAboutOne ? openPrompt.recordingId : null;
   const promptRecordingEnded = promptRecordingId !== null && hasRecordingEnded(epoch, meeting.id, promptRecordingId);
   if (promptRecordingEnded && (effective.recordingId === null || effective.recordingId === promptRecordingId)) {
     return { nextLivekitToken, nextPrompt: null };
@@ -254,19 +314,24 @@ export function evaluateConnectedRecording(params: {
 
   // A live_start prompt consents to a running recording; once it ends there is nothing left to consent to.
   if (!effective.isActive) {
-    return { nextLivekitToken, nextPrompt: livePrompt?.reason === 'live_start' ? null : livePrompt };
+    const isOver =
+      livePrompt?.reason === 'live_start' ||
+      (livePrompt !== null && waitsSinceConnection(livePrompt) && isSaidToBeOver(livePrompt, effective, livekitRecording, detailFetched, tracker));
+    return { nextLivekitToken, nextPrompt: isOver ? null : livePrompt };
   }
   if (livePrompt !== null) {
     // A live_start prompt follows the recording that is live now, so Stay consents to that recording.
-    const nextPrompt =
+    const named =
       effective.recordingId !== null &&
       (livePrompt.recordingId === null || (livePrompt.reason === 'live_start' && livePrompt.recordingId !== effective.recordingId))
         ? { ...livePrompt, recordingId: effective.recordingId }
         : livePrompt;
-    return { nextLivekitToken, nextPrompt };
+    return { nextLivekitToken, nextPrompt: fitNoticeToRecorder(named, effective.recordingId, leavesOut) };
   }
   if (
     isHostRecordingStartPending(meeting.id) ||
+    // The server is being asked, so a flag that was up before the cut opens no notice.
+    (roomCheck?.isHolding && roomCheck.roomWasRecording && effective.recordingId === null) ||
     !isUnconsentedRecording(effective, nextLivekitToken, meeting.id, epoch, tracker.runId, tracker.boundByRun)
   ) {
     return { nextLivekitToken, nextPrompt: null };
@@ -275,6 +340,7 @@ export function evaluateConnectedRecording(params: {
     nextLivekitToken,
     nextPrompt: buildConsentPrompt(effective.recordingId, 'live_start', {
       openedAtTerminalSeq: getTerminalRecordingSeq(epoch, meeting.id),
+      leftOutUntilStay: leavesOut,
     }),
   };
 }
@@ -284,7 +350,7 @@ export function resolveDetailFetchedStamp<T extends { id: string }>(
   epoch: number,
   meeting: T | undefined,
   propTracker: PropDetailTracker<T>
-): { atMs: number | null; seq: number | null; fromFetchStart?: boolean | null } | null {
+): { atMs: number | null; seq: number | null; fromFetchStart?: boolean | null; namesActive?: boolean } | null {
   if (!meeting) return null;
   const stamped = getDetailFetchedStamp(epoch, meeting.id);
   if (stamped) return stamped;
@@ -316,6 +382,8 @@ export function findUnconsentedPreConnectPrompt(params: {
   const { meeting, epoch, reason, livekitToken, detailFetched } = params;
   if (!meeting || meeting.kind === 'call') return null;
   const effective = getEffectiveActiveRecording(meeting, epoch, false, null, detailFetched);
+  // The join does not wait for an answer that only the recorder needs: the notice opens in the meeting.
+  if (leavesOutUntilStay(effective)) return null;
   if (!isUnconsentedRecording(effective, livekitToken, meeting.id, epoch)) return null;
   return buildConsentPrompt(effective.recordingId, reason, {
     openedAtTerminalSeq: getTerminalRecordingSeq(epoch, meeting.id),
@@ -358,7 +426,7 @@ export function resolveConsentAcceptance(params: {
 
   const consentedId = prompt.recordingId ?? currentEffective?.recordingId ?? null;
   if (consentedId) {
-    markRecordingConsented(consentedId);
+    markRecordingConsented(consentedId, meeting.id);
     if (isRecordingNow) bindConsentedRecordingToRun(tracker, tracker.runId, consentedId);
     return { kind: 'accepted', nextLivekitToken: null };
   }
@@ -383,50 +451,6 @@ export function resolveConsentAcceptance(params: {
   return { kind: 'accepted', nextLivekitToken: null };
 }
 
-export function wrapSessionMediaControls(
-  rawSession: MediaSession,
-  consent: SessionConsentState,
-  isSessionActive: () => boolean
-): MediaSession {
-  const recordIntent = (track: 'mic' | 'camera' | 'screenShare', on: boolean): void => {
-    if (!isSessionActive()) return;
-    const snap = rawSession.getSnapshot();
-    if (snap.connection !== 'connected' && snap.connection !== 'reconnecting') return;
-    const local = snap.participants.find((p) => p.isLocal);
-    const base = resolveReconnectMediaBase(consent.preReconnectMedia, consent.pendingConnectRestore, local);
-    consent.preReconnectMedia = {
-      ...base,
-      ...(track === 'mic' ? { micOn: on } : track === 'camera' ? { cameraOn: on } : { screenSharing: on }),
-    };
-  };
-  const toggle = (
-    track: 'mic' | 'camera' | 'screenShare',
-    invoke: (on: boolean) => Promise<void>,
-    isOn: (p: MediaSessionSnapshot['participants'][0]) => boolean
-  ) => async (on: boolean): Promise<void> => {
-    if (!on) recordIntent(track, false);
-    await invoke(on);
-    if (on && isSessionActive() && consent.prompt?.reason !== 'reconnect' && consent.prompt?.reason !== 'connect_race') {
-      const local = rawSession.getSnapshot().participants.find((p) => p.isLocal);
-      if (local && isOn(local)) recordIntent(track, true);
-    }
-  };
-  return {
-    getSnapshot: () => rawSession.getSnapshot(),
-    subscribe: (listener) => rawSession.subscribe(listener),
-    setMicrophone: toggle('mic', (on) => rawSession.setMicrophone(on), (p) => p.micOn),
-    setCamera: toggle('camera', (on) => rawSession.setCamera(on), (p) => p.cameraOn),
-    setScreenShare: toggle('screenShare', (on) => rawSession.setScreenShare(on), (p) => Boolean(p.screenSharing || p.screenShareAudioOn)),
-    setHandRaised: (raised) => rawSession.setHandRaised(raised),
-    sendReaction: (reaction) => rawSession.sendReaction(reaction),
-    attach: (identity, source, element) => rawSession.attach(identity, source, element),
-    ...(rawSession.listDevices ? { listDevices: (kind) => rawSession.listDevices!(kind) } : {}),
-    ...(rawSession.getActiveDevice ? { getActiveDevice: (kind) => rawSession.getActiveDevice!(kind) } : {}),
-    ...(rawSession.switchDevice ? { switchDevice: (kind, id) => rawSession.switchDevice!(kind, id) } : {}),
-    leave: () => rawSession.leave(),
-  };
-}
-
 export async function applyInitialConnectRecordingGate(params: {
   session: MediaSession;
   meeting: MeetingDetail | undefined;
@@ -440,7 +464,6 @@ export async function applyInitialConnectRecordingGate(params: {
   const { session, meeting, meetingId, epoch, prefs, consent, detailFetched, isStale } = params;
   const initialSnap = session.getSnapshot();
   const initialRunId = advanceLivekitRun(consent.runTracker, initialSnap);
-  consent.lastReconnectEpoch = initialSnap.reconnectEpoch ?? 0;
   const isCall = meeting?.kind === 'call';
   const connectEffective = isCall
     ? null
@@ -450,6 +473,7 @@ export async function applyInitialConnectRecordingGate(params: {
   }
   const needsConnectRace = Boolean(
     connectEffective &&
+      !leavesOutInRoom(connectEffective, { epoch, meetingId, tracker: consent.runTracker }) &&
       isUnconsentedRecording(connectEffective, consent.livekitToken, meetingId, epoch, initialRunId, consent.runTracker.boundByRun)
   );
   if (needsConnectRace && connectEffective) {
@@ -466,8 +490,12 @@ export async function applyInitialConnectRecordingGate(params: {
     });
   }
   if (isStale?.()) return null;
-  const local = session.getSnapshot().participants.find((p) => p.isLocal);
-  if (local) {
+  const current = session.getSnapshot();
+  const local = current.participants.find((p) => p.isLocal);
+  if (current.connection !== 'connected' || current.reconnectEpoch) {
+    // Cut while it was still connecting: the devices say nothing about what the person chose.
+    consent.preReconnectMedia = { ...prefs, screenSharing: false };
+  } else if (local) {
     consent.preReconnectMedia = {
       micOn: local.micOn,
       cameraOn: local.cameraOn,
@@ -475,112 +503,4 @@ export async function applyInitialConnectRecordingGate(params: {
     };
   }
   return null;
-}
-
-export function handleConnectedSnapshotConsent(params: {
-  transport: Transport;
-  queryClient: QueryClient;
-  session: MediaSession;
-  snapshot: MediaSessionSnapshot;
-  meeting: MeetingDetail;
-  epoch: number;
-  consent: SessionConsentState;
-  detailFetched: { atMs: number | null; seq: number | null } | null;
-  isSessionActive: () => boolean;
-  setPrompt: (next: RecordingConsentPrompt | null) => void;
-}): void {
-  const { transport, queryClient, session, snapshot, meeting, epoch, consent, detailFetched, isSessionActive, setPrompt } =
-    params;
-  const runId = advanceLivekitRun(consent.runTracker, snapshot);
-  const snapReconnectEpoch = snapshot.reconnectEpoch ?? 0;
-  const reconnectIncremented = snapReconnectEpoch > consent.lastReconnectEpoch;
-  if (reconnectIncremented) consent.lastReconnectEpoch = snapReconnectEpoch;
-
-  if (snapshot.isRecording) {
-    const eff = getEffectiveActiveRecording(meeting, epoch, true, null, detailFetched);
-    bindConsentedRecordingToRun(consent.runTracker, runId, eff.recordingId);
-  }
-
-  const decision = evaluateReconnectConsent({
-    meeting,
-    epoch,
-    snapshot,
-    livekitToken: consent.livekitToken,
-    tracker: consent.runTracker,
-    reconnectIncremented,
-    hasOpenPrompt: consent.prompt !== null,
-    openPromptReason: consent.prompt?.reason ?? null,
-    prevMedia: consent.preReconnectMedia,
-    pendingConnectRestore: consent.pendingConnectRestore,
-    reconnectVerifying: consent.reconnectVerifyInFlight,
-    detailFetched,
-  });
-  consent.preReconnectMedia = decision.nextPreReconnect;
-  if (decision.shouldDisableLocal) {
-    void disableLocalSessionTracks(session, decision.shouldDisableLocal);
-  }
-  if (decision.prompt) {
-    consent.pendingReconnectRestore = decision.restore;
-    setPrompt(decision.prompt);
-  }
-
-  if (!reconnectIncremented || !snapshot.isRecording || isHostRecordingStartPending(meeting.id)) return;
-
-  const verifySeq = ++consent.reconnectVerifySeq;
-  consent.reconnectVerifyInFlight = true;
-  const isStillValid = () => isSessionActive() && consent.reconnectVerifySeq === verifySeq;
-  void getMeeting(transport, meeting.id)
-    .then(async (fresh) => {
-      if (!isStillValid()) return;
-      consent.reconnectVerifyInFlight = false;
-      queryClient.setQueryData(meetingKeys.detail(epoch, meeting.id), fresh);
-      const freshEff = getEffectiveActiveRecording(fresh, epoch, Boolean(session.getSnapshot().isRecording), null, {
-        atMs: Date.now(),
-        seq: null,
-      });
-      if (
-        isUnconsentedRecording(freshEff, consent.livekitToken, meeting.id, epoch, runId, consent.runTracker.boundByRun) &&
-        !isHostRecordingStartPending(meeting.id)
-      ) {
-        const curLocal = session.getSnapshot().participants.find((p) => p.isLocal);
-        const base = resolveReconnectMediaBase(consent.preReconnectMedia, consent.pendingConnectRestore, curLocal);
-        await disableLocalSessionTracks(session);
-        if (!isStillValid()) return;
-        const willEnableMic = base.micOn && !session.getSnapshot().mutedByHost;
-        const willEnableCamera = base.cameraOn;
-        consent.pendingReconnectRestore = { micOn: willEnableMic, cameraOn: willEnableCamera };
-        if (!consent.prompt || consent.prompt.reason !== 'reconnect' || consent.prompt.recordingId !== freshEff.recordingId) {
-          setPrompt(
-            buildConsentPrompt(freshEff.recordingId, 'reconnect', {
-              willEnableMic,
-              willEnableCamera,
-              screenShareStopped: base.screenSharing,
-              openedAtTerminalSeq: consent.prompt?.openedAtTerminalSeq ?? getTerminalRecordingSeq(epoch, meeting.id),
-            })
-          );
-        }
-        const afterLocal = session.getSnapshot().participants.find((p) => p.isLocal);
-        if (afterLocal && (afterLocal.micOn || afterLocal.cameraOn || afterLocal.screenSharing || afterLocal.screenShareAudioOn)) {
-          void disableLocalSessionTracks(session, {
-            mic: afterLocal.micOn,
-            camera: afterLocal.cameraOn,
-            screenShare: Boolean(afterLocal.screenSharing || afterLocal.screenShareAudioOn),
-          });
-        }
-        return;
-      }
-      bindConsentedRecordingToRun(consent.runTracker, runId, freshEff.recordingId);
-      const curSnap = session.getSnapshot();
-      const curLocal = curSnap.participants.find((p) => p.isLocal);
-      if (consent.prompt === null && curSnap.connection === 'connected' && curLocal) {
-        consent.preReconnectMedia = {
-          micOn: curLocal.micOn,
-          cameraOn: curLocal.cameraOn,
-          screenSharing: Boolean(curLocal.screenSharing || curLocal.screenShareAudioOn),
-        };
-      }
-    })
-    .catch(() => {
-      if (isStillValid()) consent.reconnectVerifyInFlight = false;
-    });
 }

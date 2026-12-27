@@ -60,11 +60,11 @@ the `web` SPA container (`achilles-web`).
   `migrate`, recreates only `server` and `web`, and runs `caddy reload` over `127.0.0.1:2019`
   (`lb_try_duration 20s` bridges brief upstream restarts; `stream_close_delay` allows `4h` on
   `/rtc` and `1h` on `/v1/*`). Live meetings and Egress recordings keep running with zero audio gap.
-- **Media-changing deploys (`caddy`, `livekit`, `egress`, `valkey`, `seaweedfs`):** before dumping or
+- **Media-changing deploys (`caddy`, `livekit` or `media`, `egress`, `valkey`, `seaweedfs`):** before dumping or
   migrating, `deploy.sh` inspects each running media service's `com.docker.compose.config-hash`
   against the target commit's `compose.yaml` without mutating `repo/` or `state/release.env`. If a
-  running media service would restart or be removed while LiveKit has active participants or
-  active/ending Egress jobs (or `unknown` if LiveKit Twirp cannot be reached), `deploy.sh` records
+  running media service would restart or be removed while the media server has active participants,
+  or while an Egress job or a recording runs (or `unknown` if that cannot be read), `deploy.sh` records
   `state/media-wait-since` (`<epoch> <current-sha>`) and defers (`state/last-deploy` ends in
   `deferred-media`) up to `ACHILLES_MEDIA_WAIT_MINUTES` in `staging.env` (default `120`; `0`
   disables waiting). Once the window expires, the deploy proceeds with a warning and records
@@ -141,10 +141,14 @@ on the storage service `staging.env` names, in either S3 mode. It writes only un
 `_smoke/multipart-…/` prefix and removes what it wrote, also when stopped. It prints one line per
 step (no key, signature, URL or bucket name), ends with `multipart probe ok (<mode>)`, and says how
 many of six parts sent at once were answered `429`. `part ETag form: DIFFERENT` means the service
-writes part ETags in a form multipart uploads will not accept; the run then fails at its end. If it
-prints `clean-up FAILED`, delete the named object, or abort its upload, under that prefix in the
-storage console. After `kill -9` or a power loss nothing is cleaned up: do the same for all three
-objects under the prefix of the first line, and delete the script's directory in `/tmp`.
+writes part ETags in a form multipart uploads will not accept; the run then fails at its end. It
+finds its uploads in the listing by key, since the service may write another upload id in every
+answer (R2 does), and asks again for up to 30 s while an upload, or an abort, is not there yet. A
+`list uploads: FAILED` or `listing after abort: FAILED` line does not stop the run, which fails at
+its end. If it prints `clean-up FAILED`, delete the named object, or abort its upload, under that
+prefix in the storage console. After `kill -9` or a power loss nothing is cleaned up: do the same
+for all three objects under the prefix of the first line, and delete the script's directory in
+`/tmp`.
 
 Ask the office network admin to reserve `192.168.18.171` for this VM in DHCP. The app origin, the
 S3 origin and the certificate all use that address.
@@ -213,6 +217,7 @@ sudo cat /opt/achilles-staging/state/last-deploy     # time, commit, result
 sudo journalctl -u achilles-staging-deploy.service -n 50
 sudo systemctl start achilles-staging-deploy.service # deploy now instead of waiting
 sudo /opt/achilles-staging/bin/deploy.sh --retry     # allow a commit in failed-sha again
+sudo /opt/achilles-staging/bin/clean-day.sh          # collect and judge yesterday (UTC) into /var/lib/achilles-staging/clean-day, count the clean days
 ```
 
 Invite and reset links are written to the server log in Wave 1; `invite-links.sh` lists the unused
@@ -253,6 +258,10 @@ If `ACHILLES_LIVEKIT_EGRESS_ENABLED=true` is set in `/etc/achilles-staging/stagi
 missing). Disable Egress first (see "Optional Egress & Valkey") before rolling back to a
 pre-Egress commit.
 
+If `ACHILLES_MEDIA_SERVER=achilles` is set, `rollback.sh` and `deploy.sh` refuse a commit whose
+`compose.yaml` has no `media` service. Run `sudo /opt/achilles-staging/bin/media-server.sh use livekit`
+first (see "Our own media server").
+
 ## Backups and the restore test
 
 `achilles-staging-backup.timer` runs `backup.sh` daily at 02:30 VM time. It dumps the database to
@@ -269,7 +278,7 @@ sudo systemctl start achilles-staging-backup.service       # back up and test no
 sudo /opt/achilles-staging/bin/backup.sh --test-only <dump> # test one file
 ```
 
-Dumps are custom format, compressed with zstd at level 1 (`pg_dump -Fc --compress=zstd:1`; dumps before W4-11 used gzip). The live `pg_restore`, the restore test and `restore.sh` all run the same `pgvector/pgvector:pg16` image, so they read both.
+Dumps are custom format, compressed with zstd at level 1 (`pg_dump -Fc --compress=zstd:1`, without the rows of `meeting_recording_log_keys`; dumps before W4-11 used gzip). The live `pg_restore`, the restore test and `restore.sh` all run the same `pgvector/pgvector:pg16` image, so they read both.
 Dumps stay on the VM's own disk. The object copy below is the only copy of files and recordings off the VM.
 
 ### Object copy to a second bucket (W4-11)
@@ -315,7 +324,7 @@ To check the copy against the dumps:
 sudo /opt/achilles-staging/bin/object-backup.sh --verify  # check the copy against the last 14 days of dumps
 ```
 
-The check reads every daily dump from the last 14 days through `pg_restore` (the stack must be up), collects the blob and recording keys each dump names, and checks that each key exists in the destination, live or in trash. It prints counts only: `verify dumps=N keys=N missing=N`. It exits 1 when a key is missing or no dump is in the window. A dump made before the copy first ran can name an object that was deleted before the copy existed; that shows as missing until the dump is 14 days old.
+The check reads every daily dump from the last 14 days through `pg_restore` (the stack must be up), collects the blob and recording keys each dump names, and checks that each key exists in the destination, live or in trash. It skips `meeting_recordings` rows in `starting`, `recording`, `stopping`, `composing` or `failed`, because no finished object has to exist in those states; `processing`, `ready`, unknown states and dumps without a `status` column are checked. Objects under `recording-logs/` are never copied by `object-backup.sh` and never checked here. It prints counts only: `verify dumps=N keys=N missing=N`. It exits 1 when a key is missing or no dump is in the window. A dump made before the copy first ran can name an object that was deleted before the copy existed; that shows as missing until the dump is 14 days old.
 
 ## Restore
 
@@ -326,13 +335,74 @@ sudo /opt/achilles-staging/bin/restore.sh /var/backups/achilles-staging/<file>.d
 `restore.sh` first checks the dump with `pg_restore --list` inside the postgres container; if it is
 not a readable dump, it aborts and the database and server are untouched. `--list` reads only the
 dump's header and table of contents, so a truncated file can pass it — the real restore therefore
-runs into a scratch database first. The script stops the server, restores the dump into
-`achilles_restore` with `--exit-on-error`, and only when that succeeds renames the live `achilles`
-to `achilles_prev_<time>`, renames `achilles_restore` to `achilles`, and starts the server again.
-If any step fails, the scratch database is dropped, the server starts again, and the live
-`achilles` is exactly as it was. The newest `achilles_prev_<time>` is kept — rename it back to
-`achilles` to undo a restore — and pre-restore databases from earlier runs are dropped. Restoring a
-pre-deploy dump after a rollback puts the schema back to what the older server expects.
+runs into a scratch database first. The script stops the server (and any running or restarting
+recorder services), restores the dump into `achilles_restore` with `--exit-on-error`, and only when
+that succeeds runs both renames in a single `psql -c` (one implicit transaction): `achilles` to
+`achilles_prev_<time>` and `achilles_restore` to `achilles`, then starts the stopped services
+again.
+
+If a step before the swap fails or is interrupted, `achilles_restore` is dropped, the stopped
+services start again, and the live `achilles` is untouched. A Ctrl-C while a service is stopping is
+answered once the stop has ended. If the swap command exits non-zero, `restore.sh` does not trust
+the exit code: it queries `pg_database` for `achilles`, `achilles_prev_<time>` and
+`achilles_restore`. If `achilles` and `achilles_prev_<time>` exist and `achilles_restore` does not,
+the swap committed and `restore.sh` proceeds and reports that the restored data is live. If
+`achilles` and `achilles_restore` exist and `achilles_prev_<time>` does not, the swap did not
+happen, `achilles_restore` is dropped, services start again, and `achilles` is untouched. In every
+other case, and when `pg_database` cannot be read after retries, `restore.sh` drops nothing, starts
+no service, and its last line names `achilles`, `achilles_prev_<time>` and `achilles_restore`.
+After a crash of the machine the script prints nothing any more, so no line names the databases and
+the services it stopped stay stopped: list the databases with the first block below.
+
+The newest `achilles_prev_<time>` is kept, and pre-restore databases from earlier runs are dropped.
+Restoring a pre-deploy dump after a rollback puts the schema back to what the older server expects.
+
+To undo a restore, or to bring `achilles` back after an interrupted one, first stop the deploy timer
+and everything that uses the database, then list the databases. Leave out the recorder lines, here
+and at the end, when the recorder is not turned on.
+
+```bash
+sudo systemctl stop achilles-staging-deploy.timer
+sudo docker stop achilles-staging-server-1
+sudo docker stop achilles-staging-recorder-recorder-capture-1 achilles-staging-recorder-recorder-compose-1
+sudo docker exec achilles-staging-postgres-1 psql -U achilles -d postgres -Atc \
+  "SELECT datname FROM pg_database WHERE datname LIKE 'achilles%';"
+```
+
+Then run one of the next two blocks, with `<time>` taken from the list.
+
+`achilles` is missing:
+
+```bash
+sudo docker exec achilles-staging-postgres-1 psql -v ON_ERROR_STOP=1 -U achilles -d postgres \
+  -c "ALTER DATABASE achilles_prev_<time> RENAME TO achilles;"
+```
+
+Undo a restore (`achilles` is there). The first statement closes connections to `achilles` that
+outlived the stop, as `restore.sh` does; it also ends a backup that is running, so run that backup
+again later. Both renames run in one transaction, so either both happen or neither does:
+
+```bash
+sudo docker exec achilles-staging-postgres-1 psql -v ON_ERROR_STOP=1 -U achilles -d postgres \
+  -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = 'achilles' AND pid <> pg_backend_pid();" \
+  -c "ALTER DATABASE achilles RENAME TO achilles_bad; ALTER DATABASE achilles_prev_<time> RENAME TO achilles;"
+```
+
+That fails with `database "achilles_bad" already exists`, and changes nothing, when `achilles_bad`
+is left from an earlier undo. If you no longer need that copy, drop it and run the block above
+again. If you do, use another name instead of `achilles_bad`.
+
+```bash
+sudo docker exec achilles-staging-postgres-1 psql -U achilles -d postgres -c "DROP DATABASE achilles_bad;"
+```
+
+When the database is in place, start what you stopped:
+
+```bash
+sudo docker start achilles-staging-server-1
+sudo docker start achilles-staging-recorder-recorder-capture-1 achilles-staging-recorder-recorder-compose-1
+sudo systemctl start achilles-staging-deploy.timer
+```
 
 ## Network
 
@@ -378,11 +448,11 @@ Docker's DNS depends on, one dynamic pool for everything else, and the rest left
 | `10.203.71.1` | Gateway (the host's bridge) | Fixed by `gateway` in `compose.yaml`. |
 | `10.203.71.2` to `.31` (`.0/27`) | Static block | Never handed out by Docker: it lies outside `ip_range`. |
 | `10.203.71.10` | Caddy | Static. `ACHILLES_TRUSTED_PROXIES` trusts `X-Forwarded-For` only from this address, and the firewall jumps match it as the destination after Docker's DNAT. |
-| `10.203.71.11` | LiveKit | Static. The firewall jumps for media ports 7881 and 7882 match it as the destination after Docker's DNAT. LiveKit advertises the host address (`rtc.node_ip`), and also this address when Egress is on (`rtc.advertise_internal_ip`, see Optional Egress & Valkey). |
+| `10.203.71.11` | LiveKit, or our own media server in its place | Static. The firewall jumps for media ports 7881 and 7882 match it as the destination after Docker's DNAT. LiveKit advertises the host address (`rtc.node_ip`), and also this address when Egress is on (`rtc.advertise_internal_ip`, see Optional Egress & Valkey). |
 | `10.203.71.64` to `.127` (`.64/26`) | Dynamic pool (`ip_range`) | PostgreSQL, SeaweedFS, `seaweedfs-init`, the server, optional Valkey and Egress (when enabled), and one-off `compose run` containers such as `migrate`. Containers reach each other by service name, so these addresses may change on every recreate. |
 | `.32` to `.63`, `.128` to `.254` | Free | Room to grow the block or the pool. |
 
-Only Caddy and LiveKit have a static address. Nothing else is reached by IP: the server dials
+Only Caddy and the media server have a static address. Nothing else is reached by IP: the server dials
 `postgres`, `seaweedfs` and `livekit` by service name, and Caddy proxies to `server` and `livekit` by
 name. `deploy/staging/tests/deploy_test.sh` fails when a static address leaves the block, falls inside
 the pool, or no longer matches `firewall.sh` or `ACHILLES_TRUSTED_PROXIES`.
@@ -406,8 +476,9 @@ LiveKit (`livekit/livekit-server`, pinned in `compose.yaml`) runs as uid `ACHILL
 (10003) at `10.203.71.11` and reads `/etc/achilles-staging/livekit.yaml` read-only. `install.sh`
 renders that file from `staging.env`: the API key and secret, `rtc.node_ip` set to the staging host
 address, media on TCP 7881 and UDP 7882, and the webhook `http://server:8080/internal/webhooks/livekit`.
-When Egress is on it also sets `rtc.advertise_internal_ip`, so LiveKit advertises its compose
-address as well as the host address (see Optional Egress & Valkey).
+When Egress is on, or when `ACHILLES_RECORDING_BACKEND=rust` or the recorder project has
+containers, it also sets `rtc.advertise_internal_ip`, so LiveKit advertises its compose address as
+well as the host address (see Optional Egress & Valkey and Optional recorder services).
 Only the LiveKit server runs by default: no egress, ingress, TURN or Redis. At idle it uses about 15 to 35 MiB.
 The server verifies LiveKit's signed webhook on `POST /internal/webhooks/livekit` using
 `ACHILLES_LIVEKIT_API_KEY` and `ACHILLES_LIVEKIT_API_SECRET`, returning `204` once recorded (or `503`
@@ -492,10 +563,105 @@ Recordings that already exist stay listable, playable, downloadable and deletabl
 (range 1 to 10995116277760 bytes, default 53687091200). Empty means the default. Recordings in
 `processing` and `ready` count toward the quota.
 
+`ACHILLES_RECORDING_LOG_KEY` is the master key for raw recording logs: the standard base64, with
+padding, of exactly 32 random bytes. The server reads it from its environment. Unset, empty or only
+white space, the server starts as usual, unless `ACHILLES_RECORDING_BACKEND` is `rust`. A value with
+white space around a key, or any value that is not the base64 of exactly 32 bytes, stops the start,
+and the message names the variable and never the value. `compose.yaml` passes
+`ACHILLES_RECORDING_BACKEND` and `ACHILLES_RECORDING_LOG_KEY` to `server` (empty when unset);
+`recorder.compose.yaml` passes `ACHILLES_RECORDING_LOG_KEY` to `recorder-capture` and
+`recorder-compose`. The key is a secret: never put it on a command line, in the database or in a
+backup. The daily dump and the dump before a deploy leave out the rows of
+`meeting_recording_log_keys`, so a deleted key does not come back from a dump.
+
+### Optional recorder services
+
+The Rust recorder (`recorder-capture` and `recorder-compose`) runs in its own Compose project
+(`achilles-staging-recorder`, [recorder.compose.yaml](../deploy/staging/recorder.compose.yaml))
+joined to the app network as `external: true`. Routine app deploys, rollbacks and reconciles never
+touch, wait for or fail because of those containers. Manage them only with
+`sudo /opt/achilles-staging/bin/recorder.sh up|down|status [--force]`, which shares the deploy lock.
+
+Requirements before turning it on: the server release that reads `ACHILLES_RECORDING_BACKEND`
+(an older server ignores `rust` and keeps using Egress), migrations
+`20270211090000_meeting_recording_composing` and `20270211100000_meeting_recording_consents`, and
+the `pg_dump` exclusion for `public.meeting_recording_log_keys`.
+
+| `staging.env` key | Default | Meaning |
+| :--- | :--- | :--- |
+| `ACHILLES_RECORDER_IMAGE` | required by `recorder.sh` | Local image reference (`pull_policy: never`). |
+| `ACHILLES_RECORDING_BACKEND` | `egress` | Passed to `server`: `egress` (or empty) or `rust`. |
+| `ACHILLES_RECORDING_LOG_KEY` | unset | Canonical padded base64 of 32 random bytes; checked before deploys, rollbacks, restores and `recorder.sh up`. |
+| `ACHILLES_RECORDER_UID` | `10005` | Non-zero uid and gid for both containers. |
+| `ACHILLES_RECORDER_CAPTURE_CPUS` / `_MEM_LIMIT` | `1.0` / `384m` | Limits for `recorder-capture` (no swap). |
+| `ACHILLES_RECORDER_COMPOSE_CPUS` / `_MEM_LIMIT` | `3.0` / `1536m` | Limits for `recorder-compose` (`cpu_shares: 256`, no swap, `/tmp` scratch volume). |
+
+- **Image build:** `docker build -f recorder/Dockerfile -t achilles-recorder:local .` (WebM default).
+  `--build-arg RECORDER_FORM=mp4` builds the MP4 form, on the machine that runs it. Both
+  containers set `ACHILLES_DB_MAX_CONNECTIONS: "4"`.
+- **Turning on:**
+  1. Ensure the deployed staging release already includes the recorder support itself
+     (`deploy/staging/bin/recorder.sh` and `deploy/staging/recorder.compose.yaml`), the server
+     support for `ACHILLES_RECORDING_BACKEND` (an older server ignores `rust`), migrations
+     `20270211090000_meeting_recording_composing` and `20270211100000_meeting_recording_consents`,
+     and the `pg_dump` exclusion for `public.meeting_recording_log_keys`. On the first deploy of
+     that release, the `server` container is recreated once because it receives the two new empty
+     environment variables (`ACHILLES_RECORDING_BACKEND` and `ACHILLES_RECORDING_LOG_KEY`).
+  2. Add `ACHILLES_RECORDING_LOG_KEY` (generated with `openssl rand -base64 32`) to
+     `/etc/achilles-staging/staging.env` (or add an empty `ACHILLES_RECORDING_LOG_KEY=` line for
+     `install.sh` to fill in).
+  3. Load the image with `sudo docker load -i achilles-recorder.tar` and set
+     `ACHILLES_RECORDER_IMAGE` in `/etc/achilles-staging/staging.env`.
+  4. Run `sudo /opt/achilles-staging/repo/deploy/staging/bin/install.sh` so the updated scripts
+     (including `recorder.sh`) are installed to `/opt/achilles-staging/bin` and any empty
+     `ACHILLES_RECORDING_LOG_KEY=` line is filled in.
+  5. Run `sudo /opt/achilles-staging/bin/recorder.sh up`. It checks the key, image, limits, UID,
+     network, PostgreSQL and `meeting_recording_consents`, starts both containers, waits 5 s to
+     confirm neither restarted, and prints the image ID. It warns when `livekit.yaml` does not
+     advertise the internal address yet, which step 6 changes.
+  6. If Egress is off, run `sudo /opt/achilles-staging/repo/deploy/staging/bin/install.sh` again
+     (now that the recorder containers exist, it adds `rtc.advertise_internal_ip: true` to
+     `livekit.yaml`), confirm `sessions=0` with
+     `sudo /opt/achilles-staging/bin/deploy.sh --media-status`, and run
+     `sudo docker restart achilles-staging-livekit-1`.
+  7. While no recording is being made, set `ACHILLES_RECORDING_BACKEND=rust` in
+     `/etc/achilles-staging/staging.env` and run
+     `sudo /opt/achilles-staging/bin/deploy.sh --reconcile`.
+  8. Run one short test recording (start, stop, wait until ready, play and delete it) to confirm
+     capture, compose and storage end to end.
+- **Turning off:** set `ACHILLES_RECORDING_BACKEND=egress` and run
+  `sudo /opt/achilles-staging/bin/deploy.sh --reconcile`. Wait until
+  `SELECT count(*) FROM meeting_recordings WHERE recorder_backend = 'rust' AND status NOT IN ('ready', 'failed');`
+  returns `0` (`sudo /opt/achilles-staging/bin/recorder.sh status` prints it; unlike
+  `stg_rust_recordings_count active`, this also covers `composing` and `processing`). Then run
+  `sudo /opt/achilles-staging/bin/recorder.sh down`, which removes the containers and the scratch
+  volume.
+- **New image:** load it with `sudo docker load -i achilles-recorder.tar`, wait while no meeting is
+  being recorded and nobody starts one (count `0`, or pass `--force`), and run
+  `sudo /opt/achilles-staging/bin/recorder.sh up`.
+- **Stopping during a recording:** stopping `recorder-capture` leaves the recording open until a
+  new process takes over after its lease, leaving a gap (up to ~20 s plus start time); after a hard
+  kill, data not yet uploaded is lost too. Stopping `recorder-compose` loses no data; the next
+  process repeats the compose job. `up` and `down` refuse while any `rust` recording is unfinished
+  (or the count is `unknown`) unless `--force` is given.
+- **Interactions:** `stg_live_media_sessions` counts active `rust` recordings when
+  `ACHILLES_RECORDING_BACKEND=rust` or the recorder project is running, before checking LiveKit
+  health, so LiveKit changes defer. `restore.sh` stops running or restarting recorder services with
+  `server` and restarts only what it stopped (on failure or signal too). `recreate-network.sh`
+  refuses while the recorder project has containers (under the deploy lock) until `recorder.sh down`
+  is run. `recorder.sh status` prints `services=unknown` and exits `1` if `ps` fails, and prints
+  `configured_image=` rather than `image=` when no container exists.
+- **Lost or changed key:** unfinished recordings cannot be decrypted and fail after the 72-hour
+  compose deadline, when their raw logs are purged. Change the key only when
+  `meeting_recording_log_keys` is empty.
+
 `ACHILLES_BLOB_MAX_SIZE_BYTES` in `staging.env` sets the largest single-upload blob the server
 accepts (range 1 to 104857600 bytes, default 26214400). Empty means the default; `compose.yaml`
-passes the value through, so staging can set 50 MiB (52428800) there until multipart uploads
-ship (W4-12m).
+passes the value through, so staging can set 50 MiB (52428800) there. Drive sends a new file over
+16 MiB (or over this limit, when that is lower) in parts, on a server that offers uploads in parts;
+the limit for those is `ACHILLES_BLOB_MULTIPART_MAX_SIZE_BYTES` (default 1 GiB, see
+`docs/ARCHITECTURE.md`). This setting still bounds every other upload, such as a Chat attachment
+or a new version of a Drive file, and every Drive upload on a server without uploads in parts.
 
 `ACHILLES_BLOB_MULTIPART_MAX_SIZE_BYTES` sets the largest file uploaded in parts (range 16777216 to
 4294967296 bytes, default 1073741824). `ACHILLES_BLOB_MEDIA_DOWNLOAD_TTL_SECONDS` sets how long a
@@ -542,6 +708,131 @@ about 20 seconds after the clients leave.
 To change a LiveKit setting, change `install.sh` and run it again (see below); `compose.yaml` only
 mounts the file. Confirm `sessions=0` via `deploy.sh --media-status`; a changed `livekit.yaml`
 takes effect after `sudo docker restart achilles-staging-livekit-1`.
+
+## Our own media server
+
+Staging can run our own media server, `achilles-media`, instead of LiveKit. One of the two runs at a
+time. Both use the address `10.203.71.11`, the name `livekit` on the compose network and the ports TCP
+7881 and UDP 7882, so Caddy, the server, the recorder, the firewall and the web app work with either.
+
+| `staging.env` key | Default | Meaning |
+| :--- | :--- | :--- |
+| `ACHILLES_MEDIA_SERVER` | `livekit` | `livekit` (or empty) or `achilles`. Written by `media-server.sh`; do not edit it by hand. |
+| `ACHILLES_MEDIA_IMAGE` | needed for `achilles` | Local image reference. The image is built elsewhere and loaded by hand, never pulled. |
+
+`lib.sh` turns the setting into a compose profile: `livekit` starts the service `livekit`, `achilles`
+starts the service `media`. `install.sh`, `deploy.sh`, `rollback.sh`, `restore.sh`,
+`recreate-network.sh` and `media-server.sh use` refuse any other value before they change anything.
+Our server uses the key and secret LiveKit uses
+(`ACHILLES_LIVEKIT_API_KEY`, `ACHILLES_LIVEKIT_API_SECRET`), and the server container is not
+recreated by a switch.
+
+**Install the scripts right after this change is merged**, with
+`sudo /opt/achilles-staging/repo/deploy/staging/bin/install.sh` from a checkout that has it. A deploy
+with the older scripts leaves the running LiveKit container as it is, but it takes LiveKit for a
+service that goes away: it waits for running meetings at every deploy, it does not apply a change to
+LiveKit in `compose.yaml`, and it does not start LiveKit where no container exists.
+
+### Switch to our own server
+
+1. Egress must be off, because it records only on LiveKit: `ACHILLES_LIVEKIT_EGRESS_ENABLED` is empty
+   or `false` (see "Optional Egress & Valkey"). The Rust recorder works with both servers.
+2. Load the image with `sudo docker load -i achilles-media.tar` and set `ACHILLES_MEDIA_IMAGE` in
+   `/etc/achilles-staging/staging.env`. The image needs the directory `/var/lib/achilles-media`, owned
+   by `10001:10001` with mode 700 (see "What our server keeps").
+3. Choose a time without meetings and run:
+
+   ```bash
+   sudo /opt/achilles-staging/bin/media-server.sh use achilles
+   ```
+
+   It takes the deploy lock and refuses while people are in a meeting or a recording runs, or when it
+   cannot tell. It stops LiveKit, starts our server, waits up to 60 s until it is healthy, and only
+   then writes `ACHILLES_MEDIA_SERVER=achilles`. If our server does not get healthy, or you press
+   Ctrl-C, it starts LiveKit again and `staging.env` stays as it was. The last line says which server
+   runs.
+4. Hold a short test meeting with two people. `smoke-livekit.sh` reads LiveKit's log and works only
+   with LiveKit.
+
+### Switch back to LiveKit
+
+```bash
+sudo /opt/achilles-staging/bin/media-server.sh use livekit
+```
+
+It follows the same steps the other way round. Egress can be turned on again after it.
+
+### Look which one runs
+
+`sudo /opt/achilles-staging/bin/media-server.sh status` prints the setting, the state of both servers
+and the number of live media sessions, and ends with a sentence on which one runs. It changes nothing
+and does not wait for the deploy lock. It exits 1 when something could not be read or the setting is
+invalid.
+
+- **The switch refuses because it cannot tell whether a meeting runs.** Try again after a moment. If
+  the server itself is broken, stop it by hand, which ends every meeting on it, and run the switch
+  again: `sudo docker stop achilles-staging-media-1` or `sudo docker stop achilles-staging-livekit-1`.
+- **The machine went down, or the script was killed with `kill -9`, during a switch.** `staging.env`
+  still names the old server. Run `media-server.sh use` with the server you want.
+
+### What people in a meeting notice
+
+A switch only starts while no meeting runs, so it cuts nobody off. Until the new server is healthy, a
+few seconds and a minute at most, nobody can join a meeting. When the new server fails, the time until
+LiveKit is back is added to that.
+
+A restart of our server ends every room, because rooms are only in memory. The clients connect again
+by themselves, after a break whose length was not measured. So a deploy that would restart our server
+waits for running meetings, as it does for LiveKit (see "Live-media deploys and edge reloads").
+
+### What our server keeps
+
+The volume `media-state` is mounted at `/var/lib/achilles-media`, the directory named by
+`ACHILLES_MEDIA_STATE_DIR`. A server that knows this variable writes there, in `decisions.json`, who was
+removed, which rooms were deleted and whose rights changed, and reads it when it starts. An image whose
+server does not know the variable leaves the directory empty and keeps these decisions in memory.
+
+Docker gives a new, empty volume the owner and mode of the directory in the image. A volume made with
+an image that has no such directory belongs to root, and it can keep that owner with a later image.
+Nothing in the scripts looks at it, so check after the first switch and after a new image:
+
+```bash
+sudo docker exec achilles-staging-media-1 sh -c 'test -w "$ACHILLES_MEDIA_STATE_DIR" && echo writable'
+```
+
+If it prints nothing, give the volume to the user of the container. That keeps what is in it:
+
+```bash
+sudo docker run --rm --user 0 --network none --entrypoint sh -v achilles-staging_media-state:/state \
+  "$(sudo docker inspect -f '{{.Config.Image}}' achilles-staging-media-1)" \
+  -c 'ls -lan /state && chown -R 10001:10001 /state && chmod 700 /state'
+```
+
+Then restart the server while no meeting runs: `sudo docker restart achilles-staging-media-1`. Do not
+remove the volume: the server would let people back in who were removed.
+
+The volume is not part of a backup, and restoring the database does not change it, so decisions made
+after that backup stay. A rollback to a release whose `compose.yaml` does not mount it leaves the volume
+alone. The server then keeps new decisions in memory, and the next release that mounts the volume finds
+the older ones again. The volume exists only on this host.
+
+The server's metrics are reachable only inside its container, if the image has them:
+`sudo docker exec achilles-staging-media-1 curl -fsS http://127.0.0.1:9464/metrics`.
+
+### What does not work on our server
+
+- Recording through LiveKit Egress. The server answers `501` to every Egress call. `install.sh`,
+  `deploy.sh`, `rollback.sh`, `restore.sh`, `recreate-network.sh` and the switch refuse `achilles`
+  together with `ACHILLES_LIVEKIT_EGRESS_ENABLED=true`.
+- Events for the server that still wait when our server stops are lost after 5 s.
+- Rooms with 25 people and rooms that last for hours were not measured. The limits, 1 GiB of memory
+  and two CPUs, are far above what small rooms used.
+
+### A new image of our server
+
+Load it, set `ACHILLES_MEDIA_IMAGE` if the name changed, and run
+`sudo /opt/achilles-staging/bin/deploy.sh --reconcile`. It exits 75 without a change while a meeting
+runs. The next deploy would also recreate the container, and waits for running meetings too.
 
 ## External S3 (Cloudflare R2)
 

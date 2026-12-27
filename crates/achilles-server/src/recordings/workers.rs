@@ -6,12 +6,14 @@ use std::sync::Arc;
 use achilles_blobs::{
     BlobCleanupDeps, BlobService, EGRESS_GC_INTERVAL, EXPORT_GC_INTERVAL, EgressGcDeps,
     ExportGcDeps, ORPHAN_DRAIN_INTERVAL, ObjectStore, PENDING_CLEANUP_INTERVAL,
-    UPLOADS_SWEEP_INTERVAL, run_egress_gc_loop, run_export_gc_loop, run_orphan_drain_loop,
-    run_pending_cleanup_loop, run_uploads_sweep_loop,
+    UNKNOWN_UPLOADS_SWEEP_INTERVAL, UPLOADS_SWEEP_INTERVAL, run_egress_gc_loop, run_export_gc_loop,
+    run_multipart_verifier, run_orphan_drain_loop, run_pending_cleanup_loop,
+    run_unknown_uploads_sweep_loop, run_uploads_sweep_loop,
 };
 use achilles_meetings::{
-    EgressPlane, RecordingHashDeps, RecordingReconcileDeps, RecordingWakes,
-    run_recording_hash_worker, run_recording_reconcile,
+    EgressPlane, RecordingHashDeps, RecordingPurgeDeps, RecordingReconcileDeps, RecordingWakes,
+    run_recording_hash_worker, run_recording_purge, run_recording_reconcile,
+    run_rust_recording_reconcile,
 };
 use achilles_workspace::storage::{
     PgBlobQuotaGuard, STORAGE_RECONCILE_FIRST_DELAY, STORAGE_RECONCILE_INTERVAL,
@@ -21,25 +23,30 @@ use sqlx::PgPool;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
-use super::{BlobServiceRecordingStore, PgActiveEgressKeys};
+use super::{BlobServiceRecordingStore, ObjectStoreRecordingPurgeStore, PgActiveEgressKeys};
 
 /// Join handles for the recording background workers started by `serve::run`.
 pub(crate) struct RecordingWorkers {
     reconcile: Option<JoinHandle<()>>,
     hash_worker: Option<JoinHandle<()>>,
+    purge: Option<JoinHandle<()>>,
     egress_gc: Option<JoinHandle<()>>,
     export_gc: Option<JoinHandle<()>>,
     orphan_drain: Option<JoinHandle<()>>,
     pending_cleanup: Option<JoinHandle<()>>,
     uploads_sweep: Option<JoinHandle<()>>,
+    multipart_verifier: Option<JoinHandle<()>>,
+    unknown_uploads_sweep: Option<JoinHandle<()>>,
     storage_reconcile: JoinHandle<()>,
 }
 
 impl RecordingWorkers {
     /// Spawns each worker whose required subsystem is configured:
     /// - `run_recording_reconcile` whenever a media/egress plane is configured (even with the flag off);
-    /// - `run_recording_hash_worker`, `run_egress_gc_loop`, `run_export_gc_loop` and the three
-    ///   blob clean-up loops whenever S3 is configured.
+    ///   see [`Self::cover_rust_recordings`] for a server without one.
+    /// - `run_recording_hash_worker`, `run_recording_purge`, `run_multipart_verifier`,
+    ///   `run_egress_gc_loop`, `run_export_gc_loop` and the four blob clean-up loops whenever S3
+    ///   is configured.
     /// - `run_storage_reconcile_loop` always: the Workspace storage ledger needs no object storage.
     pub(crate) fn spawn(
         pool: &PgPool,
@@ -60,6 +67,10 @@ impl RecordingWorkers {
             tokio::spawn(run_recording_reconcile(deps, shutdown_tx.subscribe()))
         });
 
+        let multipart_verifier = blobs
+            .clone()
+            .map(|blobs| tokio::spawn(run_multipart_verifier(blobs, shutdown_tx.subscribe())));
+
         let hash_worker = blobs.map(|blobs| {
             let deps = RecordingHashDeps {
                 pool: pool.clone(),
@@ -68,6 +79,14 @@ impl RecordingWorkers {
                 outbox_wake: wakes.outbox.clone(),
             };
             tokio::spawn(run_recording_hash_worker(deps, shutdown_tx.subscribe()))
+        });
+
+        let purge = blob_store.clone().map(|store| {
+            let deps = RecordingPurgeDeps {
+                pool: pool.clone(),
+                store: Arc::new(ObjectStoreRecordingPurgeStore::new(store)),
+            };
+            tokio::spawn(run_recording_purge(deps, shutdown_tx.subscribe()))
         });
 
         let egress_gc = blob_store.clone().map(|store| {
@@ -106,10 +125,17 @@ impl RecordingWorkers {
                 shutdown_tx.subscribe(),
             ))
         });
-        let uploads_sweep = cleanup.map(|deps| {
+        let uploads_sweep = cleanup.clone().map(|deps| {
             tokio::spawn(run_uploads_sweep_loop(
                 deps,
                 UPLOADS_SWEEP_INTERVAL,
+                shutdown_tx.subscribe(),
+            ))
+        });
+        let unknown_uploads_sweep = cleanup.map(|deps| {
+            tokio::spawn(run_unknown_uploads_sweep_loop(
+                deps,
+                UNKNOWN_UPLOADS_SWEEP_INTERVAL,
                 shutdown_tx.subscribe(),
             ))
         });
@@ -133,13 +159,35 @@ impl RecordingWorkers {
         Self {
             reconcile,
             hash_worker,
+            purge,
             egress_gc,
             export_gc,
             orphan_drain,
             pending_cleanup,
             uploads_sweep,
+            multipart_verifier,
+            unknown_uploads_sweep,
             storage_reconcile,
         }
+    }
+
+    /// The `rust` recorder needs no Egress plane, so without one the comparing pass still runs,
+    /// over its recordings only. It does not ask for the setting: a recording can be left from
+    /// before the setting was changed back, and without one the pass reads a table and rests.
+    pub(crate) fn cover_rust_recordings(
+        mut self,
+        pool: &PgPool,
+        wakes: &RecordingWakes,
+        shutdown_tx: &watch::Sender<bool>,
+    ) -> Self {
+        if self.reconcile.is_none() {
+            self.reconcile = Some(tokio::spawn(run_rust_recording_reconcile(
+                pool.clone(),
+                wakes.clone(),
+                shutdown_tx.subscribe(),
+            )));
+        }
+        self
     }
 
     /// Awaits all spawned workers during server shutdown.
@@ -147,11 +195,14 @@ impl RecordingWorkers {
         tokio::join!(
             join_opt("recording reconcile", self.reconcile),
             join_opt("recording hash worker", self.hash_worker),
+            join_opt("recording purge", self.purge),
             join_opt("egress gc", self.egress_gc),
             join_opt("export gc", self.export_gc),
             join_opt("blob orphan drain", self.orphan_drain),
             join_opt("blob pending cleanup", self.pending_cleanup),
             join_opt("blob uploads sweep", self.uploads_sweep),
+            join_opt("multipart verifier", self.multipart_verifier),
+            join_opt("blob unknown uploads sweep", self.unknown_uploads_sweep),
             join_opt("storage reconcile", Some(self.storage_reconcile)),
         );
     }
@@ -219,17 +270,33 @@ mod tests {
             );
             assert_eq!(
                 [
+                    workers.purge.is_some(),
                     workers.orphan_drain.is_some(),
                     workers.pending_cleanup.is_some(),
                     workers.uploads_sweep.is_some(),
+                    workers.unknown_uploads_sweep.is_some(),
                 ],
-                [configured; 3]
+                [configured; 5]
             );
             shutdown_tx.send(true).unwrap();
             tokio::time::timeout(Duration::from_secs(5), workers.join())
                 .await
                 .expect("every worker stops on shutdown");
         }
+    }
+
+    #[tokio::test]
+    async fn the_comparing_pass_also_runs_without_a_plane() {
+        let pool = PgPool::connect_lazy("postgres://u:p@127.0.0.1:1/db").unwrap();
+        let (shutdown_tx, _) = watch::channel(false);
+        let wakes = achilles_meetings::RecordingWakes::new(None);
+        let workers = RecordingWorkers::spawn(&pool, None, None, None, false, &wakes, &shutdown_tx)
+            .cover_rust_recordings(&pool, &wakes, &shutdown_tx);
+        assert!(workers.reconcile.is_some());
+        shutdown_tx.send(true).unwrap();
+        tokio::time::timeout(Duration::from_secs(30), workers.join())
+            .await
+            .expect("every worker stops on shutdown");
     }
 
     #[derive(Clone, Default)]

@@ -1,6 +1,6 @@
 [package]
 name = "achilles-office"
-description = "Shared Office import/export infrastructure: job semaphore, ZIP/XML safety guard and the async import job runner."
+description = "Shared Office import/export infrastructure: job semaphore, ZIP/XML safety guard, the async import job runner and the Word writer."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -15,6 +15,7 @@ pg-tests = []
 achilles-blobs.workspace = true
 achilles-core.workspace = true
 achilles-db.workspace = true
+achilles-doc-codec.workspace = true
 quick-xml.workspace = true
 serde.workspace = true
 serde_json.workspace = true
