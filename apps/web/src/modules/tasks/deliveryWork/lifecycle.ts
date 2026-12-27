@@ -1,12 +1,16 @@
 import type { TaskItem, UserProfile } from '../../../types/achilles';
+import { deliverableIdsWithOpenChild, isDeliverableDone } from '../deliverableProgress';
 import { payCommitment, validateBudgetInput, type BudgetInput } from './budget';
 import { dateError, formatDate, isValidDate, maxIso, nowIso } from './dates';
 import {
   activeDeliverables,
+  asWorkItem,
   getApproval,
   isApprovalTask,
+  isItemActive,
   isItemDone,
   itemKeyLabel,
+  projectItems,
   publishDateOf,
 } from './items';
 import type {
@@ -52,7 +56,29 @@ export function handoverBlockers(input: HandoverBlockersInput): string[] {
   if (deliverables.length === 0) {
     blockers.push('Add at least one deliverable before handover.');
   }
-  const open = deliverables.filter((item) => !isItemDone(item, delivery));
+  const scoped = projectItems(allItems, projectId);
+  const openParents = deliverableIdsWithOpenChild(
+    scoped.map((item) => ({
+      id: item.id,
+      parentId: asWorkItem(item).parentId,
+      isEpic: item.issueType === 'epic',
+      active: isItemActive(item),
+      done: isItemDone(item, delivery),
+    })),
+  );
+  const open = deliverables.filter(
+    (item) =>
+      !isDeliverableDone(
+        {
+          id: item.id,
+          parentId: asWorkItem(item).parentId,
+          isEpic: false,
+          active: true,
+          done: isItemDone(item, delivery),
+        },
+        openParents,
+      ),
+  );
   if (open.length > 0) {
     blockers.push(
       `${open.length} deliverable${open.length === 1 ? '' : 's'} still open: ${open
