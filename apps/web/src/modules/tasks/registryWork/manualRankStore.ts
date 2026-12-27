@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import { registerStoreReset } from '../../../store/resetRegistry';
+import { registerWorkspaceReset } from '../../../store/resetRegistry';
 import { applyOrderMove, type RankAnchor } from '../manualOrder';
 
 let rankOrder: string[] = [];
@@ -9,7 +9,8 @@ function emit(): void {
   for (const listener of listeners) listener();
 }
 
-registerStoreReset(() => {
+// One order for the whole organization, as `tasks.rank` on the server: switching person keeps it.
+registerWorkspaceReset(() => {
   rankOrder = [];
   emit();
 });

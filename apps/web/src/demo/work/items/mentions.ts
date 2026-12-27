@@ -38,7 +38,6 @@ function isGuestParticipant(work: WorkScope, item: WorkItem, userId: string): bo
 
 function canMentionUser(work: WorkScope, item: WorkItem, targetUserId: string): boolean {
   if (work.caller.role === 'guest') {
-    if (targetUserId === work.caller.userId) return false;
     if (!isGuestParticipant(work, item, targetUserId)) return false;
   }
   const membership = work.ctx.store.findMembership(work.caller.orgId, targetUserId);

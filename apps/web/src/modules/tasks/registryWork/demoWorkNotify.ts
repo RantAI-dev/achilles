@@ -11,6 +11,7 @@ import { useAchilles } from '../../../store/AchillesContext';
 import { registerWorkspaceReset } from '../../../store/resetRegistry';
 import type { TaskItem, TaskProject, TaskStatus, Team, UserProfile } from '../../../types/achilles';
 import { visibleWorkItems } from '../workShell/useWorkSurface';
+import { nextWorkKey } from '../../../lib/workHierarchy';
 import { isTaskArchived } from './workRules';
 
 const MAX_PREVIEW_CHARS = 140;
@@ -239,7 +240,7 @@ export function notifyDemoWorkStatusChanged(
 export function useDemoWorkNotifier() {
   const runtime = useRuntime();
   const access = useAccess();
-  const { currentUser, users, projects, teams } = useAchilles();
+  const { currentUser, users, projects, teams, tasks } = useAchilles();
 
   const ctx = useCallback(
     (): DemoWorkNotifyContext => ({
@@ -259,6 +260,29 @@ export function useDemoWorkNotifier() {
     [ctx],
   );
 
+  /** For work just added with `addTask`, which this render does not hold yet. */
+  const notifyCreated = useCallback(
+    (id: string, fields: Pick<TaskItem, 'title' | 'projectId' | 'teamId' | 'assigneeId'>) => {
+      const project = projects.find((row) => row.id === fields.projectId);
+      const item: TaskItem = {
+        id,
+        key: nextWorkKey(tasks, project ? `${project.key}-` : undefined),
+        ...fields,
+        reporterId: currentUser.id,
+        completed: false,
+        status: 'todo',
+        dueDate: '',
+        bucket: 'upcoming',
+        priority: 'medium',
+        sourceType: 'personal',
+        sourceLabel: '',
+        sourceModule: 'tasks',
+      };
+      notifyDemoWorkAssigned(ctx(), item, fields.assigneeId);
+    },
+    [ctx, currentUser.id, projects, tasks],
+  );
+
   const notifyBulkAssigned = useCallback(
     (items: readonly TaskItem[]) => notifyDemoWorkBulkAssigned(ctx(), items),
     [ctx],
@@ -276,5 +300,5 @@ export function useDemoWorkNotifier() {
     [ctx],
   );
 
-  return { notifyAssigned, notifyBulkAssigned, notifyCommented, notifyStatusChanged };
+  return { notifyAssigned, notifyCreated, notifyBulkAssigned, notifyCommented, notifyStatusChanged };
 }

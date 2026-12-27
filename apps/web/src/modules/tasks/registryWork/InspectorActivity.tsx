@@ -10,6 +10,7 @@ import type { TaskComment, TaskItem, TaskProject, Team, UserProfile } from '../.
 import { Section } from '../taskDetailParts';
 import { useCommentDraft } from '../taskDrafts';
 import { demoWorkMentionCandidates } from './demoMentionCandidates';
+import { useDemoWorkImages } from './useDemoWorkImages';
 
 export interface InspectorActivityProps {
   item: TaskItem;
@@ -38,6 +39,7 @@ export const InspectorActivity: React.FC<InspectorActivityProps> = ({
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
   const [error, setError] = useState('');
   const commentCount = item.comments?.length ?? 0;
+  const { images } = useDemoWorkImages();
   const announcer = useRef<HTMLParagraphElement>(null);
   const submittingRef = useRef(false);
   const postedFrom = useRef<number | null>(null);
@@ -134,6 +136,7 @@ export const InspectorActivity: React.FC<InspectorActivityProps> = ({
                   </div>
                   <MarkdownView
                     source={entry.content}
+                    images={images}
                     mentions={mentionsFor(entry)}
                     className="mt-0.5 text-fg-2"
                   />

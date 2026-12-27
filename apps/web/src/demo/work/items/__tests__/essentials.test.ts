@@ -283,8 +283,15 @@ describe('work daily essentials demo unit tests', () => {
     );
     expect(okComment.mentionIds).toEqual([reporter.userId, watcher.userId, commenter.userId]);
 
-    // Refused ids for guest: readable bystander, outsider, inactive, self, unknown UUID -> IDENTICAL error!
-    const refusedIds = [bystander.userId, outsider.userId, inactive.userId, guest.userId, crypto.randomUUID()];
+    // As on the server, naming yourself is allowed; nobody is notified of their own comment.
+    const selfMention = await guest.api('POST', `/v1/work-items/${item.id}/comments`, {
+      body: 'Note to self',
+      mentionIds: [guest.userId],
+    });
+    expect(selfMention.status).toBe(201);
+
+    // Refused ids for guest: readable bystander, outsider, inactive, unknown UUID -> IDENTICAL error!
+    const refusedIds = [bystander.userId, outsider.userId, inactive.userId, crypto.randomUUID()];
     const errorShapes: Array<{ code: string; field: string; fieldCode: string; message: string }> = [];
     for (const badId of refusedIds) {
       const res = await guest.api('POST', `/v1/work-items/${item.id}/comments`, {
