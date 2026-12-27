@@ -1,4 +1,4 @@
-export { MarkdownEditor } from './MarkdownEditor';
+export { MarkdownEditor } from './LazyMarkdownEditor';
 export { MarkdownView } from './MarkdownView';
 export type {
   MarkdownEditorProps,
