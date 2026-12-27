@@ -8,7 +8,7 @@ import { MermaidBlock } from './MermaidBlock';
 import { createRemarkMentions, remarkSoftBreaks, remarkUnwrapEscapedAutolinks } from './remarkPlugins';
 import { unpackTaskListItem } from './taskListItem';
 import type { MarkdownViewProps } from './types';
-import { isAllowedLinkUrl } from './urlPolicy';
+import { isAllowedLinkUrl, isInAppLinkUrl } from './urlPolicy';
 import { ViewerImage } from './ViewerImage';
 
 const InsideLinkContext = React.createContext(false);
@@ -66,12 +66,13 @@ export const MarkdownView: React.FC<MarkdownViewProps> = ({
         if (!href || !isAllowedLinkUrl(href)) {
           return <span>{children}</span>;
         }
+        const inApp = isInAppLinkUrl(href);
         return (
           <a
             href={href}
             title={title}
-            target="_blank"
-            rel="noopener noreferrer"
+            target={inApp ? undefined : '_blank'}
+            rel={inApp ? undefined : 'noopener noreferrer'}
             className="text-link underline underline-offset-2"
           >
             <InsideLinkContext.Provider value={true}>{children}</InsideLinkContext.Provider>

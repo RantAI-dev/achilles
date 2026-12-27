@@ -374,7 +374,7 @@ describe('MarkdownEditor', () => {
 
     fireEvent.change(input, { target: { value: 'javascript:alert(1)' } });
     fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
-    expect(screen.getByRole('alert').textContent).toContain('http, https, or mailto');
+    expect(screen.getByRole('alert').textContent).toContain('http, https, mailto');
     expect(emitted).toHaveLength(0);
 
     fireEvent.change(input, { target: { value: 'https://example.com/task' } });
@@ -595,5 +595,39 @@ describe('MarkdownEditor', () => {
       editor.destroy();
       host.remove();
     }
+  });
+
+  test('in-app links, host:port addresses, and refused-link source retention work as specified', async () => {
+    const { normalizeLinkInput, isAllowedLinkUrl } = await import('../urlPolicy');
+    expect(normalizeLinkInput('example.com:8080/a')).toBe('https://example.com:8080/a');
+    expect(normalizeLinkInput('/tasks?item=99')).toBe('/tasks?item=99');
+    expect(normalizeLinkInput('#part')).toBe('#part');
+    expect(normalizeLinkInput('//evil.example/x')).toBeNull();
+    expect(normalizeLinkInput('/\\evil.example/x')).toBeNull();
+    expect(normalizeLinkInput('/bad path')).toBeNull();
+    expect(normalizeLinkInput('/bad\x01ctrl')).toBeNull();
+    expect(isAllowedLinkUrl('/tasks?item=99')).toBe(true);
+    expect(isAllowedLinkUrl('#part')).toBe(true);
+    expect(isAllowedLinkUrl('//evil.example/x')).toBe(false);
+    expect(isAllowedLinkUrl('/\\evil.example/x')).toBe(false);
+
+    const emitted: string[] = [];
+    const { container } = render(
+      <MarkdownEditor
+        value="See [Task](/tasks?item=99), [Top](#part), and [Files](ftp://files.example/a) here"
+        onChange={(v) => emitted.push(v)}
+        ariaLabel="In-app links"
+      />,
+    );
+    const box = screen.getByRole('textbox', { name: 'In-app links' });
+    const anchors = Array.from(container.querySelectorAll('a'));
+    expect(anchors.map((a) => a.getAttribute('href'))).toEqual(['/tasks?item=99', '#part']);
+
+    // Edit the same paragraph -> in-app links and refused link source both survive verbatim.
+    dispatchPaste(box, { text: '!' });
+    const latest = emitted[emitted.length - 1];
+    expect(latest).toContain('[Task](/tasks?item=99)');
+    expect(latest).toContain('[Top](#part)');
+    expect(latest).toContain('[Files](ftp://files.example/a)');
   });
 });
