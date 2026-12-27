@@ -1,16 +1,41 @@
-import { describe, expect, it } from 'bun:test';
+import { afterEach, describe, expect, it } from 'bun:test';
 import React, { useState } from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { AccessProvider } from '../../../../api/AccessProvider';
+import type { DemoNotifyDraft } from '../../../../api/demoRuntimeTypes';
+import { RuntimeProvider, useRuntime } from '../../../../api/RuntimeProvider';
 import { seedWorkspaceDataSource } from '../../../../demo/seedDataSource';
 import { AchillesProvider, useAchilles } from '../../../../store/AchillesContext';
+import { resetAllStores } from '../../../../store/resetRegistry';
 import type { WorkDestination, WorkSurface } from '../../workSurface';
 import { expectAbsent } from '../../../../test/expectAbsent';
 import { useWorkTeams } from '../../workTeams/useWorkTeams';
 import { WorkInspector } from '../index';
 
 type App = ReturnType<typeof useAchilles>;
+
+const realIntersectionObserver = globalThis.IntersectionObserver;
+
+afterEach(() => {
+  globalThis.IntersectionObserver = realIntersectionObserver;
+  resetAllStores();
+});
+
+function pasteInto(target: Element, options: { text?: string; files?: File[] }) {
+  const event = new Event('paste', { bubbles: true, cancelable: true }) as ClipboardEvent;
+  const files = options.files ?? [];
+  Object.defineProperty(event, 'clipboardData', {
+    value: {
+      files,
+      items: files.map((file) => ({ kind: 'file', getAsFile: () => file })),
+      getData(type: string) {
+        return type === 'text/plain' ? (options.text ?? '') : '';
+      },
+    },
+  });
+  fireEvent(target, event);
+}
 
 function InspectorHost({
   openCalls,
@@ -40,14 +65,33 @@ function InspectorHost({
   ) : null;
 }
 
-function mountInspector() {
+function mountInspector(options: { onNotify?: (draft: DemoNotifyDraft) => void } = {}) {
   const openCalls: WorkDestination[] = [];
   const control: { select?: (id: string | null) => void; app?: App } = {};
+  const Wrapper: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+    const base = useRuntime();
+    if (!options.onNotify) return <>{children}</>;
+    return (
+      <RuntimeProvider
+        runtime={{
+          ...base,
+          notifyDemo: (draft) => {
+            options.onNotify?.(draft);
+            base.notifyDemo?.(draft);
+          },
+        }}
+      >
+        {children}
+      </RuntimeProvider>
+    );
+  };
   render(
     <AccessProvider config={{ mode: 'demo', hybrid: false }} capabilities={['contacts']}>
-      <AchillesProvider dataSource={seedWorkspaceDataSource}>
-        <InspectorHost openCalls={openCalls} control={control} />
-      </AchillesProvider>
+      <Wrapper>
+        <AchillesProvider dataSource={seedWorkspaceDataSource}>
+          <InspectorHost openCalls={openCalls} control={control} />
+        </AchillesProvider>
+      </Wrapper>
     </AccessProvider>,
   );
   return { openCalls, control, app: () => control.app! };
@@ -81,7 +125,11 @@ describe('Work inspector', () => {
 
     fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Updated routine' } });
     await waitFor(() => expect(app().tasks.find((task) => task.id === id)?.title).toBe('Updated routine'));
-    fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'Keep the streak' } });
+    fireEvent.click(within(aside).getByRole('button', { name: 'Edit' }));
+    const descEditor = await within(aside).findByRole('textbox', { name: 'Description' });
+    pasteInto(descEditor, { text: 'Keep the streak' });
+    fireEvent.click(within(aside).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(app().tasks.find((task) => task.id === id)?.notes).toBe('Keep the streak'));
     fireEvent.change(screen.getByLabelText('Acceptance criteria'), { target: { value: 'Done every week' } });
     fireEvent.change(screen.getByLabelText('Priority'), { target: { value: 'high' } });
     await waitFor(() => expect(app().tasks.find((task) => task.id === id)?.priority).toBe('high'));
@@ -218,10 +266,105 @@ describe('Work inspector', () => {
     expect(await screen.findByText('Read-only · Archived project')).toBeTruthy();
     expect((screen.getByLabelText('Title') as HTMLTextAreaElement).disabled).toBe(true);
     expect((screen.getByLabelText('Status') as HTMLSelectElement).disabled).toBe(true);
-    expect((screen.getByLabelText('Description') as HTMLTextAreaElement).disabled).toBe(true);
+    expectAbsent(screen.queryByRole('button', { name: 'Edit' }));
+    expectAbsent(screen.queryByRole('textbox', { name: 'Description' }));
     expect((screen.getByLabelText('Comment') as HTMLTextAreaElement).disabled).toBe(true);
     expect((screen.getByRole('button', { name: 'Add child' }) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.queryByLabelText('Add step')).toBeTruthy();
     expect((screen.getByLabelText('Add step') as HTMLInputElement).disabled).toBe(true);
   }, 20000);
+
+  it('supports demo Markdown descriptions, blob-store images, @mentions and demoNotify bridge', async () => {
+    (globalThis as { IntersectionObserver?: unknown }).IntersectionObserver = undefined;
+    const notifications: DemoNotifyDraft[] = [];
+    const { app, control } = mountInspector({ onNotify: (draft) => notifications.push(draft) });
+    await ready(app);
+    const project = app().projects.find((p) => p.status !== 'archived' && p.visibility === 'company')!;
+    const coworker = app().users.find((u) => u.id !== app().currentUser.id && u.orgRole !== 'guest')!;
+
+    let id1 = '';
+    let id2 = '';
+    act(() => {
+      id1 = app().addTask({
+        title: 'Demo markdown task',
+        projectId: project.id,
+        assigneeId: app().currentUser.id,
+        notes: 'Plain line 1\nPlain line 2\n\n- [ ] Verify link\n\n[Read guide](https://example.com)',
+      });
+      id2 = app().addTask({
+        title: 'Second demo task',
+        projectId: project.id,
+        assigneeId: app().currentUser.id,
+        notes: 'Item two notes',
+      });
+    });
+    await waitFor(() => expect(app().tasks.some((t) => t.id === id1)).toBe(true));
+    act(() => control.select?.(id1));
+    const aside = await screen.findByRole('complementary');
+
+    // Links and checkboxes in reading text must stay usable and must not open the editor.
+    fireEvent.click(within(aside).getByRole('link', { name: 'Read guide' }));
+    expectAbsent(within(aside).queryByRole('textbox', { name: 'Description' }));
+    fireEvent.click(within(aside).getByRole('checkbox', { name: 'Verify link' }));
+    expectAbsent(within(aside).queryByRole('textbox', { name: 'Description' }));
+
+    // Edit -> paste image via demo blob store -> Save writes /v1/blobs/<uuid> (never a data: URL).
+    fireEvent.click(within(aside).getByRole('button', { name: 'Edit' }));
+    const editor = await within(aside).findByRole('textbox', { name: 'Description' });
+    pasteInto(editor, { files: [new File([new Uint8Array([137, 80, 78, 71])], 'demo.png', { type: 'image/png' })] });
+    await waitFor(() => expect(within(aside).getByAltText('demo.png')).toBeTruthy());
+    fireEvent.click(within(aside).getByRole('button', { name: 'Save' }));
+    await waitFor(() => {
+      const saved = app().tasks.find((t) => t.id === id1)?.notes ?? '';
+      expect(saved).toMatch(/\/v1\/blobs\/[0-9a-f-]{36}/i);
+      expect(saved).not.toContain('data:');
+    });
+    expect(document.activeElement).toBe(within(aside).getByRole('button', { name: 'Edit' }));
+
+    // Switching items resets editor and never leaks unsaved text to the next item.
+    fireEvent.click(within(aside).getByRole('button', { name: 'Edit' }));
+    const editor2 = await within(aside).findByRole('textbox', { name: 'Description' });
+    pasteInto(editor2, { text: ' unsaved-leak-test' });
+    act(() => control.select?.(id2));
+    expect(await within(aside).findByText('Item two notes')).toBeTruthy();
+    expect(aside.textContent).not.toContain('unsaved-leak-test');
+
+    // Switch back to item 1, assign coworker -> triggers work_assigned; change status -> work_status.
+    act(() => control.select?.(id1));
+    await within(aside).findByRole('link', { name: 'Read guide' });
+    fireEvent.change(within(aside).getByLabelText('Assignee'), { target: { value: coworker.id } });
+    await waitFor(() =>
+      expect(
+        notifications.some(
+          (n) => n.kind === 'work_assigned' && n.recipientId === coworker.id && n.target.type === 'work_item' && n.target.id === id1,
+        ),
+      ).toBe(true),
+    );
+    fireEvent.change(within(aside).getByLabelText('Status'), { target: { value: 'in_progress' } });
+    await waitFor(() =>
+      expect(
+        notifications.some((n) => n.kind === 'work_status' && n.recipientId === coworker.id),
+      ).toBe(true),
+    );
+
+    // Comment with @mention -> sends work_mention (not work_comment) to mentioned assignee, highlights in MarkdownView.
+    const user = userEvent.setup();
+    const commentBox = within(aside).getByLabelText('Comment') as HTMLTextAreaElement;
+    const firstWord = coworker.name.split(' ')[0]!;
+    await user.type(commentBox, `Ping @${firstWord}`);
+    const listbox = await screen.findByRole('listbox', { name: 'People to mention' });
+    expect(within(listbox).getByRole('option', { name: new RegExp(coworker.name) })).toBeTruthy();
+    await user.keyboard('{Enter}');
+    expect(commentBox.value).toContain(`@${coworker.name} `);
+    notifications.length = 0;
+    fireEvent.keyDown(commentBox, { key: 'Enter', ctrlKey: true });
+    await waitFor(() => {
+      const highlighted = aside.querySelector(`[data-mention="${coworker.id}"]`);
+      expect(highlighted?.textContent).toBe(`@${coworker.name}`);
+    });
+    expect(notifications.filter((n) => n.recipientId === coworker.id).map((n) => n.kind)).toEqual([
+      'work_mention',
+    ]);
+    expect(notifications.some((n) => n.recipientId === app().currentUser.id)).toBe(false);
+  }, 25000);
 });
