@@ -11,6 +11,7 @@ mod handlers;
 pub(crate) mod preview;
 mod publisher;
 mod types;
+mod work_source;
 mod workspace_source;
 
 use std::sync::Arc;
@@ -29,7 +30,14 @@ pub(crate) use calls_source::CallsNotificationSource;
 pub(crate) use chat_source::ChatNotificationSource;
 pub(crate) use docs_source::DocsNotificationSource;
 pub(crate) use publisher::GatewayNotificationPublisher;
+pub(crate) use work_source::WorkNotificationSource;
 pub(crate) use workspace_source::WorkspaceNotificationSource;
+
+/// Constructs the work [`achilles_notify::NotificationSource`] for integration tests.
+#[must_use]
+pub fn work_source_for_test(pool: PgPool) -> Arc<dyn achilles_notify::NotificationSource> {
+    Arc::new(WorkNotificationSource::new(pool))
+}
 
 /// Constructs the workspace [`achilles_notify::NotificationSource`] for integration tests.
 #[must_use]
