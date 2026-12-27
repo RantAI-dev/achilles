@@ -18,6 +18,7 @@ import {
 } from '../ui/shared';
 import type { TabBase } from '../ui/types';
 import { useAchilles } from '../../../../store/AchillesContext';
+import { useDemoWorkNotifier } from '../../registryWork/demoWorkNotify';
 import { workTableRow } from '../../registryWork/AllWorkList';
 import { useWorkPrefs } from '../../registryWork/useWorkPrefs';
 import { isTaskArchived } from '../../registryWork/workRules';
@@ -44,6 +45,7 @@ export const AllWorkTab: React.FC<
     onOpenFeature,
   } = props;
   const app = useAchilles();
+  const notifier = useDemoWorkNotifier();
   const { state: prefs } = useWorkPrefs();
   const [query, setQuery] = useState('');
   const [showArchived, setShowArchived] = useState(false);
@@ -259,6 +261,7 @@ export const AllWorkTab: React.FC<
               sourceEntityId: productKey,
             });
             useProductWorkStore.getState().linkItemDirect(viewerId, productKey, id);
+            if (id) notifier.notifyCreated(id, { title: input.title, projectId: input.projectId || undefined, assigneeId: input.assigneeId || null });
             setCreating(false);
           }}
         />

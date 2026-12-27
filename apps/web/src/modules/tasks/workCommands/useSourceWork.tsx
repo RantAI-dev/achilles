@@ -3,6 +3,7 @@ import { useAccess } from '../../../api/AccessProvider';
 import { useAchilles } from '../../../store/AchillesContext';
 import type { TaskPriority } from '../../../types/achilles';
 import { useConnectedWork } from '../connectedWork/useConnectedWork';
+import { useDemoWorkNotifier } from '../registryWork/demoWorkNotify';
 import { WorkCreateDialog } from './WorkCreateDialog';
 import { WorkLinkDialog } from './WorkLinkDialog';
 import {
@@ -80,6 +81,7 @@ function toastCreated(
 }
 
 export function useSourceWorkController(options: SourceWorkOptions) {
+  const notifier = useDemoWorkNotifier();
   const app = useAchilles();
   const access = useAccess();
   const { state, actions } = useConnectedWork();
@@ -142,10 +144,22 @@ export function useSourceWorkController(options: SourceWorkOptions) {
     setLinkOpen(true);
   };
 
+  const createLocal = (draft: WorkTaskDraft): SourceCreateResult => {
+    const result = createWorkFromSource(app, options.source, draft, { available: localAvailable && available });
+    if (result.ok && result.itemId && !result.existing) {
+      notifier.notifyCreated(result.itemId, {
+        title: draft.title.trim(),
+        projectId: draft.projectId ?? undefined,
+        assigneeId: draft.assigneeId,
+      });
+    }
+    return result;
+  };
+
   const submitCreate = async (draft: WorkTaskDraft): Promise<string | null> => {
     const result = apiRoute
       ? await api.createWork(draft)
-      : createWorkFromSource(app, options.source, draft, { available: localAvailable && available });
+      : createLocal(draft);
     if (!result.ok || !result.itemId) {
       return result.error ?? 'Could not create work. Check the project and permissions, then try again.';
     }
@@ -186,9 +200,7 @@ export function useSourceWorkController(options: SourceWorkOptions) {
       return result;
     }
     const draft = { ...initial, ...overrides };
-    const result = createWorkFromSource(app, options.source, draft, {
-      available: localAvailable && available,
-    });
+    const result = createLocal(draft);
     if (result.ok && result.itemId) {
       if (!result.existing) {
         app.showToast('Work created', `${draft.title.trim()} added to Work.`, 'success');

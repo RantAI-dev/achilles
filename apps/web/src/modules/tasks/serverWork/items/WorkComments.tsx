@@ -16,6 +16,7 @@ import { useWorkApi, useIdempotencyKey, isWorkConflict, isWorkRefused } from './
 import { useWorkComments, useWorkMentionCandidates } from './queries';
 import { personById, type PersonOption } from './people';
 import { formatDateTime } from './labels';
+import { useServerItemImages } from './useServerWorkImages';
 
 export interface WorkCommentsProps {
   detail: WorkItemDetail;
@@ -34,6 +35,7 @@ export const WorkComments: React.FC<WorkCommentsProps> = ({ detail, people }) =>
   const submittingRef = useRef(false);
   // Remember candidate names we saw so newly posted mentions highlight even if absent from `people`.
   const seenNamesRef = useRef(new Map<string, string>());
+  const images = useServerItemImages(detail.id);
   for (const picked of pickedMentions) {
     seenNamesRef.current.set(picked.id, picked.displayName);
   }
@@ -175,6 +177,7 @@ export const WorkComments: React.FC<WorkCommentsProps> = ({ detail, people }) =>
                   </div>
                   <MarkdownView
                     source={entry.body}
+                    images={images}
                     mentions={mentionsFor(entry.mentionIds)}
                     className="mt-0.5 text-fg-2"
                   />

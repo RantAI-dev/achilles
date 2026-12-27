@@ -4,6 +4,7 @@ import { useSessionEpoch } from '../../../api/RuntimeProvider';
 import { createUniqueId } from '../../../store/helpers';
 import { useAchilles } from '../../../store/AchillesContext';
 import { WORKSPACE_TODAY_ISO } from '../../../lib/taskDates';
+import { useDemoWorkNotifier } from '../registryWork/demoWorkNotify';
 import { parseWorkCommand } from './commandParser';
 import {
   commandTimestamp,
@@ -50,6 +51,7 @@ export function useWorkCommands(surface: WorkCommandSurface) {
   const app = useAchilles();
   const access = useAccess();
   const epoch = useSessionEpoch();
+  const notifier = useDemoWorkNotifier();
   const surfaceKey = JSON.stringify([
     surface,
     epoch,
@@ -101,12 +103,14 @@ export function useWorkCommands(surface: WorkCommandSurface) {
     updateTask: app.updateTask,
     navigate: app.navigateToEntity,
     notify: app.showToast,
+    notifier,
   });
   handlersRef.current = {
     addTask: app.addTask,
     updateTask: app.updateTask,
     navigate: app.navigateToEntity,
     notify: app.showToast,
+    notifier,
   };
 
   const submit = useCallback(
@@ -208,6 +212,19 @@ export function useWorkCommands(surface: WorkCommandSurface) {
         updateTask: handlersRef.current.updateTask,
       });
       if (outcome.ok && outcome.result) {
+        const people = handlersRef.current.notifier;
+        const task = envRef.current.tasks.find((row) => row.id === preview.targetTaskId);
+        if (preview.actionId === 'work.createTask' && preview.draft) {
+          people.notifyCreated(outcome.result.itemId, {
+            title: outcome.result.title,
+            projectId: preview.draft.projectId ?? undefined,
+            assigneeId: preview.draft.assigneeId,
+          });
+        } else if (preview.actionId === 'work.assignTask' && task && task.assigneeId !== preview.targetAssigneeId) {
+          people.notifyAssigned(task, preview.targetAssigneeId);
+        } else if (preview.actionId === 'work.completeTask' && task && task.status !== 'done') {
+          people.notifyStatusChanged(task, 'done');
+        }
         patchEntry(surfaceKey, entryId, {
           previewStatus: 'confirmed',
           result: outcome.result,

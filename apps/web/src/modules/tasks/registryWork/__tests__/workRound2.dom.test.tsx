@@ -13,6 +13,7 @@ import type { WorkDestination, WorkSurface } from '../../workSurface';
 import { useWorkTeams } from '../../workTeams/useWorkTeams';
 import { MyWork } from '../../workShell/MyWork';
 import { AllWork, WorkInspector } from '../index';
+import { getManualRankOrder, moveManualRank } from '../manualRankStore';
 import { CreateWorkDialog } from '../CreateWorkDialog';
 
 type App = ReturnType<typeof useAchilles>;
@@ -333,10 +334,20 @@ describe('Demo Work round-2 review fixes', () => {
     fireEvent.keyDown(commentBox, { key: 'Enter', ctrlKey: true });
     await waitFor(() => expect(app().tasks.find((t) => t.id === id)?.comments?.[0]?.mentionIds).toEqual([coworker.id]));
 
+    // A comment that names the same image shows it too, and the manual order belongs to everybody.
+    const blobSrc = app().tasks.find((t) => t.id === id)!.notes!.match(/\/v1\/blobs\/[0-9a-f-]+/)![0];
+    fireEvent.change(commentBox, { target: { value: `![in a comment](${blobSrc})` } });
+    fireEvent.keyDown(commentBox, { key: 'Enter', ctrlKey: true });
+    expect((await within(aside).findByAltText('in a comment')).tagName).toBe('IMG');
+    moveManualRank(app().tasks.map((t) => t.id), id, { beforeId: app().tasks.at(-1)!.id });
+    const order = getManualRankOrder();
+
     // Switch persona to coworker (who CAN read the item): image AND mention highlight stay visible!
     act(() => app().switchCurrentUser(coworker.id));
     await waitFor(() => expect(app().currentUser.id).toBe(coworker.id));
     expect(await within(screen.getByRole('complementary')).findByAltText('shared.png')).toBeTruthy();
+    expect((await within(screen.getByRole('complementary')).findByAltText('in a comment')).tagName).toBe('IMG');
+    expect(getManualRankOrder()).toEqual(order);
     const mentionSpan = screen.getByRole('complementary').querySelector(`[data-mention="${coworker.id}"]`);
     expect(mentionSpan?.textContent).toBe(`@${coworker.name}`);
 
