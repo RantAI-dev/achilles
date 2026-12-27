@@ -347,8 +347,40 @@ describe('MarkdownEditor', () => {
     // Pasting a URL into an empty editor inserts the address as a link.
     const pastedEmitted: string[] = [];
     render(<MarkdownEditor value="" onChange={(v) => pastedEmitted.push(v)} ariaLabel="URL paste" />);
-    dispatchPaste(screen.getByRole('textbox', { name: 'URL paste' }), { text: 'https://linear.app/issue' });
+    const urlBox = screen.getByRole('textbox', { name: 'URL paste' });
+    dispatchPaste(urlBox, { text: 'https://linear.app/issue' });
     expect(pastedEmitted[pastedEmitted.length - 1]).toBe('[https://linear.app/issue](https://linear.app/issue)');
+
+    // Pasting ftp:, tel:, or javascript: onto selected text or empty caret never creates a link.
+    const unsafeEmitted: string[] = [];
+    const { container: unsafeContainer } = render(
+      <MarkdownEditor value="" onChange={(v) => unsafeEmitted.push(v)} ariaLabel="Unsafe links" />,
+    );
+    const unsafeBox = screen.getByRole('textbox', { name: 'Unsafe links' });
+    dispatchPaste(unsafeBox, { text: 'ftp://files.example.com/archive.zip' });
+    dispatchPaste(unsafeBox, { text: ' tel:+1234567890' });
+    dispatchPaste(unsafeBox, { text: ' javascript:alert(1)' });
+    expectAbsent(unsafeContainer.querySelector('a'));
+    const unsafeMd = unsafeEmitted[unsafeEmitted.length - 1] ?? '';
+    expect(unsafeMd).not.toContain('](ftp:');
+    expect(unsafeMd).not.toContain('](tel:');
+    expect(unsafeMd).not.toContain('](javascript:');
+  });
+
+  test('pasted <div data-md-img> with a remote URL is rejected at the schema level', () => {
+    const emitted: string[] = [];
+    const { container } = render(
+      <MarkdownEditor value="" onChange={(v) => emitted.push(v)} ariaLabel="Img guard" />,
+    );
+    const box = screen.getByRole('textbox', { name: 'Img guard' });
+    dispatchPaste(box, {
+      html: '<div data-md-img="" data-src="https://evil.example/track.png" data-alt="Remote label"></div>',
+      text: '',
+    });
+    expectAbsent(container.querySelector('[data-editor-image]'));
+    expectAbsent(container.querySelector('img'));
+    expect(emitted[emitted.length - 1] ?? '').not.toContain('evil.example');
+    expect(emitted[emitted.length - 1] ?? '').toContain('Remote label');
   });
 
   test('mermaid block in editor renders live preview as <img> beneath source', async () => {
