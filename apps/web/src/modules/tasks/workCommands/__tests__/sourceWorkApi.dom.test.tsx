@@ -189,7 +189,7 @@ function renderChat(routes: Record<string, Route>) {
 
 const CHAT_BACKLINKS_PATH =
   `GET /v1/work-resource-links?sourceModule=chat&resourceType=channel` +
-  `&resourceId=${CONV_ID}&partType=message&partId=${MSG_ID}`;
+  `&resourceId=${CONV_ID}&includeParts=true&limit=100`;
 const MEETING_BACKLINKS_PATH =
   `GET /v1/work-resource-links?sourceModule=meetings&resourceType=meeting` +
   `&resourceId=${MTG_ID}&partType=action_item&partId=${ACT_ID}`;
@@ -202,6 +202,8 @@ function chatBacklinkRow(overrides: Record<string, unknown>) {
     title: 'Existing linked work',
     category: 'todo',
     relation: 'reference',
+    partType: 'message',
+    partId: MSG_ID,
     hasOpenAccess: true,
     hasDetachAccess: true,
     createdAt: T0,

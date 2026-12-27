@@ -266,6 +266,7 @@ pub(super) async fn unlink_item_resource_link(
         ("resourceId" = String, Query, description = "Source resource id"),
         ("partType" = Option<String>, Query, description = "Optional source part type"),
         ("partId" = Option<String>, Query, description = "Optional source part id"),
+        ("includeParts" = Option<bool>, Query, description = "When true without part filters, return every (part, item) pair paginated by link id"),
         ("limit" = Option<u32>, Query, description = "Page size"),
         ("cursor" = Option<String>, Query, description = "Opaque cursor"),
     ),
@@ -287,6 +288,7 @@ pub(super) async fn reverse_resource_links(
             "resourceId",
             "partType",
             "partId",
+            "includeParts",
         ],
     )?;
     let mut source_module = None;
@@ -294,6 +296,7 @@ pub(super) async fn reverse_resource_links(
     let mut resource_id = None;
     let mut part_type = None;
     let mut part_id = None;
+    let mut include_parts = false;
     for (key, value) in filters {
         match key.as_str() {
             "sourceModule" => source_module = Some(value),
@@ -301,6 +304,13 @@ pub(super) async fn reverse_resource_links(
             "resourceId" => resource_id = Some(value),
             "partType" => part_type = Some(value),
             "partId" => part_id = Some(value),
+            "includeParts" => {
+                include_parts = match value.as_str() {
+                    "true" => true,
+                    "false" => false,
+                    _ => return Err(achilles_tasks::invalid("includeParts")),
+                };
+            }
             _ => return Err(achilles_tasks::invalid(&key)),
         }
     }
@@ -323,6 +333,6 @@ pub(super) async fn reverse_resource_links(
         }));
     }
     Ok(Json(
-        task_links::reverse_lookup(s.pool(), &c, source, page).await?,
+        task_links::reverse_lookup(s.pool(), &c, source, page, include_parts).await?,
     ))
 }
