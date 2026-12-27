@@ -150,18 +150,23 @@ pub(super) async fn list_item_resource_links(
     let item_uuid = parse_id(&item_id, "itemId")?;
     let page = parse_page_query(&uri, &[])?;
     let links = task_links::list_item_resource_links(s.pool(), &c, item_uuid).await?;
-    let version = task_links::item_version(s.pool(), &c, item_uuid).await?;
+    let meta = task_links::item_link_meta(s.pool(), &c, item_uuid).await?;
     let resolver = SourceResolver::new(&s, &c);
     let mut rows = Vec::new();
     for link in links {
         let resolved = resolver.resolve(&link.source).await;
         match resolved {
             Some(resolved) => {
-                let can_detach = link.relation == "reference" && !c.is_guest();
-                rows.push(visible_link_response(link, &resolved, can_detach, version));
+                let can_detach = link.relation == "reference" && meta.can_detach_references;
+                rows.push(visible_link_response(
+                    link,
+                    &resolved,
+                    can_detach,
+                    meta.version,
+                ));
             }
             None if link.relation == "origin" => {
-                rows.push(restricted_origin_response(link, version));
+                rows.push(restricted_origin_response(link, meta.version));
             }
             None => {}
         }
