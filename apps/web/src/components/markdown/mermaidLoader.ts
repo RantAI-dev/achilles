@@ -19,6 +19,7 @@ interface PendingJob {
   source: string;
   dark: boolean;
   cancelled: boolean;
+  settled: boolean;
   resolve: (svg: string) => void;
   reject: (err: Error) => void;
   cleanupAbort?: () => void;
@@ -243,18 +244,30 @@ function destroyFrame(): void {
   frameReady = false;
 }
 
+function settleResolve(job: PendingJob, svg: string): void {
+  if (job.settled) return;
+  job.settled = true;
+  job.cleanupAbort?.();
+  job.resolve(svg);
+}
+
+function settleReject(job: PendingJob, err: Error): void {
+  if (job.settled) return;
+  job.settled = true;
+  job.cleanupAbort?.();
+  job.reject(err);
+}
+
 function failAllQueued(message: string): void {
   const err = new Error(message);
   if (activeJob) {
     const job = activeJob;
     activeJob = null;
-    job.cleanupAbort?.();
-    if (!job.cancelled) job.reject(err);
+    settleReject(job, err);
   }
   while (queue.length > 0) {
     const job = queue.shift()!;
-    job.cleanupAbort?.();
-    if (!job.cancelled) job.reject(err);
+    settleReject(job, err);
   }
 }
 
@@ -288,26 +301,27 @@ function handleMessage(event: MessageEvent): void {
     }
     const job = activeJob;
     activeJob = null;
-    job.cleanupAbort?.();
 
-    if (!job.cancelled) {
+    if (!job.cancelled && !job.settled) {
       if (data.ok === true) {
         if (typeof data.svg !== 'string' || data.svg.length === 0) {
-          job.reject(new Error('Diagram returned empty output.'));
+          settleReject(job, new Error('Diagram returned empty output.'));
         } else if (data.svg.length > MAX_MERMAID_SVG_BYTES) {
-          job.reject(new Error('Diagram output exceeded the size limit.'));
+          settleReject(job, new Error('Diagram output exceeded the size limit.'));
         } else if (!/^\s*<svg[\s>]/i.test(data.svg)) {
-          job.reject(new Error('Diagram returned invalid SVG output.'));
+          settleReject(job, new Error('Diagram returned invalid SVG output.'));
         } else {
-          job.resolve(data.svg);
+          settleResolve(job, data.svg);
         }
       } else {
         const msg =
           typeof data.error === 'string' && data.error.trim().length > 0 && data.error.length <= 200
             ? data.error.trim()
             : 'Diagram syntax error.';
-        job.reject(new Error(msg));
+        settleReject(job, new Error(msg));
       }
+    } else {
+      job.cleanupAbort?.();
     }
     pumpQueue();
   }
@@ -367,11 +381,15 @@ async function ensureFrame(): Promise<void> {
 
 function pumpQueue(): void {
   if (activeJob) return;
-  while (queue.length > 0 && queue[0].cancelled) {
+  while (queue.length > 0 && (queue[0].cancelled || queue[0].settled)) {
     const dropped = queue.shift()!;
     dropped.cleanupAbort?.();
   }
   if (queue.length === 0) return;
+  // If the shared frame was removed from the DOM or lost its window after becoming ready, rebuild it.
+  if (frame && (!frame.isConnected || !frame.contentWindow)) {
+    destroyFrame();
+  }
   if (!frame) {
     void ensureFrame();
     return;
@@ -396,10 +414,7 @@ function pumpQueue(): void {
     activeJob = null;
     destroyFrame();
     if (timedOut) {
-      timedOut.cleanupAbort?.();
-      if (!timedOut.cancelled) {
-        timedOut.reject(new Error('Diagram rendering timed out.'));
-      }
+      settleReject(timedOut, new Error('Diagram rendering timed out.'));
     }
     if (queue.length > 0) {
       pumpQueue();
@@ -431,6 +446,7 @@ export function renderMermaidSvg(
       source,
       dark,
       cancelled: false,
+      settled: false,
       resolve,
       reject,
     };
@@ -441,8 +457,8 @@ export function renderMermaidSvg(
         const idx = queue.indexOf(job);
         if (idx >= 0) {
           queue.splice(idx, 1);
-          job.cleanupAbort?.();
         }
+        settleReject(job, new Error('Diagram rendering cancelled.'));
       };
       signal.addEventListener('abort', onAbort, { once: true });
       job.cleanupAbort = () => signal.removeEventListener('abort', onAbort);

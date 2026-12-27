@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { cn } from '../../lib/cn';
 import { useNearViewport } from '../../lib/useNearViewport';
 import { renderMermaidSvg, useIsDarkMode } from './mermaidLoader';
@@ -25,28 +25,42 @@ export const MermaidBlock: React.FC<MermaidBlockProps> = ({ source, compact = fa
   const [mode, setMode] = useState<'diagram' | 'source'>('diagram');
   const [imageUrl, setImageUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const activeReleaseRef = useRef<(() => void) | undefined>(undefined);
 
   const trimmed = source.trim();
 
+  // Always revoke any live blob URL on unmount.
   useEffect(() => {
-    if (!near || !trimmed) {
+    return () => {
+      activeReleaseRef.current?.();
+      activeReleaseRef.current = undefined;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!trimmed) {
+      activeReleaseRef.current?.();
+      activeReleaseRef.current = undefined;
       setImageUrl(null);
       setError(null);
       return;
     }
+    if (!near) return;
+
     const controller = new AbortController();
-    let release: (() => void) | undefined;
     let cancelled = false;
-    setImageUrl(null);
+    // Keep the previous good image visible while the updated diagram renders so editing does not flicker.
     setError(null);
 
     renderMermaidSvg(trimmed, dark, controller.signal)
       .then((svg) => {
         if (cancelled) return;
         const created = svgToImageUrl(svg);
-        release = created.release;
+        const previousRelease = activeReleaseRef.current;
+        activeReleaseRef.current = created.release;
         setImageUrl(created.url);
         setError(null);
+        previousRelease?.();
       })
       .catch((err: unknown) => {
         if (cancelled) return;
@@ -54,6 +68,8 @@ export const MermaidBlock: React.FC<MermaidBlockProps> = ({ source, compact = fa
           err instanceof Error && err.message.trim().length > 0
             ? err.message.trim()
             : 'Diagram could not be rendered.';
+        activeReleaseRef.current?.();
+        activeReleaseRef.current = undefined;
         setImageUrl(null);
         setError(message);
       });
@@ -61,15 +77,18 @@ export const MermaidBlock: React.FC<MermaidBlockProps> = ({ source, compact = fa
     return () => {
       cancelled = true;
       controller.abort();
-      release?.();
     };
   }, [near, trimmed, dark]);
 
   if (!trimmed) {
-    return compact ? null : (
-      <pre className={cn('overflow-x-auto rounded-md border border-border bg-muted/50 p-3 font-mono text-xs', className)}>
-        <code>{source}</code>
-      </pre>
+    return compact ? (
+      <div ref={ref} />
+    ) : (
+      <div ref={ref}>
+        <pre className={cn('overflow-x-auto rounded-md border border-border bg-muted/50 p-3 font-mono text-xs', className)}>
+          <code>{source}</code>
+        </pre>
+      </div>
     );
   }
 
