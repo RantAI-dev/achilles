@@ -52,6 +52,48 @@ describe('the icon in the Contacts header', () => {
     await waitFor(() => expect(panel.getByRole('button', { name: 'Rocket' }).getAttribute('aria-pressed')).toBe('false'));
   });
 
+  it('keeps a newer choice when the one before it is refused', async () => {
+    const page = await departments();
+    const row: { icon?: string; color?: string } = page.data.find((d) => d.id === ENGINEERING_DEPARTMENT_ID)!;
+    let refuseFirst = () => {};
+    const first = new Promise<void>((resolve) => {
+      refuseFirst = resolve;
+    });
+    let finishSecond = () => {};
+    const second = new Promise<void>((resolve) => {
+      finishSecond = resolve;
+    });
+    let sent = 0;
+    const { calls } = mountDirectory({
+      capabilities: CAPS,
+      departmentId: ENGINEERING_DEPARTMENT_ID,
+      routes: {
+        [LIST]: () => Response.json(page),
+        [PATCH]: async () => {
+          sent += 1;
+          if (sent === 1) {
+            await first;
+            return envelope(403, 'permission_denied');
+          }
+          await second;
+          row.color = 'orange';
+          return Response.json(row);
+        },
+      },
+    });
+    await userEvent.click(await screen.findByRole('button', { name: LABEL }));
+    const panel = within(await screen.findByRole('dialog', { name: LABEL }));
+    const pressed = (name: string) => panel.getByRole('button', { name }).getAttribute('aria-pressed');
+    await userEvent.click(panel.getByRole('button', { name: 'Rocket' }));
+    await userEvent.click(panel.getByRole('button', { name: 'Orange' }));
+    refuseFirst();
+    await waitFor(() => expect(pressed('Rocket')).toBe('false'));
+    expect(pressed('Orange')).toBe('true');
+    finishSecond();
+    await waitFor(() => expect(calls.filter((c) => c.key === PATCH).map((c) => c.body)).toEqual([{ icon: 'rocket' }, { color: 'orange' }]));
+    await waitFor(() => expect(pressed('Orange')).toBe('true'));
+  });
+
   it('is only a picture for a member', async () => {
     mountDirectory({ capabilities: CAPS, role: 'member', departmentId: ENGINEERING_DEPARTMENT_ID });
     await screen.findByRole('heading', { name: 'Engineering' });
