@@ -6,7 +6,7 @@ import { resetAllStores } from '../../../../../store/resetRegistry';
 import { personName } from '../people';
 import { buildQueryData } from '../rowModel';
 import { renderServerItems } from './harness';
-import { createMockServer, detailOf, MEMBER_ID, TASK_ID } from './mockServer';
+import { createMockServer, detailOf, GUEST_ID, MEMBER_ID, TASK_ID } from './mockServer';
 
 const DIRECTORY = '/v1/contacts/directory';
 
@@ -25,6 +25,8 @@ function guestWithoutDirectory() {
 describe('an assignee the directory does not resolve', () => {
   it('is never called unassigned or unknown in the list, board, item, comments or history', async () => {
     const server = guestWithoutDirectory();
+    // Their own report outside a project: work of someone else that a guest can read.
+    Object.assign(server.state.details.get(TASK_ID)!, { projectId: null, reporterId: GUEST_ID });
     renderServerItems(server, { props: { itemId: TASK_ID } });
     const aside = await screen.findByRole('complementary', { name: 'WRK-2 details' });
     const assignee = (await within(aside).findByLabelText('Assignee')) as HTMLSelectElement;

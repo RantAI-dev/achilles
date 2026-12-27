@@ -102,7 +102,7 @@ async function listAllGrantSubjects(
   do {
     const page = await listGrantsPage(transport, assetId, cursor, 100);
     for (const grant of page.data) {
-      if (grant.subject.type === 'user') {
+      if (grant.subject.type === 'user' || grant.subject.type === 'guest') {
         ids.add(grant.subject.id);
         if (grant.subject.email) emails.add(grant.subject.email.trim().toLowerCase());
       }

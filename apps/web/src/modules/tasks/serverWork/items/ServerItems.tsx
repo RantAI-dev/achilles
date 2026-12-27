@@ -29,7 +29,7 @@ import {
   useWorkProjects,
 } from './queries';
 import { mergePeople, type PersonOption } from './people';
-import { buildQueryData, rowsToItems, type SummaryWithFacets } from './rowModel';
+import { buildQueryData, parentIdsOf, rowsToItems, type SummaryWithFacets } from './rowModel';
 import {
   decodeSavedView,
   groupFromExplorer,
@@ -120,8 +120,29 @@ function ServerItemsApi(props: ServerItemsProps) {
       ),
     [itemsQuery.data, filters.category, openOnly, personalBucket, today],
   );
+  const resetKey = useMemo(
+    () =>
+      JSON.stringify({
+        projectId,
+        productId,
+        teamId,
+        mine,
+        personalBucket,
+        openOnly,
+        filters: listFilters,
+        sort,
+      }),
+    [projectId, productId, teamId, mine, personalBucket, openOnly, listFilters, sort],
+  );
+  const isManualOrder = sort === 'Manual order' && explorer.order.length === 0;
   const serverIds = useMemo(() => serverItems.map((item) => item.id), [serverItems]);
-  const { rankError, enqueueMove, orderedItems } = useRankQueue(serverIds, setLiveMessage);
+  const { rankError, enqueueMove, orderedItems } = useRankQueue({
+    serverIds,
+    isManualOrder,
+    queryKey: resetKey,
+    isFetching: itemsQuery.isFetching,
+    announce: setLiveMessage,
+  });
   const items = useMemo(() => orderedItems(serverItems), [orderedItems, serverItems]);
   const projects = useMemo<WorkProject[]>(
     () => flattenPages<WorkProject>(projectsQuery.data?.pages ?? []),
@@ -179,18 +200,6 @@ function ServerItemsApi(props: ServerItemsProps) {
   // A project loads whole, since a child may sit on a later page. Work across projects has no such
   // bound, so it fills up to a limit and leaves the rest to "Load more work".
   const fills = outline && !needsAllPages && items.length < TREE_FILL;
-  const resetKey = useMemo(
-    () =>
-      JSON.stringify({
-        projectId,
-        productId,
-        teamId,
-        mine,
-        filters: listFilters,
-        sort,
-      }),
-    [projectId, productId, teamId, mine, listFilters, sort],
-  );
   const allPages = useAllPages(itemsQuery, needsAllPages || fills, resetKey);
   const allPagesComplete =
     Boolean(itemsQuery.data) &&
@@ -339,15 +348,25 @@ function ServerItemsApi(props: ServerItemsProps) {
     !refusedList;
 
   const displayItems = displayReady && !refusedList ? filteredItems : [];
+  const isArchivedProject = Boolean(
+    projectId && projects.find((project) => project.id === projectId)?.state === 'archived',
+  );
   const reorderReason = reorderDisabledReason({
     sort,
     hasFilter: emptyFiltered,
     canEdit: !isGuest,
     hasExplorerOrder: explorer.order.length > 0,
+    isGrouped: explorer.groups.length > 0,
+    hasMorePages: Boolean(itemsQuery.hasNextPage),
+    isSubsetView: Boolean(mine || personalBucket || openOnly),
+    isArchivedProject,
   });
   const reorder = useMemo(
-    () => ({ enabled: !reorderReason, disabledReason: reorderReason, onMove: enqueueMove }),
-    [reorderReason, enqueueMove],
+    () =>
+      isManualOrder
+        ? { enabled: !reorderReason, disabledReason: reorderReason, onMove: enqueueMove }
+        : undefined,
+    [isManualOrder, reorderReason, enqueueMove],
   );
 
   return (
@@ -563,10 +582,6 @@ function ServerItemsApi(props: ServerItemsProps) {
       )}
     </div>
   );
-}
-
-function parentIdsOf(items: readonly SummaryWithFacets[]): (string | null | undefined)[] {
-  return items.map((item) => item.parentId);
 }
 
 export const ServerItems: React.FC<ServerItemsProps> = (props) => {

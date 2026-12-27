@@ -223,26 +223,29 @@ export const WorkTable: React.FC<WorkTableProps> = (props) => {
               >
                 <td className="py-2 pl-1.5 pr-3">
                   <span className="flex min-w-0 items-center gap-3">
-                    {reorder?.enabled && items.length > 1 && (
-                      <button
-                        type="button"
-                        draggable
-                        onClick={(event) => event.stopPropagation()}
-                        onDragStart={(event) => {
-                          event.dataTransfer.setData(RANK_DRAG_TYPE, item.id);
-                          event.dataTransfer.effectAllowed = 'move';
-                          setDragId(item.id);
-                        }}
-                        onDragEnd={() => {
-                          setDragId(null);
-                          setDropTarget(null);
-                        }}
-                        aria-label={`Drag to reorder ${item.key || item.title}`}
-                        className="inline-flex h-6 w-4 shrink-0 cursor-grab items-center justify-center rounded text-fg-3 pointer-coarse:hidden hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
-                      >
-                        <GripVertical className="h-3.5 w-3.5" aria-hidden="true" />
-                      </button>
-                    )}
+                    {reorder &&
+                      (reorder.enabled && items.length > 1 ? (
+                        <button
+                          type="button"
+                          draggable
+                          onClick={(event) => event.stopPropagation()}
+                          onDragStart={(event) => {
+                            event.dataTransfer.setData(RANK_DRAG_TYPE, item.id);
+                            event.dataTransfer.effectAllowed = 'move';
+                            setDragId(item.id);
+                          }}
+                          onDragEnd={() => {
+                            setDragId(null);
+                            setDropTarget(null);
+                          }}
+                          aria-label={`Drag to reorder ${item.key || item.title}`}
+                          className="inline-flex h-6 w-4 shrink-0 cursor-grab items-center justify-center rounded text-fg-3 opacity-0 transition-opacity duration-150 group-hover/row:opacity-100 group-focus-within/row:opacity-100 focus-visible:opacity-100 pointer-coarse:hidden hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                        >
+                          <GripVertical className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                      ) : (
+                        <span className="w-4 shrink-0 pointer-coarse:hidden" aria-hidden="true" />
+                      ))}
                     <TypeCheck kind={item.kind} itemKey={item.key} selected={selected} selecting={!!selectedIds?.size}
                       onToggle={onToggleSelect && ((checked) => onToggleSelect(item.id, checked))} />
                     <span className="min-w-0 flex-1">
@@ -287,6 +290,7 @@ export const WorkTable: React.FC<WorkTableProps> = (props) => {
                       canMoveDown={index < items.length - 1}
                       disabledReason={reorder.enabled ? null : reorder.disabledReason}
                       onAction={(action) => runAction(item, index, action)}
+                      revealOnRowHover
                     />
                   </td>
                 )}

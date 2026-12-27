@@ -147,6 +147,32 @@ describe('Copilot Work commands', () => {
     await waitFor(() => expect(latestApp!.tasks.some((task) => task.title === 'Inline home draft')).toBe(true));
   });
 
+  it('keeps an unassigned draft unassigned when changing its project in WorkCommandList', async () => {
+    const user = userEvent.setup();
+    render(
+      <Providers>
+        <CopilotHost />
+      </Providers>
+    );
+    const input = await screen.findByLabelText('Ask Copilot');
+    await user.type(input, 'Buat task Keep unassigned{enter}');
+    const assigneeSelect = (await screen.findByLabelText('Draft assignee')) as HTMLSelectElement;
+    await user.selectOptions(assigneeSelect, '');
+    expect(assigneeSelect.value).toBe('');
+
+    const projectSelect = screen.getByLabelText('Draft project') as HTMLSelectElement;
+    const otherProject = [...projectSelect.options].find((opt) => opt.value && opt.value !== projectSelect.value);
+    expect(otherProject).toBeTruthy();
+    await user.selectOptions(projectSelect, otherProject!.value);
+    expect((screen.getByLabelText('Draft assignee') as HTMLSelectElement).value).toBe('');
+
+    await user.click(screen.getByRole('button', { name: 'Confirm & create' }));
+    await waitFor(() =>
+      expect(latestApp!.tasks.some((task) => task.title === 'Keep unassigned')).toBe(true),
+    );
+    expect(latestApp!.tasks.find((task) => task.title === 'Keep unassigned')?.assigneeId).toBeNull();
+  });
+
   it('runs Work commands through the API engine in the global drawer, with API confirmation and no demo write', async () => {
     const user = userEvent.setup();
     const posts: unknown[] = [];

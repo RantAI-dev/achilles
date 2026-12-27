@@ -2,6 +2,62 @@ import type { Schemas, WorkDetail } from './mockFixtures';
 
 export const ALLOWED_MOCK_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
 export const MAX_MOCK_DESCRIPTION_CHARS = 20_000;
+export const MAX_MOCK_ACCEPTANCE_CHARS = 10_000;
+export const MAX_MOCK_CHECKLIST_STEPS = 100;
+export const MAX_MOCK_CHECKLIST_STEP_CHARS = 160;
+
+export function validateMockCreateEssentials(input: Partial<Schemas['NewWorkItem']>): string | null {
+  if ((input.description ?? '').length > MAX_MOCK_DESCRIPTION_CHARS) {
+    return 'Keep description under 20,000 characters.';
+  }
+  if ((input.acceptance ?? '').length > MAX_MOCK_ACCEPTANCE_CHARS) {
+    return 'Keep acceptance criteria under 10,000 characters.';
+  }
+  const checklist = input.checklist ?? [];
+  if (checklist.length > MAX_MOCK_CHECKLIST_STEPS) {
+    return 'Use at most 100 checklist steps.';
+  }
+  for (const step of checklist) {
+    const trimmed = step.trim();
+    if (trimmed.length < 1 || trimmed.length > MAX_MOCK_CHECKLIST_STEP_CHARS) {
+      return 'Each checklist step must be 1 to 160 characters.';
+    }
+  }
+  return null;
+}
+
+export function handleMockRank(args: {
+  role: 'owner' | 'member' | 'guest';
+  itemId: string;
+  row: WorkDetail;
+  body: unknown;
+  projects: readonly Schemas['WorkProject'][];
+  details: Map<string, WorkDetail>;
+  rankOrder: string[];
+  apiError: (status: number, code: string, message: string) => Response;
+}): Response {
+  const { role, itemId, row, body, projects, details, rankOrder, apiError } = args;
+  if (role === 'guest') return apiError(403, 'permission_denied', 'Permission denied.');
+  const inArchivedProject = Boolean(
+    row.projectId && projects.find((project) => project.id === row.projectId)?.state === 'archived',
+  );
+  if (row.isArchived || inArchivedProject) {
+    return apiError(409, 'conflict', 'The request conflicts with the current state.');
+  }
+  const input = (body ?? {}) as { beforeId?: string | null; afterId?: string | null };
+  const hasBefore = typeof input.beforeId === 'string' && input.beforeId.length > 0;
+  const hasAfter = typeof input.afterId === 'string' && input.afterId.length > 0;
+  if (hasBefore === hasAfter) return apiError(400, 'invalid_request', 'Check the highlighted fields.');
+  const anchorId = (hasBefore ? input.beforeId : input.afterId)!;
+  if (anchorId === itemId) return apiError(400, 'invalid_request', 'Check the highlighted fields.');
+  if (!details.has(anchorId)) return apiError(404, 'not_found', 'Not found.');
+  const without = rankOrder.filter((id) => id !== itemId);
+  const pos = without.indexOf(anchorId);
+  if (pos < 0) without.push(itemId);
+  else without.splice(hasBefore ? pos : pos + 1, 0, itemId);
+  rankOrder.splice(0, rankOrder.length, ...without);
+  return new Response(null, { status: 204 });
+}
 
 export interface MockBlobRecord {
   id: string;
@@ -271,6 +327,9 @@ export function createMockExtras(d: MockExtrasDeps) {
       if (typeof changes.description === 'string' && changes.description.length > MAX_MOCK_DESCRIPTION_CHARS) {
         return d.apiError(400, 'invalid_request', 'Check /changes/description.');
       }
+      if (typeof changes.acceptance === 'string' && changes.acceptance.length > MAX_MOCK_ACCEPTANCE_CHARS) {
+        return d.apiError(400, 'invalid_request', 'Check /changes/acceptance.');
+      }
       const pending: WorkDetail[] = [];
       for (const target of targets) {
         const row = d.details.get(target.id);
@@ -290,7 +349,7 @@ export function createMockExtras(d: MockExtrasDeps) {
         if (description !== undefined) row.description = description === null ? '' : String(description);
         if (acceptance !== undefined) row.acceptance = acceptance === null ? '' : String(acceptance);
         if (priority !== undefined) row.priority = String(priority);
-        if (assigneeId !== undefined) row.assigneeId = String(assigneeId);
+        if (assigneeId !== undefined) row.assigneeId = assigneeId === null ? null : String(assigneeId);
         if (teamId !== undefined) row.teamId = teamId === null ? null : String(teamId);
         if (startOn !== undefined) row.startOn = startOn === null ? null : String(startOn);
         if (dueOn !== undefined) row.dueOn = dueOn === null ? null : String(dueOn);
@@ -326,7 +385,7 @@ export function createMockExtras(d: MockExtrasDeps) {
           return d.apiError(409, 'conflict', 'A saved view with this name already exists.');
         }
         const filters = (input.filters ?? {}) as Record<string, unknown>;
-        const allowed = ['q','projectId','productId','featureId','teamId','assigneeId','typeId','typeKey','category','priority','sprintId','source','label','dueFromOn','dueToOn','isBlocked','isUnassignedToProject','isUnassignedToTeam','archive','explorer'];
+        const allowed = ['q','projectId','productId','featureId','teamId','assigneeId','isUnassigned','typeId','typeKey','category','priority','sprintId','source','label','dueFromOn','dueToOn','isBlocked','isUnassignedToProject','isUnassignedToTeam','archive','explorer'];
         if (Object.keys(filters).some((key) => !allowed.includes(key))) {
           return d.apiError(400, 'invalid_request', 'Check /filters.');
         }
@@ -338,7 +397,7 @@ export function createMockExtras(d: MockExtrasDeps) {
           return d.apiError(400, 'invalid_request', 'Check /groupBy.');
         }
         const sort = input.sort ?? 'dueOn';
-        if (!['dueOn','createdAt','updatedAt','priority','title','key','id'].includes(sort.replace(/^-/, ''))) {
+        if (!['rank','dueOn','createdAt','updatedAt','priority','title','key','id'].includes(sort.replace(/^-/, ''))) {
           return d.apiError(400, 'invalid_request', 'Check /sort.');
         }
         const now = new Date().toISOString();

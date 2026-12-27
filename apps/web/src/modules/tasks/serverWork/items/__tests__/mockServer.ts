@@ -4,7 +4,12 @@ import type { WorkFacets } from '../../../workQuery/contract';
 import {
   ALLOWED_MOCK_IMAGE_TYPES,
   createMockExtras,
+  handleMockRank,
+  MAX_MOCK_ACCEPTANCE_CHARS,
+  MAX_MOCK_CHECKLIST_STEP_CHARS,
+  MAX_MOCK_CHECKLIST_STEPS,
   MAX_MOCK_DESCRIPTION_CHARS,
+  validateMockCreateEssentials,
   type MockBlobRecord,
 } from './mockExtras';
 import { listMockItems } from './mockListItems';
@@ -235,9 +240,8 @@ export function createMockServer(options: MockServerOptions = {}) {
       if (!input.title || !input.typeKey) {
         return apiError(400, 'invalid_request', 'Check the highlighted fields.');
       }
-      if ((input.description ?? '').length > MAX_MOCK_DESCRIPTION_CHARS) {
-        return apiError(400, 'invalid_request', 'Keep description under 20,000 characters.');
-      }
+      const createErr = validateMockCreateEssentials(input);
+      if (createErr) return apiError(400, 'invalid_request', createErr);
       if (Array.isArray(input.imageBlobIds)) {
         for (const blobId of input.imageBlobIds) {
           const rec = blobs.get(blobId);
@@ -276,10 +280,10 @@ export function createMockServer(options: MockServerOptions = {}) {
         })),
       });
       details.set(id, row);
+      rankOrder.push(id);
       if (Array.isArray(input.imageBlobIds) && input.imageBlobIds.length > 0) {
         registeredImages.set(id, new Set(input.imageBlobIds));
       }
-      rankOrder.push(id);
       appendHistory(id, currentUser.id, 'created', 1);
       syncRelations();
       return json(row, 201);
@@ -352,6 +356,9 @@ export function createMockServer(options: MockServerOptions = {}) {
       if (input.expectedVersion !== row.version) {
         return apiError(409, 'conflict', 'The request conflicts with the current state.');
       }
+      if (typeof input.changes.acceptance === 'string' && input.changes.acceptance.length > MAX_MOCK_ACCEPTANCE_CHARS) {
+        return apiError(400, 'invalid_request', 'Keep acceptance criteria under 10,000 characters.');
+      }
       Object.assign(row, input.changes);
       if (input.changes.title === null) row.title = '';
       row.version += 1;
@@ -361,23 +368,7 @@ export function createMockServer(options: MockServerOptions = {}) {
       return json(row);
     }
     if (rest === 'rank' && method === 'POST') {
-      const input = body as { beforeId?: string | null; afterId?: string | null };
-      if (role === 'guest' && row.assigneeId !== currentUser.id) {
-        return apiError(403, 'permission_denied', 'Permission denied.');
-      }
-      if (row.isArchived) return apiError(409, 'conflict', 'The request conflicts with the current state.');
-      const hasBefore = typeof input.beforeId === 'string' && input.beforeId.length > 0;
-      const hasAfter = typeof input.afterId === 'string' && input.afterId.length > 0;
-      if (hasBefore === hasAfter) return apiError(400, 'invalid_request', 'Check the highlighted fields.');
-      const anchorId = (hasBefore ? input.beforeId : input.afterId)!;
-      if (anchorId === itemId) return apiError(400, 'invalid_request', 'Check the highlighted fields.');
-      if (!details.has(anchorId)) return apiError(404, 'not_found', 'Not found.');
-      const without = rankOrder.filter((id) => id !== itemId);
-      const pos = without.indexOf(anchorId);
-      if (pos < 0) without.push(itemId);
-      else without.splice(hasBefore ? pos : pos + 1, 0, itemId);
-      rankOrder.splice(0, rankOrder.length, ...without);
-      return new Response(null, { status: 204 });
+      return handleMockRank({ role, itemId, row, body, projects, details, rankOrder, apiError });
     }
     if (rest === 'transition' && method === 'POST') {
       const input = body as { expectedVersion: number; category: string; reason?: string | null };
@@ -466,7 +457,9 @@ export function createMockServer(options: MockServerOptions = {}) {
         return apiError(409, 'conflict', 'The request conflicts with the current state.');
       }
       const text = (input.text ?? '').trim();
-      if (!text) return apiError(400, 'invalid_request', 'Check the highlighted fields.');
+      if (!text || text.length > MAX_MOCK_CHECKLIST_STEP_CHARS || row.checklist.length >= MAX_MOCK_CHECKLIST_STEPS) {
+        return apiError(400, 'invalid_request', 'Check the highlighted fields.');
+      }
       const entry: Schemas['ChecklistEntry'] = {
         id: `check-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
         itemId,

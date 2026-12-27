@@ -131,10 +131,12 @@ export const BulkDialog: React.FC<BulkDialogProps> = ({
             )}
           </div>
           <div className="flex shrink-0 items-center justify-end gap-2 border-t border-border px-5 py-3">
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+            <Button type="button" variant="outline" onClick={() => onOpenChange(false)} className="max-md:h-11">
               Cancel
             </Button>
-            <Button type="submit">Apply changes</Button>
+            <Button type="submit" className="max-md:h-11">
+              Apply changes
+            </Button>
           </div>
         </form>
       </DialogContent>

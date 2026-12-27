@@ -109,11 +109,14 @@ const PreviewCard: React.FC<{
                   },
                   projectId
                 );
-                const assigneeId = nextAssignees.some((user) => user.id === currentDraft.assigneeId)
-                  ? currentDraft.assigneeId
-                  : nextAssignees.some((user) => user.id === app.currentUser.id)
-                    ? app.currentUser.id
-                    : nextAssignees[0]?.id ?? currentDraft.assigneeId;
+                const assigneeId =
+                  currentDraft.assigneeId === null
+                    ? null
+                    : nextAssignees.some((user) => user.id === currentDraft.assigneeId)
+                      ? currentDraft.assigneeId
+                      : nextAssignees.some((user) => user.id === app.currentUser.id)
+                        ? app.currentUser.id
+                        : nextAssignees[0]?.id ?? currentDraft.assigneeId;
                 const next = { ...currentDraft, projectId, assigneeId };
                 setLocalDraft(next);
                 onEdit(next);

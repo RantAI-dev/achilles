@@ -355,3 +355,7 @@ export function rowsToItems(
   }
   return items;
 }
+
+export function parentIdsOf(items: readonly SummaryWithFacets[]): (string | null | undefined)[] {
+  return items.map((item) => item.parentId);
+}

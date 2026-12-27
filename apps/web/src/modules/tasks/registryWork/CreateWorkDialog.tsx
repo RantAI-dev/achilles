@@ -137,9 +137,9 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
   const [draft, setDraft] = useState<CreateDraft>(() =>
     blankDraft(surface, defaultsRef.current, currentUser.id, customTypes, allowed),
   );
+  const [checklist, setChecklist] = useState<ChecklistRow[]>([]);
   const [descriptionUploading, setDescriptionUploading] = useState(false);
   const [editorSession, setEditorSession] = useState(0);
-  const [checklist, setChecklist] = useState<ChecklistRow[]>([]);
   const [error, setError] = useState('');
   const titleInputRef = useRef<HTMLInputElement>(null);
   const createdRef = useRef(false);
@@ -158,9 +158,9 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
     if (!open || prevOpen) return;
     createdRef.current = false;
     setDraft(blankDraft(surface, defaultsRef.current, currentUser.id, customTypes, allowed));
+    setChecklist([]);
     setDescriptionUploading(false);
     setEditorSession((n) => n + 1);
-    setChecklist([]);
     setError('');
   }, [open, surface, currentUser.id, customTypes, allowed, demoImages.cancelPending]);
 

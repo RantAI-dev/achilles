@@ -121,7 +121,7 @@ export const ChecklistEditor: React.FC<ChecklistEditorProps> = ({
     setAnnouncement('Checklist step removed.');
   };
 
-  const moveRow = (index: number, delta: -1 | 1, focusInput = false) => {
+  const moveRow = (index: number, delta: -1 | 1) => {
     if (disabled) return;
     const target = index + delta;
     if (target < 0 || target >= rows.length) return;
@@ -129,7 +129,8 @@ export const ChecklistEditor: React.FC<ChecklistEditorProps> = ({
     const [moved] = next.splice(index, 1);
     if (!moved) return;
     next.splice(target, 0, moved);
-    if (focusInput) pendingFocusRef.current = moved.id;
+    // Keep focus on the moved row so moving to the first or last slot never drops focus to body.
+    pendingFocusRef.current = moved.id;
     onChange(next);
     setAnnouncement(`Moved step to position ${target + 1} of ${next.length}.`);
   };
@@ -204,12 +205,12 @@ export const ChecklistEditor: React.FC<ChecklistEditorProps> = ({
     }
     if (event.altKey && event.key === 'ArrowUp') {
       event.preventDefault();
-      moveRow(index, -1, true);
+      moveRow(index, -1);
       return;
     }
     if (event.altKey && event.key === 'ArrowDown') {
       event.preventDefault();
-      moveRow(index, 1, true);
+      moveRow(index, 1);
     }
   };
 
