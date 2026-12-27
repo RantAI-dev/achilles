@@ -7,6 +7,7 @@ import { activeMentionIds } from '../../../../components/mentions/mentionAt';
 import { SharedMentionTextarea } from '../../../../components/mentions/MentionTextarea';
 import { PersonAvatar } from '../../../../components/profile/PersonAvatar';
 import { Button } from '../../../../components/ui/button';
+import { LoadMoreFooter } from '../../../../components/ui/LoadMoreFooter';
 import { formatMutationError } from '../../../../api/errors';
 import type { NewWorkComment, WorkItemDetail } from '../../../../api/clients/work/items';
 import { Section } from '../../taskDetailParts';
@@ -184,27 +185,16 @@ export const WorkComments: React.FC<WorkCommentsProps> = ({ detail, people }) =>
         </ol>
       )}
 
-      {fetchError && (
-        <p role="alert" className="cal-tone-red mt-2 rounded-md bg-[var(--ce-bg)] px-2.5 py-2 text-xs text-[var(--ce-text)]">
-          {formatMutationError(fetchError)}
-        </p>
-      )}
-      {commentsQuery.hasNextPage && (
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          disabled={commentsQuery.isFetchingNextPage}
-          onClick={() => void commentsQuery.fetchNextPage()}
-          className="mt-2 max-md:h-11"
-        >
-          {commentsQuery.isFetchingNextPage
-            ? 'Loading comments…'
-            : commentsQuery.isFetchNextPageError
-              ? 'Retry loading comments'
-              : 'Load more comments'}
-        </Button>
-      )}
+      <LoadMoreFooter
+        hasNextPage={Boolean(commentsQuery.hasNextPage)}
+        loadingMore={commentsQuery.isFetchingNextPage}
+        error={fetchError}
+        errorMessage={fetchError ? formatMutationError(fetchError) : undefined}
+        loadMoreLabel="Load more comments"
+        loadingLabel="Loading comments…"
+        onLoadMore={() => void commentsQuery.fetchNextPage()}
+        className="mt-2 pt-0"
+      />
 
       {error && (
         <p role="alert" className="cal-tone-red mt-2 rounded-md bg-[var(--ce-bg)] px-2.5 py-2 text-xs text-[var(--ce-text)]">

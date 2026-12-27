@@ -3,6 +3,7 @@ import { useMutation } from '@tanstack/react-query';
 import { Button } from '../../../../components/ui/button';
 import { Checkbox } from '../../../../components/ui/checkbox';
 import { Dialog, DialogContent } from '../../../../components/ui/dialog';
+import { LoadMoreFooter } from '../../../../components/ui/LoadMoreFooter';
 import { formatMutationError } from '../../../../api/errors';
 import type {
   NewWorkItem,
@@ -42,9 +43,11 @@ export interface CreateWorkDialogProps {
   items: readonly WorkItemSummary[];
   hasMoreProjects: boolean;
   loadingMoreProjects: boolean;
+  projectsLoadMoreError?: unknown;
   onLoadMoreProjects: () => void;
   hasMoreProducts: boolean;
   loadingMoreProducts: boolean;
+  productsLoadMoreError?: unknown;
   onLoadMoreProducts: () => void;
   onCreated: (detail: WorkItemDetail) => void;
 }
@@ -61,9 +64,11 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
   items,
   hasMoreProjects,
   loadingMoreProjects,
+  projectsLoadMoreError,
   onLoadMoreProjects,
   hasMoreProducts,
   loadingMoreProducts,
+  productsLoadMoreError,
   onLoadMoreProducts,
   onCreated,
 }) => {
@@ -232,34 +237,36 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
                   ))}
                 </select>
               </label>
-              <label className={labelClass}>
-                <span>Project</span>
-                <select
-                  value={draft.projectId}
-                  onChange={(event) => changeProject(event.target.value)}
-                  className={inputClass}
-                >
-                  <option value="">No project</option>
-                  {draft.projectId && !projectInList && (
-                    <option value={draft.projectId}>Current project</option>
-                  )}
-                  {activeProjects.map((project) => (
-                    <option key={project.id} value={project.id}>
-                      {project.name}
-                    </option>
-                  ))}
-                </select>
-                {hasMoreProjects && (
-                  <button
-                    type="button"
-                    onClick={onLoadMoreProjects}
-                    disabled={loadingMoreProjects}
-                    className="text-left text-[11px] font-medium text-link hover:underline disabled:opacity-50 cursor-pointer"
+              <div className="space-y-1">
+                <label className={labelClass}>
+                  <span>Project</span>
+                  <select
+                    value={draft.projectId}
+                    onChange={(event) => changeProject(event.target.value)}
+                    className={inputClass}
                   >
-                    {loadingMoreProjects ? 'Loading projects…' : 'Load more projects'}
-                  </button>
-                )}
-              </label>
+                    <option value="">No project</option>
+                    {draft.projectId && !projectInList && (
+                      <option value={draft.projectId}>Current project</option>
+                    )}
+                    {activeProjects.map((project) => (
+                      <option key={project.id} value={project.id}>
+                        {project.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <LoadMoreFooter
+                  hasNextPage={hasMoreProjects}
+                  loadingMore={loadingMoreProjects}
+                  error={projectsLoadMoreError}
+                  errorMessage={projectsLoadMoreError ? formatMutationError(projectsLoadMoreError) : undefined}
+                  loadMoreLabel="Load more projects"
+                  loadingLabel="Loading projects…"
+                  onLoadMore={onLoadMoreProjects}
+                  className="pt-0"
+                />
+              </div>
               <label className={labelClass}>
                 <span>Parent</span>
                 <select
@@ -399,16 +406,16 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
                   </label>
                 ))}
               </div>
-              {hasMoreProducts && (
-                <button
-                  type="button"
-                  onClick={onLoadMoreProducts}
-                  disabled={loadingMoreProducts}
-                  className="text-left text-[11px] font-medium text-link hover:underline disabled:opacity-50 cursor-pointer"
-                >
-                  {loadingMoreProducts ? 'Loading products…' : 'Load more products'}
-                </button>
-              )}
+              <LoadMoreFooter
+                hasNextPage={hasMoreProducts}
+                loadingMore={loadingMoreProducts}
+                error={productsLoadMoreError}
+                errorMessage={productsLoadMoreError ? formatMutationError(productsLoadMoreError) : undefined}
+                loadMoreLabel="Load more products"
+                loadingLabel="Loading products…"
+                onLoadMore={onLoadMoreProducts}
+                className="pt-0"
+              />
             </fieldset>
             <WorkCustomFields
               typeKey={draft.typeKey}

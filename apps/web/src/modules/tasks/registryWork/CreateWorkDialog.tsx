@@ -1,10 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '../../../components/ui/button';
 import { Dialog, DialogContent } from '../../../components/ui/dialog';
+import { isTeamMember } from '../../../lib/permissions';
 import { WORKSPACE_TODAY_ISO } from '../../../lib/taskDates';
 import { nextWorkKey } from '../../../lib/workHierarchy';
 import { useAchilles } from '../../../store/AchillesContext';
 import type { TaskPriority, TaskStatus } from '../../../types/achilles';
+import { useGuestCollaboratorIds } from '../../chat/useGuestCollaboratorIds';
 import { MAX_DESCRIPTION_LENGTH } from '../workDetail/WorkDescriptionField';
 import { isContentEditableElement } from '../workDetail/editableFocus';
 import { DescriptionCharNotice, WorkMarkdownEditor } from '../workDetail/WorkMarkdownEditor';
@@ -36,21 +38,31 @@ export interface CreateWorkDialogProps {
 const PRIORITIES: TaskPriority[] = ['low', 'medium', 'high', 'urgent'];
 const STATUSES: TaskStatus[] = ['todo', 'in_progress', 'in_review', 'done'];
 
-function blankDraft(surface: WorkSurface, defaults: CreateWorkDefaults, actorId: string, customTypes: CustomWorkType[]): CreateDraft {
+function blankDraft(
+  surface: WorkSurface,
+  defaults: CreateWorkDefaults,
+  actorId: string,
+  customTypes: CustomWorkType[],
+  allowed: { isGuest: boolean; userIds: ReadonlySet<string>; teamIds: ReadonlySet<string> },
+): CreateDraft {
   const focus = surface.teams.focus;
   const focusProject = focus?.startsWith('project:') ? focus.slice(8) : '';
   const focusActive = surface.projects.some((p) => p.id === focusProject && p.status !== 'archived');
-  const typeNames = typeOptions(customTypes).map((option) => option.name);
+  const typeNames = typeOptions(customTypes)
+    .filter((option) => !allowed.isGuest || option.name !== 'Request')
+    .map((option) => option.name);
   const typeName =
     defaults.typeName && typeNames.includes(defaults.typeName) ? defaults.typeName : 'Task';
   const parent = defaults.parentId ? surface.items.find((item) => item.id === defaults.parentId) : undefined;
+  const teamId = defaults.teamId && allowed.teamIds.has(defaults.teamId) ? defaults.teamId : '';
+  const assigneeId = defaults.assigneeId && allowed.userIds.has(defaults.assigneeId) ? defaults.assigneeId : actorId;
   return {
     title: '',
     typeName,
     projectId: defaults.projectId !== undefined ? defaults.projectId : focusActive ? focusProject : '',
     parentId: defaults.parentId ?? '',
-    teamId: defaults.teamId ?? '',
-    assigneeId: defaults.assigneeId ?? actorId,
+    teamId,
+    assigneeId,
     priority: 'medium',
     status: 'todo',
     startDate: '',
@@ -78,13 +90,40 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
   onCreated,
 }) => {
   const { currentUser, users, teams, tasks, addTask, showToast } = useAchilles();
+  const guestCollaboratorIds = useGuestCollaboratorIds();
+  const isGuest = currentUser.orgRole === 'guest';
+  const visibleUsers = useMemo(
+    () =>
+      guestCollaboratorIds
+        ? users.filter((user) => user.id === currentUser.id || guestCollaboratorIds.has(user.id))
+        : users,
+    [users, currentUser.id, guestCollaboratorIds],
+  );
+  const visibleTeams = useMemo(
+    () => (isGuest ? teams.filter((team) => isTeamMember(currentUser.id, team)) : teams),
+    [teams, isGuest, currentUser.id],
+  );
   const { state: prefs } = useWorkPrefs();
   const demoImages = useDemoWorkImages();
   const notifier = useDemoWorkNotifier();
   const customTypes = prefs.customTypes;
+  const visibleTypeOptions = useMemo(
+    () => typeOptions(customTypes).filter((option) => !isGuest || option.name !== 'Request'),
+    [customTypes, isGuest],
+  );
+  const allowed = useMemo(
+    () => ({
+      isGuest,
+      userIds: new Set(visibleUsers.map((user) => user.id)),
+      teamIds: new Set(visibleTeams.map((team) => team.id)),
+    }),
+    [isGuest, visibleUsers, visibleTeams],
+  );
   const defaultsRef = useRef(defaults ?? {});
   defaultsRef.current = defaults ?? {};
-  const [draft, setDraft] = useState<CreateDraft>(() => blankDraft(surface, defaultsRef.current, currentUser.id, customTypes));
+  const [draft, setDraft] = useState<CreateDraft>(() =>
+    blankDraft(surface, defaultsRef.current, currentUser.id, customTypes, allowed),
+  );
   const [descriptionUploading, setDescriptionUploading] = useState(false);
   const [editorSession, setEditorSession] = useState(0);
   const [error, setError] = useState('');
@@ -99,13 +138,13 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
       createdRef.current = false;
       return;
     }
-    if (!open) return;
+    if (!open || prevOpen) return;
     createdRef.current = false;
-    setDraft(blankDraft(surface, defaultsRef.current, currentUser.id, customTypes));
+    setDraft(blankDraft(surface, defaultsRef.current, currentUser.id, customTypes, allowed));
     setDescriptionUploading(false);
     setEditorSession((n) => n + 1);
     setError('');
-  }, [open, surface, currentUser.id, customTypes, demoImages.cancelPending]);
+  }, [open, surface, currentUser.id, customTypes, allowed, demoImages.cancelPending]);
 
   const info = typeInfo(draft.typeName, customTypes);
   const kindShape = { issueType: info.issueType, workType: info.workType };
@@ -256,7 +295,7 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
               <label className={labelClass}>
                 <span>Type</span>
                 <select value={draft.typeName} onChange={(event) => changeType(event.target.value)} className={inputClass}>
-                  {typeOptions(customTypes).map((option) => (
+                  {visibleTypeOptions.map((option) => (
                     <option key={option.name} value={option.name}>
                       {option.name}
                     </option>
@@ -304,7 +343,7 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
                 <span>Team</span>
                 <select value={draft.teamId || '__none__'} onChange={(event) => set('teamId', event.target.value === '__none__' ? '' : event.target.value)} className={inputClass}>
                   <option value="__none__">No team</option>
-                  {teams.map((team) => (
+                  {visibleTeams.map((team) => (
                     <option key={team.id} value={team.id}>
                       {team.name}
                     </option>
@@ -314,7 +353,7 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
               <label className={labelClass}>
                 <span>Assignee</span>
                 <select value={draft.assigneeId} onChange={(event) => set('assigneeId', event.target.value)} className={inputClass}>
-                  {users.map((user) => (
+                  {visibleUsers.map((user) => (
                     <option key={user.id} value={user.id}>
                       {user.name}
                     </option>

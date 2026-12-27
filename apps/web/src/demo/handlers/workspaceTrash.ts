@@ -4,6 +4,7 @@ import { publishAssetTrashed } from '../accessRevokedEvents';
 import { assetRelation, spaceOf, toAssetResponse, viewedAsset } from '../workspaceAccess';
 import { decodeWorkspaceCursor, encodeWorkspaceCursor } from '../workspaceLists';
 import type { AssetRecord } from '../workspaceStore';
+import { getResourceExtras } from '../work/resources/state';
 import { type CallerContext, type RequestContext, resolveCaller } from './auth';
 
 /** The largest integer a JSON number holds exactly; an unconfigured quota clamps to it, as the server does. */
@@ -57,6 +58,13 @@ function purgeOne(
   ws.shareLinkUses = ws.shareLinkUses.filter((u) => !linkIds.has(u.linkId));
   ctx.store.docComments.dropAsset(asset.id);
   ctx.store.docVersions.dropAsset(asset.id);
+  const workState = ctx.store.work.get(asset.orgId);
+  if (workState) {
+    const contextDocs = getResourceExtras(workState).contextDocs;
+    for (const [docId, doc] of contextDocs) {
+      if (doc.assetId === asset.id) contextDocs.delete(docId);
+    }
+  }
   ws.assets.delete(asset.id);
   const after = ctx.store.workspaceFiles.storageFigures(ctx.store, asset.orgId);
   ctx.store.audit(caller.orgId, 'workspace.asset_purged', 'asset', asset.id, {

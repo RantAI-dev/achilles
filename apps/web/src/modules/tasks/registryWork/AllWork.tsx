@@ -310,17 +310,19 @@ export const AllWork: React.FC<WorkSurface> = (surface) => {
           {saved?.name ?? 'All Work'}
         </h1>
         <div className="flex flex-wrap items-center gap-1.5">
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            aria-label="New work type"
-            onClick={() => setDialog('type')}
-            className="max-md:h-11"
-          >
-            <Shapes className="h-3.5 w-3.5" />
-            <span className="max-sm:sr-only">New work type</span>
-          </Button>
+          {app.currentUser.orgRole !== 'guest' && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              aria-label="New work type"
+              onClick={() => setDialog('type')}
+              className="max-md:h-11"
+            >
+              <Shapes className="h-3.5 w-3.5" />
+              <span className="max-sm:sr-only">New work type</span>
+            </Button>
+          )}
           <Button type="button" size="sm" onClick={() => openCreate()} className="max-md:h-11">
             <Plus className="h-3.5 w-3.5" />
             New work

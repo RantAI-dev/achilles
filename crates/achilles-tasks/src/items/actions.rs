@@ -125,7 +125,9 @@ pub async fn move_item(
 
     let updated = sqlx::query(
         "UPDATE tasks
-         SET project_id = $3, team_id = $4, version = version + 1, updated_at = now()
+         SET project_id = $3, team_id = $4,
+             team_detached = CASE WHEN $4::uuid IS NOT NULL THEN false ELSE team_detached END,
+             version = version + 1, updated_at = now()
          WHERE org_id = $1 AND id = $2 AND version = $5",
     )
     .bind(caller.org_id)

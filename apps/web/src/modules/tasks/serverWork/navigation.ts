@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { useAchilles } from '../../../store/AchillesContext';
+import { resolveVisibleProjectScope } from '../../../store/resolveProjectScope';
 import { registerStoreReset } from '../../../store/resetRegistry';
 import { createFallbackQueryClient, useFeatureQueryClient } from '../../../api/queries/queryClients';
 import { useWorkScope, snapshotWorkNav, subscribeWorkNav, writeWorkNav } from '../workShell/workNavStore';
@@ -40,7 +41,16 @@ export function useServerNavigation() {
   const productId = focusKey?.startsWith('product:') ? focusKey.slice(8) : undefined;
 
   function setFocus(key: ContextKey | null) {
-    // The legacy project setter validates against the local prototype directory.
+    const nextProjectId = key?.startsWith('project:') ? key.slice(8) : null;
+    const nextScope = resolveVisibleProjectScope(
+      nextProjectId,
+      app.projects,
+      app.currentUser,
+      app.teams,
+    );
+    if (nextScope !== app.activeProjectScope) {
+      app.setActiveProjectScope(nextScope);
+    }
     updateFocus(key ? { scope, key } : null);
   }
 

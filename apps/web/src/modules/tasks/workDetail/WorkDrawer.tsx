@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import { X } from 'lucide-react';
 
 export interface WorkDrawerProps {
@@ -12,11 +12,24 @@ export interface WorkDrawerProps {
 }
 
 /** The details panel over the right side of a work list. Its parent must be positioned. */
-export const WorkDrawer: React.FC<WorkDrawerProps> = ({ label, project, itemKey, onClose, footer, children }) => (
-  <aside
-    aria-label={label}
-    className="flex min-h-0 w-full shrink-0 flex-col bg-background xl:absolute xl:inset-y-0 xl:right-0 xl:z-20 xl:w-[min(900px,calc(100%-180px))] xl:border-l xl:border-border xl:shadow-2xl"
-  >
+export const WorkDrawer: React.FC<WorkDrawerProps> = ({ label, project, itemKey, onClose, footer, children }) => {
+  const asideRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    // When switching items from inside the drawer (e.g. parent/child links), the old button unmounts
+    // and focus falls to body; keep keyboard focus in the new drawer without stealing it from a list.
+    if (document.activeElement === document.body) {
+      asideRef.current?.focus();
+    }
+  }, []);
+
+  return (
+    <aside
+      ref={asideRef}
+      tabIndex={-1}
+      aria-label={label}
+      className="flex min-h-0 w-full shrink-0 flex-col bg-background outline-none xl:absolute xl:inset-y-0 xl:right-0 xl:z-20 xl:w-[min(900px,calc(100%-180px))] xl:border-l xl:border-border xl:shadow-2xl"
+    >
     <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-5 md:px-6">
       <div className="flex min-w-0 flex-1 items-center gap-1.5 text-xs text-fg-3">
         {project && (
@@ -42,4 +55,5 @@ export const WorkDrawer: React.FC<WorkDrawerProps> = ({ label, project, itemKey,
     </div>
     {footer}
   </aside>
-);
+  );
+};

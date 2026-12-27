@@ -1,6 +1,7 @@
 //! Outcome metrics, progress evaluation (P04 / SYS-11), and append-only observations.
 use super::{
-    can_read_product, can_read_project, check_len, emit_event, goals::can_read_goal,
+    can_read_product, can_read_project, check_len, emit_event,
+    goals::{can_read_goal, require_goal_edit},
     non_empty_trimmed, parse_date_opt, parse_date_req, require_active_internal,
     require_product_contribute,
 };
@@ -242,6 +243,8 @@ pub(crate) async fn can_read_metric(
 }
 
 /// Recording is limited to active internal metric owners and the scope's lead or allowed manager.
+/// For key-result metrics, the metric owner, key result owner, goal owner, or org admin may record
+/// while the goal is open; the goal row is locked `FOR UPDATE` so a concurrent close cannot race.
 async fn require_observation_writer(
     conn: &mut PgConnection,
     caller: &Caller,
@@ -249,6 +252,33 @@ async fn require_observation_writer(
 ) -> Result<()> {
     if caller.is_guest() {
         return Err(denied());
+    }
+    if let Some(key_result_id) = metric.key_result_id {
+        let row: Option<(Uuid, Uuid, String)> = sqlx::query_as(
+            "SELECT kr.owner_id, g.owner_id, g.status
+             FROM key_results kr
+             JOIN goals g ON g.org_id=kr.org_id AND g.id=kr.goal_id
+             WHERE kr.org_id=$1 AND kr.id=$2
+             FOR UPDATE OF g",
+        )
+        .bind(caller.org_id)
+        .bind(key_result_id)
+        .fetch_optional(&mut *conn)
+        .await
+        .map_err(db)?;
+        let (kr_owner, goal_owner, goal_status) = row.ok_or_else(missing)?;
+        let is_metric_owner = metric.owner_id == caller.user_id.to_string();
+        if !is_metric_owner
+            && kr_owner != caller.user_id
+            && goal_owner != caller.user_id
+            && !caller.is_org_admin()
+        {
+            return Err(denied());
+        }
+        if goal_status == "closed" {
+            return Err(conflict());
+        }
+        return Ok(());
     }
     if metric.owner_id != caller.user_id.to_string() {
         if let Some(project_id) = metric.project_id {
@@ -293,22 +323,6 @@ async fn require_observation_writer(
             if !is_manager {
                 return Err(denied());
             }
-        } else if let Some(key_result_id) = metric.key_result_id {
-            let row: Option<(Uuid, Uuid)> = sqlx::query_as(
-                "SELECT kr.owner_id, g.owner_id FROM key_results kr
-                 JOIN goals g ON g.org_id=kr.org_id AND g.id=kr.goal_id
-                 WHERE kr.org_id=$1 AND kr.id=$2",
-            )
-            .bind(caller.org_id)
-            .bind(key_result_id)
-            .fetch_optional(&mut *conn)
-            .await
-            .map_err(db)?;
-            let (kr_owner, goal_owner) = row.ok_or_else(missing)?;
-            if kr_owner != caller.user_id && goal_owner != caller.user_id && !caller.is_org_admin()
-            {
-                return Err(denied());
-            }
         } else {
             return Err(denied());
         }
@@ -350,10 +364,16 @@ async fn hydrate_metric(
     row: MetricRow,
 ) -> Result<MetricDetail> {
     let latest: Option<(f64, String)> = sqlx::query_as(
-        "SELECT value, to_char(observed_on,'YYYY-MM-DD') \
-         FROM metric_observations \
-         WHERE org_id=$1 AND metric_id=$2 \
-         ORDER BY observed_on DESC, recorded_at DESC, id DESC LIMIT 1",
+        "SELECT o.value, to_char(o.observed_on,'YYYY-MM-DD')
+         FROM metric_observations o
+         WHERE o.org_id=$1 AND o.metric_id=$2
+           AND NOT EXISTS (
+               SELECT 1 FROM metric_observations newer
+               WHERE newer.org_id = o.org_id
+                 AND newer.metric_id = o.metric_id
+                 AND newer.supersedes_id = o.id
+           )
+         ORDER BY o.observed_on DESC, o.recorded_at DESC, o.id DESC LIMIT 1",
     )
     .bind(org_id)
     .bind(row.id)
@@ -609,9 +629,7 @@ pub async fn create_metric(
                 .await
                 .map_err(db)?
                 .ok_or_else(missing)?;
-        if !can_read_goal(&mut tx, caller, goal_id).await? {
-            return Err(missing());
-        }
+        let _ = require_goal_edit(&mut tx, caller, goal_id).await?;
     }
 
     let receipt = Receipt::new(caller, "/metrics", key, &input)?;

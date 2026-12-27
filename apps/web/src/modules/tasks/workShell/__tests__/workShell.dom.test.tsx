@@ -403,4 +403,64 @@ describe('Work permissions and focus filtering', () => {
     expect(await screen.findByRole('heading', { name: 'Work item unavailable' })).toBeTruthy();
     expect(screen.getByText(/no longer accessible/i)).toBeTruthy();
   }, 20000);
+
+  it('syncs project and product focus with activeProjectScope, truthful titles, and Edit project in demo mode', async () => {
+    mount('/tasks?view=all');
+    await ready();
+    const trigger = screen.getByRole('button', { name: 'All products & projects' });
+    expect(trigger.getAttribute('title')).toContain('Workspace, Copilot & Search by project');
+
+    // Focus a project: activeProjectScope updates and Edit project calls openEditProjectDialog.
+    fireEvent.click(trigger);
+    expect(await screen.findByRole('button', { name: `Edit ${Q4L.name}` })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: `Focus on ${Q4L.name}` }));
+    await waitFor(() => expect(app.activeProjectScope).toBe(Q4L.id));
+    expect(screen.getByRole('button', { name: Q4L.name }).getAttribute('title')).toContain('Workspace');
+
+    // Create and focus a product: activeProjectScope clears and title does not claim Workspace/Copilot/Search.
+    fireEvent.click(screen.getByRole('button', { name: Q4L.name }));
+    fireEvent.click(await screen.findByRole('button', { name: 'New product' }));
+    const productDialog = await screen.findByRole('dialog');
+    fireEvent.change(within(productDialog).getByLabelText('Product name'), { target: { value: 'Suite One' } });
+    fireEvent.click(within(productDialog).getByRole('button', { name: 'Create product' }));
+    await waitFor(() => expect(app.activeProjectScope).toBeNull());
+    const productTrigger = await screen.findByRole('button', { name: 'Suite One' });
+    expect(productTrigger.getAttribute('title')).not.toMatch(/Workspace|Copilot|Search/);
+
+    // Edit project action opens the edit project dialog state.
+    fireEvent.click(productTrigger);
+    fireEvent.click(await screen.findByRole('button', { name: `Edit ${Q4L.name}` }));
+    await waitFor(() => {
+      expect(app.projectDialogState.open).toBe(true);
+      expect(app.projectDialogState.mode).toBe('edit');
+      expect(app.projectDialogState.projectId).toBe(Q4L.id);
+    });
+  }, 30000);
+
+  it('keeps unsent comments isolated per item and preserves the active tab when switching items', async () => {
+    mount(`/tasks?project=${Q4L.id}&tab=work`);
+    await ready();
+    const projectTasks = app.tasks.filter((t) => t.projectId === Q4L.id && t.issueType !== 'epic');
+    expect(projectTasks.length).toBeGreaterThanOrEqual(2);
+    const [first, second] = projectTasks;
+
+    fireEvent.click(await screen.findByRole('button', { name: first.title }));
+    const firstAside = await screen.findByRole('complementary', { name: `${first.key} details` });
+    const firstComment = within(firstAside).getByLabelText('Comment') as HTMLTextAreaElement;
+    fireEvent.change(firstComment, { target: { value: 'Draft only for first item' } });
+    expect(firstComment.value).toBe('Draft only for first item');
+
+    // Switch to second item: unsent comment must not carry over, and the Work tab stays open.
+    fireEvent.click(screen.getByRole('button', { name: second.title }));
+    const secondAside = await screen.findByRole('complementary', { name: `${second.key} details` });
+    expect((within(secondAside).getByLabelText('Comment') as HTMLTextAreaElement).value).toBe('');
+    expect(screen.getByRole('tab', { name: 'Work' }).getAttribute('aria-selected')).toBe('true');
+
+    // Return to first item: its own unsent draft is still intact.
+    fireEvent.click(screen.getByRole('button', { name: first.title }));
+    const returnedAside = await screen.findByRole('complementary', { name: `${first.key} details` });
+    expect((within(returnedAside).getByLabelText('Comment') as HTMLTextAreaElement).value).toBe(
+      'Draft only for first item',
+    );
+  }, 30000);
 });

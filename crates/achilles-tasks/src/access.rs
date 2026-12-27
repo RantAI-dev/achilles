@@ -104,7 +104,7 @@ pub fn item_read_for(org: &str, user: &str, is_admin: &str, is_guest: &str) -> S
     format!(
         "((w.project_id IS NULL AND (w.assignee_id IS NOT DISTINCT FROM {user} OR w.reporter_id={user} OR ({is_admin})
         OR (NOT ({is_guest}) AND EXISTS(SELECT 1 FROM teams owned WHERE owned.org_id={org} AND owned.id=w.team_id AND owned.lead_id={user}))
-        OR (w.team_id IS NULL AND w.category='triage' AND NOT ({is_guest})
+        OR (w.team_id IS NULL AND NOT w.team_detached AND w.category='triage' AND NOT ({is_guest})
         AND EXISTS(SELECT 1 FROM teams q WHERE q.org_id={org} AND q.lead_id={user}))))
        OR EXISTS(SELECT 1 FROM task_projects p WHERE p.org_id={org} AND p.id=w.project_id AND {proj}))"
     )

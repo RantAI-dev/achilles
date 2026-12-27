@@ -286,3 +286,8 @@ required-features = ["pg-tests"]
 [[test]]
 name = "work_essentials_pg"
 required-features = ["pg-tests"]
+
+# PR 507 Work code-review fixes against real PostgreSQL and the booted HTTP router.
+[[test]]
+name = "work_review_fixes_pg"
+required-features = ["pg-tests"]

@@ -252,13 +252,16 @@ pub(crate) async fn validate_team_for_owner(
     c: &Caller,
     team_id: Uuid,
 ) -> Result<()> {
-    let leader: Uuid = sqlx::query_scalar("SELECT lead_id FROM teams WHERE org_id=$1 AND id=$2")
-        .bind(c.org_id)
-        .bind(team_id)
-        .fetch_optional(&mut *conn)
-        .await
-        .map_err(db)?
-        .ok_or_else(missing)?;
+    // Lock the target team FOR KEY SHARE before locking task_projects so concurrent
+    // team deletion (teams -> task_projects) cannot deadlock.
+    let leader: Uuid =
+        sqlx::query_scalar("SELECT lead_id FROM teams WHERE org_id=$1 AND id=$2 FOR KEY SHARE")
+            .bind(c.org_id)
+            .bind(team_id)
+            .fetch_optional(&mut *conn)
+            .await
+            .map_err(db)?
+            .ok_or_else(missing)?;
     if leader != c.user_id && !c.is_org_admin() {
         return Err(denied());
     }

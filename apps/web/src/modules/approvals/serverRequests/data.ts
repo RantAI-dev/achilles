@@ -10,6 +10,7 @@ import { useSession } from '../../../auth/SessionContext';
 import { useAchilles } from '../../../store/AchillesContext';
 import { useWorkQueryClient } from '../../tasks/serverWork/navigation';
 import { collectWorkPages } from '../../tasks/serverWork/pages';
+import { isRefusedRequestError } from './errors';
 import type { ActorInfo } from './permissions';
 
 export function useServerRequestActor(): ActorInfo {
@@ -134,6 +135,7 @@ export interface RequestListState {
   isLoading: boolean;
   isError: boolean;
   error: unknown;
+  nextPageError: unknown;
   hasNextPage: boolean;
   isFetchingNextPage: boolean;
   fetchNextPage: () => void;
@@ -177,11 +179,17 @@ export function useRequestList(
     return rows;
   }, [query.data]);
 
+  const refused = query.isError && isRefusedRequestError(query.error);
+  const nextPageError =
+    query.isFetchNextPageError && !refused && requests.length > 0 ? query.error : null;
+  const listError = query.isError && !nextPageError;
+
   return {
-    requests: query.isError ? [] : requests,
+    requests: listError ? [] : requests,
     isLoading: query.isLoading,
-    isError: query.isError,
+    isError: listError,
     error: query.error,
+    nextPageError,
     hasNextPage: Boolean(query.hasNextPage),
     isFetchingNextPage: query.isFetchingNextPage,
     fetchNextPage: () => { void query.fetchNextPage(); },

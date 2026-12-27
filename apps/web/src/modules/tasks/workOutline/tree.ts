@@ -1,8 +1,11 @@
+import { countDeliverableProgress } from '../deliverableProgress';
+
 /** The tree behind every work outline: epics, their items, and the items below those. */
 export interface OutlineSource {
   id: string;
   parentId?: string | null;
   isEpic: boolean;
+  active?: boolean;
   done: boolean;
 }
 
@@ -108,11 +111,5 @@ export function startsFolded(item: OutlineSource): boolean {
 
 /** Counts deliverables: work that is not an epic and does not sit below another item. */
 export function outlineProgress(items: readonly OutlineSource[]): { done: number; total: number } {
-  const byId = new Map(items.map((item) => [item.id, item]));
-  const units = items.filter((item) => {
-    if (item.isEpic) return false;
-    const parent = item.parentId ? byId.get(item.parentId) : undefined;
-    return !parent || parent.isEpic;
-  });
-  return { done: units.filter((item) => item.done).length, total: units.length };
+  return countDeliverableProgress(items);
 }

@@ -326,14 +326,16 @@ pub async fn feature_checked(
 }
 
 pub async fn team_exists(conn: &mut PgConnection, org_id: Uuid, team_id: Uuid) -> Result<()> {
-    let exists: bool =
-        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM teams WHERE org_id = $1 AND id = $2)")
+    // Lock the target team FOR KEY SHARE before any task row lock so concurrent
+    // team deletion (which locks teams FOR UPDATE then tasks) cannot deadlock.
+    let exists: Option<i32> =
+        sqlx::query_scalar("SELECT 1 FROM teams WHERE org_id = $1 AND id = $2 FOR KEY SHARE")
             .bind(org_id)
             .bind(team_id)
-            .fetch_one(conn)
+            .fetch_optional(conn)
             .await
             .map_err(db)?;
-    if !exists {
+    if exists.is_none() {
         return Err(missing());
     }
     Ok(())

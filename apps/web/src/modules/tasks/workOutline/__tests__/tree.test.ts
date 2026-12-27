@@ -50,8 +50,18 @@ describe('work outline tree', () => {
     expect(foldableItems(nodes).map((row) => row.id)).toEqual(['done', 'live']);
   });
 
-  it('counts deliverables, not epics or child work', () => {
+  it('counts deliverables, not epics or child work, and requires no open child to count as done', () => {
     const items = [epic('epic'), item('a', 'epic', { done: true }), item('a1', 'a', { done: true }), item('b')];
     expect(outlineProgress(items)).toEqual({ done: 1, total: 2 });
+
+    // A done deliverable with an open active child does not count as done.
+    const withOpenChild = [
+      epic('epic'),
+      item('a', 'epic', { done: true }),
+      item('a1', 'a', { done: false }),
+      item('b', 'epic', { done: true }),
+      item('b1', 'b', { done: false, active: false }),
+    ];
+    expect(outlineProgress(withOpenChild)).toEqual({ done: 1, total: 2 });
   });
 });

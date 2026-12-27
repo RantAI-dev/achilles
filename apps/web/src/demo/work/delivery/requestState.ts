@@ -188,7 +188,7 @@ export function canReadRequest(
   if (d.acl.admin || steps.some((step) => step.approverId === userId)) return true;
   if (row.destinationTeamId !== null) {
     if (isTeamMemberOrLead(d, row.destinationTeamId, userId)) return true;
-  } else if (leadsAnyTeam(d, userId)) {
+  } else if (!d.state.teamDetachedRequests.has(row.id) && leadsAnyTeam(d, userId)) {
     return true;
   }
   return steps.some(
@@ -212,7 +212,7 @@ export function canTriageRequest(
       d.acl.admin || isTeamLead(d, row.destinationTeamId, d.caller.userId)
     );
   }
-  return d.acl.admin || leadsAnyTeam(d, d.caller.userId);
+  return d.acl.admin || (!d.state.teamDetachedRequests.has(row.id) && leadsAnyTeam(d, d.caller.userId));
 }
 
 export function canDecideStep(
@@ -230,7 +230,7 @@ export function canDecideStep(
       d.acl.admin || isTeamLead(d, step.teamId, d.caller.userId)
     );
   }
-  return canTriageRequest(d, row, steps);
+  return d.acl.admin;
 }
 
 export function canFulfillRequest(
@@ -252,7 +252,7 @@ export function canFulfillRequest(
   ) {
     return true;
   }
-  return row.destinationTeamId === null && leadsAnyTeam(d, d.caller.userId);
+  return row.destinationTeamId === null && !d.state.teamDetachedRequests.has(row.id) && leadsAnyTeam(d, d.caller.userId);
 }
 
 export function requireReadRequest(
@@ -280,7 +280,7 @@ export function requireTriageRequest(
       ? null
       : denied(d.ctx);
   }
-  return d.acl.admin || leadsAnyTeam(d, d.caller.userId) ? null : denied(d.ctx);
+  return d.acl.admin || (!d.state.teamDetachedRequests.has(row.id) && leadsAnyTeam(d, d.caller.userId)) ? null : denied(d.ctx);
 }
 
 export function requireDecideStep(
@@ -303,7 +303,7 @@ export function requireDecideStep(
       ? null
       : denied(d.ctx);
   }
-  return requireTriageRequest(d, row, steps);
+  return d.acl.admin ? null : denied(d.ctx);
 }
 
 export function requireFulfillRequest(
@@ -326,7 +326,7 @@ export function requireFulfillRequest(
   ) {
     return null;
   }
-  return row.destinationTeamId === null && leadsAnyTeam(d, d.caller.userId) ? null : denied(d.ctx);
+  return row.destinationTeamId === null && !d.state.teamDetachedRequests.has(row.id) && leadsAnyTeam(d, d.caller.userId) ? null : denied(d.ctx);
 }
 
 export function validateAssigneeForTarget(

@@ -221,6 +221,27 @@ pub async fn create_item_approval(
         return Err(invalid("/expectedVersion"));
     }
 
+    // Lock the source item's team FOR KEY SHARE before locking the task row so inserting
+    // work_requests with destination_team_id cannot deadlock against concurrent team deletion.
+    let pre_team: Option<Uuid> =
+        sqlx::query_scalar("SELECT team_id FROM tasks WHERE org_id = $1 AND id = $2")
+            .bind(caller.org_id)
+            .bind(item_id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(db)?
+            .flatten();
+    if let Some(tid) = pre_team {
+        let _ = sqlx::query_scalar::<_, i32>(
+            "SELECT 1 FROM teams WHERE org_id = $1 AND id = $2 FOR KEY SHARE",
+        )
+        .bind(caller.org_id)
+        .bind(tid)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(db)?;
+    }
+
     let source: ItemApprovalSource = sqlx::query_as(
         "SELECT version, type_key, project_id, team_id, priority, title, description, key, is_archived
          FROM tasks WHERE org_id = $1 AND id = $2 FOR UPDATE",
@@ -598,6 +619,17 @@ struct StepStateRow {
     reason: Option<String>,
 }
 
+fn sync_links_sql() -> String {
+    format!(
+        "SELECT id, item_id, revision, status, decided_by,
+                to_char(decided_at AT TIME ZONE 'UTC', '{TS_FMT}') AS decided_at, reason,
+                request_step_id
+         FROM work_approval_links
+         WHERE org_id = $1 AND request_id = $2
+         ORDER BY id"
+    )
+}
+
 /// Applies the authoritative decision transaction to linked item projections. Stale revisions
 /// never update any link or item.
 pub(crate) async fn sync_request_decision(
@@ -617,19 +649,13 @@ pub(crate) async fn sync_request_decision(
     let Some(request) = request else {
         return Ok(());
     };
-    let links: Vec<LinkStateRow> = sqlx::query_as(
-        "SELECT id, item_id, revision, status, decided_by,
-                to_char(decided_at AT TIME ZONE 'UTC', '{TS_FMT}') AS decided_at, reason,
-                request_step_id
-         FROM work_approval_links
-         WHERE org_id = $1 AND request_id = $2
-         ORDER BY id",
-    )
-    .bind(caller.org_id)
-    .bind(request_id)
-    .fetch_all(&mut *conn)
-    .await
-    .map_err(db)?;
+    let links_sql = sync_links_sql();
+    let links: Vec<LinkStateRow> = sqlx::query_as(AssertSqlSafe(links_sql.as_str()))
+        .bind(caller.org_id)
+        .bind(request_id)
+        .fetch_all(&mut *conn)
+        .await
+        .map_err(db)?;
     let target = projection_status(&request.decision_status);
     for link in links {
         // Never let a decision from another revision move this projection.
@@ -756,4 +782,19 @@ pub(crate) async fn sync_request_resubmission(
         .await?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{TS_FMT, sync_links_sql};
+
+    #[test]
+    fn sync_links_query_formats_timestamp_pattern() {
+        let sql = sync_links_sql();
+        assert!(
+            !sql.contains("{TS_FMT}"),
+            "query must interpolate TS_FMT instead of passing a literal placeholder"
+        );
+        assert!(sql.contains(TS_FMT));
+    }
 }

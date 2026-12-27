@@ -6,6 +6,7 @@ use achilles_core::error::{ApiError, FieldError};
 use achilles_core::error_codes::ErrorCode;
 use achilles_core::team_events::TeamEventsError;
 use achilles_core::team_space::TeamSpaceError;
+use achilles_core::team_work::TeamWorkError;
 use achilles_perm::PermError;
 use thiserror::Error;
 
@@ -59,6 +60,9 @@ pub enum ContactsError {
     /// The team's Workspace Space provisioner failed; the cause is for the server log only.
     #[error("team space provisioning failed: {0}")]
     TeamSpace(#[from] TeamSpaceError),
+    /// Detaching or validating Work references for a team delete failed.
+    #[error("team work detach failed: {0}")]
+    TeamWork(#[from] TeamWorkError),
     /// The cause is for the server log only.
     #[error("database error: {0}")]
     Database(#[from] sqlx::Error),
@@ -122,6 +126,19 @@ impl From<ContactsError> for ApiError {
                 } else {
                     api
                 }
+            }
+            ContactsError::TeamWork(TeamWorkError::InUse) => {
+                Self::new(ErrorCode::TeamHasOpenRequests)
+            }
+            ContactsError::TeamWork(cause @ TeamWorkError::Failed { .. }) => {
+                let retryable = matches!(
+                    cause,
+                    TeamWorkError::Failed {
+                        is_retryable: true,
+                        ..
+                    }
+                );
+                storage_error(retryable, cause)
             }
             ContactsError::Database(cause) => {
                 storage_error(achilles_db::is_retryable_error(&cause), cause)
@@ -291,5 +308,29 @@ mod tests {
         assert_eq!(hook_api.code(), ErrorCode::Internal);
         assert_eq!(hook_api.status(), 500);
         assert!(!hook_api.public_message().contains("secret_pair_detail"));
+    }
+
+    #[test]
+    fn team_work_detach_errors_map_conflict_retryable_and_internal() {
+        let in_use = ApiError::from(ContactsError::TeamWork(TeamWorkError::InUse));
+        assert_eq!(in_use.status(), 409);
+        assert_eq!(in_use.code(), ErrorCode::TeamHasOpenRequests);
+
+        let retryable = ApiError::from(ContactsError::TeamWork(TeamWorkError::Failed {
+            message: "deadlock".to_owned(),
+            is_retryable: true,
+        }));
+        assert_eq!(retryable.status(), 503);
+        assert_eq!(retryable.code(), ErrorCode::Unavailable);
+        assert_eq!(retryable.retry_after(), Some(5));
+        assert!(!retryable.public_message().contains("deadlock"));
+
+        let internal = ApiError::from(ContactsError::TeamWork(TeamWorkError::Failed {
+            message: "sql_secret_detail".to_owned(),
+            is_retryable: false,
+        }));
+        assert_eq!(internal.status(), 500);
+        assert_eq!(internal.code(), ErrorCode::Internal);
+        assert!(!internal.public_message().contains("sql_secret_detail"));
     }
 }

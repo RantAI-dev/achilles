@@ -9,23 +9,25 @@ import {
   Lock,
   Plus,
   Search,
+  Settings,
   X,
 } from 'lucide-react';
 import { useAccess } from '../../api/AccessProvider';
 import { useAchilles } from '../../store/AchillesContext';
-import { canViewProject } from '../../lib/permissions';
+import { canManageProject, canViewProject } from '../../lib/permissions';
 import type { ModuleId } from '../../types/achilles';
 import type { WorkDestination } from '../../modules/tasks/workSurface';
 import { NewProjectDialog } from '../../modules/tasks/deliveryWork/ui/NewProjectDialog';
 import { ServerCreateContext } from '../../modules/tasks/serverWork/ServerCreateContext';
+import { canManageProjectCandidate } from '../../modules/tasks/serverWork/contexts/identity';
 import { useServerPicker } from '../../modules/tasks/serverWork/useServerPicker';
+import { useWorkFocusSetter } from '../../modules/tasks/useWorkFocus';
 import { useWorkNavigation } from '../../modules/tasks/workShell/workNavStore';
 import { useWorkSurface } from '../../modules/tasks/workShell/useWorkSurface';
 import { useWorkTeams } from '../../modules/tasks/workTeams/useWorkTeams';
 import { Button } from '../ui/button';
 import { Dialog, DialogContent } from '../ui/dialog';
-
-const SCOPED_MODULES: ModuleId[] = ['home', 'workspace', 'tasks', 'approvals'];
+import { buildScopeTriggerTitle, isScopeAppliedToModule } from './projectScopeText';
 
 export const MODULE_TITLES: Record<ModuleId, string> = {
   home: 'Home',
@@ -48,12 +50,14 @@ interface PickerRow {
   name: string;
   private?: boolean;
   color?: string;
+  canEdit?: boolean;
 }
 
 export const ProjectScopeMenu: React.FC = () => {
   const app = useAchilles();
   const access = useAccess();
-  const { activeModule, currentUser, teams: orgTeams, projects, setActiveProjectScope } = app;
+  const { activeModule, currentUser, teams: orgTeams, projects } = app;
+  const { setFocus } = useWorkFocusSetter();
   const workDemo = access.canAccess('tasks') && access.route('tasks') === 'demo';
   const accessTeams = useWorkTeams();
   const localNav = useWorkNavigation();
@@ -68,7 +72,6 @@ export const ProjectScopeMenu: React.FC = () => {
   const [productError, setProductError] = useState('');
   const [projectOpen, setProjectOpen] = useState(false);
 
-  const isScopeAppliedModule = SCOPED_MODULES.includes(activeModule);
   const viewableProjects = useMemo(
     () =>
       projects.filter(
@@ -99,13 +102,24 @@ export const ProjectScopeMenu: React.FC = () => {
           name: project.name,
           private: project.visibility === 'private',
           color: project.color,
+          canEdit: canManageProject(currentUser, project, orgTeams),
         }))
         .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id)),
-    [viewableProjects],
+    [viewableProjects, currentUser, orgTeams],
   );
+  const serverProjects = useMemo<PickerRow[]>(() => {
+    const byId = new Map(server.projectRecords.map((record) => [record.id, record]));
+    return server.projects.map((row) => {
+      const record = byId.get(row.id);
+      return {
+        ...row,
+        canEdit: Boolean(record && canManageProjectCandidate(currentUser, record, orgTeams)),
+      };
+    });
+  }, [server.projects, server.projectRecords, currentUser, orgTeams]);
 
   const productRows = server.enabled ? server.products : localProducts;
-  const projectRows = server.enabled ? server.projects : localProjects;
+  const projectRows = server.enabled ? serverProjects : localProjects;
   const duplicateNames = useMemo(() => {
     const counts = new Map<string, number>();
     for (const row of [...productRows, ...projectRows]) {
@@ -126,6 +140,23 @@ export const ProjectScopeMenu: React.FC = () => {
     ? [...productRows, ...projectRows].find((row) => `${row.kind}:${row.id}` === focus)
     : undefined;
   const focusLabel = focusRow?.name ?? (focus ? 'Current focus' : 'All products & projects');
+  const focusKind =
+    focusRow?.kind ??
+    (focus?.startsWith('product:') ? 'product' : focus?.startsWith('project:') ? 'project' : null);
+  const isScopeAppliedModule = isScopeAppliedToModule(activeModule, {
+    serverEnabled: server.enabled,
+    access,
+    isGuest: currentUser.orgRole === 'guest',
+    focusKind,
+  });
+  const triggerTitle = buildScopeTriggerTitle({
+    serverEnabled: server.enabled,
+    access,
+    isGuest: currentUser.orgRole === 'guest',
+    hasProducts: server.enabled || (workDemo && accessTeams.enabled),
+    focusKind,
+    focusLabel,
+  });
 
   const filteredProducts = productRows.filter((row) =>
     `${row.name} ${row.id}`.toLowerCase().includes(query.trim().toLowerCase()),
@@ -135,13 +166,7 @@ export const ProjectScopeMenu: React.FC = () => {
   );
 
   const applyFocus = (key: string | null) => {
-    if (server.enabled) {
-      server.nav.setFocus(key as `product:${string}` | `project:${string}` | null);
-    } else if (accessTeams.enabled) {
-      accessTeams.setFocus(key as `product:${string}` | `project:${string}` | null);
-    } else {
-      setActiveProjectScope(key?.startsWith('project:') ? key.slice('project:'.length) : null);
-    }
+    setFocus(key as `product:${string}` | `project:${string}` | null);
   };
 
   const selectFocus = (key: string | null) => {
@@ -181,6 +206,15 @@ export const ProjectScopeMenu: React.FC = () => {
   const clearFocus = () => {
     applyFocus(null);
     setOpen(false);
+  };
+
+  const editProject = (row: PickerRow) => {
+    setOpen(false);
+    if (server.enabled) {
+      server.nav.open({ kind: 'project', id: row.id, tab: 'settings' });
+    } else {
+      app.openEditProjectDialog(row.id);
+    }
   };
 
   const submitProduct = (event: React.FormEvent) => {
@@ -239,11 +273,7 @@ export const ProjectScopeMenu: React.FC = () => {
         }`}
       >
         <Popover.Trigger
-          title={
-            focus
-              ? `Focused on ${focusLabel} — click to switch`
-              : 'Filter Work, Home, Workspace, Requests, Copilot & Search by product or project'
-          }
+          title={triggerTitle}
           className={`h-full min-w-0 inline-flex items-center gap-1.5 text-[13.5px] font-medium transition-[transform,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer ${
             focus ? 'pl-2.5 pr-1.5 rounded-l-lg' : 'px-2.5 rounded-lg'
           }`}
@@ -356,6 +386,7 @@ export const ProjectScopeMenu: React.FC = () => {
                 duplicateNames={duplicateNames}
                 onSelect={(row) => selectFocus(`${row.kind}:${row.id}`)}
                 onOpen={(row) => focusAndOpen(`${row.kind}:${row.id}`)}
+                onEdit={editProject}
               />
             </div>
 
@@ -460,7 +491,8 @@ const PickerGroup: React.FC<{
   duplicateNames: Map<string, number>;
   onSelect: (row: PickerRow) => void;
   onOpen: (row: PickerRow) => void;
-}> = ({ label, count, canCreate, createLabel, onCreate, rows, selectedKey, duplicateNames, onSelect, onOpen }) => {
+  onEdit?: (row: PickerRow) => void;
+}> = ({ label, count, canCreate, createLabel, onCreate, rows, selectedKey, duplicateNames, onSelect, onOpen, onEdit }) => {
   const ambiguous = (row: PickerRow) =>
     row.kind === 'project' && (duplicateNames.get(row.name.trim().toLowerCase()) ?? 0) > 1;
   return (
@@ -520,12 +552,23 @@ const PickerGroup: React.FC<{
                   {row.private && <Lock className="h-3 w-3 shrink-0 text-muted-foreground" aria-hidden="true" />}
                   {selected && <Check className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true" />}
                 </button>
+                {row.canEdit && onEdit && (
+                  <button
+                    type="button"
+                    onClick={() => onEdit(row)}
+                    aria-label={`Edit ${row.name}`}
+                    title="Edit project"
+                    className="grid h-8 w-8 shrink-0 place-items-center rounded-md text-fg-3 opacity-70 transition-colors hover:bg-background hover:text-foreground hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 max-md:h-11 max-md:w-11 cursor-pointer"
+                  >
+                    <Settings className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => onOpen(row)}
                   aria-label={`Focus and open ${row.name}`}
                   title={`Focus and open ${row.name}`}
-                  className="grid h-7 w-7 shrink-0 place-items-center rounded-md text-fg-3 opacity-70 transition-colors hover:bg-background hover:text-foreground hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 max-md:h-11 max-md:w-11 cursor-pointer"
+                  className="grid h-8 w-8 shrink-0 place-items-center rounded-md text-fg-3 opacity-70 transition-colors hover:bg-background hover:text-foreground hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 max-md:h-11 max-md:w-11 cursor-pointer"
                 >
                   <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
                 </button>

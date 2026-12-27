@@ -475,6 +475,7 @@ export const WorkShell: React.FC<WorkShellProps> = ({ renderTeamPage }) => {
         <div className={`flex min-w-0 flex-1 flex-col overflow-hidden${inspectorOpen ? ' max-xl:hidden' : ''}`}>{renderMain()}</div>
         {inspectorOpen && !isPhone && (
           <WorkItemInspector
+            key={state.itemId ?? 'missing'}
             {...surface}
             item={selected}
             itemId={state.itemId}
@@ -485,6 +486,7 @@ export const WorkShell: React.FC<WorkShellProps> = ({ renderTeamPage }) => {
 
       {isPhone && inspectorOpen && (
         <WorkItemInspector
+          key={state.itemId ?? 'missing'}
           {...surface}
           item={selected}
           itemId={state.itemId}

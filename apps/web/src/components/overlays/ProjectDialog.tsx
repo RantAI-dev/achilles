@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Archive, Check, FolderKanban, Globe, Lock, RotateCcw, Users } from 'lucide-react';
 import { useAccess } from '../../api/AccessProvider';
 import { useAchilles } from '../../store/AchillesContext';
+import { useWorkFocusSetter } from '../../modules/tasks/useWorkFocus';
 import type { ProjectVisibility } from '../../types/achilles';
 import { canManageProject, isOrgAdmin, isTeamLead } from '../../lib/permissions';
 import { useWorkspaceSpaces } from '../../api/queries/useWorkspaceSpaces';
@@ -54,8 +55,8 @@ export const ProjectDialog: React.FC = () => {
     createProject,
     updateProject,
     activeProjectScope,
-    setActiveProjectScope,
   } = useAchilles();
+  const { setProjectScope } = useWorkFocusSetter();
   const { canAccess } = useAccess();
 
   const { open, mode, projectId } = projectDialogState;
@@ -203,7 +204,7 @@ export const ProjectDialog: React.FC = () => {
         description: description.trim(),
       });
       if (created && activeProjectScope === null) {
-        setActiveProjectScope(created.id);
+        setProjectScope(created.id);
       }
     }
     closeProjectDialog();

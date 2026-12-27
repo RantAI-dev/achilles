@@ -9,6 +9,7 @@ import { seedWorkspaceDataSource } from '../../../../demo/seedDataSource';
 import { AchillesProvider } from '../../../../store/AchillesContext';
 import { resetAllStores } from '../../../../store/resetRegistry';
 import { PersonalWorkDates, CalendarSource } from '../CalendarSource';
+import { ServerContextPage } from '../ServerContextPage';
 import { ServerAgenda, ServerDashboard, ServerDocs } from '../ServerHub';
 
 afterEach(() => resetAllStores());
@@ -105,4 +106,64 @@ it('opens a visible role from People in the live project roster', async () => {
   expect(screen.getByText('Marketing')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Open Price launch roster' }));
   await waitFor(() => expect(window.location.search).toBe('?project=p&tab=teams'));
+});
+
+it('hides link, pin and unlink document controls on active product docs for non-manager members', async () => {
+  const snapshot = seedWorkspaceDataSource.loadInitialSnapshot();
+  const member = snapshot.users.find((u) => u.orgRole === 'member')!;
+  const owner = snapshot.users.find((u) => u.id !== member.id)!;
+  const memberDataSource = {
+    ...seedWorkspaceDataSource,
+    loadInitialSnapshot: () => ({ ...snapshot, defaultUserId: member.id }),
+  };
+  const { runtime } = scriptedRuntime({
+    'GET /v1/products/prod-1': () => Response.json({
+      id: 'prod-1',
+      name: 'Achilles',
+      vision: '',
+      audience: '',
+      visibility: 'company',
+      ownerId: owner.id,
+      memberIds: [member.id],
+      version: 1,
+      isArchived: false,
+    }),
+    'GET /v1/work-contexts/product/prod-1/documents': () => Response.json({
+      data: [{
+        id: 'doc-1',
+        contextKind: 'product',
+        contextId: 'prod-1',
+        assetId: 'a-1',
+        revisionId: null,
+        pinned: false,
+        source: 'direct',
+        viaFeature: false,
+        isDirect: true,
+        featureId: null,
+        title: 'Product spec',
+        canPin: false,
+        canUnlink: false,
+        contextVersion: null,
+        createdAt: '2026-12-01T00:00:00.000Z',
+      }],
+      nextCursor: null,
+    }),
+  }, { migrated: ['tasks', 'workspace'] });
+  runtime.setCapabilities(['tasks', 'workspace']);
+  const noop = () => null;
+  render(
+    <RuntimeProvider runtime={runtime}>
+      <AccessProvider config={API_ONLY} capabilities={['tasks', 'workspace']} migrated={['tasks', 'workspace']}>
+        <AchillesProvider dataSource={memberDataSource}>
+          <ServerContextPage kind="product" id="prod-1" tab="docs" Contexts={noop} Delivery={noop} Catalog={noop}>
+            {null}
+          </ServerContextPage>
+        </AchillesProvider>
+      </AccessProvider>
+    </RuntimeProvider>,
+  );
+  expect(await screen.findByText('Product spec')).toBeTruthy();
+  expectAbsent(screen.queryByRole('button', { name: 'Link document' }));
+  expectAbsent(screen.queryByRole('button', { name: /Pin Product spec/ }));
+  expectAbsent(screen.queryByRole('button', { name: /Unlink Product spec/ }));
 });

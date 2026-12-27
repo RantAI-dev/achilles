@@ -7,8 +7,8 @@ use achilles_tasks::{
     Page, Result, missing, parse_id,
     resources::context_docs::{
         ContextDocumentRecord, ContextKind, NewContextDocument, PatchContextDocument,
-        get_context_document, link_context_document, list_context_documents, pin_context_document,
-        unlink_context_document,
+        can_manage_context_documents, get_context_document_for_write, link_context_document,
+        list_context_documents, pin_context_document, unlink_context_document,
     },
 };
 use axum::{
@@ -75,8 +75,9 @@ impl ContextDocumentResponse {
         record: ContextDocumentRecord,
         title: String,
         context_version: Option<i64>,
+        can_manage: bool,
     ) -> Self {
-        let can_mutate = record.is_direct;
+        let can_mutate = record.is_direct && can_manage;
         Self {
             id: record.id,
             context_kind: record.context_kind,
@@ -123,6 +124,7 @@ pub(super) async fn list_work_context_documents(
     let context_uuid = parse_id(&context_id, "contextId")?;
     let page = parse_page_query(&uri, &[])?;
     let records = list_context_documents(s.pool(), &c, kind, context_uuid).await?;
+    let can_manage = can_manage_context_documents(s.pool(), &c, kind, context_uuid).await?;
     let resolver = SourceResolver::new(&s, &c);
     let mut rows = Vec::new();
     for record in records {
@@ -136,6 +138,7 @@ pub(super) async fn list_work_context_documents(
             record,
             resolved.title,
             None,
+            can_manage,
         ));
     }
     rows.sort_by(|a, b| {
@@ -194,6 +197,7 @@ pub(super) async fn link_document(
             outcome.document,
             resolved.title,
             Some(outcome.context_version),
+            true,
         )),
     ))
 }
@@ -225,7 +229,8 @@ pub(super) async fn patch_document(
     let kind = ContextKind::parse(&kind_raw, "kind")?;
     let context_uuid = parse_id(&context_id, "contextId")?;
     let link_uuid = parse_id(&link_id, "linkId")?;
-    let existing = get_context_document(s.pool(), &c, kind, context_uuid, link_uuid).await?;
+    let existing =
+        get_context_document_for_write(s.pool(), &c, kind, context_uuid, link_uuid).await?;
     let asset_uuid = Uuid::parse_str(&existing.asset_id).map_err(|_| missing())?;
     let resolved = SourceResolver::new(&s, &c)
         .resolve_asset(asset_uuid)
@@ -237,6 +242,7 @@ pub(super) async fn patch_document(
         record,
         resolved.title,
         None,
+        true,
     )))
 }
 
@@ -265,12 +271,21 @@ pub(super) async fn delete_document(
     let kind = ContextKind::parse(&kind_raw, "kind")?;
     let context_uuid = parse_id(&context_id, "contextId")?;
     let link_uuid = parse_id(&link_id, "linkId")?;
-    let existing = get_context_document(s.pool(), &c, kind, context_uuid, link_uuid).await?;
+    let existing =
+        get_context_document_for_write(s.pool(), &c, kind, context_uuid, link_uuid).await?;
     let asset_uuid = Uuid::parse_str(&existing.asset_id).map_err(|_| missing())?;
-    let _ = SourceResolver::new(&s, &c)
+    let has_asset_access = SourceResolver::new(&s, &c)
         .resolve_asset(asset_uuid)
         .await
-        .ok_or_else(missing)?;
-    unlink_context_document(s.pool(), &c, kind, context_uuid, link_uuid).await?;
+        .is_some();
+    unlink_context_document(
+        s.pool(),
+        &c,
+        kind,
+        context_uuid,
+        link_uuid,
+        has_asset_access,
+    )
+    .await?;
     Ok(StatusCode::NO_CONTENT)
 }

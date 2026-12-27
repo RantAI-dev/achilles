@@ -1,11 +1,15 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { ArrowUpRight } from 'lucide-react';
+import { isTeamMember } from '../../../lib/permissions';
+import { useAchilles } from '../../../store/AchillesContext';
 import type { TaskItem, TaskProject, TaskSprint, TaskStatus, Team, UserProfile } from '../../../types/achilles';
+import { useGuestCollaboratorIds } from '../../chat/useGuestCollaboratorIds';
 import { Prop, Section } from '../taskDetailParts';
 import { detailAboutClass, detailSideClass, propInputClass, propListClass } from '../workDetail/detailStyles';
 import { MAX_DESCRIPTION_LENGTH, WorkDescriptionField } from '../workDetail/WorkDescriptionField';
 import { textareaClass } from './formStyles';
 import { useDemoWorkImages } from './useDemoWorkImages';
+import { LabelsInput } from './LabelsInput';
 import { PersonChip } from './Visuals';
 import type { CustomWorkType } from './types';
 import {
@@ -66,6 +70,20 @@ export const InspectorFields: React.FC<InspectorFieldsProps> = ({
   workflow,
   children,
 }) => {
+  const { currentUser } = useAchilles();
+  const guestCollaboratorIds = useGuestCollaboratorIds();
+  const isGuest = currentUser.orgRole === 'guest';
+  const visibleUsers = useMemo(
+    () =>
+      guestCollaboratorIds
+        ? users.filter((user) => user.id === currentUser.id || guestCollaboratorIds.has(user.id))
+        : users,
+    [users, currentUser.id, guestCollaboratorIds],
+  );
+  const visibleTeams = useMemo(
+    () => (isGuest ? teams.filter((team) => isTeamMember(currentUser.id, team)) : teams),
+    [teams, isGuest, currentUser.id],
+  );
   const kind = kindOf(item);
   const info = typeInfo(kind, customTypes);
   const demoImages = useDemoWorkImages();
@@ -252,10 +270,10 @@ export const InspectorFields: React.FC<InspectorFieldsProps> = ({
                 onChange={(event) => patch({ assigneeId: event.target.value })}
                 className={propInputClass}
               >
-                {!users.some((user) => user.id === item.assigneeId) && (
+                {!visibleUsers.some((user) => user.id === item.assigneeId) && (
                   <option value={item.assigneeId}>{item.assigneeId || 'Unassigned'}</option>
                 )}
-                {users.map((user) => (
+                {visibleUsers.map((user) => (
                   <option key={user.id} value={user.id}>
                     {user.name}
                   </option>
@@ -271,7 +289,7 @@ export const InspectorFields: React.FC<InspectorFieldsProps> = ({
                 className={propInputClass}
               >
                 <option value="__none__">No team</option>
-                {teams.map((team) => (
+                {visibleTeams.map((team) => (
                   <option key={team.id} value={team.id}>
                     {team.name}
                   </option>
@@ -369,20 +387,11 @@ export const InspectorFields: React.FC<InspectorFieldsProps> = ({
               </Prop>
             )}
             <Prop label="Labels">
-              <input
-                aria-label="Labels"
-                value={(item.labels ?? []).join(', ')}
-                disabled={readOnly}
-                onChange={(event) =>
-                  patch({
-                    labels: event.target.value
-                      .split(',')
-                      .map((label) => label.trim())
-                      .filter(Boolean),
-                  })
-                }
-                placeholder="Comma separated"
-                className={propInputClass}
+              <LabelsInput
+                key={item.id}
+                labels={item.labels}
+                readOnly={readOnly}
+                onCommit={(labels) => patch({ labels })}
               />
             </Prop>
             {item.sourceLabel && (

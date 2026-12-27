@@ -1,12 +1,20 @@
-import { afterEach, describe, expect, it } from 'bun:test';
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, describe, expect, it, setSystemTime } from 'bun:test';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { AccessProvider } from '../../../../../api/AccessProvider';
+import { RuntimeProvider } from '../../../../../api/RuntimeProvider';
+import { API_ONLY } from '../../../../../auth/__tests__/fakeServer';
+import { seedWorkspaceDataSource } from '../../../../../demo/seedDataSource';
+import { AchillesProvider } from '../../../../../store/AchillesContext';
+import { useCalendarUiStore } from '../../../../../store/calendarUiStore';
 import { resetAllStores } from '../../../../../store/resetRegistry';
+import { ServerCatalog } from '../index';
 import {
   CURRENT_USER,
   PRODUCT,
   PRODUCT_B,
   PROJECT,
   ROOT_FEATURE,
+  SNAPSHOT,
   mountCatalog,
   ok,
   page,
@@ -256,4 +264,133 @@ describe('ServerCatalog insights', () => {
     });
     expect(calls.find((call) => call.key === 'POST /v1/metrics')?.headers['idempotency-key']).toBeTruthy();
   }, 20000);
+
+  it('defaults observation date to the workspace time zone day instead of UTC', async () => {
+    // At 2026-12-11T18:30:00Z, UTC is Dec 11 while WIB (GMT+7) is already Dec 12.
+    setSystemTime(new Date('2026-12-11T18:30:00.000Z'));
+    try {
+      useCalendarUiStore.setState({ primaryTimezone: 'WIB (GMT+7)' });
+      const { runtime } = runtimeWith({
+        'GET /v1/products/p1/features': () => page([ROOT_FEATURE]),
+        'GET /v1/projects': () => page([PROJECT]),
+        'GET /v1/projects/prj1/product-links': () =>
+          page([{ id: 'pl1', productId: PRODUCT.id, mode: 'all', itemIds: [] }]),
+        'GET /v1/goals': () => page([]),
+        'GET /v1/initiatives': () => page([]),
+        'GET /v1/metrics': () => page([METRIC_2]),
+        'GET /v1/metrics/m2/observations': () => page([]),
+      });
+      mountCatalog(PRODUCT, 'insights', runtime);
+      const card = await screen.findByRole('region', { name: 'Metric Critical incidents' });
+      fireEvent.click(within(card).getByRole('button', { name: 'Log observation' }));
+      const form = screen.getByRole('form', { name: 'Log observation' });
+      expect((within(form).getByLabelText('Observed on') as HTMLInputElement).value).toBe('2026-12-12');
+    } finally {
+      setSystemTime();
+    }
+  }, 20000);
+
+  it('shows observation recording only to KR/metric/goal owners or admins and hides it when the goal is closed', async () => {
+    const member = SNAPSHOT.users.find((user) => user.orgRole === 'member' && user.id !== CURRENT_USER.id)!;
+    const other = SNAPSHOT.users.find(
+      (user) => user.orgRole === 'member' && user.id !== CURRENT_USER.id && user.id !== member.id,
+    )!;
+    const memberDataSource = {
+      ...seedWorkspaceDataSource,
+      loadInitialSnapshot: () => ({ ...SNAPSHOT, defaultUserId: member.id }),
+    };
+
+    const openGoal = {
+      ...GOAL,
+      id: 'g-open',
+      ownerId: CURRENT_USER.id,
+      status: 'active',
+      keyResults: [
+        { id: 'kr-member', goalId: 'g-open', title: 'Member KR', ownerId: member.id, outcomeStatus: 'pending', version: 1 },
+        { id: 'kr-other', goalId: 'g-open', title: 'Other KR', ownerId: other.id, outcomeStatus: 'pending', version: 1 },
+      ],
+    };
+    const closedGoal = {
+      ...GOAL,
+      id: 'g-closed',
+      title: 'Closed goal',
+      ownerId: member.id,
+      status: 'closed',
+      keyResults: [
+        { id: 'kr-closed', goalId: 'g-closed', title: 'Closed KR', ownerId: member.id, outcomeStatus: 'met', version: 1 },
+      ],
+    };
+    const krOwnedMetric = {
+      ...METRIC_1,
+      id: 'm-kr-owner',
+      name: 'KR owned metric',
+      ownerId: other.id,
+      featureId: null,
+      projectId: null,
+      keyResultId: 'kr-member',
+    };
+    const metricOwnedMetric = {
+      ...METRIC_1,
+      id: 'm-metric-owner',
+      name: 'Metric owned metric',
+      ownerId: member.id,
+      featureId: null,
+      projectId: null,
+      keyResultId: 'kr-other',
+    };
+    const readOnlyMetric = {
+      ...METRIC_1,
+      id: 'm-readonly',
+      name: 'Reader only metric',
+      ownerId: other.id,
+      featureId: null,
+      projectId: null,
+      keyResultId: 'kr-other',
+    };
+    const closedGoalMetric = {
+      ...METRIC_1,
+      id: 'm-closed',
+      name: 'Closed goal metric',
+      ownerId: member.id,
+      featureId: null,
+      projectId: null,
+      keyResultId: 'kr-closed',
+    };
+
+    const { runtime } = runtimeWith({
+      'GET /v1/products/p1/features': () => page([ROOT_FEATURE]),
+      'GET /v1/projects': () => page([PROJECT]),
+      'GET /v1/projects/prj1/product-links': () =>
+        page([{ id: 'pl1', productId: PRODUCT.id, mode: 'all', itemIds: [] }]),
+      'GET /v1/goals': () => page([openGoal, closedGoal]),
+      'GET /v1/initiatives': () => page([]),
+      'GET /v1/metrics': () => page([krOwnedMetric, metricOwnedMetric, readOnlyMetric, closedGoalMetric]),
+      'GET /v1/metrics/m-kr-owner/observations': () => page([]),
+      'GET /v1/metrics/m-metric-owner/observations': () => page([]),
+      'GET /v1/metrics/m-readonly/observations': () => page([]),
+      'GET /v1/metrics/m-closed/observations': () => page([]),
+    });
+
+    render(
+      <RuntimeProvider runtime={runtime}>
+        <AccessProvider config={API_ONLY} capabilities={['tasks']} migrated={['tasks']}>
+          <AchillesProvider dataSource={memberDataSource}>
+            <ServerCatalog product={PRODUCT} tab="insights" open={() => {}} />
+          </AchillesProvider>
+        </AccessProvider>
+      </RuntimeProvider>,
+    );
+
+    const krCard = await screen.findByRole('region', { name: 'Metric KR owned metric' });
+    const metricCard = screen.getByRole('region', { name: 'Metric Metric owned metric' });
+    const readerCard = screen.getByRole('region', { name: 'Metric Reader only metric' });
+    const closedCard = screen.getByRole('region', { name: 'Metric Closed goal metric' });
+
+    expect(within(krCard).getByRole('button', { name: 'Log observation' })).toBeTruthy();
+    expect(within(metricCard).getByRole('button', { name: 'Log observation' })).toBeTruthy();
+    expect(within(readerCard).queryByRole('button', { name: 'Log observation' }) === null).toBe(true);
+    expect(within(readerCard).queryByRole('button', { name: 'Correct latest' }) === null).toBe(true);
+    expect(within(closedCard).queryByRole('button', { name: 'Log observation' }) === null).toBe(true);
+    expect(within(closedCard).queryByRole('button', { name: 'Correct latest' }) === null).toBe(true);
+  });
 });
