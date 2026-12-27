@@ -5,70 +5,13 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { DOMParser as PmDOMParser, type Node as PmNode, type Schema } from '@tiptap/pm/model';
-import { remarkSoftBreaks, remarkUnwrapEscapedAutolinks } from './remarkPlugins';
+import { remarkPreserveUnsupported, remarkSoftBreaks, remarkUnwrapEscapedAutolinks } from './remarkPlugins';
 import { getMarkdownSchema } from './schema';
+import { isSoleNbsp, unpackTaskListItem } from './taskListItem';
 import { isAllowedLinkUrl, isBlobImageSrc } from './urlPolicy';
-
-const NBSP = '\u00a0';
-
-function isSoleNbsp(children: React.ReactNode): boolean {
-  if (children === NBSP) return true;
-  if (Array.isArray(children) && children.length === 1 && children[0] === NBSP) return true;
-  return false;
-}
 
 function isElementOfType(node: React.ReactNode, tag: string, component: unknown): node is React.ReactElement<Record<string, unknown>> {
   return React.isValidElement(node) && (node.type === tag || node.type === component);
-}
-
-/** Extract whether a remark-gfm task list `<li>` starts with a checked checkbox, and strip the checkbox input + leading space. */
-function unpackTaskListItem(
-  children: React.ReactNode,
-  paragraphComponent: unknown,
-): { checked: boolean; rest: React.ReactNode[] } | null {
-  const items = React.Children.toArray(children);
-  if (items.length === 0) return null;
-
-  const stripLeadingCheckbox = (list: React.ReactNode[]): { checked: boolean; stripped: React.ReactNode[] } | null => {
-    const first = list[0];
-    if (
-      React.isValidElement<{ type?: string; checked?: boolean; defaultChecked?: boolean }>(first) &&
-      first.type === 'input' &&
-      first.props.type === 'checkbox'
-    ) {
-      const checked = Boolean(first.props.checked ?? first.props.defaultChecked);
-      const rest = list.slice(1);
-      if (typeof rest[0] === 'string') {
-        const trimmed = rest[0].replace(/^ /, '');
-        if (trimmed.length === 0) rest.shift();
-        else rest[0] = trimmed;
-      }
-      return { checked, stripped: rest };
-    }
-    return null;
-  };
-
-  // Tight task list: [<input type="checkbox">, " label", ...]
-  const direct = stripLeadingCheckbox(items);
-  if (direct) return { checked: direct.checked, rest: direct.stripped };
-
-  // Loose task list: [<p><input type="checkbox"> label</p>, ...]
-  const firstIdx = items.findIndex((item) => !(typeof item === 'string' && item.trim() === ''));
-  const firstEl = firstIdx >= 0 ? items[firstIdx] : null;
-  if (isElementOfType(firstEl, 'p', paragraphComponent)) {
-    const pChildren = React.Children.toArray(firstEl.props.children as React.ReactNode);
-    const nested = stripLeadingCheckbox(pChildren);
-    if (nested) {
-      const next = [...items];
-      next[firstIdx] = React.createElement(
-        'p',
-        { key: firstEl.key ?? 'p0' },
-        isSoleNbsp(nested.stripped) ? null : nested.stripped,
-      );
-      return { checked: nested.checked, rest: next };
-    }
-  }
-  return null;
 }
 
 function makeHeading(level: 1 | 2 | 3 | 4 | 5 | 6) {
@@ -116,7 +59,7 @@ const EDITOR_COMPONENTS: Components = {
   },
   li: ({ className, children }) => {
     if (className?.includes('task-list-item')) {
-      const unpacked = unpackTaskListItem(children, EditorParagraphElement);
+      const unpacked = unpackTaskListItem(children, EditorParagraphElement, { emptyNbsp: true });
       if (unpacked) {
         const rest = isSoleNbsp(unpacked.rest) ? [] : unpacked.rest;
         return React.createElement(
@@ -163,7 +106,12 @@ const EDITOR_COMPONENTS: Components = {
   },
 };
 
-const EDITOR_REMARK_PLUGINS = [remarkGfm, remarkUnwrapEscapedAutolinks, remarkSoftBreaks];
+const EDITOR_REMARK_PLUGINS = [
+  remarkGfm,
+  remarkUnwrapEscapedAutolinks,
+  remarkPreserveUnsupported,
+  remarkSoftBreaks,
+];
 
 /** Renders Markdown to TipTap-compatible static HTML via react-markdown + remark-gfm. */
 export function markdownToEditorHtml(markdown: string): string {
@@ -181,29 +129,73 @@ export function markdownToEditorHtml(markdown: string): string {
   );
 }
 
-/** Parses HTML into a ProseMirror document without running scripts or fetching external resources. */
-export function parseHtmlToDoc(html: string, schema: Schema = getMarkdownSchema()): PmNode {
+const BLOCK_TAGS = new Set([
+  'body',
+  'div',
+  'p',
+  'ul',
+  'ol',
+  'li',
+  'blockquote',
+  'pre',
+  'table',
+  'thead',
+  'tbody',
+  'tfoot',
+  'tr',
+  'th',
+  'td',
+  'h1',
+  'h2',
+  'h3',
+  'h4',
+  'h5',
+  'h6',
+  'hr',
+]);
+
+/**
+ * Parses HTML into a ProseMirror document without running scripts or fetching external resources.
+ * When `pasted` is true, line breaks inside pasted HTML text become spaces (per HTML whitespace rules);
+ * when false (output of `markdownToEditorHtml`), only inter-element layout newlines are stripped so
+ * intentional leading/trailing spaces round-trip cleanly.
+ */
+export function parseHtmlToDoc(
+  html: string,
+  schema: Schema = getMarkdownSchema(),
+  options: { pasted?: boolean } = {},
+): PmNode {
   const parser = new window.DOMParser();
   const parsed = parser.parseFromString(`<body>${html}</body>`, 'text/html');
-  // Strip inter-element layout newlines outside <pre> so `preserveWhitespace: true` preserves
-  // intentional spaces (leading/trailing spaces, spaces inside marks) without creating stray breaks.
-  const stripLayoutNewlines = (node: globalThis.Node) => {
+  const pasted = options.pasted === true;
+
+  const normalizeNewlines = (node: globalThis.Node) => {
     if (node.nodeType === 1 && (node as Element).localName === 'pre') return;
     for (const child of Array.from(node.childNodes)) {
       if (child.nodeType === 3) {
         const val = child.nodeValue ?? '';
-        if (val.includes('\n')) {
-          const cleaned = val.replace(/\n+/g, '');
-          if (cleaned.length === 0) node.removeChild(child);
-          else child.nodeValue = cleaned;
+        if (val.includes('\n') || val.includes('\r')) {
+          if (pasted) {
+            const parentTag = node.nodeType === 1 ? (node as Element).localName : '';
+            const isBlockContainer = BLOCK_TAGS.has(parentTag) && parentTag !== 'p' && !/^h[1-6]$/.test(parentTag);
+            if (isBlockContainer && /^[\s\r\n]+$/.test(val)) {
+              node.removeChild(child);
+            } else {
+              child.nodeValue = val.replace(/\r?\n+/g, ' ');
+            }
+          } else {
+            const cleaned = val.replace(/\r?\n+/g, '');
+            if (cleaned.length === 0) node.removeChild(child);
+            else child.nodeValue = cleaned;
+          }
         }
       } else if (child.nodeType === 1) {
-        stripLayoutNewlines(child);
+        normalizeNewlines(child);
       }
     }
   };
-  stripLayoutNewlines(parsed.body);
-  return PmDOMParser.fromSchema(schema).parse(parsed.body, { preserveWhitespace: true });
+  normalizeNewlines(parsed.body);
+  return PmDOMParser.fromSchema(schema).parse(parsed.body, { preserveWhitespace: !pasted });
 }
 
 /** Parses Markdown into a ProseMirror document using react-markdown + remark-gfm -> TipTap schema. */

@@ -227,6 +227,23 @@ const CASES: readonly (readonly [name: string, document: PmNode])[] = [
     blockquote.create(null, [p(txt('Keep backward compatibility.'))]),
     codeBlock.create({ language: 'mermaid' }, txt('sequenceDiagram\n  Web->>API: POST /v1/tasks')),
   )],
+  ['48 hard break inside bold, italic and strike', d(
+    p(txt('bold1', [bold()]), hardBreak.create(null, null, [bold()]), txt('bold2', [bold()])),
+    p(txt('em1', [italic()]), hardBreak.create(null, null, [italic()]), txt('em2', [italic()])),
+    p(txt('del1', [strike()]), hardBreak.create(null, null, [strike()]), txt('del2', [strike()])),
+  )],
+  ['49 raw HTML block, inline HTML and footnotes preserved word for word', d(
+    p(
+      txt('Water is H'),
+      schema.nodes.rawInline.create({ raw: '<sub>' }),
+      txt('2'),
+      schema.nodes.rawInline.create({ raw: '</sub>' }),
+      txt('O'),
+      schema.nodes.rawInline.create({ raw: '[^1]' }),
+    ),
+    schema.nodes.rawBlock.create({ raw: '[^1]: Chemical formula footnote' }),
+    schema.nodes.rawBlock.create({ raw: '<details>\n<summary>More</summary>\nHidden body\n</details>' }),
+  )],
 ];
 
 describe('Markdown parse/serialize round-trip', () => {
@@ -239,5 +256,31 @@ describe('Markdown parse/serialize round-trip', () => {
     const parsed = parseMarkdownToDoc(markdown, schema);
     expect(parsed.toJSON()).toEqual(document.toJSON());
     expect(document.eq(parsed)).toBe(true);
+    // Second pass stability check.
+    const secondMarkdown = serializeDocToMarkdown(parsed);
+    expect(secondMarkdown).toBe(markdown);
+  });
+
+  test('raw HTML, footnotes and <br> survive parse -> serialize verbatim', () => {
+    const source = [
+      'Line one<br>Line two with note[^1] and <sub>sub</sub>.',
+      '',
+      '[^1]: Footnote body text',
+      '',
+      '<details>',
+      '<summary>Toggle</summary>',
+      'Inner text',
+      '</details>',
+    ].join('\n');
+    const doc1 = parseMarkdownToDoc(source, schema);
+    const out1 = serializeDocToMarkdown(doc1);
+    expect(out1).toContain('[^1]');
+    expect(out1).toContain('[^1]: Footnote body text');
+    expect(out1).toContain('<sub>sub</sub>');
+    expect(out1).toContain('<details>\n<summary>Toggle</summary>\nInner text\n</details>');
+    expect(out1).toContain('Line one\\\nLine two');
+    // Stable on second pass.
+    const doc2 = parseMarkdownToDoc(out1, schema);
+    expect(serializeDocToMarkdown(doc2)).toBe(out1);
   });
 });

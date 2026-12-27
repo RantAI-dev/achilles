@@ -1,6 +1,7 @@
 // Pure-TypeScript remark plugins operating on the mdast tree passed by react-markdown.
 // Zero transitive package imports (no mdast-util-* or unist-util-*).
 import type { MarkdownMention } from './types';
+import { isBlobImageSrc } from './urlPolicy';
 
 interface MdastNode {
   type: string;
@@ -11,8 +12,101 @@ interface MdastNode {
   data?: Record<string, unknown>;
 }
 
-const SKIP_BREAKS = new Set(['code', 'inlineCode']);
-const SKIP_MENTIONS = new Set(['code', 'inlineCode', 'link', 'linkReference', 'image', 'imageReference', 'html']);
+const SKIP_BREAKS = new Set(['code', 'inlineCode', 'rawBlock', 'rawInline']);
+const SKIP_MENTIONS = new Set([
+  'code',
+  'inlineCode',
+  'link',
+  'linkReference',
+  'image',
+  'imageReference',
+  'html',
+  'rawBlock',
+  'rawInline',
+]);
+const BLOCK_CONTAINERS = new Set(['root', 'blockquote', 'listItem']);
+const BR_TAG_RE = /^<br\s*\/?>$/i;
+
+function sliceSource(node: MdastNode, rawDoc: string): string {
+  const start = node.position?.start?.offset;
+  const end = node.position?.end?.offset;
+  if (typeof start === 'number' && typeof end === 'number' && start >= 0 && end >= start && end <= rawDoc.length) {
+    return rawDoc.slice(start, end);
+  }
+  return node.value ?? '';
+}
+
+/**
+ * Editor-only remark plugin that preserves unsupported Markdown syntax (raw HTML blocks/inlines,
+ * footnotes, reference definitions, and non-blob images) word for word in read-only raw nodes so
+ * opening and editing a document never silently drops or rewrites them. `<br>` becomes a hard break.
+ */
+export function remarkPreserveUnsupported() {
+  return (tree: MdastNode, file?: { value?: unknown }) => {
+    const rawDoc = typeof file?.value === 'string' ? file.value : String(file?.value ?? '');
+
+    const makeRawBlock = (raw: string): MdastNode => ({
+      type: 'rawBlock',
+      data: {
+        hName: 'div',
+        hProperties: { 'data-md-raw-block': '', 'data-raw': raw },
+      },
+    });
+
+    const makeRawInline = (raw: string): MdastNode => ({
+      type: 'rawInline',
+      data: {
+        hName: 'span',
+        hProperties: { 'data-md-raw-inline': '', 'data-raw': raw },
+      },
+    });
+
+    const walk = (node: MdastNode) => {
+      if (!node.children || node.children.length === 0) return;
+      const inBlockContainer = BLOCK_CONTAINERS.has(node.type);
+      const next: MdastNode[] = [];
+
+      for (const child of node.children) {
+        if (child.type === 'html') {
+          const verbatim = sliceSource(child, rawDoc) || child.value || '';
+          if (!inBlockContainer && BR_TAG_RE.test(verbatim.trim())) {
+            next.push({ type: 'break' });
+          } else if (verbatim.length > 0) {
+            next.push(inBlockContainer ? makeRawBlock(verbatim) : makeRawInline(verbatim));
+          }
+          continue;
+        }
+        if (child.type === 'footnoteDefinition' || child.type === 'definition') {
+          const verbatim = sliceSource(child, rawDoc);
+          if (verbatim.length > 0) {
+            next.push(makeRawBlock(verbatim));
+            continue;
+          }
+        }
+        if (child.type === 'footnoteReference' || child.type === 'linkReference' || child.type === 'imageReference') {
+          const verbatim = sliceSource(child, rawDoc);
+          if (verbatim.length > 0) {
+            next.push(makeRawInline(verbatim));
+            continue;
+          }
+        }
+        if (child.type === 'image' && !isBlobImageSrc(child.url ?? '')) {
+          const verbatim = sliceSource(child, rawDoc);
+          if (verbatim.length > 0) {
+            next.push(makeRawInline(verbatim));
+            continue;
+          }
+        }
+        walk(child);
+        next.push(child);
+      }
+
+      node.children = next;
+    };
+
+    walk(tree);
+  };
+}
 
 /**
  * remark-gfm's post-pass turns backslash-escaped addresses (`user\@example.com`, `https\://a.com`,
