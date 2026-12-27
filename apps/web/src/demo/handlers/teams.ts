@@ -13,6 +13,7 @@ import {
   readJsonObject,
 } from '../http';
 import { computeMembershipStatus, type DemoStore, type TeamMemberRecord, type TeamRecord } from '../store';
+import { detachTeamWork } from '../work/teamDelete';
 import { type CallerContext, type RequestContext, resolveCaller } from './auth';
 import {
   createTeamEligibilityErrors,
@@ -426,18 +427,14 @@ export function handleDeleteTeam(ctx: RequestContext): Response {
   if (denied) return denied;
 
   const team = findOrgTeam(ctx.store, auth.caller.orgId, teamId);
-  if (!team) {
-    return errorResponse('not_found', ctx.requestId);
-  }
-  if (!isOrgAdmin(auth.caller)) {
-    return errorResponse('permission_denied', ctx.requestId);
-  }
+  if (!team) return errorResponse('not_found', ctx.requestId);
+  if (!isOrgAdmin(auth.caller)) return errorResponse('permission_denied', ctx.requestId);
+  const workDetach = detachTeamWork(ctx.store, auth.caller.orgId, teamId, auth.caller.userId);
+  if (!workDetach.ok) return errorResponse(workDetach.code, ctx.requestId);
 
   const formerMembers = ctx.store.teamMembers
     .filter((tm) => tm.orgId === auth.caller.orgId && tm.teamId === teamId)
     .map((tm) => tm.userId);
-  // Captured before the team row goes: the lead carries the team's Spaces as a direct
-  // manager, and the deleting admin is the fallback when nobody active remains.
   const leadId = team.leadId;
   removeTeamCalendarEvents(ctx.store, auth.caller.orgId, teamId, () => {
     detachTeamSpaces(ctx.store, auth.caller.orgId, teamId, team.defaultSpaceId, leadId, auth.caller.userId);
