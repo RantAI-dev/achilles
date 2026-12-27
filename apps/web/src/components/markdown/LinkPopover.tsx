@@ -1,6 +1,6 @@
 import type { Editor } from '@tiptap/core';
 import { Link2 } from 'lucide-react';
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { cn } from '../../lib/cn';
 import { Button } from '../ui/button';
 import { PopoverContent, PopoverRoot, PopoverTrigger } from '../ui/popover';
@@ -17,21 +17,24 @@ interface LinkPopoverProps {
 
 interface LinkFormProps {
   editor: Editor;
+  disabled: boolean;
   initialHref: string | null;
   onClose: () => void;
 }
 
-const LinkForm: React.FC<LinkFormProps> = ({ editor, initialHref, onClose }) => {
+const LinkForm: React.FC<LinkFormProps> = ({ editor, disabled, initialHref, onClose }) => {
   const [value, setValue] = useState(initialHref ?? '');
   const [error, setError] = useState<string | null>(null);
 
   const removeLink = () => {
+    if (disabled || !editor.isEditable) return;
     editor.chain().focus().extendMarkRange('link').unsetLink().run();
     onClose();
   };
 
   const handleSubmit = (event: React.FormEvent) => {
     event.preventDefault();
+    if (disabled || !editor.isEditable) return;
     const trimmed = value.trim();
     if (!trimmed) {
       removeLink();
@@ -65,13 +68,14 @@ const LinkForm: React.FC<LinkFormProps> = ({ editor, initialHref, onClose }) => 
         inputMode="url"
         aria-label="Link address"
         aria-invalid={error !== null}
+        disabled={disabled}
         placeholder="https://example.com"
         value={value}
         onChange={(event) => {
           setValue(event.target.value);
           if (error) setError(null);
         }}
-        className="h-8 w-full rounded-md border border-input bg-background px-2.5 text-sm text-foreground placeholder:text-fg-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+        className="h-8 w-full rounded-md border border-input bg-background px-2.5 text-sm text-foreground placeholder:text-fg-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-50"
       />
       {error && (
         <p role="alert" className="text-xs text-destructive">
@@ -80,11 +84,11 @@ const LinkForm: React.FC<LinkFormProps> = ({ editor, initialHref, onClose }) => 
       )}
       <div className="flex items-center justify-end gap-1.5">
         {initialHref !== null && (
-          <Button type="button" variant="ghost" size="sm" onClick={removeLink}>
+          <Button type="button" variant="ghost" size="sm" disabled={disabled} onClick={removeLink}>
             Remove
           </Button>
         )}
-        <Button type="submit" size="sm">
+        <Button type="submit" size="sm" disabled={disabled}>
           Apply
         </Button>
       </div>
@@ -97,13 +101,19 @@ export const LinkPopover: React.FC<LinkPopoverProps> = ({ editor, disabled, butt
   const active = editor.isActive('link');
   const currentHref = active ? ((editor.getAttributes('link').href as string | undefined) ?? null) : null;
 
+  useEffect(() => {
+    if (disabled && open) {
+      setOpen(false);
+    }
+  }, [disabled, open]);
+
   const handleOpenChange = (next: boolean) => {
     if (next && disabled) return;
     setOpen(next);
   };
 
   return (
-    <PopoverRoot open={open} onOpenChange={handleOpenChange}>
+    <PopoverRoot open={open && !disabled} onOpenChange={handleOpenChange}>
       <Tooltip content="Link">
         <PopoverTrigger
           render={
@@ -122,9 +132,10 @@ export const LinkPopover: React.FC<LinkPopoverProps> = ({ editor, disabled, butt
         />
       </Tooltip>
       <PopoverContent side="bottom" align="start" aria-label="Edit link">
-        {open && (
+        {open && !disabled && (
           <LinkForm
             editor={editor}
+            disabled={disabled}
             initialHref={currentHref}
             onClose={() => {
               setOpen(false);

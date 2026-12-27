@@ -1,4 +1,5 @@
 import { Editor, Extension } from '@tiptap/core';
+import { TextSelection } from '@tiptap/pm/state';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { cn } from '../../lib/cn';
 import { createEditorNodeViewsPlugin, EditorPortalLayer } from './EditorNodeViews';
@@ -46,9 +47,10 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
   imagesRef.current = images;
   const initialConfigRef = useRef({ ariaLabel, disabled, autoFocus });
 
-  // Tracks the last Markdown value loaded from outside or emitted by the editor so we never
-  // call onChange on load and never clobber the caret when external `value` echoes our own output.
+  // Tracks the last Markdown value loaded/emitted plus recent unacknowledged emissions so stale
+  // parent echoes of our own earlier edits never overwrite newer typed text or reset the caret.
   const lastValueRef = useRef<string>(value);
+  const pendingEmittedRef = useRef<string[]>([]);
   const suppressingUpdateRef = useRef(false);
 
   const portals = useMemo(() => createEditorPortalStore(), []);
@@ -93,6 +95,10 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
         if (suppressingUpdateRef.current) return;
         const serialized = serializeDocToMarkdown(active.state.doc);
         lastValueRef.current = serialized;
+        pendingEmittedRef.current.push(serialized);
+        if (pendingEmittedRef.current.length > 50) {
+          pendingEmittedRef.current.shift();
+        }
         setMarkdownLength(serialized.length);
         setIsEmpty(serialized.length === 0);
         onChangeRef.current(serialized);
@@ -136,18 +142,38 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
     };
   }, [portals, uploads]);
 
-  // Sync external `value` changes only when they differ from what the editor last emitted/loaded.
+  // Sync external `value` changes only when genuinely new from outside.
+  // Cancels uploads of the old text, preserves caret where possible, and ignores stale echoes of our own emissions.
   useEffect(() => {
     const instance = editorRef.current;
     if (!instance || instance.isDestroyed) return;
-    if (value === lastValueRef.current) return;
+    if (value === lastValueRef.current) {
+      pendingEmittedRef.current = [];
+      return;
+    }
+
+    const echoedAt = pendingEmittedRef.current.indexOf(value);
+    if (echoedAt >= 0) {
+      // Parent echoed an older value this editor itself emitted while the user kept typing.
+      pendingEmittedRef.current.splice(0, echoedAt + 1);
+      return;
+    }
 
     const currentSerialized = serializeDocToMarkdown(instance.state.doc);
     if (value === currentSerialized) {
       lastValueRef.current = value;
+      pendingEmittedRef.current = [];
       setMarkdownLength(value.length);
       return;
     }
+
+    // Genuine external replacement: cancel any running uploads for the previous text first.
+    uploads.cancelAll();
+    setNotice(null);
+
+    const wasFocused = instance.isFocused;
+    const prevFrom = instance.state.selection.from;
+    const prevTo = instance.state.selection.to;
 
     suppressingUpdateRef.current = true;
     try {
@@ -155,25 +181,40 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
       const tr = instance.state.tr
         .replaceWith(0, instance.state.doc.content.size, nextDoc.content)
         .setMeta('addToHistory', false);
+      if (wasFocused && tr.doc.content.size > 0) {
+        const maxPos = Math.max(0, tr.doc.content.size);
+        const clampedFrom = Math.min(Math.max(0, prevFrom), maxPos);
+        const clampedTo = Math.min(Math.max(0, prevTo), maxPos);
+        try {
+          tr.setSelection(TextSelection.between(tr.doc.resolve(clampedFrom), tr.doc.resolve(clampedTo)));
+        } catch {
+          tr.setSelection(TextSelection.near(tr.doc.resolve(clampedFrom)));
+        }
+      }
       instance.view.dispatch(tr);
       lastValueRef.current = value;
+      pendingEmittedRef.current = [];
       setMarkdownLength(value.length);
       setIsEmpty(
-        nextDoc.textContent.length === 0 &&
-          nextDoc.childCount === 1 &&
-          nextDoc.firstChild?.type.name === 'paragraph',
+        nextDoc.childCount === 1 &&
+          nextDoc.firstChild?.type.name === 'paragraph' &&
+          nextDoc.firstChild.childCount === 0,
       );
     } finally {
       suppressingUpdateRef.current = false;
     }
-  }, [value]);
+  }, [value, uploads]);
 
-  // Sync `disabled` without layout shift.
+  // Sync `disabled` without layout shift, including all rendered task checkboxes.
   useEffect(() => {
     const instance = editorRef.current;
     if (!instance || instance.isDestroyed) return;
     if (instance.isEditable === disabled) {
       instance.setEditable(!disabled, false);
+    }
+    const checkboxes = hostRef.current?.querySelectorAll<HTMLInputElement>('input[type="checkbox"]') ?? [];
+    for (const box of checkboxes) {
+      box.disabled = disabled;
     }
   }, [disabled]);
 
