@@ -102,6 +102,25 @@ nothing. The consumer checks of the chat kinds apply.
   gets `notification.restricted` with the new count, also one an edit no longer mentions. A lost role
   or a trashed document sends no frame; the next count read is right.
 
+## Work items
+
+The `work` source reads `work_item.assigned`, `work_item.commented` and `work_item.transitioned`,
+all `consumer_only` rows written in the same transaction as the change. Payloads carry ids and no
+user text; previews are loaded when the row is consumed. The consumer checks apply (never the actor,
+active member, `visible()` true, DND makes the row silent).
+
+| Kind | From | Recipients | Target | Preview | Group key | Group seq |
+|---|---|---|---|---|---|---|
+| `work_assigned` | create, patch, bulk edit, capture when assignee changes to a person | new assignee, if still assigned when consumed | `work_item:{itemId}` | `{KEY} {title}` | `assigned:{itemId}` | item `version` |
+| `work_mention` | comment with `mentionIds` | everyone in `mentionIds` | `work_item:{itemId}` | `{KEY}: {body}` | `mention:{commentId}` (`once`) | none |
+| `work_comment` | comment | assignee, reporter and watchers, minus `mentionIds` | `work_item:{itemId}` | `{KEY}: {body}` | `comment:{itemId}` | comment sequence |
+| `work_status` | workflow transition | assignee, reporter and watchers | `work_item:{itemId}` | `{KEY} {title}: {Label}` | `status:{itemId}` | item `version` |
+
+- Status labels are `Triage`, `Backlog`, `To do`, `In progress`, `In review`, `Done`, `Declined`.
+- Previews are cut to 140 characters with `trim_preview`.
+- `visible()` evaluates the shared `item_read` rule for the viewer. An item the viewer can no longer
+  read is restricted; a lookup failure returns an error, never `true`.
+
 ## Previews of attachment-only messages
 
 When a message's trimmed body is empty and it has attachments, its preview is, in this order:

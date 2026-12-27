@@ -39,7 +39,7 @@ use crate::meetings::{LiveKitWebhookState, MeetingsState, RecordingSetup};
 use crate::notifications::{
     CalendarNotificationSource, CallsNotificationSource, ChatNotificationSource,
     DocsNotificationSource, GatewayNotificationPublisher, NotificationsState,
-    WorkspaceNotificationSource,
+    WorkNotificationSource, WorkspaceNotificationSource,
 };
 use crate::office;
 use crate::org::OrgState;
@@ -346,7 +346,8 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
         .register(Arc::new(DocsNotificationSource::new(
             Arc::clone(&perm),
             db.pool().clone(),
-        )))?;
+        )))?
+        .register(Arc::new(WorkNotificationSource::new(db.pool().clone())))?;
     if media.is_some() {
         registry = registry.register(Arc::new(CallsNotificationSource::new(
             Arc::clone(&perm),
