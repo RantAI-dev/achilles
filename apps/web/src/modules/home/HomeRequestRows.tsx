@@ -1,5 +1,6 @@
 import React from 'react';
 import { Inbox, Lock } from 'lucide-react';
+import { LoadMoreFooter } from '../../components/ui/LoadMoreFooter';
 import { cn } from '../../lib/cn';
 import { HomeEmpty, ROW_BASE } from './homeUi';
 import type { HomeRequestsView } from './useHomeRequests';
@@ -75,17 +76,14 @@ export const HomeRequestRows: React.FC<{
           </div>
         ))
       )}
-      {hasMore && onLoadMore ? (
-        <div className="pt-1">
-          <button
-            type="button"
-            onClick={onLoadMore}
-            disabled={view.isFetchingNextPage}
-            className="h-7 rounded-md px-2 text-xs font-medium text-fg-2 outline-none hover:bg-hover hover:text-foreground disabled:opacity-60 focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            {view.isFetchingNextPage ? 'Loading…' : 'Load more'}
-          </button>
-        </div>
+      {onLoadMore ? (
+        <LoadMoreFooter
+          hasNextPage={hasMore}
+          loadingMore={view.isFetchingNextPage}
+          error={showLoadMore ? view.nextPageError : null}
+          errorMessage="Couldn’t load more requests."
+          onLoadMore={onLoadMore}
+        />
       ) : null}
     </>
   );

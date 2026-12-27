@@ -1,6 +1,6 @@
 import { expectAbsent } from '../../../../test/expectAbsent';
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, setSystemTime } from 'bun:test';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
@@ -19,6 +19,7 @@ import {
 import { TooltipProvider } from '../../../../components/ui/tooltip';
 import { emptyDataSource } from '../../../../data/emptySnapshot';
 import { AchillesProvider, useAchilles } from '../../../../store/AchillesContext';
+import { useCalendarUiStore } from '../../../../store/calendarUiStore';
 import { resetAllStores } from '../../../../store/resetRegistry';
 import type { MeetingActionItem, UserProfile } from '../../../../types/achilles';
 import {
@@ -189,7 +190,7 @@ function renderChat(routes: Record<string, Route>) {
 
 const CHAT_BACKLINKS_PATH =
   `GET /v1/work-resource-links?sourceModule=chat&resourceType=channel` +
-  `&resourceId=${CONV_ID}&partType=message&partId=${MSG_ID}`;
+  `&resourceId=${CONV_ID}&includeParts=true&limit=100`;
 const MEETING_BACKLINKS_PATH =
   `GET /v1/work-resource-links?sourceModule=meetings&resourceType=meeting` +
   `&resourceId=${MTG_ID}&partType=action_item&partId=${ACT_ID}`;
@@ -202,6 +203,8 @@ function chatBacklinkRow(overrides: Record<string, unknown>) {
     title: 'Existing linked work',
     category: 'todo',
     relation: 'reference',
+    partType: 'message',
+    partId: MSG_ID,
     hasOpenAccess: true,
     hasDetachAccess: true,
     createdAt: T0,
@@ -653,4 +656,48 @@ describe('Meetings action item Work API bridge', () => {
       revisionId: null,
     });
   }, 20000);
+
+  it('formats meeting action due dates against the workspace zone day in server mode', async () => {
+    // 2027-03-15T01:30Z is Mar 15 in UTC, still Mar 14 in Los Angeles (PDT).
+    setSystemTime(new Date('2027-03-15T01:30:00.000Z'));
+    try {
+      const todayAction: MeetingActionItem = {
+        id: 'act-zone-today',
+        title: 'Zone today follow-up',
+        assigneeId: TEAMMATE_ID,
+        dueDate: '2027-03-14',
+      };
+      const demoDayAction: MeetingActionItem = {
+        id: 'act-old-demo-day',
+        title: 'Old demo day follow-up',
+        assigneeId: TEAMMATE_ID,
+        dueDate: '2026-12-01',
+      };
+      const routes: Record<string, Route> = {
+        'GET /v1/projects?limit=100': () => page([PROJECT]),
+        'GET /v1/contacts/directory?limit=200': () => page(DIRECTORY),
+        'GET /v1/work-resources?sourceModule=meetings&resourceType=meeting&resourceId=0193b2c4-5555-7555-8555-555555555501&partType=action_item&partId=act-zone-today&limit=50':
+          () => page([]),
+        'GET /v1/work-resources?sourceModule=meetings&resourceType=meeting&resourceId=0193b2c4-5555-7555-8555-555555555501&partType=action_item&partId=act-old-demo-day&limit=50':
+          () => page([]),
+      };
+      const notes: MeetingNotes = {
+        transcript: [],
+        executiveSummary: 'Summary',
+        keyDecisions: [],
+        actionItems: [todayAction, demoDayAction],
+      };
+      renderMeeting(routes, notes, todayAction);
+      await act(async () => {
+        await tick(20);
+      });
+      act(() => useCalendarUiStore.setState({ primaryTimezone: 'PST (GMT-8)' }));
+      const todayCard = (await screen.findByText('Zone today follow-up')).closest('[data-meeting-action-id]') as HTMLElement;
+      const oldCard = (await screen.findByText('Old demo day follow-up')).closest('[data-meeting-action-id]') as HTMLElement;
+      expect(await within(todayCard).findByText('Today')).toBeTruthy();
+      expect(within(oldCard).getByText('Dec 1, 2026')).toBeTruthy();
+    } finally {
+      setSystemTime();
+    }
+  });
 });

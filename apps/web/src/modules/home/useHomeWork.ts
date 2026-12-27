@@ -46,6 +46,7 @@ export interface HomeWorkView {
   focusName: string | null;
   canCompleteInline: boolean;
   error: unknown;
+  nextPageError: unknown;
   hasNextPage: boolean;
   isFetchingNextPage: boolean;
   openTask: (id: string) => void;
@@ -135,8 +136,8 @@ function useApiWork(enabled: boolean) {
     queryClient,
   );
 
-  const rows = useMemo(() => {
-    if (!enabled || result.isError) return [];
+  const loadedRows = useMemo(() => {
+    if (!enabled || (result.isError && refused(result.error))) return [];
     return flattenPages<{
       id: string;
       key: string;
@@ -157,7 +158,13 @@ function useApiWork(enabled: boolean) {
           ? (row.category as TaskStatus)
           : undefined,
       }));
-  }, [enabled, result.data, result.isError]);
+  }, [enabled, result.data, result.isError, result.error]);
+
+  const nextPageError =
+    enabled && result.isFetchNextPageError && !refused(result.error) && loadedRows.length > 0
+      ? result.error
+      : null;
+  const rows = !enabled || (result.isError && !nextPageError) ? [] : loadedRows;
 
   const projectList = useInfiniteQuery(
     {
@@ -192,8 +199,7 @@ function useApiWork(enabled: boolean) {
   let status: HomeWorkStatus = 'ready';
   if (enabled) {
     if (result.isLoading) status = 'loading';
-    else if (result.isError) status = refused(result.error) ? 'denied' : 'error';
-    else if (result.isFetchNextPageError) status = 'error';
+    else if (result.isError && !nextPageError) status = refused(result.error) ? 'denied' : 'error';
   }
 
   return {
@@ -202,6 +208,7 @@ function useApiWork(enabled: boolean) {
     result,
     rows,
     status,
+    nextPageError,
     focusKey: nav.focusKey,
     focusName,
     projects,
@@ -313,6 +320,7 @@ export function useHomeWork(): HomeWorkView {
       focusName: api.focusName,
       canCompleteInline: false,
       error: api.result.error,
+      nextPageError: api.nextPageError,
       hasNextPage: api.status === 'ready' && Boolean(api.result.hasNextPage),
       isFetchingNextPage: api.result.isFetchingNextPage,
       openTask,
@@ -340,6 +348,7 @@ export function useHomeWork(): HomeWorkView {
       focusName: null,
       canCompleteInline: false,
       error: null,
+      nextPageError: null,
       hasNextPage: false,
       isFetchingNextPage: false,
       openTask,
@@ -366,6 +375,7 @@ export function useHomeWork(): HomeWorkView {
     focusName: demo.focusName,
     canCompleteInline: true,
     error: null,
+    nextPageError: null,
     hasNextPage: false,
     isFetchingNextPage: false,
     openTask,

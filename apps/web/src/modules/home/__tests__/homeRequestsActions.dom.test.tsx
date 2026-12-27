@@ -261,4 +261,36 @@ describe('Home API Requests inbox', () => {
     expectAbsent(screen.queryByText('Recovered request'));
     expectAbsent(screen.queryByText('New 27" Monitor ($450)'));
   });
+
+  it('keeps loaded inbox requests when Load more fails and retries with Try again', async () => {
+    let failSecond = true;
+    mountApiRequests((url) => {
+      if (url.pathname !== '/v1/requests') return envelope(404, 'not_found');
+      if (url.searchParams.get('cursor') === 'req-2') {
+        if (failSecond) return envelope(500, 'internal', { message: 'Temporary error.' });
+        return Response.json({
+          data: [requestFixture({ id: '44444444-4444-5444-8444-444444444442', title: 'Second inbox request' })],
+          nextCursor: null,
+        });
+      }
+      return Response.json({
+        data: [requestFixture({ id: REQUEST_ID, title: 'First inbox request' })],
+        nextCursor: 'req-2',
+      });
+    });
+    const inbox = await screen.findByRole('region', { name: 'Inbox' });
+    expect(await within(inbox).findByText('First inbox request')).toBeTruthy();
+
+    const user = userEvent.setup();
+    await user.click(within(inbox).getByRole('button', { name: 'Load more' }));
+    const retry = await within(inbox).findByRole('button', { name: 'Try again' });
+    expect(within(inbox).getByText('First inbox request')).toBeTruthy();
+    expect(within(inbox).getByRole('alert')).toBeTruthy();
+
+    failSecond = false;
+    await user.click(retry);
+    expect(await within(inbox).findByText('Second inbox request')).toBeTruthy();
+    expect(within(inbox).getByText('First inbox request')).toBeTruthy();
+    expectAbsent(within(inbox).queryByRole('button', { name: 'Try again' }));
+  });
 });

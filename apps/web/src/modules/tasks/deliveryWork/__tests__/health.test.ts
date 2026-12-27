@@ -6,6 +6,7 @@ import {
   computeReadiness,
   computeTeamProgress,
 } from '../health';
+import { handoverBlockers } from '../lifecycle';
 import { makeDelivery, makeItem, makeProject, makeTeam } from './fixtures';
 
 describe('project health precedence', () => {
@@ -167,6 +168,37 @@ describe('project health precedence', () => {
     const restricted = computeReadiness(hidden, [hidden], delivery, 'p1');
     expect(restricted.ready).toBe(false);
     expect(restricted.reasons).toEqual(['Waiting on a restricted dependency']);
+  });
+
+  it('does not count a done story with an open subtask as done in progress, health, or handover', () => {
+    const project = makeProject();
+    const delivery = makeDelivery();
+    const story = makeItem({ id: 'story-1', key: 'PRJ-1', status: 'done', completed: true });
+    const openSub = makeItem({ id: 'sub-1', key: 'PRJ-2', parentId: 'story-1', status: 'in_progress' });
+    const declinedSub = makeItem({ id: 'sub-2', key: 'PRJ-3', parentId: 'story-1', status: 'declined' });
+
+    expect(computeProgress([story, openSub, declinedSub], 'p1', delivery)).toEqual({ done: 0, total: 1, pct: 0 });
+    expect(computeProjectHealth(project, [story, openSub], delivery).health).toBe('On track');
+    const blockers = handoverBlockers({
+      projectId: 'p1',
+      allItems: [story, openSub],
+      delivery,
+      hasLinkedProducts: false,
+    });
+    expect(blockers.some((b) => b.includes('PRJ-1'))).toBe(true);
+
+    // Declined or archived children do not block completion once open subtasks are done.
+    const doneSub = { ...openSub, status: 'done' as const, completed: true };
+    expect(computeProgress([story, doneSub, declinedSub], 'p1', delivery)).toEqual({ done: 1, total: 1, pct: 100 });
+    expect(computeProjectHealth(project, [story, doneSub, declinedSub], delivery).health).toBe('Complete');
+    expect(
+      handoverBlockers({
+        projectId: 'p1',
+        allItems: [story, doneSub, declinedSub],
+        delivery,
+        hasLinkedProducts: false,
+      }),
+    ).toEqual([]);
   });
 });
 

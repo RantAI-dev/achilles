@@ -3,6 +3,7 @@ import { useMutation } from '@tanstack/react-query';
 import { ArrowUpRight } from 'lucide-react';
 import { Button } from '../../../../components/ui/button';
 import { Checkbox } from '../../../../components/ui/checkbox';
+import { LoadMoreFooter } from '../../../../components/ui/LoadMoreFooter';
 import { formatMutationError } from '../../../../api/errors';
 import type { ReplaceWorkLinks, WorkItemDetail } from '../../../../api/clients/work/items';
 import type { WorkProduct } from '../../../../api/clients/work/contexts';
@@ -28,6 +29,7 @@ export interface WorkProductLinksProps {
   products: readonly WorkProduct[];
   hasMoreProducts: boolean;
   loadingMoreProducts: boolean;
+  productsLoadMoreError?: unknown;
   onLoadMoreProducts: () => void;
 }
 
@@ -36,6 +38,7 @@ export const WorkProductLinks: React.FC<WorkProductLinksProps> = ({
   products,
   hasMoreProducts,
   loadingMoreProducts,
+  productsLoadMoreError,
   onLoadMoreProducts,
 }) => {
   const api = useWorkApi();
@@ -201,16 +204,16 @@ export const WorkProductLinks: React.FC<WorkProductLinksProps> = ({
               ))}
             </div>
           )}
-          {hasMoreProducts && (
-            <button
-              type="button"
-              onClick={onLoadMoreProducts}
-              disabled={loadingMoreProducts}
-              className="text-left text-[11px] font-medium text-link hover:underline disabled:opacity-50 cursor-pointer"
-            >
-              {loadingMoreProducts ? 'Loading products…' : 'Load more products'}
-            </button>
-          )}
+          <LoadMoreFooter
+            hasNextPage={hasMoreProducts}
+            loadingMore={loadingMoreProducts}
+            error={productsLoadMoreError}
+            errorMessage={productsLoadMoreError ? formatMutationError(productsLoadMoreError) : undefined}
+            loadMoreLabel="Load more products"
+            loadingLabel="Loading products…"
+            onLoadMore={onLoadMoreProducts}
+            className="pt-0"
+          />
         </fieldset>
         {conflict && (
           <div>
@@ -256,6 +259,7 @@ export const WorkProductLinks: React.FC<WorkProductLinksProps> = ({
         products={products}
         hasMoreProducts={hasMoreProducts}
         loadingMoreProducts={loadingMoreProducts}
+        productsLoadMoreError={productsLoadMoreError}
         onLoadMoreProducts={onLoadMoreProducts}
       />
     </>

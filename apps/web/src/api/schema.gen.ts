@@ -4992,6 +4992,8 @@ export interface components {
             itemId: string;
             itemKey: string;
             linkId: string;
+            partId?: string | null;
+            partType?: string | null;
             relation: string;
             title: string;
         };
@@ -6967,6 +6969,8 @@ export interface components {
                 itemId: string;
                 itemKey: string;
                 linkId: string;
+                partId?: string | null;
+                partType?: string | null;
                 relation: string;
                 title: string;
             }[];
@@ -23605,6 +23609,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            /** @description Team still has open Work requests or pending approvals */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
         };
     };
     update_team: {
@@ -26549,6 +26562,8 @@ export interface operations {
                 partType?: string;
                 /** @description Optional source part id */
                 partId?: string;
+                /** @description When true without part filters, return every (part, item) pair paginated by link id */
+                includeParts?: boolean;
                 /** @description Page size */
                 limit?: number;
                 /** @description Opaque cursor */

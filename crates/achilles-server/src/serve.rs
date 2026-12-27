@@ -297,6 +297,7 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
         .with_blobs(blobs.clone())
         .with_workspace_hooks(workspace_hooks)
         .with_team_space_provisioner(Arc::new(achilles_workspace::PgTeamSpaceProvisioner::new()))
+        .with_team_work_detach(Arc::new(achilles_tasks::PgTeamWorkDetach::new()))
         .with_gateway(Arc::clone(&gateway))
         .with_live_meetings(meetings.live_meeting_availability())
         .with_conference(meetings.conference_provisioner(), meetings.has_media())

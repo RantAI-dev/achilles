@@ -19280,6 +19280,16 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "Team still has open Work requests or pending approvals",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
           }
         }
       },
@@ -23450,6 +23460,15 @@
             "required": false,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "includeParts",
+            "in": "query",
+            "description": "When true without part filters, return every (part, item) pair paginated by link id",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           },
           {
@@ -29502,6 +29521,18 @@
           },
           "linkId": {
             "type": "string"
+          },
+          "partId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "partType": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "relation": {
             "type": "string"
@@ -37081,6 +37112,18 @@
                 },
                 "linkId": {
                   "type": "string"
+                },
+                "partId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "partType": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 },
                 "relation": {
                   "type": "string"

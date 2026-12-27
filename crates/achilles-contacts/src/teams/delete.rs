@@ -6,6 +6,7 @@
 //! limit below.
 
 use achilles_core::team_events::TeamEventsRemoval;
+use achilles_core::team_work::TeamWorkError;
 use achilles_perm::PgTupleWriter;
 use serde_json::json;
 use sqlx::PgConnection;
@@ -40,6 +41,7 @@ fn is_retryable_delete_error(err: &ContactsError) -> bool {
         ContactsError::Audit(cause) => cause.is_retryable(),
         ContactsError::TeamEvents(cause) => cause.is_retryable,
         ContactsError::TeamSpace(cause) => cause.is_retryable,
+        ContactsError::TeamWork(TeamWorkError::Failed { is_retryable, .. }) => *is_retryable,
         _ => false,
     }
 }
@@ -104,6 +106,21 @@ impl TeamService {
 
         let lead_id = lock_team_lead(&mut tx, caller.org_id, team_id).await?;
 
+        let actor = achilles_core::workspace_hooks::HookActor {
+            user_id: Some(caller.user_id),
+            is_guest: caller.is_guest(),
+            request_id: caller.request_id.clone(),
+        };
+
+        // Under the team row lock no concurrent Work write can create a new
+        // request or approval step referencing this team: an insert in flight
+        // holds KEY SHARE and has committed before our FOR UPDATE lock was
+        // granted, and a later insert waits behind our lock and fails its FK
+        // once the team is deleted.
+        self.work_detach
+            .detach_team_work(&mut tx, caller.org_id, team_id, &actor)
+            .await?;
+
         // Under the team lock no event can enter this team: an insert in
         // flight holds KEY SHARE and has committed by now, and a later
         // insert waits behind the lock and fails its foreign key.
@@ -130,11 +147,6 @@ impl TeamService {
         // order, the lead is read from the locked team row inside the detach, and
         // the Space itself stays and becomes private there — a failure anywhere in
         // this transaction still rolls the whole delete back together.
-        let actor = achilles_core::workspace_hooks::HookActor {
-            user_id: Some(caller.user_id),
-            is_guest: caller.is_guest(),
-            request_id: caller.request_id.clone(),
-        };
         self.space_provisioner
             .detach_team_space(&mut tx, caller.org_id, team_id, &actor)
             .await?;
@@ -256,6 +268,21 @@ mod tests {
                 "connection lost during commit".to_owned()
             )),
             "a commit whose outcome is unknown is never rerun: it may already be saved"
+        );
+        assert!(
+            !is_retryable_delete_error(&ContactsError::TeamWork(
+                achilles_core::team_work::TeamWorkError::InUse
+            )),
+            "a 409 open-request conflict is final and never retried"
+        );
+        assert!(
+            is_retryable_delete_error(&ContactsError::TeamWork(
+                achilles_core::team_work::TeamWorkError::Failed {
+                    message: "deadlock".to_owned(),
+                    is_retryable: true,
+                }
+            )),
+            "a retryable Work detach failure retries within the retry limit"
         );
     }
 }

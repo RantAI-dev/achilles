@@ -219,4 +219,109 @@ describe('API-mode Work inspector structure and activity', () => {
     expect(await within(aside).findByText('Looks ready')).toBeTruthy();
     expect((within(aside).getByLabelText('Comment') as HTMLTextAreaElement).value).toBe('');
   });
+
+  it('keeps loaded comments, history, and dialog projects when loading more fails and retries with Try again', async () => {
+    const server = createMockServer();
+    const PROJECT_3 = '0193b2c4-3333-7333-8333-333333333333';
+    const existingComments = server.state.comments.get(TASK_ID) ?? [];
+    const existingHistory = server.state.history.get(TASK_ID) ?? [];
+    let failCommentsNext = true;
+    let failHistoryNext = true;
+    let failProjectsNext = true;
+
+    server.setIntercept((req) => {
+      if (req.method === 'GET' && req.pathname === `/v1/work-items/${TASK_ID}/comments`) {
+        if (!req.search.get('cursor')) {
+          return server.json({ data: existingComments, nextCursor: '1' });
+        }
+        if (failCommentsNext) {
+          return server.apiError(500, 'internal', 'Something went wrong on our side.');
+        }
+        return server.json({
+          data: [
+            {
+              id: 'comment-page-2',
+              itemId: TASK_ID,
+              actorId: OWNER_ID,
+              replyToId: null,
+              body: 'Second page comment',
+              attachmentIds: [],
+              createdAt: '2026-12-11T09:00:00.000Z',
+              updatedAt: '2026-12-11T09:00:00.000Z',
+            },
+          ],
+          nextCursor: null,
+        });
+      }
+      if (req.method === 'GET' && req.pathname === `/v1/work-items/${TASK_ID}/history`) {
+        if (!req.search.get('cursor')) {
+          return server.json({ data: existingHistory, nextCursor: '1' });
+        }
+        if (failHistoryNext) {
+          return server.apiError(500, 'internal', 'Something went wrong on our side.');
+        }
+        return server.json({
+          data: [
+            {
+              id: 'hist-page-2',
+              itemId: TASK_ID,
+              actorId: OWNER_ID,
+              event: 'updated',
+              reason: 'Second page history',
+              version: 2,
+              createdAt: '2026-12-11T09:05:00.000Z',
+            },
+          ],
+          nextCursor: null,
+        });
+      }
+      if (req.method === 'GET' && req.pathname === '/v1/projects') {
+        if (!req.search.get('cursor')) {
+          return server.json({ data: server.state.projects, nextCursor: '1' });
+        }
+        if (failProjectsNext) {
+          return server.apiError(500, 'internal', 'Something went wrong on our side.');
+        }
+        return server.json({
+          data: [
+            {
+              ...server.state.projects[0]!,
+              id: PROJECT_3,
+              key: 'OPS',
+              name: 'Ops Rollout',
+            },
+          ],
+          nextCursor: null,
+        });
+      }
+      return null;
+    });
+
+    renderServerItems(server, { props: { itemId: TASK_ID } });
+    const aside = await screen.findByRole('complementary', { name: 'WRK-2 details' });
+    expect(await within(aside).findByText('Please double-check the pricing copy.')).toBeTruthy();
+
+    fireEvent.click(within(aside).getByRole('button', { name: 'Load more comments' }));
+    const retryComments = await within(aside).findByRole('button', { name: 'Try again' });
+    expect(within(aside).getByText('Please double-check the pricing copy.')).toBeTruthy();
+    failCommentsNext = false;
+    fireEvent.click(retryComments);
+    expect(await within(aside).findByText('Second page comment')).toBeTruthy();
+
+    fireEvent.click(within(aside).getByRole('button', { name: 'Load more history' }));
+    const retryHistory = await within(aside).findByRole('button', { name: 'Try again' });
+    expect(within(aside).getByText(/Created/)).toBeTruthy();
+    failHistoryNext = false;
+    fireEvent.click(retryHistory);
+    expect(await within(aside).findByText(/Second page history/)).toBeTruthy();
+
+    fireEvent.click(within(aside).getByRole('button', { name: 'Add child' }));
+    const dialog = await screen.findByRole('dialog', { name: 'New work' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Load more projects' }));
+    const retryProjects = await within(dialog).findByRole('button', { name: 'Try again' });
+    expect(within(dialog).getByRole('option', { name: 'Q4 Launch' })).toBeTruthy();
+    failProjectsNext = false;
+    fireEvent.click(retryProjects);
+    expect(await within(dialog).findByRole('option', { name: 'Ops Rollout' })).toBeTruthy();
+  });
 });

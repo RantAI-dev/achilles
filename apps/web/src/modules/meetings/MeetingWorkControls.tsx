@@ -4,8 +4,11 @@ import { useAccess } from '../../api/AccessProvider';
 import { Button } from '../../components/ui/button';
 import { UserAvatar } from '../../components/ui/UserAvatar';
 import { formatTaskDueDate } from '../../lib/taskDates';
+import { getTimezoneIana } from '../../lib/schedule';
 import { useAchilles } from '../../store/AchillesContext';
+import { useCalendarUiStore } from '../../store/calendarUiStore';
 import type { MeetingActionItem, UserProfile } from '../../types/achilles';
+import { useCalendarTodayIso } from '../calendar/useCalendarTodayIso';
 import { useServerNavigation } from '../tasks/serverWork/navigation';
 import { makeMeetingActionSource, openWorkItem } from '../tasks/workCommands/sourceRefs';
 import { useSourceWorkController } from '../tasks/workCommands/useSourceWork';
@@ -40,6 +43,8 @@ export const MeetingActionWork: React.FC<MeetingActionWorkProps> = ({
   const access = useAccess();
   const navigation = useServerNavigation();
   const apiMode = access.route('tasks') === 'api';
+  const primaryIanaTz = getTimezoneIana(useCalendarUiStore((s) => s.primaryTimezone));
+  const zoneTodayIso = useCalendarTodayIso(primaryIanaTz);
   const source = useMemo(
     () => makeMeetingActionSource(meetingId, meetingTitle, action.id),
     [meetingId, meetingTitle, action.id]
@@ -79,7 +84,7 @@ export const MeetingActionWork: React.FC<MeetingActionWorkProps> = ({
       <UserAvatar user={pic} size="xs" />
       <span>{pic.name.split(' ')[0]}</span>
       <span>·</span>
-      <span>{formatTaskDueDate(action.dueDate)}</span>
+      <span>{formatTaskDueDate(action.dueDate, apiMode ? { todayIso: zoneTodayIso } : undefined)}</span>
     </div>
   );
 

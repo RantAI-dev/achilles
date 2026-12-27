@@ -123,6 +123,7 @@ pub(crate) struct RawRequest {
     pub reporter_id: Uuid,
     pub project_id: Option<Uuid>,
     pub destination_team_id: Option<Uuid>,
+    pub team_detached: bool,
     pub priority: String,
     pub answers: serde_json::Value,
     pub source_kind: Option<String>,
@@ -154,7 +155,7 @@ pub(crate) struct RawStep {
 
 const RAW_REQUEST_SELECT: &str = "
     SELECT id, request_number, service_id, form_version, title, description,
-           reporter_id, project_id, destination_team_id, priority, answers,
+           reporter_id, project_id, destination_team_id, team_detached, priority, answers,
            source_kind, source_id, decision_status, decision_reason, reviewer_id,
            fulfillment_mode, fulfillment_status, result_item_id, revision, version,
            to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at,
@@ -362,7 +363,7 @@ pub(crate) async fn can_read_request(
         if is_team_member_or_lead(conn, caller.org_id, team_id, caller.user_id).await? {
             return Ok(true);
         }
-    } else if leads_any_team(conn, caller.org_id, caller.user_id).await? {
+    } else if !row.team_detached && leads_any_team(conn, caller.org_id, caller.user_id).await? {
         return Ok(true);
     }
     for step in steps {
@@ -421,7 +422,9 @@ pub(crate) async fn can_triage_request(
         }
         return Err(denied());
     }
-    if caller.is_org_admin() || leads_any_team(conn, caller.org_id, caller.user_id).await? {
+    if caller.is_org_admin()
+        || (!row.team_detached && leads_any_team(conn, caller.org_id, caller.user_id).await?)
+    {
         return Ok(());
     }
     Err(denied())
@@ -458,7 +461,11 @@ pub(crate) async fn can_decide_step(
         }
         return Err(denied());
     }
-    can_triage_request(conn, caller, row, steps).await
+    // A step without a team or named approver can only be decided by an org admin.
+    if caller.is_org_admin() {
+        return Ok(());
+    }
+    Err(denied())
 }
 
 pub(crate) async fn can_fulfill_request(
@@ -489,6 +496,7 @@ pub(crate) async fn can_fulfill_request(
         return Ok(());
     }
     if row.destination_team_id.is_none()
+        && !row.team_detached
         && leads_any_team(conn, caller.org_id, caller.user_id).await?
     {
         return Ok(());
