@@ -243,27 +243,42 @@ pub(crate) async fn can_read_metric(
 }
 
 /// Recording is limited to active internal metric owners and the scope's lead or allowed manager.
-/// Key-result metrics follow the goal edit check (and refuse closed goals) because observations
-/// directly determine the goal's outcome.
+/// For key-result metrics, the metric owner, key result owner, goal owner, or org admin may record
+/// while the goal is open; the goal row is locked `FOR UPDATE` so a concurrent close cannot race.
 async fn require_observation_writer(
     conn: &mut PgConnection,
     caller: &Caller,
     metric: &MetricRow,
 ) -> Result<()> {
-    if let Some(key_result_id) = metric.key_result_id {
-        let goal_id: Uuid =
-            sqlx::query_scalar("SELECT goal_id FROM key_results WHERE org_id=$1 AND id=$2")
-                .bind(caller.org_id)
-                .bind(key_result_id)
-                .fetch_optional(&mut *conn)
-                .await
-                .map_err(db)?
-                .ok_or_else(missing)?;
-        let _ = require_goal_edit(conn, caller, goal_id).await?;
-        return Ok(());
-    }
     if caller.is_guest() {
         return Err(denied());
+    }
+    if let Some(key_result_id) = metric.key_result_id {
+        let row: Option<(Uuid, Uuid, String)> = sqlx::query_as(
+            "SELECT kr.owner_id, g.owner_id, g.status
+             FROM key_results kr
+             JOIN goals g ON g.org_id=kr.org_id AND g.id=kr.goal_id
+             WHERE kr.org_id=$1 AND kr.id=$2
+             FOR UPDATE OF g",
+        )
+        .bind(caller.org_id)
+        .bind(key_result_id)
+        .fetch_optional(&mut *conn)
+        .await
+        .map_err(db)?;
+        let (kr_owner, goal_owner, goal_status) = row.ok_or_else(missing)?;
+        let is_metric_owner = metric.owner_id == caller.user_id.to_string();
+        if !is_metric_owner
+            && kr_owner != caller.user_id
+            && goal_owner != caller.user_id
+            && !caller.is_org_admin()
+        {
+            return Err(denied());
+        }
+        if goal_status == "closed" {
+            return Err(conflict());
+        }
+        return Ok(());
     }
     if metric.owner_id != caller.user_id.to_string() {
         if let Some(project_id) = metric.project_id {
