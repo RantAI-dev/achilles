@@ -300,6 +300,21 @@ export function sanitizePastedHtml(html: string): string {
     const tag = el.localName.toLowerCase();
     if (DROP_PASTE_TAGS.has(tag)) return null;
 
+    if (tag === 'div' && el.hasAttribute('data-md-img')) {
+      const src = el.getAttribute('data-src') ?? '';
+      const alt = el.getAttribute('data-alt') ?? '';
+      if (isBlobImageSrc(src)) {
+        const placeholder = doc.createElement('div');
+        placeholder.setAttribute('data-md-img', '');
+        placeholder.setAttribute('data-src', src);
+        placeholder.setAttribute('data-alt', alt);
+        const title = el.getAttribute('data-title');
+        if (title) placeholder.setAttribute('data-title', title);
+        return placeholder;
+      }
+      return alt ? doc.createTextNode(alt) : null;
+    }
+
     if (tag === 'img') {
       const src = el.getAttribute('src') ?? '';
       const alt = el.getAttribute('alt') ?? '';
