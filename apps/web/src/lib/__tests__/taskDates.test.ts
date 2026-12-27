@@ -2,6 +2,8 @@ import { describe, expect, it } from 'bun:test';
 import {
   addDaysIso,
   compareByDueDate,
+  formatDateRange,
+  formatTaskDueDate,
   getTaskDateBucket,
   isTaskDueToday,
   isTaskOverdue,
@@ -164,5 +166,25 @@ describe('compareByDueDate', () => {
       { id: 'b', dueDate: '2026-12-01' },
     ];
     expect(tasks.sort(compareByDueDate).map((t) => t.id)).toEqual(['a', 'b', 'c', 'none']);
+  });
+});
+
+describe('formatTaskDueDate and formatDateRange reference year', () => {
+  it('uses options.todayIso year for server dates while keeping demo defaults on the demo year', () => {
+    // From 2027, current-year dates omit the year and 2026 dates include it.
+    expect(formatTaskDueDate('2027-02-10', { todayIso: '2027-01-15' })).toBe('Feb 10');
+    expect(formatTaskDueDate('2026-12-20', { completed: true, todayIso: '2027-01-15' })).toBe('Dec 20, 2026');
+    expect(formatTaskDueDate('2026-12-20', { todayIso: '2027-01-15' })).toBe('Dec 20, 2026');
+
+    // Demo mode (no todayIso) stays anchored to WORKSPACE_TODAY_ISO (2026).
+    expect(formatTaskDueDate('2026-12-10')).toBe('Dec 10');
+    expect(formatTaskDueDate('2027-01-10')).toBe('Jan 10, 2027');
+
+    // formatDateRange honors the supplied todayIso year as well.
+    expect(formatDateRange('2027-01-10', '2027-01-20', '2027-01-15')).toBe('Jan 10 – Jan 20');
+    expect(formatDateRange('2026-12-10', '2026-12-20', '2027-01-15')).toBe('Dec 10 – Dec 20, 2026');
+    expect(formatDateRange('2027-02-01', undefined, '2027-01-15')).toBe('Starts Feb 1');
+    expect(formatDateRange(undefined, '2026-12-15', '2027-01-15')).toBe('Due Dec 15, 2026');
+    expect(formatDateRange('2026-12-01', '2026-12-14')).toBe('Dec 1 – Dec 14');
   });
 });
