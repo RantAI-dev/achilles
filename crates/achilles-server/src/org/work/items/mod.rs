@@ -1,15 +1,21 @@
 //! Work items, links, collaboration, checklist promotion, bulk edit, and saved views HTTP wiring.
 mod approval_handlers;
 mod collab_handlers;
+mod essentials_handlers;
 mod handlers;
+mod image_handlers;
 
 use super::{OrgState, request_key};
+use crate::workspace::FileDownloadResponse;
 use achilles_tasks::{
     Page, Result, invalid,
     items::{
         approvals::{CreateItemApprovalRequest, WorkItemApproval},
         facets::{WorkChoice, WorkFacets},
+        images::{RegisterWorkItemImage, WorkItemImage},
+        mentions::MentionCandidate,
         parse_sort,
+        rank::RankWorkItem,
         types::{
             ArchiveFilter, BulkEditResult, BulkEditTarget, BulkEditWorkItems, ChecklistEntry,
             FocusFilter, MoveWorkItem, NewChecklistEntry, NewWorkComment, NewWorkItem, NewWorkView,
@@ -41,6 +47,10 @@ use utoipa::OpenApi;
         handlers::reparent_work_item,
         handlers::transition_work_item,
         handlers::replace_work_item_links,
+        essentials_handlers::rank_work_item,
+        essentials_handlers::list_work_item_mention_candidates,
+        image_handlers::register_work_item_image,
+        image_handlers::download_work_item_image,
         approval_handlers::list_work_item_approval_requests,
         approval_handlers::create_work_item_approval_request,
         collab_handlers::list_work_item_comments,
@@ -65,6 +75,11 @@ use utoipa::OpenApi;
         ReparentWorkItem,
         TransitionWorkItem,
         ReplaceWorkLinks,
+        RankWorkItem,
+        MentionCandidate,
+        RegisterWorkItemImage,
+        WorkItemImage,
+        FileDownloadResponse,
         CreateItemApprovalRequest,
         WorkItemApproval,
         BulkEditTarget,
@@ -93,6 +108,7 @@ use utoipa::OpenApi;
         Page<WorkComment>,
         Page<WorkHistoryEntry>,
         Page<SavedWorkView>,
+        Page<MentionCandidate>,
     ))
 )]
 pub(super) struct ItemsDoc;
@@ -130,6 +146,22 @@ pub(super) fn router() -> Router<OrgState> {
         .route(
             "/v1/work-items/{itemId}/links",
             put(handlers::replace_work_item_links),
+        )
+        .route(
+            "/v1/work-items/{itemId}/rank",
+            post(essentials_handlers::rank_work_item),
+        )
+        .route(
+            "/v1/work-items/{itemId}/mention-candidates",
+            get(essentials_handlers::list_work_item_mention_candidates),
+        )
+        .route(
+            "/v1/work-items/{itemId}/images",
+            post(image_handlers::register_work_item_image),
+        )
+        .route(
+            "/v1/work-items/{itemId}/images/{blobId}/download",
+            get(image_handlers::download_work_item_image),
         )
         .merge(approval_handlers::router())
         .route(
@@ -306,6 +338,10 @@ pub(super) fn parse_items_query(raw: Option<&str>) -> Result<WorkItemsFilter> {
             "isBlocked" => {
                 let parsed = parse_bool(&val, "isBlocked")?;
                 set_once(&mut filter.is_blocked, parsed, "isBlocked")?;
+            }
+            "isUnassigned" => {
+                let parsed = parse_bool(&val, "isUnassigned")?;
+                set_once(&mut filter.is_unassigned, parsed, "isUnassigned")?;
             }
             "isUnassignedToProject" => {
                 let parsed = parse_bool(&val, "isUnassignedToProject")?;

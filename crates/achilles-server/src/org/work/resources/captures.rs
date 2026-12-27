@@ -50,6 +50,11 @@ pub(super) async fn create_capture(
         .ok_or_else(missing)?;
     let key = required_request_key(&headers)?;
     let outcome = capture(s.pool(), &c, key, input).await?;
+    if outcome.created
+        && let Some(wake) = s.outbox_wake()
+    {
+        wake.notify_one();
+    }
     let status = if outcome.created {
         axum::http::StatusCode::CREATED
     } else {

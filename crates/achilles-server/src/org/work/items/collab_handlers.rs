@@ -73,6 +73,9 @@ pub(super) async fn create_work_item_comment(
     let id = parse_id(&item_id, "itemId")?;
     let key = optional_request_key(&headers)?;
     let comment = collab::create_comment(s.pool(), &c, id, key, input).await?;
+    if let Some(wake) = s.outbox_wake() {
+        wake.notify_one();
+    }
     Ok((StatusCode::CREATED, Json(comment)))
 }
 

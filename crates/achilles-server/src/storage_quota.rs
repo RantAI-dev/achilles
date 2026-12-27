@@ -9,9 +9,12 @@ use achilles_workspace::WorkspaceHooksBuilder;
 use achilles_workspace::storage::Contributors;
 use sqlx::PgConnection;
 
-/// The quota contributors boot registers: the CRDT snapshot and pinned blob bytes of the org.
+/// The quota contributors boot registers: CRDT snapshots/pins and Work item images.
 pub(crate) fn boot_contributors() -> Vec<Arc<dyn StorageQuotaContributor<PgConnection>>> {
-    vec![Arc::new(achilles_crdt::CrdtQuotaContributor)]
+    vec![
+        Arc::new(achilles_crdt::CrdtQuotaContributor),
+        Arc::new(achilles_tasks::WorkQuotaContributor),
+    ]
 }
 
 /// The slice the guards judge with, and `builder` with the same instances registered on it.
