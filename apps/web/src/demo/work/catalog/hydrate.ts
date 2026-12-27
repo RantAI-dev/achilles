@@ -205,7 +205,11 @@ export function latestObservation(
   state: WorkState,
   metricId: string,
 ): Schema['MetricObservation'] | null {
-  const rows = [...getExtras(state).observations.values()].filter((row) => row.metricId === metricId);
+  const all = [...getExtras(state).observations.values()].filter((row) => row.metricId === metricId);
+  const superseded = new Set(
+    all.map((row) => row.supersedesId).filter((id): id is string => id !== null),
+  );
+  const rows = all.filter((row) => !superseded.has(row.id));
   rows.sort((a, b) => {
     if (a.observedOn !== b.observedOn) return a.observedOn < b.observedOn ? 1 : -1;
     if (a.recordedAt !== b.recordedAt) return a.recordedAt < b.recordedAt ? 1 : -1;
@@ -386,6 +390,11 @@ export function findGoalForKeyResult(state: WorkState, keyResultId: string): Goa
 
 export function canWriteMetricObservation(wc: WorkCtx, metric: MetricRecord): boolean {
   if (wc.acl.guest) return false;
+  if (metric.keyResultId !== null) {
+    const goal = findGoalForKeyResult(wc.state, metric.keyResultId);
+    if (!goal || !canReadGoal(wc, goal)) return false;
+    return wc.acl.admin || goal.ownerId === wc.caller.userId;
+  }
   if (metric.ownerId === wc.caller.userId) return true;
   if (metric.projectId !== null) {
     return (
@@ -398,16 +407,6 @@ export function canWriteMetricObservation(wc: WorkCtx, metric: MetricRecord): bo
     return (
       feature.ownerId === wc.caller.userId ||
       (wc.state.products.has(feature.productId) && wc.acl.product(feature.productId, true))
-    );
-  }
-  if (metric.keyResultId !== null) {
-    const goal = findGoalForKeyResult(wc.state, metric.keyResultId);
-    if (!goal || !canReadGoal(wc, goal)) return false;
-    const keyResult = goal.keyResults.find((row) => row.id === metric.keyResultId);
-    return (
-      wc.acl.admin ||
-      goal.ownerId === wc.caller.userId ||
-      keyResult?.ownerId === wc.caller.userId
     );
   }
   return false;
