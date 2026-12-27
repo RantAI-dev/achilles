@@ -4,7 +4,7 @@ import { cn } from '../../lib/cn';
 import { useNearViewport } from '../../lib/useNearViewport';
 import { Dialog, DialogContent } from '../ui/dialog';
 import type { MarkdownImages } from './types';
-import { isAllowedLinkUrl, isBlobImageSrc } from './urlPolicy';
+import { isAllowedLinkUrl, isBlobImageSrc, isInAppLinkUrl } from './urlPolicy';
 
 interface ViewerImageProps {
   src: string;
@@ -45,12 +45,13 @@ export const ViewerImage: React.FC<ViewerImageProps> = ({
   if (!isBlob) {
     const label = alt?.trim() || src;
     if (isAllowedLinkUrl(src)) {
+      const inApp = isInAppLinkUrl(src);
       return (
         <a
           href={src}
           title={title}
-          target="_blank"
-          rel="noopener noreferrer"
+          target={inApp ? undefined : '_blank'}
+          rel={inApp ? undefined : 'noopener noreferrer'}
           className="text-link underline underline-offset-2 break-all"
         >
           {label}
