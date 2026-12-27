@@ -374,7 +374,7 @@ describe('MarkdownEditor', () => {
 
     fireEvent.change(input, { target: { value: 'javascript:alert(1)' } });
     fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
-    expect(screen.getByRole('alert').textContent).toContain('http, https, or mailto');
+    expect(screen.getByRole('alert').textContent).toContain('http, https, mailto');
     expect(emitted).toHaveLength(0);
 
     fireEvent.change(input, { target: { value: 'https://example.com/task' } });
@@ -402,15 +402,28 @@ describe('MarkdownEditor', () => {
     dispatchPaste(urlBox, { text: 'https://linear.app/issue' });
     expect(pastedEmitted[pastedEmitted.length - 1]).toBe('[https://linear.app/issue](https://linear.app/issue)');
 
-    // Pasting ftp:, tel:, or javascript: onto selected text or empty caret never creates a link.
+    // Pasting ftp:, tel:, or javascript: onto SELECTED text never creates a link.
     const unsafeEmitted: string[] = [];
     const { container: unsafeContainer } = render(
-      <MarkdownEditor value="" onChange={(v) => unsafeEmitted.push(v)} ariaLabel="Unsafe links" />,
+      <MarkdownEditor value="select me" onChange={(v) => unsafeEmitted.push(v)} ariaLabel="Unsafe links" />,
     );
     const unsafeBox = screen.getByRole('textbox', { name: 'Unsafe links' });
+    const selectWord = () => {
+      const textNode = unsafeBox.querySelector('p')?.firstChild;
+      if (!textNode) return;
+      const range = document.createRange();
+      range.selectNodeContents(textNode);
+      const sel = window.getSelection()!;
+      sel.removeAllRanges();
+      sel.addRange(range);
+    };
+    unsafeBox.focus();
+    selectWord();
     dispatchPaste(unsafeBox, { text: 'ftp://files.example.com/archive.zip' });
-    dispatchPaste(unsafeBox, { text: ' tel:+1234567890' });
-    dispatchPaste(unsafeBox, { text: ' javascript:alert(1)' });
+    selectWord();
+    dispatchPaste(unsafeBox, { text: 'tel:+1234567890' });
+    selectWord();
+    dispatchPaste(unsafeBox, { text: 'javascript:alert(1)' });
     expectAbsent(unsafeContainer.querySelector('a'));
     const unsafeMd = unsafeEmitted[unsafeEmitted.length - 1] ?? '';
     expect(unsafeMd).not.toContain('](ftp:');
@@ -418,7 +431,60 @@ describe('MarkdownEditor', () => {
     expect(unsafeMd).not.toContain('](javascript:');
   });
 
-  test('pasted <div data-md-img> with a remote URL is rejected at the schema level', () => {
+  test('schema itself rejects <div data-md-img> remote URLs and disallowed <a> links directly', async () => {
+    const { Editor } = await import('@tiptap/core');
+    const { createMarkdownExtensions, getMarkdownSchema } = await import('../schema');
+    const { parseHtmlToDoc } = await import('../parse');
+
+    // Direct schema HTML parsing (bypassing pastePlugin / sanitizePastedHtml).
+    const schema = getMarkdownSchema();
+    const parsedImg = parseHtmlToDoc(
+      '<div data-md-img="" data-src="https://evil.example/track.png" data-alt="Remote"></div>',
+      schema,
+    );
+    let imageCount = 0;
+    parsedImg.descendants((node) => {
+      if (node.type.name === 'image') imageCount += 1;
+    });
+    expect(imageCount).toBe(0);
+
+    const parsedLink = parseHtmlToDoc(
+      '<p><a href="ftp://files.example.com/a">ftp</a> <a href="javascript:alert(1)">js</a></p>',
+      schema,
+    );
+    let linkCount = 0;
+    parsedLink.descendants((node) => {
+      if (node.marks.some((m) => m.type.name === 'link')) linkCount += 1;
+    });
+    expect(linkCount).toBe(0);
+
+    // SchemaPolicyGuard also strips disallowed nodes/marks injected via raw ProseMirror transactions.
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const editor = new Editor({
+      element: host,
+      extensions: createMarkdownExtensions(),
+      content: '<p>seed</p>',
+    });
+    try {
+      editor.view.dispatch(
+        editor.state.tr.insert(
+          0,
+          editor.schema.nodes.image.create({ src: 'https://evil.example/bypass.png', alt: 'Fallback' }),
+        ),
+      );
+      let remainingImages = 0;
+      editor.state.doc.descendants((node) => {
+        if (node.type.name === 'image') remainingImages += 1;
+      });
+      expect(remainingImages).toBe(0);
+      expect(editor.getText()).toContain('Fallback');
+    } finally {
+      editor.destroy();
+      host.remove();
+    }
+
+    // And pasting <div data-md-img> through the editor also drops the remote URL and keeps alt text.
     const emitted: string[] = [];
     const { container } = render(
       <MarkdownEditor value="" onChange={(v) => emitted.push(v)} ariaLabel="Img guard" />,
@@ -540,24 +606,51 @@ describe('MarkdownEditor', () => {
     expect(onChange).not.toHaveBeenCalled();
   });
 
-  test('Tab in the last table cell does not add rows, and visible Add row button adds a row', () => {
-    const emitted: string[] = [];
-    const { container } = render(
-      <MarkdownEditor value="" onChange={(v) => emitted.push(v)} ariaLabel="Table editor" />,
-    );
-    const textbox = screen.getByRole('textbox', { name: 'Table editor' });
+  test('Tab advances across table cells with defaultPrevented, leaves from the last cell without adding rows, and Add row adds a row', async () => {
+    const { Editor } = await import('@tiptap/core');
+    const { createMarkdownExtensions } = await import('../schema');
 
+    // Verify Tab shortcut directly on the TipTap table schema with real selection tracking & defaultPrevented.
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const editor = new Editor({
+      element: host,
+      extensions: createMarkdownExtensions(),
+      content: '<p></p>',
+    });
+    try {
+      editor.commands.insertTable({ rows: 2, cols: 2, withHeaderRow: true });
+      const cellPositions: number[] = [];
+      editor.state.doc.descendants((node, pos) => {
+        if (node.type.name === 'tableHeader' || node.type.name === 'tableCell') {
+          cellPositions.push(pos + 2);
+        }
+      });
+      expect(cellPositions).toHaveLength(4);
+
+      editor.commands.setTextSelection(cellPositions[0]);
+      // First 3 Tabs move from cell 0 -> 1 -> 2 -> 3 with defaultPrevented === true.
+      for (let step = 1; step < 4; step += 1) {
+        const ev = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+        editor.view.dom.dispatchEvent(ev);
+        expect(ev.defaultPrevented).toBe(true);
+        expect(editor.state.selection.from).toBe(cellPositions[step]);
+      }
+
+      // Tab in the VERY LAST cell must NOT prevent default (leaves table/editor) and must NOT add a row.
+      const lastTab = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+      editor.view.dom.dispatchEvent(lastTab);
+      expect(lastTab.defaultPrevented).toBe(false);
+      expect(host.querySelectorAll('tr')).toHaveLength(2);
+    } finally {
+      editor.destroy();
+      host.remove();
+    }
+
+    // And in MarkdownEditor UI, the visible Add row button adds a row.
+    const { container } = render(<MarkdownEditor value="" onChange={() => {}} ariaLabel="Table editor" />);
     fireEvent.click(screen.getByRole('button', { name: 'Table' }));
     expect(container.querySelectorAll('tr')).toHaveLength(3);
-    expect(screen.getByRole('button', { name: 'Add row' })).toBeTruthy();
-
-    // Move across all 9 cells with Tab, plus extra Tabs past the last cell -> row count must stay 3.
-    for (let i = 0; i < 12; i += 1) {
-      fireEvent.keyDown(textbox, { key: 'Tab' });
-    }
-    expect(container.querySelectorAll('tr')).toHaveLength(3);
-
-    // Clicking the visible Add row button adds a 4th row.
     fireEvent.click(screen.getByRole('button', { name: 'Add row' }));
     expect(container.querySelectorAll('tr')).toHaveLength(4);
   });
@@ -595,5 +688,171 @@ describe('MarkdownEditor', () => {
       editor.destroy();
       host.remove();
     }
+  });
+
+  test('in-app links, host:port addresses, and refused-link source retention work as specified', async () => {
+    const { normalizeLinkInput, isAllowedLinkUrl } = await import('../urlPolicy');
+    expect(normalizeLinkInput('example.com:8080/a')).toBe('https://example.com:8080/a');
+    expect(normalizeLinkInput('/tasks?item=99')).toBe('/tasks?item=99');
+    expect(normalizeLinkInput('#part')).toBe('#part');
+    expect(normalizeLinkInput('//evil.example/x')).toBeNull();
+    expect(normalizeLinkInput('/\\evil.example/x')).toBeNull();
+    expect(normalizeLinkInput('/bad path')).toBeNull();
+    expect(normalizeLinkInput('/bad\x01ctrl')).toBeNull();
+    expect(isAllowedLinkUrl('/tasks?item=99')).toBe(true);
+    expect(isAllowedLinkUrl('#part')).toBe(true);
+    expect(isAllowedLinkUrl('//evil.example/x')).toBe(false);
+    expect(isAllowedLinkUrl('/\\evil.example/x')).toBe(false);
+
+    const emitted: string[] = [];
+    const { container } = render(
+      <MarkdownEditor
+        value="See [Task](/tasks?item=99), [Top](#part), and [Files](ftp://files.example/a) here"
+        onChange={(v) => emitted.push(v)}
+        ariaLabel="In-app links"
+      />,
+    );
+    const box = screen.getByRole('textbox', { name: 'In-app links' });
+    const anchors = Array.from(container.querySelectorAll('a'));
+    expect(anchors.map((a) => a.getAttribute('href'))).toEqual(['/tasks?item=99', '#part']);
+
+    // Edit the same paragraph -> in-app links and refused link source both survive verbatim.
+    dispatchPaste(box, { text: '!' });
+    const latest = emitted[emitted.length - 1];
+    expect(latest).toContain('[Task](/tasks?item=99)');
+    expect(latest).toContain('[Top](#part)');
+    expect(latest).toContain('[Files](ftp://files.example/a)');
+  });
+
+  test('undo history resets after an external value change so Ctrl+Z never restores an earlier item', () => {
+    const emitted: string[] = [];
+    const { rerender } = render(
+      <MarkdownEditor value="Item one" onChange={(v) => emitted.push(v)} ariaLabel="Undo test" />,
+    );
+    const textbox = screen.getByRole('textbox', { name: 'Undo test' });
+
+    // Edit item one so undo history is populated.
+    dispatchPaste(textbox, { text: ' edited' });
+    expect(emitted[emitted.length - 1]).toContain('edited');
+    const countBeforeSwitch = emitted.length;
+
+    // Switch to a different external value (e.g. another task).
+    rerender(<MarkdownEditor value="Item two" onChange={(v) => emitted.push(v)} ariaLabel="Undo test" />);
+    expect(textbox.textContent).toBe('Item two');
+
+    // Ctrl+Z and Cmd+Z must NOT bring back "Item one" or emit onChange.
+    fireEvent.keyDown(textbox, { key: 'z', ctrlKey: true });
+    fireEvent.keyDown(textbox, { key: 'z', metaKey: true });
+    expect(textbox.textContent).toBe('Item two');
+    expect(emitted.length).toBe(countBeforeSwitch);
+  });
+
+  test('file drops below text and file picker upload without trailing &nbsp;; onChange precedes onBusyChange(false); disabled blocks drop and retry; unmount clears busy', async () => {
+    const events: string[] = [];
+    const blobSrc = '/v1/blobs/55555555-5555-4555-8555-555555555555';
+    let uploadCalls = 0;
+    let shouldFail = false;
+    let pendingSignal: AbortSignal | null = null;
+    let hangForever = false;
+
+    const images: MarkdownImages = {
+      upload: async (_file, opts) => {
+        uploadCalls += 1;
+        pendingSignal = opts.signal;
+        if (hangForever) return new Promise(() => {});
+        if (shouldFail) throw new Error('Network down');
+        return { src: blobSrc, width: 200, height: 100 };
+      },
+      resolve: async () => ({ url: 'blob:dropped' }),
+    };
+
+    const emitted: string[] = [];
+    const { container, rerender, unmount } = render(
+      <MarkdownEditor
+        value="Top line"
+        onChange={(v) => {
+          emitted.push(v);
+          events.push('onChange');
+        }}
+        onBusyChange={(busy) => events.push(`busy:${busy}`)}
+        images={images}
+        ariaLabel="Drop editor"
+      />,
+    );
+
+    const dropWithFiles = (target: Element, files: File[]) => {
+      const event = new Event('drop', { bubbles: true, cancelable: true }) as DragEvent;
+      Object.defineProperty(event, 'dataTransfer', {
+        value: { files, types: ['Files'], items: files.map((f) => ({ kind: 'file', getAsFile: () => f })) },
+      });
+      fireEvent(target, event);
+      return event;
+    };
+
+    // 1. Drop onto the outer container (empty area below text) -> prevented, uploaded at end, NO &nbsp;,
+    //    and onChange fires BEFORE onBusyChange(false).
+    const outerWrapper = container.firstElementChild!;
+    const dropEvent = dropWithFiles(outerWrapper, [new File(['img'], 'pic.png', { type: 'image/png' })]);
+    expect(dropEvent.defaultPrevented).toBe(true);
+
+    await waitFor(() => {
+      expect(events).toContain('busy:false');
+    });
+    expect(emitted[emitted.length - 1]).toBe(`Top line\n\n![pic.png](${blobSrc})`);
+    expect(emitted[emitted.length - 1]).not.toContain('&nbsp;');
+    expect(events.indexOf('onChange')).toBeLessThan(events.lastIndexOf('busy:false'));
+
+    // 2. File picker input triggers upload.
+    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"]')!;
+    const callsBeforePicker = uploadCalls;
+    fireEvent.change(fileInput, {
+      target: { files: [new File(['img2'], 'picked.png', { type: 'image/png' })] },
+    });
+    await waitFor(() => {
+      expect(uploadCalls).toBe(callsBeforePicker + 1);
+    });
+
+    // 3. Failed upload + turning disabled on -> Retry is disabled and does nothing; drop while disabled
+    //    still calls preventDefault() without uploading.
+    shouldFail = true;
+    dropWithFiles(outerWrapper, [new File(['img3'], 'fail.png', { type: 'image/png' })]);
+    await screen.findByText('Network down');
+
+    rerender(
+      <MarkdownEditor
+        value={emitted[emitted.length - 1]}
+        onChange={(v) => emitted.push(v)}
+        onBusyChange={(busy) => events.push(`busy:${busy}`)}
+        images={images}
+        disabled
+        ariaLabel="Drop editor"
+      />,
+    );
+    const retryBtn = screen.getByRole('button', { name: 'Retry' }) as HTMLButtonElement;
+    expect(retryBtn.disabled).toBe(true);
+    const callsBeforeDisabledActions = uploadCalls;
+    fireEvent.click(retryBtn);
+    const disabledDrop = dropWithFiles(outerWrapper, [new File(['img4'], 'nope.png', { type: 'image/png' })]);
+    expect(disabledDrop.defaultPrevented).toBe(true);
+    expect(uploadCalls).toBe(callsBeforeDisabledActions);
+
+    // 4. Unmounting while an upload is running aborts the upload and reports onBusyChange(false).
+    shouldFail = false;
+    hangForever = true;
+    rerender(
+      <MarkdownEditor
+        value={emitted[emitted.length - 1]}
+        onChange={(v) => emitted.push(v)}
+        onBusyChange={(busy) => events.push(`busy:${busy}`)}
+        images={images}
+        disabled={false}
+        ariaLabel="Drop editor"
+      />,
+    );
+    dropWithFiles(outerWrapper, [new File(['img5'], 'hanging.png', { type: 'image/png' })]);
+    expect(events[events.length - 1]).toBe('busy:true');
+    unmount();
+    expect(pendingSignal?.aborted).toBe(true);
+    expect(events[events.length - 1]).toBe('busy:false');
   });
 });

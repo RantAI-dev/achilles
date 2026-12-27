@@ -1,6 +1,8 @@
 // Hand-written ProseMirror document -> Markdown serializer.
-// Guarantees `parseMarkdownToDoc(serializeDocToMarkdown(doc))` equals `doc` for every editor document.
+// Untouched top-level blocks reuse their exact original Markdown source slices (and original
+// inter-block blank lines) via `blockSource.ts`; edited or new blocks go through the serializer.
 import type { Mark, Node as PmNode } from '@tiptap/pm/model';
+import { getBlockRawMarkdown, getBlockSource, type BlockSourceSpan } from './blockSource';
 
 const MARK_ORDER: Record<string, number> = {
   link: 0,
@@ -59,8 +61,14 @@ function escapeLineEdges(line: string, isHeading: boolean): string {
 
 /** Formats an inline code span using a backtick fence longer than any run inside `text`. */
 function serializeCodeSpan(text: string, inTableCell: boolean): string {
-  // In GFM tables, cell pipe splitting runs before inline code spans, so `|` must be escaped as `\|`.
-  const body = inTableCell ? text.replace(/\|/g, '\\|') : text;
+  // In GFM tables, cell pipe splitting runs before inline code spans and splits on any `|`
+  // preceded by an EVEN number of backslashes. Ensure every `|` in a table cell is preceded by an
+  // ODD number of backslashes so `a|b` -> `a\|b` and `a\|b` -> `a\\\|b` (never breaking the table).
+  const body = inTableCell
+    ? text.replace(/(\\*)\|/g, (_m, backslashes: string) =>
+        backslashes.length % 2 === 0 ? `${backslashes}\\|` : `${backslashes}\\\\|`,
+      )
+    : text;
   let longest = 0;
   for (const match of body.matchAll(/`+/g)) {
     if (match[0].length > longest) longest = match[0].length;
@@ -102,13 +110,15 @@ function sameMark(a: Mark, b: Mark): boolean {
   return a.eq(b);
 }
 
-/** Groups consecutive inline children that share the same outermost mark so `[a **b**](url)` stays one link. */
+/**
+ * Groups consecutive inline children (text, hardBreak, rawInline) that share the same outermost
+ * mark so `[H<sub>2</sub>O](url)` stays one link and `**[docs][ref]**` keeps its bold mark.
+ */
 function serializeMarkedChildren(
   nodes: readonly PmNode[],
   alreadyOpen: readonly Mark[],
   ctx: InlineContext,
 ): string {
-  // For each node, compute its remaining sorted marks after stripping `alreadyOpen`.
   const remaining = (node: PmNode): Mark[] => {
     const sorted = sortMarks(node.marks);
     return sorted.filter((m) => !alreadyOpen.some((open) => sameMark(open, m)));
@@ -118,28 +128,24 @@ function serializeMarkedChildren(
   let i = 0;
   while (i < nodes.length) {
     const node = nodes[i];
-    if (node.type.name === 'rawInline') {
-      out += String(node.attrs.raw ?? '');
-      i += 1;
-      continue;
-    }
     const rem = remaining(node);
     if (rem.length === 0) {
-      if (node.type.name === 'hardBreak') {
-        out += ctx.inTableCell ? ' ' : '\\\n';
+      if (node.type.name === 'rawInline') {
+        out += String(node.attrs.raw ?? '');
+      } else if (node.type.name === 'hardBreak') {
+        out += ctx.inTableCell ? '<br>' : '\\\n';
       } else {
         out += escapePlainText(node.text ?? '', ctx);
       }
       i += 1;
       continue;
     }
+
     const head = rem[0];
     let end = i + 1;
-    // Extend group while subsequent inline nodes (including marked hardBreaks) share the same outermost mark.
+    // Extend group while subsequent inline nodes (including rawInline and marked hardBreaks) share `head`.
     while (end < nodes.length) {
-      const candidate = nodes[end];
-      if (candidate.type.name === 'rawInline') break;
-      const nextHead = remaining(candidate)[0];
+      const nextHead = remaining(nodes[end])[0];
       if (nextHead && sameMark(nextHead, head)) {
         end += 1;
       } else {
@@ -148,11 +154,10 @@ function serializeMarkedChildren(
     }
 
     // For emphasis/strong/strike, CommonMark forbids a newline immediately inside opening or closing
-    // delimiters (`**\\\na**` or `**a\\\n**`). Emit edge hardBreaks outside the delimiter so the
-    // output is valid Markdown and stays stable on re-parse.
+    // delimiters (`**\\\na**` or `**a\\\n**`). Emit edge hardBreaks outside the delimiter.
     if (head.type.name === 'bold' || head.type.name === 'italic' || head.type.name === 'strike') {
       while (i < end && nodes[i].type.name === 'hardBreak') {
-        out += ctx.inTableCell ? ' ' : '\\\n';
+        out += ctx.inTableCell ? '<br>' : '\\\n';
         i += 1;
       }
       let trimEnd = end;
@@ -166,7 +171,7 @@ function serializeMarkedChildren(
         out += wrapOuterMark(head, inner);
       }
       for (let k = trimEnd; k < end; k += 1) {
-        out += ctx.inTableCell ? ' ' : '\\\n';
+        out += ctx.inTableCell ? '<br>' : '\\\n';
       }
       i = end;
       continue;
@@ -174,7 +179,9 @@ function serializeMarkedChildren(
 
     const group = nodes.slice(i, end);
     if (head.type.name === 'code') {
-      const raw = group.map((n) => (n.type.name === 'hardBreak' ? ' ' : (n.text ?? ''))).join('');
+      const raw = group
+        .map((n) => (n.type.name === 'hardBreak' ? ' ' : n.type.name === 'rawInline' ? String(n.attrs.raw ?? '') : (n.text ?? '')))
+        .join('');
       out += serializeCodeSpan(raw, ctx.inTableCell);
     } else {
       const nextOpen = [...alreadyOpen, head];
@@ -210,21 +217,14 @@ function serializeInlineContent(parent: PmNode, ctx: InlineContext): string {
   if (parent.childCount === 0) return '';
   const children: PmNode[] = [];
   parent.forEach((child) => children.push(child));
-  // Split into lines across top-level hardBreaks so line-start/line-end escaping runs on every visual line.
-  const segments: PmNode[][] = [[]];
-  for (const child of children) {
-    if (child.type.name === 'hardBreak' && !ctx.inTableCell && child.marks.length === 0) {
-      segments.push([]);
-    } else {
-      segments[segments.length - 1].push(child);
-    }
-  }
-  const rendered = segments.map((seg) => {
-    const line = serializeMarkedChildren(seg, [], ctx);
-    if (ctx.inTableCell) return line;
-    return escapeLineEdges(line, ctx.inHeading);
-  });
-  return rendered.join('\\\n');
+  const raw = serializeMarkedChildren(children, [], ctx);
+  if (ctx.inTableCell) return raw;
+  // Escape line-start Markdown block triggers on EVERY visual line (including lines after a
+  // hard break inside bold/italic/strike so `**a\\\n# x**` never turns into a heading).
+  return raw
+    .split('\\\n')
+    .map((line, idx) => escapeLineEdges(line, ctx.inHeading && idx === 0))
+    .join('\\\n');
 }
 
 function serializeCodeBlock(node: PmNode): string {
@@ -257,12 +257,9 @@ function indentContinuation(text: string, prefix: string): string {
 }
 
 function serializeListItemBlocks(item: PmNode, marker: string, indent: string): string {
-  const blocks: string[] = [];
-  item.forEach((child, _offset, index) => {
-    const prev = index > 0 ? item.child(index - 1) : null;
-    blocks.push(serializeBlock(child, prev, false));
-  });
-  const body = blocks.join('\n\n');
+  // Reuse `serializeBlockChildren` so consecutive lists inside a list item alternate markers
+  // instead of merging into one list.
+  const body = serializeBlockChildren(item, false);
   return `${marker}${indentContinuation(body, indent)}`;
 }
 
@@ -329,7 +326,6 @@ function serializeBlock(
         .join('\n');
     }
     case 'bulletList': {
-      // Alternate bullet markers when adjacent to another bulletList or taskList so CommonMark keeps them separate.
       const prevIsUnordered = prevSibling?.type.name === 'bulletList' || prevSibling?.type.name === 'taskList';
       const bullet = prevIsUnordered && listDelimiterIndex % 2 === 1 ? '*' : '-';
       const items: string[] = [];
@@ -371,15 +367,30 @@ function serializeBlock(
   }
 }
 
+function originalGapBetween(prevSpan: BlockSourceSpan | undefined, nextSpan: BlockSourceSpan | undefined): string {
+  if (
+    prevSpan &&
+    nextSpan &&
+    prevSpan.source === nextSpan.source &&
+    prevSpan.index + 1 === nextSpan.index &&
+    prevSpan.end <= nextSpan.start
+  ) {
+    return prevSpan.source.slice(prevSpan.end, nextSpan.start);
+  }
+  return '\n\n';
+}
+
 function serializeBlockChildren(parent: PmNode, isRootDoc: boolean): string {
   const isSoleDocChild = isRootDoc && parent.childCount === 1;
-  const parts: string[] = [];
+  let out = '';
   let runIndex = 0;
+  let prevSpan: BlockSourceSpan | undefined;
+
   parent.forEach((child, _offset, index) => {
     const prev = index > 0 ? parent.child(index - 1) : null;
     if (
-      prev &&
-      ((prev.type.name === 'bulletList' || prev.type.name === 'taskList') &&
+      (prev &&
+        (prev.type.name === 'bulletList' || prev.type.name === 'taskList') &&
         (child.type.name === 'bulletList' || child.type.name === 'taskList')) ||
       (prev?.type.name === 'orderedList' && child.type.name === 'orderedList')
     ) {
@@ -387,9 +398,19 @@ function serializeBlockChildren(parent: PmNode, isRootDoc: boolean): string {
     } else {
       runIndex = 0;
     }
-    parts.push(serializeBlock(child, prev, isSoleDocChild, runIndex));
+
+    const span = isRootDoc ? getBlockSource(child) : undefined;
+    const raw = isRootDoc ? getBlockRawMarkdown(child) : undefined;
+    const text = raw !== undefined ? raw : serializeBlock(child, prev, isSoleDocChild, runIndex);
+
+    if (index > 0) {
+      out += isRootDoc ? originalGapBetween(prevSpan, span) : '\n\n';
+    }
+    out += text;
+    prevSpan = span;
   });
-  return parts.join('\n\n');
+
+  return out;
 }
 
 /** Serializes a ProseMirror document to clean, round-trip-safe Markdown. */

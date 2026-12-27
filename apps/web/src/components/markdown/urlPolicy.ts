@@ -4,6 +4,9 @@ const BLOB_IMAGE_RE = /^\/v1\/blobs\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
 
 const SCHEME_RE = /^([A-Za-z][A-Za-z0-9+.-]*):(.*)$/s;
 
+/** Matches bare `host.tld:port` (optional path/query/hash) so `example.com:8080/a` is not misread as a URI scheme. */
+const BARE_HOST_PORT_RE = /^[^\s/?#:\\@]+\.[^\s/?#:\\@.]{2,}:\d+(?:[/?#]|$)/;
+
 const ALLOWED_LINK_SCHEMES = new Set(['http', 'https', 'mailto']);
 
 export const ALLOWED_IMAGE_MIME_TYPES = [
@@ -17,27 +20,42 @@ export const MAX_UPLOAD_FILES = 10;
 
 const byteLength = (value: string): number => new TextEncoder().encode(value).length;
 
-function trimAsciiControlEdges(raw: string): string {
+function trimAsciiEdges(raw: string): string {
   let start = 0;
   let end = raw.length;
-  while (start < end && raw.charCodeAt(start) <= 0x20) start += 1;
-  while (end > start && raw.charCodeAt(end - 1) <= 0x20) end -= 1;
+  while (start < end && raw[start] === ' ') start += 1;
+  while (end > start && raw[end - 1] === ' ') end -= 1;
   return raw.slice(start, end);
 }
 
-function hasControlChar(value: string): boolean {
+function hasControlOrSpace(value: string): boolean {
   for (let i = 0; i < value.length; i += 1) {
     const code = value.charCodeAt(i);
-    if (code < 0x20 || code === 0x7f) return true;
+    if (code <= 0x20 || code === 0x7f) return true;
   }
   return false;
 }
 
-/** True only for explicit http:, https: or mailto: URLs without control characters. */
-export function isAllowedLinkUrl(raw: string): boolean {
+/** True for safe same-app root-relative paths (`/tasks?item=1`) and fragments (`#part`). */
+export function isInAppLinkUrl(raw: string): boolean {
   if (!raw || byteLength(raw) > MAX_URL_BYTES) return false;
-  const trimmed = trimAsciiControlEdges(raw);
-  if (!trimmed || hasControlChar(trimmed)) return false;
+  const trimmed = trimAsciiEdges(raw);
+  if (!trimmed || hasControlOrSpace(trimmed)) return false;
+  if (trimmed.startsWith('#')) return true;
+  if (trimmed.startsWith('/')) {
+    // Reject protocol-relative `//host` and backslash `/\host` (including remark's percent-encoded `/%5C`).
+    if (trimmed[1] === '/' || trimmed[1] === '\\') return false;
+    if (/^\/(?:%2f|%5c)/i.test(trimmed)) return false;
+    return true;
+  }
+  return false;
+}
+
+/** True only for explicit http:, https: or mailto: URLs without control characters or spaces. */
+export function isExternalLinkUrl(raw: string): boolean {
+  if (!raw || byteLength(raw) > MAX_URL_BYTES) return false;
+  const trimmed = trimAsciiEdges(raw);
+  if (!trimmed || hasControlOrSpace(trimmed)) return false;
   const match = SCHEME_RE.exec(trimmed);
   if (!match) return false;
   const scheme = match[1].toLowerCase();
@@ -52,31 +70,35 @@ export function isAllowedLinkUrl(raw: string): boolean {
       return false;
     }
   }
-  // mailto: requires a non-empty recipient without whitespace.
-  return !/\s/.test(rest) && rest.length > 0;
+  return rest.length > 0;
 }
 
-/** A bare domain (example.com/path) or email address (a@b.co) without a scheme. */
+/** True for allowed external URLs (`http:`, `https:`, `mailto:`) and safe in-app links (`/…`, `#…`). */
+export function isAllowedLinkUrl(raw: string): boolean {
+  return isInAppLinkUrl(raw) || isExternalLinkUrl(raw);
+}
+
+/** A bare domain (`example.com/path`, `example.com:8080/a`) or email address (`a@b.co`) without a scheme. */
 export function isBareLinkAddress(raw: string): boolean {
-  const value = trimAsciiControlEdges(raw);
-  if (!value || hasControlChar(value) || /\s/.test(value)) return false;
-  // Anything with an explicit scheme like javascript: or ftp: is never a bare address.
+  const value = trimAsciiEdges(raw);
+  if (!value || hasControlOrSpace(value)) return false;
+  if (BARE_HOST_PORT_RE.test(value)) return true;
   if (SCHEME_RE.test(value)) return false;
-  return /^(?:[^\s/?#:\\@]+@)?[^\s/?#:\\@]+\.[^\s/?#:\\@.]{2,}(?::\d+)?(?:[/?#]|$)/.test(value);
+  return /^(?:[^\s/?#:\\@]+@)?[^\s/?#:\\@]+\.[^\s/?#:\\@.]{2,}(?:[/?#]|$)/.test(value);
 }
 
 /**
  * Normalizes a link address typed into the popover.
- * Accepts http:, https:, mailto:, and bare domains/emails (upgraded to https: or mailto:).
- * Refuses javascript:, data:, vbscript:, tel:, ftp:, relative paths and malformed addresses.
+ * Accepts `http:`, `https:`, `mailto:`, safe in-app `/…` and `#…`, and bare domains/host:port/emails.
+ * Refuses `javascript:`, `data:`, `vbscript:`, `tel:`, `ftp:`, `//…`, `/\…`, spaces and control chars.
  */
 export function normalizeLinkInput(raw: string): string | null {
-  const value = trimAsciiControlEdges(raw);
-  if (!value || hasControlChar(value)) return null;
+  const value = trimAsciiEdges(raw);
+  if (!value || hasControlOrSpace(value)) return null;
   if (isAllowedLinkUrl(value)) return value;
   if (!isBareLinkAddress(value)) return null;
   const completed = /^[^/?#]*@/.test(value) ? `mailto:${value}` : `https://${value}`;
-  return isAllowedLinkUrl(completed) ? completed : null;
+  return isExternalLinkUrl(completed) ? completed : null;
 }
 
 /** True only for first-party blob references matching ^/v1/blobs/<uuid>$. */

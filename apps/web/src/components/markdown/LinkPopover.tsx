@@ -7,7 +7,7 @@ import { PopoverContent, PopoverRoot, PopoverTrigger } from '../ui/popover';
 import { Tooltip } from '../ui/tooltip';
 import { normalizeLinkInput } from './urlPolicy';
 
-const REFUSED_MESSAGE = 'Enter an http, https, or mailto address.';
+const REFUSED_MESSAGE = 'Enter an http, https, mailto, or /path address.';
 
 interface LinkPopoverProps {
   editor: Editor;
