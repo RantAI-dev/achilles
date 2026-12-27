@@ -211,6 +211,8 @@ export class MarkdownUploadManager {
   }
 
   retry(id: string): void {
+    const editor = this.deps.getEditor();
+    if (!editor || editor.isDestroyed || !editor.isEditable) return;
     const item = this.items.get(id);
     if (!item?.entry.failed) return;
     item.abort = new AbortController();
@@ -295,11 +297,19 @@ export class MarkdownUploadManager {
       height: result.height > 0 ? result.height : null,
     });
 
-    const at = blockBoundaryFor(state.doc, placeOf(state, id) ?? state.doc.content.size, imageType);
-    const tr = state.tr.insert(at, node);
-    // Keep a trailing paragraph after an image at the end of the document so typing can continue.
-    if (at + node.nodeSize === tr.doc.content.size) {
-      tr.insert(tr.doc.content.size, state.schema.nodes.paragraph.create());
+    const isSoleEmptyParagraph =
+      state.doc.childCount === 1 &&
+      state.doc.firstChild?.type.name === 'paragraph' &&
+      state.doc.firstChild.childCount === 0;
+
+    let at: number;
+    let tr: Transaction;
+    if (isSoleEmptyParagraph) {
+      at = 0;
+      tr = state.tr.replaceWith(0, state.doc.content.size, node);
+    } else {
+      at = blockBoundaryFor(state.doc, placeOf(state, id) ?? state.doc.content.size, imageType);
+      tr = state.tr.insert(at, node);
     }
 
     // Preserve selection order for any sibling uploads queued at the same boundary.
@@ -316,7 +326,8 @@ export class MarkdownUploadManager {
     }
 
     this.items.delete(id);
-    this.emit();
+    // Dispatch the insertion FIRST so `onChange` receives the new image before `onBusyChange(false)`.
     editor.view.dispatch(changePlaces(tr, { remove: [id], move }));
+    this.emit();
   }
 }

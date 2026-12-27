@@ -162,10 +162,11 @@ const EditorMermaidPreview: React.FC<{ source: string }> = ({ source }) => {
   );
 };
 
-const UploadPlaceholderCard: React.FC<{ upload: UploadEntry; manager: MarkdownUploadManager }> = ({
-  upload,
-  manager,
-}) => {
+const UploadPlaceholderCard: React.FC<{
+  upload: UploadEntry;
+  manager: MarkdownUploadManager;
+  disabled: boolean;
+}> = ({ upload, manager, disabled }) => {
   const percent = Math.round(upload.progress * 100);
   return (
     <div
@@ -178,7 +179,14 @@ const UploadPlaceholderCard: React.FC<{ upload: UploadEntry; manager: MarkdownUp
           <span role="alert" className="text-destructive">
             {upload.error ?? 'Upload failed.'}
           </span>
-          <Button type="button" variant="outline" size="sm" className="h-7 px-2.5" onClick={() => manager.retry(upload.id)}>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={disabled}
+            className="h-7 px-2.5"
+            onClick={() => manager.retry(upload.id)}
+          >
             Retry
           </Button>
           <Button type="button" variant="ghost" size="sm" className="h-7 px-2.5" onClick={() => manager.cancel(upload.id)}>
@@ -207,9 +215,15 @@ interface EditorPortalLayerProps {
   portals: EditorPortalStore;
   uploads: MarkdownUploadManager;
   images?: MarkdownImages;
+  disabled?: boolean;
 }
 
-export const EditorPortalLayer: React.FC<EditorPortalLayerProps> = ({ portals, uploads, images }) => {
+export const EditorPortalLayer: React.FC<EditorPortalLayerProps> = ({
+  portals,
+  uploads,
+  images,
+  disabled = false,
+}) => {
   const entries = useSyncExternalStore(portals.subscribe, portals.snapshot, portals.snapshot);
   const uploadList = useSyncExternalStore(uploads.subscribe, uploads.snapshot, uploads.snapshot);
 
@@ -238,7 +252,7 @@ export const EditorPortalLayer: React.FC<EditorPortalLayerProps> = ({ portals, u
       case 'upload': {
         const uploadId = portal.content.id;
         const upload = uploadList.find((item) => item.id === uploadId);
-        return upload ? <UploadPlaceholderCard upload={upload} manager={uploads} /> : null;
+        return upload ? <UploadPlaceholderCard upload={upload} manager={uploads} disabled={disabled} /> : null;
       }
     }
   };

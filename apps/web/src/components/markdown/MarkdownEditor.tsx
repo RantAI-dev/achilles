@@ -1,5 +1,5 @@
 import { Editor, Extension } from '@tiptap/core';
-import { TextSelection } from '@tiptap/pm/state';
+import { EditorState, TextSelection, type Selection } from '@tiptap/pm/state';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { cn } from '../../lib/cn';
 import { createEditorNodeViewsPlugin, EditorPortalLayer } from './EditorNodeViews';
@@ -108,15 +108,15 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
       },
     });
 
-    // Load initial Markdown without emitting onChange.
+    // Load initial Markdown into a fresh EditorState so initial undo history is empty and onChange never fires.
     suppressingUpdateRef.current = true;
     try {
       const initialDoc = parseMarkdownToDoc(lastValueRef.current, instance.schema);
-      instance.view.dispatch(
-        instance.state.tr
-          .replaceWith(0, instance.state.doc.content.size, initialDoc.content)
-          .setMeta('addToHistory', false),
-      );
+      const initialState = EditorState.create({
+        doc: initialDoc,
+        plugins: instance.state.plugins,
+      });
+      instance.view.updateState(initialState);
       setIsEmpty(
         initialDoc.childCount === 1 &&
           initialDoc.firstChild?.type.name === 'paragraph' &&
@@ -178,20 +178,24 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
     suppressingUpdateRef.current = true;
     try {
       const nextDoc = parseMarkdownToDoc(value, instance.schema);
-      const tr = instance.state.tr
-        .replaceWith(0, instance.state.doc.content.size, nextDoc.content)
-        .setMeta('addToHistory', false);
-      if (wasFocused && tr.doc.content.size > 0) {
-        const maxPos = Math.max(0, tr.doc.content.size);
+      let nextSelection: Selection | undefined;
+      if (wasFocused && nextDoc.content.size > 0) {
+        const maxPos = Math.max(0, nextDoc.content.size);
         const clampedFrom = Math.min(Math.max(0, prevFrom), maxPos);
         const clampedTo = Math.min(Math.max(0, prevTo), maxPos);
         try {
-          tr.setSelection(TextSelection.between(tr.doc.resolve(clampedFrom), tr.doc.resolve(clampedTo)));
+          nextSelection = TextSelection.between(nextDoc.resolve(clampedFrom), nextDoc.resolve(clampedTo));
         } catch {
-          tr.setSelection(TextSelection.near(tr.doc.resolve(clampedFrom)));
+          nextSelection = TextSelection.near(nextDoc.resolve(clampedFrom));
         }
       }
-      instance.view.dispatch(tr);
+      // Reset EditorState completely so Ctrl+Z history from the previous item is cleared.
+      const nextState = EditorState.create({
+        doc: nextDoc,
+        plugins: instance.state.plugins,
+        selection: nextSelection,
+      });
+      instance.view.updateState(nextState);
       lastValueRef.current = value;
       pendingEmittedRef.current = [];
       setMarkdownLength(value.length);
@@ -240,11 +244,62 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
     [uploads],
   );
 
+  const extractDroppedFiles = (data: DataTransfer | null): File[] => {
+    if (!data) return [];
+    if (data.files && data.files.length > 0) return Array.from(data.files);
+    if (data.items) {
+      const out: File[] = [];
+      for (const item of Array.from(data.items)) {
+        if (item.kind === 'file') {
+          const f = item.getAsFile();
+          if (f) out.push(f);
+        }
+      }
+      return out;
+    }
+    return [];
+  };
+
+  const hasDraggedFiles = (data: DataTransfer | null): boolean => {
+    if (!data) return false;
+    if (data.files && data.files.length > 0) return true;
+    if (data.types && Array.from(data.types).includes('Files')) return true;
+    if (data.items && Array.from(data.items).some((item) => item.kind === 'file')) return true;
+    return false;
+  };
+
+  // Catch file drops across the entire editor area (including empty space below the text) so the
+  // browser never navigates to the file, even when disabled.
+  const handleDragOver = useCallback((event: React.DragEvent<HTMLDivElement>) => {
+    if (hasDraggedFiles(event.dataTransfer)) {
+      event.preventDefault();
+    }
+  }, []);
+
+  const handleDrop = useCallback(
+    (event: React.DragEvent<HTMLDivElement>) => {
+      const files = extractDroppedFiles(event.dataTransfer);
+      if (files.length === 0 && !hasDraggedFiles(event.dataTransfer)) return;
+      event.preventDefault();
+      if (disabled || !images || files.length === 0) return;
+      const instance = editorRef.current;
+      if (!instance || instance.isDestroyed || !instance.isEditable) return;
+      const coords =
+        typeof instance.view.posAtCoords === 'function'
+          ? instance.view.posAtCoords({ left: event.clientX, top: event.clientY })
+          : null;
+      uploads.add(files, coords?.pos ?? instance.state.doc.content.size);
+    },
+    [disabled, images, uploads],
+  );
+
   const overBy = maxLength !== undefined ? markdownLength - maxLength : 0;
   const minHeightRem = Math.max(2, minRows) * 1.5;
 
   return (
     <div
+      onDragOver={handleDragOver}
+      onDrop={handleDrop}
       className={cn(
         'overflow-hidden rounded-md border border-input bg-background transition-colors',
         'focus-within:border-ring/60 focus-within:ring-2 focus-within:ring-ring/25',
@@ -316,7 +371,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
           {overBy} {overBy === 1 ? 'character' : 'characters'} over the {maxLength} character limit
         </div>
       )}
-      <EditorPortalLayer portals={portals} uploads={uploads} images={images} />
+      <EditorPortalLayer portals={portals} uploads={uploads} images={images} disabled={disabled} />
     </div>
   );
 };
