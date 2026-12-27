@@ -29,6 +29,7 @@ import {
 import { paginateOffset, parsePageQuery } from './pagination';
 import { parseResourceRef } from './ref';
 import { resolveSource, type ResolvedSource } from './source';
+import { findVisibleMessage } from '../../chatHistoryVisibility';
 import {
   compareText,
   getResourceExtras,
@@ -360,6 +361,13 @@ export function handleReverseResourceLinks(ctx: RequestContext): Response {
     if (!parsedCursor) return invalidField(ctx.requestId, '/cursor');
     cursor = parsedCursor;
   }
+  const chatConv =
+    source.sourceModule === 'chat' && source.resourceType !== 'message'
+      ? work.ctx.store.chat.conversations.get(source.resourceId)
+      : undefined;
+  const chatMember = chatConv
+    ? work.ctx.store.chat.findMember(chatConv, work.caller.orgId, work.caller.userId)
+    : undefined;
   const extras = getResourceExtras(work.state);
   const rawRows: Schema['BacklinkRow'][] = [];
   for (const link of extras.links.values()) {
@@ -373,6 +381,12 @@ export function handleReverseResourceLinks(ctx: RequestContext): Response {
     }
     if (source.partType !== null) {
       if (link.source.partType !== source.partType || link.source.partId !== source.partId) continue;
+    }
+    if (source.sourceModule === 'chat' && source.resourceType !== 'message' && link.source.partType !== null) {
+      const partId = link.source.partId;
+      if (!chatConv || !chatMember || !partId || !findVisibleMessage(work.ctx.store, chatConv, chatMember, partId)) {
+        continue;
+      }
     }
     const item = work.state.items.get(link.itemId);
     if (!item || !work.acl.item(item.id)) continue;
