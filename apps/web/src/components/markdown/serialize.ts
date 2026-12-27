@@ -118,35 +118,27 @@ function serializeMarkedChildren(
   let i = 0;
   while (i < nodes.length) {
     const node = nodes[i];
-    if (node.type.name === 'hardBreak') {
-      out += ctx.inTableCell ? ' ' : '\\\n';
+    if (node.type.name === 'rawInline') {
+      out += String(node.attrs.raw ?? '');
       i += 1;
       continue;
     }
     const rem = remaining(node);
     if (rem.length === 0) {
-      out += escapePlainText(node.text ?? '', ctx);
+      if (node.type.name === 'hardBreak') {
+        out += ctx.inTableCell ? ' ' : '\\\n';
+      } else {
+        out += escapePlainText(node.text ?? '', ctx);
+      }
       i += 1;
       continue;
     }
     const head = rem[0];
     let end = i + 1;
-    // Extend group while subsequent text nodes share the same outermost mark.
+    // Extend group while subsequent inline nodes (including marked hardBreaks) share the same outermost mark.
     while (end < nodes.length) {
       const candidate = nodes[end];
-      if (candidate.type.name === 'hardBreak') {
-        // Only pull a hardBreak into an outer link if the node after it continues the same link.
-        if (
-          head.type.name === 'link' &&
-          end + 1 < nodes.length &&
-          remaining(nodes[end + 1])[0] &&
-          sameMark(remaining(nodes[end + 1])[0], head)
-        ) {
-          end += 1;
-          continue;
-        }
-        break;
-      }
+      if (candidate.type.name === 'rawInline') break;
       const nextHead = remaining(candidate)[0];
       if (nextHead && sameMark(nextHead, head)) {
         end += 1;
@@ -154,6 +146,32 @@ function serializeMarkedChildren(
         break;
       }
     }
+
+    // For emphasis/strong/strike, CommonMark forbids a newline immediately inside opening or closing
+    // delimiters (`**\\\na**` or `**a\\\n**`). Emit edge hardBreaks outside the delimiter so the
+    // output is valid Markdown and stays stable on re-parse.
+    if (head.type.name === 'bold' || head.type.name === 'italic' || head.type.name === 'strike') {
+      while (i < end && nodes[i].type.name === 'hardBreak') {
+        out += ctx.inTableCell ? ' ' : '\\\n';
+        i += 1;
+      }
+      let trimEnd = end;
+      while (trimEnd > i && nodes[trimEnd - 1].type.name === 'hardBreak') {
+        trimEnd -= 1;
+      }
+      if (i < trimEnd) {
+        const group = nodes.slice(i, trimEnd);
+        const nextOpen = [...alreadyOpen, head];
+        const inner = serializeMarkedChildren(group, nextOpen, ctx);
+        out += wrapOuterMark(head, inner);
+      }
+      for (let k = trimEnd; k < end; k += 1) {
+        out += ctx.inTableCell ? ' ' : '\\\n';
+      }
+      i = end;
+      continue;
+    }
+
     const group = nodes.slice(i, end);
     if (head.type.name === 'code') {
       const raw = group.map((n) => (n.type.name === 'hardBreak' ? ' ' : (n.text ?? ''))).join('');
@@ -342,6 +360,8 @@ function serializeBlock(
       return serializeCodeBlock(node);
     case 'horizontalRule':
       return '---';
+    case 'rawBlock':
+      return String(node.attrs.raw ?? '');
     case 'image':
       return serializeImage(node);
     case 'table':

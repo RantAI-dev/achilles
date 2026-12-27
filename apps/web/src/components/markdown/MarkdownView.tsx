@@ -6,6 +6,7 @@ import { Checkbox } from '../ui/checkbox';
 import { MARKDOWN_PROSE_STYLES } from './editorStyles';
 import { MermaidBlock } from './MermaidBlock';
 import { createRemarkMentions, remarkSoftBreaks, remarkUnwrapEscapedAutolinks } from './remarkPlugins';
+import { unpackTaskListItem } from './taskListItem';
 import type { MarkdownViewProps } from './types';
 import { isAllowedLinkUrl } from './urlPolicy';
 import { ViewerImage } from './ViewerImage';
@@ -17,49 +18,6 @@ function extractPlainText(node: React.ReactNode): string {
     return extractPlainText(node.props.children);
   }
   return '';
-}
-
-function stripCheckboxFromTaskItem(
-  children: React.ReactNode,
-  paragraphComponent: unknown,
-): { checked: boolean; rest: React.ReactNode[] } | null {
-  const list = React.Children.toArray(children);
-  const stripFromList = (nodes: React.ReactNode[]) => {
-    const first = nodes[0];
-    if (
-      React.isValidElement<{ type?: string; checked?: boolean; defaultChecked?: boolean }>(first) &&
-      first.type === 'input' &&
-      first.props.type === 'checkbox'
-    ) {
-      const checked = Boolean(first.props.checked ?? first.props.defaultChecked);
-      const rest = nodes.slice(1);
-      if (typeof rest[0] === 'string') {
-        const trimmed = rest[0].replace(/^ /, '');
-        if (trimmed.length === 0) rest.shift();
-        else rest[0] = trimmed;
-      }
-      return { checked, rest };
-    }
-    return null;
-  };
-
-  const direct = stripFromList(list);
-  if (direct) return direct;
-
-  const firstIdx = list.findIndex((item) => !(typeof item === 'string' && item.trim() === ''));
-  const firstEl = firstIdx >= 0 ? list[firstIdx] : null;
-  if (
-    React.isValidElement<{ children?: React.ReactNode }>(firstEl) &&
-    (firstEl.type === 'p' || firstEl.type === paragraphComponent)
-  ) {
-    const nested = stripFromList(React.Children.toArray(firstEl.props.children));
-    if (nested) {
-      const next = [...list];
-      next[firstIdx] = React.createElement('p', { key: firstEl.key ?? 'task-p' }, nested.rest);
-      return { checked: nested.checked, rest: next };
-    }
-  }
-  return null;
 }
 
 export const MarkdownView: React.FC<MarkdownViewProps> = ({
@@ -126,7 +84,7 @@ export const MarkdownView: React.FC<MarkdownViewProps> = ({
       },
       li: ({ className: liClass, children }) => {
         if (liClass?.includes('task-list-item')) {
-          const parsed = stripCheckboxFromTaskItem(children, ParagraphRenderer);
+          const parsed = unpackTaskListItem(children, ParagraphRenderer);
           if (parsed) {
             const label = extractPlainText(parsed.rest).trim() || 'Task item';
             return (
