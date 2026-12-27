@@ -221,6 +221,27 @@ pub async fn create_item_approval(
         return Err(invalid("/expectedVersion"));
     }
 
+    // Lock the source item's team FOR KEY SHARE before locking the task row so inserting
+    // work_requests with destination_team_id cannot deadlock against concurrent team deletion.
+    let pre_team: Option<Uuid> =
+        sqlx::query_scalar("SELECT team_id FROM tasks WHERE org_id = $1 AND id = $2")
+            .bind(caller.org_id)
+            .bind(item_id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(db)?
+            .flatten();
+    if let Some(tid) = pre_team {
+        let _ = sqlx::query_scalar::<_, i32>(
+            "SELECT 1 FROM teams WHERE org_id = $1 AND id = $2 FOR KEY SHARE",
+        )
+        .bind(caller.org_id)
+        .bind(tid)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(db)?;
+    }
+
     let source: ItemApprovalSource = sqlx::query_as(
         "SELECT version, type_key, project_id, team_id, priority, title, description, key, is_archived
          FROM tasks WHERE org_id = $1 AND id = $2 FOR UPDATE",
