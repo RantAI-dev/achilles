@@ -496,6 +496,7 @@ export const CalendarModule: React.FC = () => {
             setSelectedDate(iso);
             setViewMode('day');
           }}
+          onPickDay={setSelectedDate}
           onOpenCreateModal={handleOpenCreate}
           onEditEvent={handleEditEvent}
         />
