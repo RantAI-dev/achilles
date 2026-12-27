@@ -159,7 +159,7 @@ export interface NextItemState {
   description: string;
   acceptance: string;
   priority: string;
-  assigneeId: string;
+  assigneeId: string | null;
   teamId: string | null;
   startOn: string | null;
   dueOn: string | null;
@@ -210,7 +210,7 @@ export function computeNext(
       description: changes.description ?? row.description,
       acceptance: changes.acceptance ?? row.acceptance,
       priority: changes.priority ?? row.priority,
-      assigneeId: changes.assigneeId ?? row.assigneeId,
+      assigneeId: changes.assigneeId ?? row.assigneeId ?? null,
       teamId: changes.teamIdPresent ? changes.teamId ?? null : row.teamId ?? null,
       startOn: nextStart,
       dueOn: nextDue,

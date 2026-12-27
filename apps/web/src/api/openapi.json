@@ -20956,6 +20956,15 @@
             }
           },
           {
+            "name": "isUnassigned",
+            "in": "query",
+            "description": "Filter items with or without an assignee",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
             "name": "isUnassignedToProject",
             "in": "query",
             "description": "Filter items with or without a project",
@@ -22260,6 +22269,263 @@
         }
       }
     },
+    "/v1/work-items/{itemId}/images": {
+      "post": {
+        "tags": [
+          "image_handlers"
+        ],
+        "summary": "Registers a ready raster blob uploaded by the caller as an image of a work item.",
+        "operationId": "register_work_item_image",
+        "parameters": [
+          {
+            "name": "itemId",
+            "in": "path",
+            "description": "Work item id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegisterWorkItemImage"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The work item already had this image",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkItemImage"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Image registered on the work item",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkItemImage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid body, or the blob is not a JPEG, PNG, WebP or GIF of at most 16384 by 16384 pixels",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller cannot edit this work item",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Work item not found or not readable, or blob not uploaded by caller",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Item archived, image cap reached, upload not ready, or org quota full",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Blob exceeds maximum size",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Blob storage failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Blob storage is not configured",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Blob storage timed out",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/work-items/{itemId}/images/{blobId}/download": {
+      "get": {
+        "tags": [
+          "image_handlers"
+        ],
+        "summary": "Issues a presigned inline download URL for an image registered on a readable work item.",
+        "operationId": "download_work_item_image",
+        "parameters": [
+          {
+            "name": "itemId",
+            "in": "path",
+            "description": "Work item id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "blobId",
+            "in": "path",
+            "description": "Registered image blob id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Presigned download URL",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "no-store"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileDownloadResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid item or blob id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller membership is no longer active",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Work item not found or not readable, or image not registered on it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Blob storage is not configured",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/work-items/{itemId}/links": {
       "put": {
         "tags": [
@@ -22341,6 +22607,97 @@
           },
           "409": {
             "description": "Cycle, hidden link protection, duplicate chain, Epic blocker, or stale version",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/work-items/{itemId}/mention-candidates": {
+      "get": {
+        "tags": [
+          "essentials_handlers"
+        ],
+        "summary": "Lists active members who can read the work item and may be mentioned in its comments.",
+        "operationId": "list_work_item_mention_candidates",
+        "parameters": [
+          {
+            "name": "itemId",
+            "in": "path",
+            "description": "Work item id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Case-insensitive substring match on displayName (max 200 chars)",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size (1..=100, default 50)",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Opaque keyset cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Mention candidates page",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_MentionCandidate"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid parameter",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Work item not found or not readable",
             "content": {
               "application/json": {
                 "schema": {
@@ -22445,6 +22802,91 @@
           },
           "409": {
             "description": "Item has parent/children, stale version, or destination conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/work-items/{itemId}/rank": {
+      "post": {
+        "tags": [
+          "essentials_handlers"
+        ],
+        "summary": "Moves a work item immediately before or after another readable item in the organization's order.",
+        "operationId": "rank_work_item",
+        "parameters": [
+          {
+            "name": "itemId",
+            "in": "path",
+            "description": "Work item id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RankWorkItem"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Work item ranked"
+          },
+          "400": {
+            "description": "Invalid id, malformed body, or anchor equals item",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller may read but not edit this item",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Item or anchor not found or not readable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Item is archived or its project is not active",
             "content": {
               "application/json": {
                 "schema": {
@@ -34846,6 +35288,26 @@
           "member"
         ]
       },
+      "MentionCandidate": {
+        "type": "object",
+        "description": "One active organization member who can be mentioned on a work item.",
+        "required": [
+          "id",
+          "displayName",
+          "isGuest"
+        ],
+        "properties": {
+          "displayName": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "isGuest": {
+            "type": "boolean"
+          }
+        }
+      },
       "MergeProductArea": {
         "type": "object",
         "required": [
@@ -36380,6 +36842,12 @@
           "body": {
             "type": "string"
           },
+          "mentionIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "replyToId": {
             "type": [
               "string",
@@ -36394,15 +36862,17 @@
         "description": "Request body to create a new work item. `projectId: null` explicitly creates an unscoped item.",
         "required": [
           "title",
-          "typeKey",
-          "assigneeId"
+          "typeKey"
         ],
         "properties": {
           "acceptance": {
             "type": "string"
           },
           "assigneeId": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "checklist": {
             "type": "array",
@@ -36429,6 +36899,12 @@
             "type": "object",
             "additionalProperties": {},
             "propertyNames": {
+              "type": "string"
+            }
+          },
+          "imageBlobIds": {
+            "type": "array",
+            "items": {
               "type": "string"
             }
           },
@@ -37723,6 +38199,43 @@
                     "string",
                     "null"
                   ]
+                }
+              }
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "Page_MentionCandidate": {
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "One active organization member who can be mentioned on a work item.",
+              "required": [
+                "id",
+                "displayName",
+                "isGuest"
+              ],
+              "properties": {
+                "displayName": {
+                  "type": "string"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "isGuest": {
+                  "type": "boolean"
                 }
               }
             }
@@ -39189,6 +39702,7 @@
                 "actorId",
                 "body",
                 "attachmentIds",
+                "mentionIds",
                 "createdAt",
                 "updatedAt"
               ],
@@ -39213,6 +39727,12 @@
                 },
                 "itemId": {
                   "type": "string"
+                },
+                "mentionIds": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
                 },
                 "replyToId": {
                   "type": [
@@ -39418,7 +39938,6 @@
                 "typeKey",
                 "category",
                 "priority",
-                "assigneeId",
                 "reporterId",
                 "labels",
                 "isArchived",
@@ -39432,7 +39951,10 @@
               ],
               "properties": {
                 "assigneeId": {
-                  "type": "string"
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 },
                 "category": {
                   "type": "string"
@@ -41791,6 +42313,25 @@
           }
         }
       },
+      "RankWorkItem": {
+        "type": "object",
+        "description": "Request body for `POST /v1/work-items/{itemId}/rank`: exactly one of `beforeId` or `afterId`.",
+        "properties": {
+          "afterId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "beforeId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
       "ReactionResponse": {
         "type": "object",
         "description": "Emoji reaction summary on a message.",
@@ -41986,6 +42527,19 @@
               "string",
               "null"
             ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "RegisterWorkItemImage": {
+        "type": "object",
+        "description": "Request body for `POST /v1/work-items/{itemId}/images`.",
+        "required": [
+          "blobId"
+        ],
+        "properties": {
+          "blobId": {
+            "type": "string"
           }
         },
         "additionalProperties": false
@@ -45294,6 +45848,7 @@
           "actorId",
           "body",
           "attachmentIds",
+          "mentionIds",
           "createdAt",
           "updatedAt"
         ],
@@ -45318,6 +45873,12 @@
           },
           "itemId": {
             "type": "string"
+          },
+          "mentionIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           },
           "replyToId": {
             "type": [
@@ -45649,7 +46210,6 @@
           "typeKey",
           "category",
           "priority",
-          "assigneeId",
           "reporterId",
           "labels",
           "fieldValues",
@@ -45677,7 +46237,10 @@
             "type": "string"
           },
           "assigneeId": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "blockedByIds": {
             "type": "array",
@@ -45850,6 +46413,37 @@
           }
         }
       },
+      "WorkItemImage": {
+        "type": "object",
+        "description": "One image registered on a work item.",
+        "required": [
+          "blobId",
+          "width",
+          "height",
+          "contentType",
+          "sizeBytes"
+        ],
+        "properties": {
+          "blobId": {
+            "type": "string"
+          },
+          "contentType": {
+            "type": "string"
+          },
+          "height": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "sizeBytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "width": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
       "WorkItemSummary": {
         "type": "object",
         "description": "Summary row returned in `GET /v1/work-items` and bulk edit responses.",
@@ -45860,7 +46454,6 @@
           "typeKey",
           "category",
           "priority",
-          "assigneeId",
           "reporterId",
           "labels",
           "isArchived",
@@ -45874,7 +46467,10 @@
         ],
         "properties": {
           "assigneeId": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "category": {
             "type": "string"

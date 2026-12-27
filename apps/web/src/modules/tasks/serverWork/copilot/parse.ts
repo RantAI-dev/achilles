@@ -118,7 +118,7 @@ function toParseEnv(ctx: ParseContext) {
     key: item.key,
     title: item.title,
     projectId: item.projectId ?? undefined,
-    assigneeId: item.assigneeId,
+    assigneeId: item.assigneeId ?? '',
     reporterId: item.reporterId,
     status: TASK_STATUSES.includes(item.category as TaskStatus)
       ? (item.category as TaskStatus)

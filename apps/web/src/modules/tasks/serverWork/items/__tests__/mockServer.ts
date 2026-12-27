@@ -410,6 +410,7 @@ export function createMockServer(options: MockServerOptions = {}) {
         replyToId: input.replyToId ?? null,
         body: text,
         attachmentIds: [],
+        mentionIds: [],
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
       };
