@@ -4,6 +4,14 @@ import { Checkbox } from '../../../components/ui/checkbox';
 import { cn } from '../../../lib/cn';
 import { formatTaskDueDate, isTaskOverdue } from '../../../lib/taskDates';
 import type { TaskItem, TaskProject, TaskStatus, UserProfile } from '../../../types/achilles';
+import {
+  anchorForAction,
+  describeReorderMove,
+  type RankAnchor,
+  type ReorderAction,
+} from '../manualOrder';
+import { ReorderMenu } from '../ReorderMenu';
+import type { OutlineReorder } from '../workOutline';
 import { PersonChip, WorkStatusBadge, WorkTypeIcon } from './Visuals';
 import type { CustomWorkType } from './types';
 import { directMoveBlocked, flowFor, flowKey, kindOf, stageLabel, statusForStage } from './workflow';
@@ -23,6 +31,7 @@ export interface AllWorkBoardProps {
   onToggleSelect?: (id: string, checked: boolean) => void;
   onOpen: (id: string) => void;
   onMove: (id: string, status: TaskStatus) => void;
+  reorder?: OutlineReorder;
   /** Drawn once per group, so empty columns stay short. */
   compact?: boolean;
 }
@@ -44,10 +53,12 @@ export const AllWorkBoard: React.FC<AllWorkBoardProps> = ({
   onToggleSelect,
   onOpen,
   onMove,
+  reorder,
   compact = false,
 }) => {
   const [dragId, setDragId] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState<number | null>(null);
+  const [cardDrop, setCardDrop] = useState<{ id: string; place: 'before' | 'after' } | null>(null);
   const keys = new Set(items.map((item) => flowKey(item, customTypes)));
   const common = keys.size === 1 && items.length > 0 ? flowFor(items[0], customTypes) : null;
   const labels: readonly string[] = common ?? SHARED_LABELS;
@@ -94,19 +105,70 @@ export const AllWorkBoard: React.FC<AllWorkBoardProps> = ({
             {columnItems.length === 0 ? (
               <p className="px-1.5 py-2 text-[13px] text-fg-3">{target ? 'Drop here' : 'No work'}</p>
             ) : (
-              columnItems.map((task) => {
+              columnItems.map((task, cardIndex) => {
                 const locked = directMoveBlocked(task);
                 const archived = isTaskArchived(task, projects);
                 const blocked = isBlocked(task, allItems);
                 const late = isTaskOverdue(task.dueDate, task.completed, task.status);
                 const assignee = task.assigneeId ? getUser(task.assigneeId) : null;
                 const currentIndex = columnOf(task);
+                const columnIds = columnItems.map((row) => row.id);
+                const overCard = cardDrop?.id === task.id;
+                const taskLabel = task.key ?? task.title;
+                const runCardAction = (action: ReorderAction) => {
+                  if (!reorder?.enabled) return;
+                  const anchor = anchorForAction(columnIds, task.id, action);
+                  if (!anchor) return;
+                  const nextPos =
+                    action === 'up' ? cardIndex : action === 'down' ? cardIndex + 2 : action === 'top' ? 1 : columnIds.length;
+                  reorder.onMove(task.id, taskLabel, anchor, describeReorderMove(taskLabel, action, nextPos, columnIds.length));
+                };
                 return (
                   <article
                     key={task.id}
+                    data-work-id={task.id}
+                    onDragOver={(event) => {
+                      if (!reorder?.enabled || !event.dataTransfer.types.includes(DRAG_TYPE)) return;
+                      const source = dragId ? items.find((item) => item.id === dragId) : undefined;
+                      if (!source || source.id === task.id || columnOf(source) !== index) return;
+                      event.preventDefault();
+                      event.stopPropagation();
+                      event.dataTransfer.dropEffect = 'move';
+                      const rect = event.currentTarget.getBoundingClientRect();
+                      const place = rect.height > 0 && event.clientY > rect.top + rect.height / 2 ? 'after' : 'before';
+                      if (cardDrop?.id !== task.id || cardDrop.place !== place) setCardDrop({ id: task.id, place });
+                    }}
+                    onDragLeave={(event) => {
+                      if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                        setCardDrop((current) => (current?.id === task.id ? null : current));
+                      }
+                    }}
+                    onDrop={(event) => {
+                      const sourceId = event.dataTransfer.getData(DRAG_TYPE) || dragId;
+                      const source = sourceId ? items.find((item) => item.id === sourceId) : undefined;
+                      if (reorder?.enabled && source && source.id !== task.id && columnOf(source) === index) {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        const sourceIdx = columnIds.indexOf(source.id);
+                        const place =
+                          cardDrop?.id === task.id
+                            ? cardDrop.place
+                            : sourceIdx >= 0 && sourceIdx < cardIndex
+                              ? 'after'
+                              : 'before';
+                        const anchor: RankAnchor = place === 'after' ? { afterId: task.id } : { beforeId: task.id };
+                        const srcLabel = source.key ?? source.title;
+                        reorder.onMove(source.id, srcLabel, anchor, describeReorderMove(srcLabel, 'drop'));
+                        setCardDrop(null);
+                        setDragOver(null);
+                        setDragId(null);
+                      }
+                    }}
                     className={cn(
                       'flex flex-col gap-2 rounded-lg border border-border bg-card p-3 transition-[border-color,opacity] duration-150',
                       dragId === task.id && 'opacity-40',
+                      overCard && cardDrop?.place === 'before' && 'border-t-2 border-t-primary',
+                      overCard && cardDrop?.place === 'after' && 'border-b-2 border-b-primary',
                     )}
                   >
                     <div className="flex items-start gap-2">
@@ -129,6 +191,7 @@ export const AllWorkBoard: React.FC<AllWorkBoardProps> = ({
                         onDragEnd={() => {
                           setDragId(null);
                           setDragOver(null);
+                          setCardDrop(null);
                         }}
                         onClick={() => onOpen(task.id)}
                         aria-label={`${task.key ?? ''} ${task.title}`.trim()}
@@ -142,6 +205,16 @@ export const AllWorkBoard: React.FC<AllWorkBoardProps> = ({
                           {task.title}
                         </span>
                       </button>
+                      {reorder && (
+                        <ReorderMenu
+                          itemLabel={taskLabel}
+                          canMoveUp={cardIndex > 0}
+                          canMoveDown={cardIndex < columnItems.length - 1}
+                          disabledReason={reorder.enabled ? null : reorder.disabledReason}
+                          onAction={runCardAction}
+                          className="h-6 w-6 max-md:h-11 max-md:w-11"
+                        />
+                      )}
                     </div>
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                       {stageLabel(task, customTypes) === label ? null : <WorkStatusBadge item={task} customTypes={customTypes} />}

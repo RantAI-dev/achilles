@@ -67,6 +67,7 @@ import {
   sortToOrdering,
 } from './explorerState';
 import { useWorkQueryModel } from './useWorkQuery';
+import { useDemoReorder } from './useDemoReorder';
 import { legacyFilterLookup } from './workQueryAdapter';
 
 type DialogName = 'filter' | 'display' | 'bulk' | 'save' | 'create' | 'type' | null;
@@ -102,9 +103,14 @@ export const AllWork: React.FC<WorkSurface> = (surface) => {
     }),
     [surface.projects, app.teams, app.users, customTypes, surface.teams, surface.inContext, queryModel],
   );
+  const manualOrder = useDemoReorder({
+    sort, hasFilter: hasActiveFilters(filters) || hasExplorerWhere(explorer),
+    canEdit: app.currentUser.orgRole !== 'guest', hasExplorerOrder: explorer.order.length > 0,
+    visibleIds: baseItems.map((item) => item.id), announce: setLiveMessage,
+  });
   const legacyFiltered = useMemo(
-    () => sortItems(filterItems(baseItems, filters, lookups), sort),
-    [baseItems, filters, lookups, sort],
+    () => sortItems(filterItems(baseItems, filters, lookups), sort, manualOrder.manualOrder),
+    [baseItems, filters, lookups, sort, manualOrder.manualOrder],
   );
   const preExplorerRows = useMemo(
     () => legacyFiltered.map((task) => queryModel.rowById.get(task.id)).filter((row): row is NonNullable<typeof row> => !!row),
@@ -283,7 +289,8 @@ export const AllWork: React.FC<WorkSurface> = (surface) => {
 
   const handleSortChange = (next: SortKey) => {
     setSort(next);
-    setExplorer((current) => explorerWithOrder(current, [sortToOrdering(next)]));
+    const ordering = sortToOrdering(next);
+    setExplorer((current) => explorerWithOrder(current, ordering ? [ordering] : []));
   };
 
   const resetLocal = () => {
@@ -526,6 +533,7 @@ export const AllWork: React.FC<WorkSurface> = (surface) => {
             onToggleSelect={toggleSelect}
             onOpen={openItem}
             onMove={moveWork}
+            reorder={manualOrder.reorder}
             fold={tree.fold}
             filtered={hasLocalFilters}
             inProject={!!focus?.startsWith('project:')}

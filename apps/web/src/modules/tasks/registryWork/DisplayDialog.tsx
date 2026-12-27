@@ -26,7 +26,7 @@ const GROUPS: { value: GroupKey; label: string }[] = [
   { value: 'Status', label: 'Status' },
 ];
 
-const SORTS: SortKey[] = ['Due date', 'Priority', 'Title', 'Key'];
+const SORTS: SortKey[] = ['Manual order', 'Due date', 'Priority', 'Title', 'Key'];
 
 export const DisplayDialog: React.FC<DisplayDialogProps> = ({
   open,

@@ -315,4 +315,47 @@ describe('All Work registry', () => {
     fireEvent.click(within(displayDialog).getByRole('button', { name: 'Apply display' }));
     expect(await screen.findByRole('region', { name: 'Unassigned' })).toBeTruthy();
   }, 20000);
+
+  it('supports Manual order via keyboard row menu and disables reordering while sorted by Due date in demo mode', async () => {
+    const { app } = mount(false);
+    await ready(app);
+    let firstId = '';
+    let secondId = '';
+    act(() => {
+      firstId = app().addTask({ title: 'Order Alpha', projectId: undefined, dueDate: '2026-12-20', startDate: '' });
+      secondId = app().addTask({ title: 'Order Beta', projectId: undefined, dueDate: '2026-12-21', startDate: '' });
+    });
+    await screen.findByText('Order Alpha');
+    const firstKey = app().tasks.find((t) => t.id === firstId)!.key!;
+    const secondKey = app().tasks.find((t) => t.id === secondId)!.key!;
+
+    // While sorted by Due date, order menu explains why reordering is off.
+    fireEvent.click(screen.getByRole('button', { name: `Order actions for ${secondKey}` }));
+    expect(await screen.findByText(/Switch to Manual order to reorder work/)).toBeTruthy();
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+
+    // Switch to Manual order.
+    fireEvent.click(screen.getByRole('button', { name: 'Display options' }));
+    const displayDialog = screen.getByRole('dialog');
+    fireEvent.change(within(displayDialog).getByLabelText('Sort by'), { target: { value: 'Manual order' } });
+    fireEvent.click(within(displayDialog).getByRole('button', { name: 'Apply display' }));
+
+    const rowOrder = () =>
+      [...document.querySelectorAll('[data-work-id]')].map((el) => el.getAttribute('data-work-id'));
+    const before = rowOrder();
+    const firstPosBefore = before.indexOf(firstId);
+    const secondPosBefore = before.indexOf(secondId);
+    expect(firstPosBefore).toBeGreaterThanOrEqual(0);
+    expect(secondPosBefore).toBeGreaterThanOrEqual(0);
+
+    const targetKey = secondPosBefore > firstPosBefore ? secondKey : firstKey;
+    const targetId = secondPosBefore > firstPosBefore ? secondId : firstId;
+    fireEvent.click(screen.getByRole('button', { name: `Order actions for ${targetKey}` }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Move to top' }));
+
+    await waitFor(() => {
+      const after = rowOrder();
+      expect(after.indexOf(targetId)).toBeLessThan(Math.max(firstPosBefore, secondPosBefore));
+    });
+  }, 20000);
 });

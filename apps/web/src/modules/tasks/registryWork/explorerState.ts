@@ -91,7 +91,8 @@ export function groupFromExplorer(groups: Grouping[]): GroupKey {
   return first ? groupKeyForField(first.field) : '';
 }
 
-export function sortToOrdering(sort: SortKey): Ordering {
+export function sortToOrdering(sort: SortKey): Ordering | null {
+  if (sort === 'Manual order') return null;
   // Urgent ranks ahead of High, Medium and Low, so priority sorts descending.
   if (sort === 'Priority') return { field: 'priority', direction: 'desc' };
   if (sort === 'Title') return { field: 'title', direction: 'asc' };
@@ -113,9 +114,10 @@ export function orderingToSort(ordering: Ordering | undefined): SortKey | undefi
  * Copying them into `where` too would leave a hidden second rule when someone edits a filter.
  */
 export function explorerFromLegacy(sort?: SortKey, group?: GroupKey): Explorer {
+  const ordering = sort ? sortToOrdering(sort) : null;
   return {
     where: emptyClause(),
-    order: sort ? [sortToOrdering(sort)] : [],
+    order: ordering ? [ordering] : [],
     groups: group ? groupsFromLegacyGroup(group) : [],
   };
 }

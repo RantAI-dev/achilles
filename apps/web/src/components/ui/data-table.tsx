@@ -33,6 +33,7 @@ export interface DataTableProps<T> {
   onRowClick?: (row: T) => void;
   selectedKey?: string | null;
   rowClassName?: (row: T) => string | undefined;
+  rowProps?: (row: T) => React.HTMLAttributes<HTMLTableRowElement> | undefined;
   empty?: React.ReactNode;
   /** Leave the header out, for a table stacked under another with the same columns. Its labels stay
    * for screen readers as plain text, out of the tab order: the visible table sorts. */
@@ -50,7 +51,7 @@ const compareValues = (a: string | number, b: string | number) =>
  * sort on click (ascending, descending, off). Rows keep the order they were given until a column
  * is sorted, so a page's own ordering stays the default.
  */
-export function DataTable<T>({ rows, columns, rowKey, ariaLabel, onRowClick, selectedKey, rowClassName, empty, headerless, className }: DataTableProps<T>) {
+export function DataTable<T>({ rows, columns, rowKey, ariaLabel, onRowClick, selectedKey, rowClassName, rowProps, empty, headerless, className }: DataTableProps<T>) {
   const [sort, setSort] = useState<Sort>(null);
 
   const sorted = useMemo(() => {
@@ -134,12 +135,14 @@ export function DataTable<T>({ rows, columns, rowKey, ariaLabel, onRowClick, sel
         {sorted.map((row) => {
           const key = rowKey(row);
           const selected = selectedKey === key;
+          const extraRow = rowProps?.(row);
           return (
             <tr
               key={key}
+              {...extraRow}
               onClick={onRowClick ? () => onRowClick(row) : undefined}
               aria-selected={onRowClick ? selected : undefined}
-              className={cn('group/row', onRowClick && 'cursor-pointer', rowClassName?.(row))}
+              className={cn('group/row', onRowClick && 'cursor-pointer', rowClassName?.(row), extraRow?.className)}
             >
               {columns.map((c) => (
                 <td

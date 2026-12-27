@@ -9,6 +9,8 @@ import type { TaskItem } from '../../../types/achilles';
 import { CreateWorkDialog } from '../registryWork/CreateWorkDialog';
 import type { WorkSurface } from '../workSurface';
 import { SprintBar, TaskBacklog } from '../TaskSprints';
+import { moveManualRank, sortByManualOrder, useManualRankOrder } from '../registryWork/manualRankStore';
+import type { OutlineReorder } from '../workOutline';
 import { TaskBoard } from '../TaskBoard';
 import { TaskTimeline } from '../TaskTimeline';
 import { TaskListTable } from '../TaskListTable';
@@ -25,6 +27,7 @@ export interface ClassicProjectWorkProps extends WorkSurface {
 export const ClassicProjectWork: React.FC<ClassicProjectWorkProps> = ({ projectId, onBack, ...surface }) => {
   const { customTypes } = useWorkPrefs().state;
   const {
+    currentUser,
     sprints,
     tasks,
     updateTask,
@@ -39,6 +42,8 @@ export const ClassicProjectWork: React.FC<ClassicProjectWorkProps> = ({ projectI
   const [view, setView] = useState<ProjectView>('board');
   const [query, setQuery] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
+  const [liveMessage, setLiveMessage] = useState('');
+  const manualRankOrder = useManualRankOrder();
   const project = surface.projects.find((row) => row.id === projectId);
   const archived = project?.status === 'archived';
   const focus = surface.teams.focus;
@@ -243,32 +248,63 @@ export const ClassicProjectWork: React.FC<ClassicProjectWorkProps> = ({ projectI
           </div>
         )}
         {view === 'backlog' && (
-          <TaskBacklog
-            activeSprint={activeSprint}
-            plannedSprints={plannedSprints}
-            sprintItems={(sprint) =>
-              filteredTasks.filter((task) => task.sprintId === sprint.id && task.issueType !== 'epic')
-            }
-            backlogItems={filteredTasks.filter(
-              (task) =>
-                task.issueType !== 'epic' &&
-                (!task.sprintId ||
-                  !projectSprints.some((sprint) => sprint.id === task.sprintId && sprint.status !== 'completed')),
-            )}
-            projects={surface.projects}
-            getUser={getUserById}
-            selectedId={selectedTaskId}
-            onOpen={openItem}
-            onToggle={(id) => !archived && toggleTask(id)}
-            sprintOptions={sprintOptions}
-            onMoveToSprint={moveToSprint}
-            onStartSprint={(id) => !archived && startSprint(id)}
-            onCompleteSprint={(id) => !archived && completeSprint(id)}
-            onCreateSprint={(name, goal) => {
-              if (!archived) createSprint(projectId, name || nextSprintName, goal);
-            }}
-            nextSprintName={nextSprintName}
-          />
+          <>
+            <p role="status" aria-live="polite" className="sr-only">
+              {liveMessage}
+            </p>
+            <TaskBacklog
+              activeSprint={activeSprint}
+              plannedSprints={plannedSprints}
+              sprintItems={(sprint) =>
+                sortByManualOrder(
+                  filteredTasks.filter((task) => task.sprintId === sprint.id && task.issueType !== 'epic'),
+                  manualRankOrder,
+                )
+              }
+              backlogItems={sortByManualOrder(
+                filteredTasks.filter(
+                  (task) =>
+                    task.issueType !== 'epic' &&
+                    (!task.sprintId ||
+                      !projectSprints.some((sprint) => sprint.id === task.sprintId && sprint.status !== 'completed')),
+                ),
+                manualRankOrder,
+              )}
+              projects={surface.projects}
+              getUser={getUserById}
+              selectedId={selectedTaskId}
+              onOpen={openItem}
+              onToggle={(id) => !archived && toggleTask(id)}
+              sprintOptions={sprintOptions}
+              onMoveToSprint={moveToSprint}
+              onStartSprint={(id) => !archived && startSprint(id)}
+              onCompleteSprint={(id) => !archived && completeSprint(id)}
+              onCreateSprint={(name, goal) => {
+                if (!archived) createSprint(projectId, name || nextSprintName, goal);
+              }}
+              nextSprintName={nextSprintName}
+              reorder={
+                {
+                  enabled: !archived && currentUser.orgRole !== 'guest' && query.trim() === '',
+                  disabledReason: archived
+                    ? 'Archived project is read-only.'
+                    : currentUser.orgRole === 'guest'
+                      ? 'You do not have permission to reorder work here.'
+                      : query.trim() !== ''
+                        ? 'Clear search to reorder work.'
+                        : null,
+                  onMove: (itemId, _label, anchor, announcement) => {
+                    moveManualRank(
+                      sortByManualOrder(filteredTasks, manualRankOrder).map((t) => t.id),
+                      itemId,
+                      anchor,
+                    );
+                    setLiveMessage(announcement);
+                  },
+                } satisfies OutlineReorder
+              }
+            />
+          </>
         )}
         {view === 'list' && (
           <TaskListTable

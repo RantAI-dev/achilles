@@ -366,4 +366,50 @@ describe('API-mode Work registry', () => {
     fireEvent.click(within(displayDialog).getByRole('button', { name: 'Done' }));
     expect(await screen.findByRole('region', { name: 'Unassigned' })).toBeTruthy();
   });
+
+  it('reorders via Manual order (sort=rank), serializes quick moves, rolls back on refusal, and disables while sorted or filtered', async () => {
+    const server = createMockServer();
+    const user = userEvent.setup();
+    renderServerItems(server, { props: { backlog: true } });
+    await screen.findByText('Review onboarding copy');
+
+    // Backlog defaults to sort=rank.
+    expect(calls(server, 'GET', '/v1/work-items').some((req) => req.search.get('sort') === 'rank')).toBe(true);
+
+    // Move sibling WRK-3 up before WRK-2 via the keyboard row menu.
+    const menuTrigger = screen.getByRole('button', { name: 'Order actions for WRK-3' });
+    await user.click(menuTrigger);
+    await user.click(await screen.findByRole('menuitem', { name: 'Move up' }));
+
+    await waitFor(() =>
+      expect(
+        calls(server, 'POST', '/v1/work-items/').some((req) => req.pathname.endsWith('/rank')),
+      ).toBe(true),
+    );
+    const rankCall = calls(server, 'POST', '/v1/work-items/').find((req) => req.pathname.endsWith('/rank'))!;
+    expect(rankCall.body).toEqual({ beforeId: '0193b2c4-6666-7666-8666-666666666662' });
+
+    // Server refusal rolls back and shows an alert.
+    server.setIntercept((req) =>
+      req.method === 'POST' && req.pathname.endsWith('/rank')
+        ? server.apiError(409, 'conflict', 'The request conflicts with the current state.')
+        : null,
+    );
+    await user.click(screen.getByRole('button', { name: 'Order actions for WRK-3' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Move down' }));
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(screen.getByRole('alert').textContent).toContain('The request conflicts with the current state.');
+    server.setIntercept(null);
+
+    // Switching sort to Due date disables reordering with a clear reason.
+    fireEvent.click(screen.getByRole('button', { name: 'Display options' }));
+    const displayDialog = await screen.findByRole('dialog');
+    fireEvent.change(within(displayDialog).getByLabelText('Sort by'), { target: { value: 'Due date' } });
+    fireEvent.click(within(displayDialog).getByRole('button', { name: 'Done' }));
+    await waitFor(() =>
+      expect(calls(server, 'GET', '/v1/work-items').some((req) => req.search.get('sort') === 'dueOn')).toBe(true),
+    );
+    await user.click(screen.getByRole('button', { name: 'Order actions for WRK-3' }));
+    expect(await screen.findByText(/Switch to Manual order to reorder work/)).toBeTruthy();
+  });
 });

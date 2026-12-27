@@ -2,7 +2,7 @@ import React from 'react';
 import type { WorkItemSummary } from '../../../../api/clients/work/items';
 import type { WorkProject } from '../../../../api/clients/work/contexts';
 import type { TeamResponse } from '../../../../api/clients/teams';
-import { priorityColumn, WorkTable, type TableColumn } from '../../workOutline';
+import { priorityColumn, WorkTable, type OutlineReorder, type TableColumn } from '../../workOutline';
 import { toWorkRow } from './itemOutline';
 import { formatDateOnly } from './labels';
 import type { PersonOption } from './people';
@@ -23,6 +23,7 @@ export interface ItemsListProps {
   /** The page already names it, so every row would repeat the same value. */
   hideProject?: boolean;
   hideTeam?: boolean;
+  reorder?: OutlineReorder;
 }
 
 export const ItemsList: React.FC<ItemsListProps> = ({
@@ -38,6 +39,7 @@ export const ItemsList: React.FC<ItemsListProps> = ({
   onToggleSelect,
   hideProject = false,
   hideTeam = false,
+  reorder,
 }) => {
   const byId = new Map(items.map((item) => [item.id, item]));
   const extra: TableColumn[] = [];
@@ -64,6 +66,7 @@ export const ItemsList: React.FC<ItemsListProps> = ({
       columns={extra}
       selectedIds={selectedIds}
       onToggleSelect={onToggleSelect}
+      reorder={reorder}
     />
   );
 };
