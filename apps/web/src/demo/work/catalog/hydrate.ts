@@ -393,7 +393,13 @@ export function canWriteMetricObservation(wc: WorkCtx, metric: MetricRecord): bo
   if (metric.keyResultId !== null) {
     const goal = findGoalForKeyResult(wc.state, metric.keyResultId);
     if (!goal || !canReadGoal(wc, goal)) return false;
-    return wc.acl.admin || goal.ownerId === wc.caller.userId;
+    const keyResult = goal.keyResults.find((row) => row.id === metric.keyResultId);
+    return (
+      metric.ownerId === wc.caller.userId ||
+      keyResult?.ownerId === wc.caller.userId ||
+      goal.ownerId === wc.caller.userId ||
+      wc.acl.admin
+    );
   }
   if (metric.ownerId === wc.caller.userId) return true;
   if (metric.projectId !== null) {

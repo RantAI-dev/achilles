@@ -6,10 +6,12 @@ async function errorCode(res: Response): Promise<string> {
 }
 
 describe('work catalog demo: review fixes (items 3, 7, 8)', () => {
-  test('item 3: KR metrics and observations require goal edit rights and refuse closed goals', async () => {
+  test('item 3: KR metric creation requires goal edit; observations allow KR/metric/goal owners and refuse closed goals', async () => {
     const h = createHarness();
     const owner = await h.person('owner');
-    const member = await h.person('member', owner.orgId);
+    const krOwner = await h.person('kr-owner', owner.orgId);
+    const metricOwner = await h.person('metric-owner', owner.orgId);
+    const reader = await h.person('reader', owner.orgId);
     const privateProd = h.product(owner.orgId, owner.userId, {
       name: 'Private',
       visibility: 'private',
@@ -24,7 +26,7 @@ describe('work catalog demo: review fixes (items 3, 7, 8)', () => {
           startsOn: '2026-10-01',
           endsOn: '2026-12-31',
           status: 'active',
-          keyResults: [{ title: 'P95 < 200ms', ownerId: member.userId }],
+          keyResults: [{ title: 'P95 < 200ms', ownerId: krOwner.userId }],
         },
       }),
       201,
@@ -50,7 +52,7 @@ describe('work catalog demo: review fixes (items 3, 7, 8)', () => {
     // Unreadable goal -> 404 not_found.
     await expect(
       errorCode(
-        await h.call('POST', '/v1/metrics', member, {
+        await h.call('POST', '/v1/metrics', reader, {
           body: {
             name: 'Secret metric',
             unit: 'number',
@@ -63,23 +65,25 @@ describe('work catalog demo: review fixes (items 3, 7, 8)', () => {
       ),
     ).resolves.toBe('not_found');
 
-    // Readable goal, non-editor member -> 403 permission_denied.
-    await expect(
-      errorCode(
-        await h.call('POST', '/v1/metrics', member, {
-          body: {
-            name: 'Unauthorized KR metric',
-            unit: 'number',
-            direction: 'higher_is_better',
-            baseline: 0,
-            target: 10,
-            keyResultId: krId,
-          },
-        }),
-      ),
-    ).resolves.toBe('permission_denied');
+    // Readable goal, non-editor (even KR owner or reader) -> 403 permission_denied for adding metric.
+    for (const actor of [krOwner, reader]) {
+      await expect(
+        errorCode(
+          await h.call('POST', '/v1/metrics', actor, {
+            body: {
+              name: 'Unauthorized KR metric',
+              unit: 'number',
+              direction: 'higher_is_better',
+              baseline: 0,
+              target: 10,
+              keyResultId: krId,
+            },
+          }),
+        ),
+      ).resolves.toBe('permission_denied');
+    }
 
-    // Goal owner can create KR metric (even assigning member as metric owner).
+    // Goal owner can create KR metric with a separate metric owner.
     const metric = await h.json<{ id: string }>(
       await h.call('POST', '/v1/metrics', owner, {
         body: {
@@ -88,28 +92,37 @@ describe('work catalog demo: review fixes (items 3, 7, 8)', () => {
           direction: 'lower_is_better',
           baseline: 500,
           target: 200,
-          ownerId: member.userId,
+          ownerId: metricOwner.userId,
           keyResultId: krId,
         },
       }),
       201,
     );
 
-    // Member (even as metric owner / KR owner) cannot record observation because they cannot edit the goal.
-    await expect(
-      errorCode(
-        await h.call('POST', `/v1/metrics/${metric.id}/observations`, member, {
-          body: { value: 250, observedOn: '2026-12-10' },
-        }),
-      ),
-    ).resolves.toBe('permission_denied');
-
-    const obs = await h.json<{ id: string }>(
-      await h.call('POST', `/v1/metrics/${metric.id}/observations`, owner, {
-        body: { value: 250, observedOn: '2026-12-10' },
+    // Key result owner (does not own goal or metric) can record progress.
+    const obsKr = await h.json<{ id: string }>(
+      await h.call('POST', `/v1/metrics/${metric.id}/observations`, krOwner, {
+        body: { value: 300, observedOn: '2026-12-09' },
       }),
       201,
     );
+
+    // Metric owner (does not own goal or KR) can record progress / corrections.
+    const obs = await h.json<{ id: string }>(
+      await h.call('POST', `/v1/metrics/${metric.id}/observations`, metricOwner, {
+        body: { value: 250, observedOn: '2026-12-10', supersedesId: obsKr.id },
+      }),
+      201,
+    );
+
+    // Reader without a role gets 403 permission_denied.
+    await expect(
+      errorCode(
+        await h.call('POST', `/v1/metrics/${metric.id}/observations`, reader, {
+          body: { value: 240, observedOn: '2026-12-10' },
+        }),
+      ),
+    ).resolves.toBe('permission_denied');
 
     // Close the goal.
     await h.json(
@@ -119,7 +132,7 @@ describe('work catalog demo: review fixes (items 3, 7, 8)', () => {
       200,
     );
 
-    // Closed goal refuses goal update, new KR metrics, new observations, and corrections with 409 conflict.
+    // Closed goal refuses goal update, new KR metrics, and observations from KR/metric/goal owners with 409 conflict.
     await expect(
       errorCode(
         await h.call('PATCH', `/v1/goals/${publicGoal.id}`, owner, {
@@ -141,13 +154,22 @@ describe('work catalog demo: review fixes (items 3, 7, 8)', () => {
         }),
       ),
     ).resolves.toBe('conflict');
+    for (const actor of [krOwner, metricOwner, owner]) {
+      await expect(
+        errorCode(
+          await h.call('POST', `/v1/metrics/${metric.id}/observations`, actor, {
+            body: { value: 180, observedOn: '2026-12-11', supersedesId: obs.id },
+          }),
+        ),
+      ).resolves.toBe('conflict');
+    }
     await expect(
       errorCode(
-        await h.call('POST', `/v1/metrics/${metric.id}/observations`, owner, {
-          body: { value: 180, observedOn: '2026-12-11', supersedesId: obs.id },
+        await h.call('POST', `/v1/metrics/${metric.id}/observations`, reader, {
+          body: { value: 180, observedOn: '2026-12-11' },
         }),
       ),
-    ).resolves.toBe('conflict');
+    ).resolves.toBe('permission_denied');
   });
 
   test('item 7: replayed create_initiative rechecks access after private context revocation', async () => {
