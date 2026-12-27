@@ -2,41 +2,24 @@ import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
 import { expectAbsent } from '../../../test/expectAbsent';
-import { resetMermaidLoaderForTest } from '../mermaidLoader';
+import { getMermaidRendererFrameForTest } from '../mermaidLoader';
 import { MarkdownView } from '../MarkdownView';
 import type { MarkdownImages } from '../types';
-
-const initializeCalls: Array<Record<string, unknown>> = [];
-let mermaidRenderImpl: (id: string, source: string) => Promise<{ svg: string }> = async (id, source) => ({
-  svg: `<svg data-testid="rendered-mermaid" data-id="${id}"><text>${source}</text></svg>`,
-});
-
-mock.module('mermaid', () => ({
-  default: {
-    initialize(config: Record<string, unknown>) {
-      initializeCalls.push(config);
-    },
-    render(id: string, source: string) {
-      return mermaidRenderImpl(id, source);
-    },
-  },
-}));
+import { setupFakeMermaidSandbox, type FakeMermaidSandbox } from './fakeMermaidSandbox';
 
 const realIntersectionObserver = globalThis.IntersectionObserver;
+let sandbox: FakeMermaidSandbox;
 
 beforeEach(() => {
   // happy-dom defines IntersectionObserver without a layout engine, so fail-open as useNearViewport expects.
   (globalThis as { IntersectionObserver?: unknown }).IntersectionObserver = undefined;
+  sandbox = setupFakeMermaidSandbox();
 });
 
 afterEach(() => {
   globalThis.IntersectionObserver = realIntersectionObserver;
-  initializeCalls.length = 0;
   document.documentElement.classList.remove('dark');
-  resetMermaidLoaderForTest();
-  mermaidRenderImpl = async (id, source) => ({
-    svg: `<svg data-testid="rendered-mermaid" data-id="${id}"><text>${source}</text></svg>`,
-  });
+  sandbox.cleanup();
 });
 
 describe('MarkdownView', () => {
@@ -186,40 +169,35 @@ describe('MarkdownView', () => {
     expect(screen.getByText('Image unavailable')).toBeTruthy();
   });
 
-  test('renders mermaid blocks with securityLevel strict, diagram/source toggle, dark mode and error fallback', async () => {
+  test('renders mermaid blocks as <img> via sandboxed iframe, supports diagram/source toggle, dark mode and error fallback', async () => {
     const diagram = '```mermaid\nflowchart TD\n  A --> B\n```';
     const { container, rerender } = render(<MarkdownView source={diagram} />);
 
-    await waitFor(() => {
-      expect(container.querySelector('[data-testid="rendered-mermaid"]')).toBeTruthy();
-    });
-    expect(initializeCalls.length).toBeGreaterThan(0);
-    expect(initializeCalls[0].securityLevel).toBe('strict');
-    expect(initializeCalls[0].theme).toBe('base');
+    const img = await screen.findByRole('img', { name: 'Mermaid diagram' });
+    expect(img.getAttribute('src')).toMatch(/^(?:blob:|data:image\/svg\+xml)/);
+    expectAbsent(container.querySelector('svg'));
+    expect(getMermaidRendererFrameForTest()?.getAttribute('sandbox')).toBe('allow-scripts');
+    expect(sandbox.requests[0].theme).toBe('light');
 
     // Toggle to source and back to diagram.
     fireEvent.click(screen.getByRole('button', { name: 'Source' }));
-    expectAbsent(container.querySelector('[data-testid="rendered-mermaid"]'));
+    expectAbsent(screen.queryByRole('img', { name: 'Mermaid diagram' }));
     expect(container.querySelector('pre code')?.textContent).toContain('flowchart TD');
 
     fireEvent.click(screen.getByRole('button', { name: 'Diagram' }));
-    await waitFor(() => {
-      expect(container.querySelector('[data-testid="rendered-mermaid"]')).toBeTruthy();
-    });
+    await screen.findByRole('img', { name: 'Mermaid diagram' });
 
-    // Dark mode re-renders with dark theme and securityLevel still strict.
+    // Dark mode re-renders with dark theme.
     document.documentElement.classList.add('dark');
     await waitFor(() => {
-      expect(initializeCalls.some((cfg) => cfg.theme === 'dark' && cfg.securityLevel === 'strict')).toBe(true);
+      expect(sandbox.requests.some((req) => req.theme === 'dark')).toBe(true);
     });
 
     // Parse error shows source code block plus one short error line.
-    mermaidRenderImpl = async () => {
-      throw new Error('Parse error on line 1');
-    };
+    sandbox.setAutoResponder(() => ({ ok: false, error: 'Diagram syntax error.' }));
     rerender(<MarkdownView source={'```mermaid\ngraph INVALID\n```'} />);
 
-    await screen.findByText(/diagram could not be rendered/i);
+    await screen.findByText('Diagram syntax error.');
     expect(container.querySelector('pre code')?.textContent).toContain('graph INVALID');
   });
 
