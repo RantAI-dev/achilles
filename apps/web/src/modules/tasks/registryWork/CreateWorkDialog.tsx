@@ -3,11 +3,13 @@ import { Button } from '../../../components/ui/button';
 import { Dialog, DialogContent } from '../../../components/ui/dialog';
 import { isTeamMember } from '../../../lib/permissions';
 import { WORKSPACE_TODAY_ISO } from '../../../lib/taskDates';
+import { nextWorkKey } from '../../../lib/workHierarchy';
 import { useAchilles } from '../../../store/AchillesContext';
 import type { TaskPriority, TaskStatus } from '../../../types/achilles';
 import { useGuestCollaboratorIds } from '../../chat/useGuestCollaboratorIds';
 import { canCreateInProjects } from '../connectedWork/itemRules';
 import { MAX_DESCRIPTION_LENGTH } from '../workDetail/WorkDescriptionField';
+import { isContentEditableElement } from '../workDetail/editableFocus';
 import { DescriptionCharNotice, WorkMarkdownEditor } from '../workDetail/WorkMarkdownEditor';
 import type { WorkSurface } from '../workSurface';
 import { inputClass, labelClass } from './formStyles';
@@ -93,7 +95,7 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
   defaults,
   onCreated,
 }) => {
-  const { currentUser, users, teams, addTask, showToast } = useAchilles();
+  const { currentUser, users, teams, tasks, addTask, showToast } = useAchilles();
   const guestCollaboratorIds = useGuestCollaboratorIds();
   const isGuest = currentUser.orgRole === 'guest';
   const visibleUsers = useMemo(
@@ -139,15 +141,19 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
   // Read while rendering: an effect here runs after the dialog has moved the focus into itself.
   if (open && !wasOpen.current) openerRef.current = document.activeElement;
   useEffect(() => {
-    const opening = open && !wasOpen.current;
+    const prevOpen = wasOpen.current;
     wasOpen.current = open;
-    if (!opening) return;
+    if (prevOpen && !open) {
+      if (!createdRef.current) demoImages.cancelPending();
+      return;
+    }
+    if (!open || prevOpen) return;
     createdRef.current = false;
     setDraft(blankDraft(surface, defaultsRef.current, currentUser.id, customTypes, allowed));
     setDescriptionUploading(false);
     setEditorSession((n) => n + 1);
     setError('');
-  }, [open, surface, currentUser.id, customTypes, allowed]);
+  }, [open, surface, currentUser.id, customTypes, allowed, demoImages.cancelPending]);
 
   const info = typeInfo(draft.typeName, customTypes);
   const kindShape = { issueType: info.issueType, workType: info.workType };
@@ -216,6 +222,7 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
     }
     const project = draft.projectId ? surface.projects.find((p) => p.id === draft.projectId) : undefined;
     const title = draft.title.trim();
+    const expectedKey = nextWorkKey(tasks, project ? `${project.key}-` : undefined);
     const id = addTask({
       title,
       issueType: info.issueType,
@@ -246,13 +253,14 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
       setError('Could not create work. Check the project and parent.');
       return;
     }
+    demoImages.commitUsed(draft.notes);
     createdRef.current = true;
     if (draft.assigneeId) {
       notifier.notifyAssigned(
         {
           ...draftToTempTask({ ...draft, title }, customTypes),
           id,
-          key: undefined,
+          key: expectedKey,
           reporterId: currentUser.id,
         },
         draft.assigneeId,
@@ -267,7 +275,15 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog
+      open={open}
+      onOpenChange={(next, details) => {
+        if (!next && details?.reason === 'escape-key' && isContentEditableElement(document.activeElement)) {
+          return;
+        }
+        onOpenChange(next);
+      }}
+    >
       <DialogContent
         title="New work"
         description="Only a title is required; add context and execution details as needed."
@@ -463,7 +479,7 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
                   onChange={(value) => set('notes', value)}
                   ariaLabel="Description"
                   placeholder="Add a description…"
-                  images={demoImages}
+                  images={demoImages.images}
                   maxLength={MAX_DESCRIPTION_LENGTH}
                   minRows={4}
                   onBusyChange={setDescriptionUploading}
