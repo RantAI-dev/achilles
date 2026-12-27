@@ -79,7 +79,7 @@ export const CommandPalette: React.FC = () => {
   const setCalendarSelectedDate = useCalendarUiStore((s) => s.setSelectedDate);
   const setCreateEventModalOpen = useCalendarUiStore((s) => s.setCreateEventModalOpen);
   const primaryIanaTz = getTimezoneIana(useCalendarUiStore((s) => s.primaryTimezone));
-  const { canAccess } = useAccess();
+  const { canAccess, route } = useAccess();
 
   // The palette's calendar window and result dates live on the calendar zone's day, like the
   // Calendar itself, so the two never disagree about which day "today" is.
@@ -560,7 +560,7 @@ export const CommandPalette: React.FC = () => {
                             )}
                           </div>
                           <p className="text-xs text-muted-foreground truncate">
-                            {t.sourceLabel} · {formatTaskDueDate(t.dueDate, { completed: t.completed, status: t.status, includeOverduePrefix: true })}
+                            {t.sourceLabel} · {formatTaskDueDate(t.dueDate, { completed: t.completed, status: t.status, includeOverduePrefix: true, ...(route('tasks') === 'api' ? { todayIso: zoneTodayIso } : {}) })}
                           </p>
                         </div>
                       </div>

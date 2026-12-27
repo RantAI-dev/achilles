@@ -1,5 +1,5 @@
 import { expectAbsent } from '../../../../test/expectAbsent';
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, setSystemTime } from 'bun:test';
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { demoRuntime } from '../../../../api/demoRuntime';
@@ -167,5 +167,26 @@ describe('Meetings action item Work bridge', () => {
     expectAbsent(screen.queryByRole('button', { name: 'Create work' }));
     expectAbsent(screen.queryByRole('button', { name: 'Link existing work' }));
     expectAbsent(screen.queryByRole('button', { name: 'Push to Tasks' }));
+  });
+
+  it('keeps the demo day for meeting action due dates in demo mode', async () => {
+    setSystemTime(new Date('2027-03-15T12:00:00.000Z'));
+    try {
+      const action: MeetingActionItem = {
+        id: 'act-demo-day',
+        title: 'Demo today action',
+        assigneeId: JORDAN.id,
+        dueDate: '2026-12-01',
+      };
+      render(
+        <Providers>
+          <MeetingHarness notes={notesWith(action, Q4L.id)} />
+        </Providers>
+      );
+      const card = (await screen.findByText('Demo today action')).closest('[data-meeting-action-id]') as HTMLElement;
+      expect(within(card).getByText('Today')).toBeTruthy();
+    } finally {
+      setSystemTime();
+    }
   });
 });
