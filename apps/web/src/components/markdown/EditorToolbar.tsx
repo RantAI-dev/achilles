@@ -17,7 +17,7 @@ import {
   Table as TableIcon,
   type LucideIcon,
 } from 'lucide-react';
-import React, { useCallback, useEffect, useLayoutEffect, useReducer, useRef } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
 import { Button } from '../ui/button';
 import { Tooltip } from '../ui/tooltip';
 import { LinkPopover } from './LinkPopover';
@@ -186,6 +186,24 @@ export const EditorToolbar: React.FC<EditorToolbarProps> = ({
   const [, redraw] = useReducer((n: number) => n + 1, 0);
   const toolbarRef = useRef<HTMLDivElement>(null);
   const activeButtonRef = useRef<HTMLButtonElement | null>(null);
+  const [scrollFade, setScrollFade] = useState<{ left: boolean; right: boolean }>({ left: false, right: false });
+
+  const updateScrollFade = useCallback(() => {
+    const el = toolbarRef.current;
+    if (!el) return;
+    const left = el.scrollLeft > 2;
+    const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 2;
+    setScrollFade((prev) => (prev.left === left && prev.right === right ? prev : { left, right }));
+  }, []);
+
+  useEffect(() => {
+    updateScrollFade();
+    const el = toolbarRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(updateScrollFade);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [updateScrollFade, showImageButton]);
 
   const getButtons = useCallback(
     () => Array.from(toolbarRef.current?.querySelectorAll<HTMLButtonElement>('button') ?? []),
@@ -257,6 +275,10 @@ export const EditorToolbar: React.FC<EditorToolbarProps> = ({
   };
 
   const inTable = editor.isActive('table');
+  const maskImage =
+    scrollFade.left || scrollFade.right
+      ? `linear-gradient(to right, ${scrollFade.left ? 'transparent, #000 20px' : '#000 0px'}, #000 ${scrollFade.right ? 'calc(100% - 20px), transparent' : '100%'})`
+      : undefined;
 
   return (
     <div>
@@ -264,6 +286,9 @@ export const EditorToolbar: React.FC<EditorToolbarProps> = ({
         ref={toolbarRef}
         role="toolbar"
         aria-label="Formatting"
+        data-scroll-fade-left={scrollFade.left ? 'true' : undefined}
+        data-scroll-fade-right={scrollFade.right ? 'true' : undefined}
+        onScroll={updateScrollFade}
         onFocus={handleFocus}
         onKeyDown={handleKeyDown}
         onMouseDown={(event) => {
@@ -272,6 +297,7 @@ export const EditorToolbar: React.FC<EditorToolbarProps> = ({
             event.preventDefault();
           }
         }}
+        style={maskImage ? { maskImage, WebkitMaskImage: maskImage } : undefined}
         className="flex items-center gap-0.5 overflow-x-auto border-b border-border bg-muted/30 px-1.5 py-1"
       >
         {MARK_ACTIONS.map(renderAction)}
