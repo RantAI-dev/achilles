@@ -36,6 +36,8 @@ export interface HourScale {
   totalPx: number;
   /** Pixel offset of an hour (0–24, fractions allowed) from the top of the grid. */
   y: (hour: number) => number;
+  /** The hour at a pixel offset, held inside the open (unfolded) hours. */
+  hourAt: (px: number) => number;
   /** True when the segment lies wholly inside a folded run, so it is counted instead of drawn. */
   isFolded: (segment: CalendarSegment) => FoldEdge | null;
 }
@@ -68,6 +70,10 @@ export function buildHourScale(
     return h * hourPx + offset;
   };
 
+  const openFrom = early ? foldTo : 0;
+  const openTo = late ? foldFrom : 24;
+  const hourAt = (px: number) => Math.min(openTo, Math.max(openFrom, (px - offset) / hourPx));
+
   const rows: HourRow[] = [];
   if (early) rows.push({ kind: 'fold', hour: 0, heightPx: FOLD_HEIGHT, fold: early });
   for (let h = early ? foldTo : 0; h < (late ? foldFrom : 24); h++) {
@@ -91,6 +97,7 @@ export function buildHourScale(
     visibleHours: rows.filter((row) => row.kind === 'hour').map((row) => row.hour),
     totalPx: rows.reduce((sum, row) => sum + row.heightPx, 0),
     y,
+    hourAt,
     isFolded,
   };
 }

@@ -12,6 +12,7 @@ import type { FocusRequest } from './useGridScroll';
 import { useSlotKeys } from './useSlotKeys';
 import { HourLabels, HourSlots } from './CalendarHourGrid';
 import { openNowHour, type FoldEdge } from './hourScale';
+import { useRangeDrag } from './useRangeDrag';
 import { QuickCreateDraft, startQuickDraft, useDropQuickDraftOnLeave, type QuickCreateContext } from './QuickCreateDraft';
 import { useHourGrid } from './useHourGrid';
 import type { CreateEventPrefill } from '../../store/calendarUiStore';
@@ -101,6 +102,7 @@ export const CalendarDayView: React.FC<CalendarDayViewProps> = ({
     focusRequest,
     onToggleFold,
   });
+  const rangeDrag = useRangeDrag(scale);
   const slotInfos = useMemo(
     () => scale.visibleHours.map((h) => ({ key: `${selectedDate}T${h}`, dateIso: selectedDate, hour: h })),
     [selectedDate, scale.visibleHours]
@@ -211,6 +213,8 @@ export const CalendarDayView: React.FC<CalendarDayViewProps> = ({
             variant="day"
             slotKeys={slotKeys}
             onCreate={(date, hour) => (quickCreate ? startQuickDraft(date, hour) : onOpenCreateModal({ date, startHour: hour }))}
+            onSlotPointerDown={quickCreate ? rangeDrag.onPointerDown : undefined}
+            isDragClick={rangeDrag.takeDragClick}
             onToggleFold={toggleFold}
           />
 
