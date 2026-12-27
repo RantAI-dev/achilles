@@ -3,7 +3,7 @@ import { useMutation } from '@tanstack/react-query';
 import { ArrowUp } from 'lucide-react';
 import { MarkdownView } from '../../../../components/markdown/MarkdownView';
 import type { MarkdownMention } from '../../../../components/markdown/types';
-import { activeMentionIds } from '../../../../components/mentions/mentionAt';
+import { activeMentionIds, pruneMentions } from '../../../../components/mentions/mentionAt';
 import { SharedMentionTextarea } from '../../../../components/mentions/MentionTextarea';
 import { PersonAvatar } from '../../../../components/profile/PersonAvatar';
 import { Button } from '../../../../components/ui/button';
@@ -224,12 +224,15 @@ export const WorkComments: React.FC<WorkCommentsProps> = ({ detail, people }) =>
             onQueryChange={setMentionQuery}
             onText={(next, picked) => {
               if (picked) seenNamesRef.current.set(picked.id, picked.displayName);
-              setDraft((prev) => ({
-                text: next,
-                mentions: picked
+              setDraft((prev) => {
+                const combined = picked
                   ? [...prev.mentions.filter((p) => p.id !== picked.id), picked]
-                  : prev.mentions,
-              }));
+                  : prev.mentions;
+                return {
+                  text: next,
+                  mentions: pruneMentions(next, combined),
+                };
+              });
               setError('');
             }}
             onKeyDown={(event) => {

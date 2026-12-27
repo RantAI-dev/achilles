@@ -412,13 +412,18 @@ describe('work daily essentials demo unit tests', () => {
 
     const groups: Array<{ assigneeId: string | null; count: number }> = [];
     let cursor: string | null = null;
+    let firstNullCursor: string | null = null;
     do {
       const q: string = `/v1/base/sources/work/items?groupBy=assignee&limit=1${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`;
       const page: { data: Array<{ assigneeId: string | null; count: number }>; nextCursor: string | null } =
         await readJson(await member.api('GET', q), 200);
+      if (page.data.length === 1 && page.data[0]!.assigneeId === null) {
+        firstNullCursor = page.nextCursor;
+      }
       groups.push(...page.data);
       cursor = page.nextCursor;
     } while (cursor);
+    expect(firstNullCursor).toBeTruthy();
     expect(groups).toEqual([
       { assigneeId: null, count: 3 },
       { assigneeId: owner.userId, count: 1 },
@@ -739,5 +744,116 @@ describe('work daily essentials demo unit tests', () => {
       200,
     );
     expect(afterCount.unreadCount).toBe(0);
+  });
+
+  test('team-detached triage items exclude leads of other teams from GET, mentions, and unrestricted notifications', async () => {
+    const env = await createEnv();
+    const owner = await env.addUser('owner', 'Owner');
+    const leadA = await env.addUser('member', 'Lead Alpha');
+    const leadB = await env.addUser('member', 'Lead Beta');
+    const teamA = await readJson<{ id: string }>(
+      await owner.api('POST', '/v1/teams', { name: 'Alpha', handle: 'alpha', leadId: leadA.userId }),
+      201,
+    );
+    await readJson<{ id: string }>(
+      await owner.api('POST', '/v1/teams', { name: 'Beta', handle: 'beta', leadId: leadB.userId }),
+      201,
+    );
+    const state = ensureWorkState(env.store, env.orgId);
+    const triageItem = state.createItem('Detached triage', null, owner.userId, null, teamA.id, {
+      category: 'triage',
+    });
+
+    // Delete Team Alpha: item is detached (`teamId = null`, marked in `teamDetachedItems`).
+    expect((await owner.api('DELETE', `/v1/teams/${teamA.id}`)).status).toBe(204);
+    expect(state.teamDetachedItems.has(triageItem.id)).toBe(true);
+
+    // Lead Beta (lead of another team) gets 404 on GET, is NOT offered in mention-candidates,
+    // and cannot be mentioned on the detached triage item.
+    expect((await leadB.api('GET', `/v1/work-items/${triageItem.id}`)).status).toBe(404);
+    const cands = await readJson<{ data: Array<{ id: string }> }>(
+      await owner.api('GET', `/v1/work-items/${triageItem.id}/mention-candidates`),
+      200,
+    );
+    expect(cands.data.some((c) => c.id === leadB.userId)).toBe(false);
+    expect(
+      (
+        await owner.api('POST', `/v1/work-items/${triageItem.id}/comments`, {
+          body: 'Ping',
+          mentionIds: [leadB.userId],
+        })
+      ).status,
+    ).toBe(400);
+    const betaNotifs = await readJson<{ data: NotificationRow[] }>(
+      await leadB.api('GET', '/v1/notifications'),
+      200,
+    );
+    expect(betaNotifs.data).toHaveLength(0);
+  });
+
+  test('image registration checks blob existence, owner, size, and type before the 100 image limit', async () => {
+    const env = await createEnv();
+    const owner = await env.addUser('owner', 'Owner');
+    const other = await env.addUser('member', 'Other');
+    const proj = seedProject(env.store, env.orgId, { leadId: owner.userId, visibility: 'company' });
+    const item = await readJson<ItemDetail>(
+      await owner.api('POST', '/v1/work-items', {
+        title: 'Full gallery',
+        typeKey: 'task',
+        projectId: proj.id,
+        assigneeId: owner.userId,
+      }),
+      201,
+    );
+
+    // Fill the item to the 100 image limit.
+    const state = ensureWorkState(env.store, env.orgId);
+    for (let i = 0; i < 100; i += 1) {
+      state.addImage(item.id, crypto.randomUUID(), { width: 10, height: 10 });
+    }
+
+    // 1. Nonexistent blob -> 404 (not 409).
+    expect(
+      (await owner.api('POST', `/v1/work-items/${item.id}/images`, { blobId: crypto.randomUUID() })).status,
+    ).toBe(404);
+
+    // 2. Another user's blob -> 404 (not 409).
+    const otherBlobId = await uploadReadyPng(env.demoFetch, other);
+    expect(
+      (await owner.api('POST', `/v1/work-items/${item.id}/images`, { blobId: otherBlobId })).status,
+    ).toBe(404);
+
+    // 3. Non-image MIME type -> 400 (not 409).
+    const txtBytes = new TextEncoder().encode('hello');
+    const txtSha = await computeSha256Hex(txtBytes);
+    const txtInit = await readJson<{ blob: { id: string }; upload: { url: string; headers: Array<{ name: string; value: string }> } }>(
+      await owner.api('POST', '/v1/blobs', {
+        filename: 'note.txt',
+        contentType: 'text/plain',
+        sizeBytes: txtBytes.byteLength,
+        sha256: txtSha,
+      }),
+      201,
+    );
+    const txtHeaders: Record<string, string> = {};
+    for (const h of txtInit.upload.headers) txtHeaders[h.name] = h.value;
+    await env.demoFetch(txtInit.upload.url, { method: 'PUT', headers: txtHeaders, body: txtBytes });
+    await owner.api('POST', `/v1/blobs/${txtInit.blob.id}/complete`, {});
+    expect(
+      (await owner.api('POST', `/v1/work-items/${item.id}/images`, { blobId: txtInit.blob.id })).status,
+    ).toBe(400);
+
+    // 4. Oversized blob -> 413 (not 409).
+    const validBlobId = await uploadReadyPng(env.demoFetch, owner);
+    const bigBlobId = await uploadReadyPng(env.demoFetch, owner);
+    env.store.chat.blobs.get(bigBlobId)!.sizeBytes = 60 * 1024 * 1024;
+    expect(
+      (await owner.api('POST', `/v1/work-items/${item.id}/images`, { blobId: bigBlobId })).status,
+    ).toBe(413);
+
+    // 5. Valid new image now hits the 100 image limit -> 409 conflict.
+    expect(
+      (await owner.api('POST', `/v1/work-items/${item.id}/images`, { blobId: validBlobId })).status,
+    ).toBe(409);
   });
 });

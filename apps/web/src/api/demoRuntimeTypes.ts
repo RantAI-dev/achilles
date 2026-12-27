@@ -34,6 +34,9 @@ export interface DemoNotifyDraft {
     parentId?: string | null;
   };
   preview?: string | null;
+  groupKey?: string | null;
+  groupSeq?: number | null;
+  once?: boolean;
 }
 
 /**

@@ -5,7 +5,12 @@ import { cn } from '../../lib/cn';
 import { Checkbox } from '../ui/checkbox';
 import { MARKDOWN_PROSE_STYLES } from './editorStyles';
 import { MermaidBlock } from './MermaidBlock';
-import { createRemarkMentions, remarkSoftBreaks, remarkUnwrapEscapedAutolinks } from './remarkPlugins';
+import {
+  createRemarkMentions,
+  prepareMarkdownMentions,
+  remarkSoftBreaks,
+  remarkUnwrapEscapedAutolinks,
+} from './remarkPlugins';
 import { unpackTaskListItem } from './taskListItem';
 import type { MarkdownViewProps } from './types';
 import { isAllowedLinkUrl, isInAppLinkUrl } from './urlPolicy';
@@ -29,13 +34,18 @@ export const MarkdownView: React.FC<MarkdownViewProps> = ({
   emptyText,
   className,
 }) => {
+  const prepared = useMemo(
+    () => prepareMarkdownMentions(source, mentions),
+    [source, mentions],
+  );
+
   const remarkPlugins = useMemo(() => {
     const base = [remarkGfm, remarkUnwrapEscapedAutolinks, remarkSoftBreaks];
     if (mentions && mentions.length > 0) {
-      return [...base, createRemarkMentions(mentions)];
+      return [...base, createRemarkMentions(mentions, prepared.tokens)];
     }
     return base;
-  }, [mentions]);
+  }, [mentions, prepared.tokens]);
 
   const components = useMemo<Components>(() => {
     const ImgRenderer: NonNullable<Components['img']> = ({ src, alt, title }) => {
@@ -151,7 +161,7 @@ export const MarkdownView: React.FC<MarkdownViewProps> = ({
         // Keep raw URLs intact so our `a` and `img` renderers enforce the allowlist explicitly.
         urlTransform={(url) => url}
       >
-        {source}
+        {prepared.source}
       </ReactMarkdown>
     </div>
   );

@@ -33,7 +33,8 @@ export function demoNotify(
       parentId: draft.target.parentId ?? null,
     },
     preview: draft.preview ?? null,
-    groupKey: null,
-    groupSeq: null,
+    groupKey: draft.groupKey ?? null,
+    groupSeq: draft.groupSeq ?? null,
+    once: draft.once,
   });
 }

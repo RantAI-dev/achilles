@@ -2,14 +2,14 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 're
 import { ArrowUp } from 'lucide-react';
 import { MarkdownView } from '../../../components/markdown/MarkdownView';
 import type { MarkdownMention } from '../../../components/markdown/types';
-import { activeMentionIds } from '../../../components/mentions/mentionAt';
+import { activeMentionIds, pruneMentions } from '../../../components/mentions/mentionAt';
 import { SharedMentionTextarea } from '../../../components/mentions/MentionTextarea';
 import { UserAvatar } from '../../../components/ui/UserAvatar';
 import { focusLost } from '../../../lib/focusLost';
-import type { TaskItem, TaskProject, Team, UserProfile } from '../../../types/achilles';
+import type { TaskComment, TaskItem, TaskProject, Team, UserProfile } from '../../../types/achilles';
 import { Section } from '../taskDetailParts';
 import { useCommentDraft } from '../taskDrafts';
-import { demoWorkMentionCandidates, getDemoCommentMentions } from './demoMentionCandidates';
+import { demoWorkMentionCandidates } from './demoMentionCandidates';
 
 export interface InspectorActivityProps {
   item: TaskItem;
@@ -91,13 +91,13 @@ export const InspectorActivity: React.FC<InspectorActivityProps> = ({
     if (announcer.current) announcer.current.textContent = `Comment posted. ${commentCount + 1} in all.`;
   };
 
-  const mentionsFor = (commentId: string): MarkdownMention[] =>
-    getDemoCommentMentions(commentId)
+  const mentionsFor = (entry: TaskComment): MarkdownMention[] =>
+    (entry.mentionIds ?? [])
       .map((id) => {
         const person = users.find((u) => u.id === id);
         return person ? { id: person.id, name: person.name } : null;
       })
-      .filter((entry): entry is MarkdownMention => entry !== null);
+      .filter((m): m is MarkdownMention => m !== null);
 
   return (
     <>
@@ -134,7 +134,7 @@ export const InspectorActivity: React.FC<InspectorActivityProps> = ({
                   </div>
                   <MarkdownView
                     source={entry.content}
-                    mentions={mentionsFor(entry.id)}
+                    mentions={mentionsFor(entry)}
                     className="mt-0.5 text-fg-2"
                   />
                 </div>
@@ -159,12 +159,15 @@ export const InspectorActivity: React.FC<InspectorActivityProps> = ({
             loading={false}
             onQueryChange={setMentionQuery}
             onText={(next, picked) => {
-              setDraft((prev) => ({
-                text: next,
-                mentions: picked
+              setDraft((prev) => {
+                const combined = picked
                   ? [...prev.mentions.filter((p) => p.id !== picked.id), picked]
-                  : prev.mentions,
-              }));
+                  : prev.mentions;
+                return {
+                  text: next,
+                  mentions: pruneMentions(next, combined),
+                };
+              });
               setError('');
             }}
             onKeyDown={(event) => {

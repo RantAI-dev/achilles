@@ -6,7 +6,8 @@ import { createMediaObjectUrl, holdObjectUrl } from '../../../api/queries/object
 import { useRuntime } from '../../../api/RuntimeProvider';
 import { uploadRefusal } from '../../../api/uploadLimits';
 import type { MarkdownImages } from '../../../components/markdown/types';
-import { registerStoreReset } from '../../../store/resetRegistry';
+import { useAchilles } from '../../../store/AchillesContext';
+import { registerWorkspaceReset } from '../../../store/resetRegistry';
 import {
   BLOB_SRC_PREFIX,
   blobIdFromSrc,
@@ -16,16 +17,24 @@ import {
   readLocalImageDimensions,
   uploadWorkBlob,
 } from '../workDetail/workImages';
+import { visibleWorkItems } from '../workShell/workVisibility';
 
 interface DemoBlobDownloadResponse {
   blob: { contentType: string };
   download: { url: string };
 }
 
-// Read fallback when another demo persona views an image uploaded by a different persona:
-// `/v1/blobs/{id}/download` in the demo transport is owner-scoped and `src/demo` is out of scope.
-const demoUploadedBlobs = new Map<string, Blob>();
-registerStoreReset(() => demoUploadedBlobs.clear());
+interface StoredDemoBlob {
+  orgId: string;
+  uploaderId: string;
+  blob: Blob;
+}
+
+// Workspace-scoped read fallback when another demo persona views an image uploaded by a different
+// persona (`/v1/blobs/{id}/download` in the demo transport is owner-scoped). Survives persona
+// switches, clears on demo reset/logout/org change, and enforces item read visibility.
+const demoUploadedBlobs = new Map<string, StoredDemoBlob>();
+registerWorkspaceReset(() => demoUploadedBlobs.clear());
 
 /**
  * `MarkdownImages` adapter for demo mode: stores images in the demo blob store (`/v1/blobs`),
@@ -35,6 +44,9 @@ registerStoreReset(() => demoUploadedBlobs.clear());
 export function useDemoWorkImages() {
   const runtime = useRuntime();
   const access = useAccess();
+  const app = useAchilles();
+  const appRef = useRef(app);
+  appRef.current = app;
   const limitsRef = useRef(access.uploadLimits);
   limitsRef.current = access.uploadLimits;
   const pendingIdsRef = useRef(new Set<string>());
@@ -42,6 +54,14 @@ export function useDemoWorkImages() {
   transportRef.current = runtime.router.forFeature('tasks');
   const externalRef = useRef(runtime.router.external('tasks'));
   externalRef.current = runtime.router.external('tasks');
+
+  // Drop cached blobs from a previous organization when switching organizations.
+  const orgId = app.organization.id;
+  useEffect(() => {
+    for (const [id, entry] of demoUploadedBlobs) {
+      if (entry.orgId !== orgId) demoUploadedBlobs.delete(id);
+    }
+  }, [orgId]);
 
   const cancelPending = useCallback(() => {
     for (const id of pendingIdsRef.current) {
@@ -64,6 +84,7 @@ export function useDemoWorkImages() {
     pendingIdsRef.current.clear();
   }, []);
 
+  const currentUserId = app.currentUser.id;
   const images = useMemo<MarkdownImages>(
     () => ({
       refusal: (file) => uploadRefusal(file, limitsRef.current),
@@ -79,7 +100,11 @@ export function useDemoWorkImages() {
           const { width, height } = await readLocalImageDimensions(file);
           if (signal.aborted) throw createAbortError();
           const normalized = blob.id.toLowerCase();
-          demoUploadedBlobs.set(normalized, file);
+          demoUploadedBlobs.set(normalized, {
+            orgId: appRef.current.organization.id,
+            uploaderId: appRef.current.currentUser.id,
+            blob: file,
+          });
           pendingIdsRef.current.add(normalized);
           uploadedId = null;
           return { src: `${BLOB_SRC_PREFIX}${blob.id}`, width, height };
@@ -115,14 +140,27 @@ export function useDemoWorkImages() {
           return { url: resolved.src, release: resolved.revoke };
         } catch (err) {
           if (isAbortFailure(err, signal)) throw err;
-          const fallback = demoUploadedBlobs.get(blobId.toLowerCase());
-          if (!fallback) throw err;
-          const url = createMediaObjectUrl(fallback, fallback.type || 'image/png');
+          const normalized = blobId.toLowerCase();
+          const entry = demoUploadedBlobs.get(normalized);
+          const { organization, currentUser, tasks, projects, teams } = appRef.current;
+          if (!entry || entry.orgId !== organization.id) throw err;
+          // Uploader can preview their own uncommitted upload; any other persona must be able to read
+          // an item referencing this blob.
+          if (entry.uploaderId !== currentUser.id) {
+            const referencing = tasks.filter(
+              (task) => task.notes && extractBlobIdsFromMarkdown(task.notes).includes(normalized),
+            );
+            if (visibleWorkItems(currentUser, referencing, projects, teams).length === 0) {
+              throw err;
+            }
+          }
+          const url = createMediaObjectUrl(entry.blob, entry.blob.type || 'image/png');
           return { url, release: holdObjectUrl(url) };
         }
       },
     }),
-    [],
+    // Re-resolve images whenever persona or organization changes so ACL is re-checked.
+    [currentUserId, orgId],
   );
 
   return { images, commitUsed, cancelPending };
