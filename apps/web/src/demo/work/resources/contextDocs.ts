@@ -449,17 +449,20 @@ export function handleDeleteContextDocument(ctx: RequestContext): Response {
   const { kind, id } = parsedPath;
   const linkId = parseUuid(ctx.params.linkId ?? '');
   if (!linkId) return invalidField(ctx.requestId, '/linkId');
-  const readAccess = contextAccess(work, kind, id, false);
-  if (!readAccess.ok) return readAccess.response;
+  const writeAccess = contextAccess(work, kind, id, true);
+  if (!writeAccess.ok) return writeAccess.response;
   const extras = getResourceExtras(work.state);
   const document = extras.contextDocs.get(linkId);
   if (!document || document.contextKind !== kind || document.contextId !== id) {
     return missing(ctx.requestId);
   }
   const resolved = resolveAsset(work, document.assetId);
-  if (!resolved) return missing(ctx.requestId);
-  const writeAccess = contextAccess(work, kind, id, true);
-  if (!writeAccess.ok) return writeAccess.response;
+  if (!resolved) {
+    const asset = ctx.store.workspace.assets.get(document.assetId);
+    if (!asset || asset.orgId !== work.caller.orgId || asset.trashedAt === null) {
+      return missing(ctx.requestId);
+    }
+  }
   const now = ctx.store.nowIso();
   extras.contextDocs.delete(document.id);
   bumpContextVersion(work, kind, id, writeAccess.version, now);

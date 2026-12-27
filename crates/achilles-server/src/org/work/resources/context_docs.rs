@@ -267,10 +267,18 @@ pub(super) async fn delete_document(
     let link_uuid = parse_id(&link_id, "linkId")?;
     let existing = get_context_document(s.pool(), &c, kind, context_uuid, link_uuid).await?;
     let asset_uuid = Uuid::parse_str(&existing.asset_id).map_err(|_| missing())?;
-    let _ = SourceResolver::new(&s, &c)
+    let has_asset_access = SourceResolver::new(&s, &c)
         .resolve_asset(asset_uuid)
         .await
-        .ok_or_else(missing)?;
-    unlink_context_document(s.pool(), &c, kind, context_uuid, link_uuid).await?;
+        .is_some();
+    unlink_context_document(
+        s.pool(),
+        &c,
+        kind,
+        context_uuid,
+        link_uuid,
+        has_asset_access,
+    )
+    .await?;
     Ok(StatusCode::NO_CONTENT)
 }

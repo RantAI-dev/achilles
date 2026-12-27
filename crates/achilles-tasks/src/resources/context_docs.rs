@@ -570,16 +570,35 @@ pub async fn pin_context_document(
 }
 
 /// Removes a direct context document link without touching the Workspace asset.
+///
+/// When `has_asset_access` is false (for example, the caller cannot view the Workspace file),
+/// unlinking is still permitted if the linked file is already in Trash so context managers can
+/// clean up stale links without needing Trash access; active unreadable files still return 404.
 pub async fn unlink_context_document(
     pool: &PgPool,
     caller: &Caller,
     kind: ContextKind,
     context_id: Uuid,
     link_id: Uuid,
+    has_asset_access: bool,
 ) -> Result<()> {
     let mut tx = begin(pool, caller, true).await?;
     let current_version = check_context_access(&mut tx, caller, kind, context_id, true).await?;
     let row = direct_doc_for_update(&mut tx, caller, kind, context_id, link_id).await?;
+    if !has_asset_access {
+        let asset_id = parse_id(&row.asset_id, "assetId")?;
+        let is_trashed: Option<bool> = sqlx::query_scalar(
+            "SELECT trashed_at IS NOT NULL FROM workspace_assets WHERE org_id = $1 AND id = $2",
+        )
+        .bind(caller.org_id)
+        .bind(asset_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(db)?;
+        if is_trashed != Some(true) {
+            return Err(crate::missing());
+        }
+    }
     sqlx::query(
         "DELETE FROM work_context_documents
          WHERE org_id = $1 AND context_kind = $2 AND context_id = $3 AND id = $4",
