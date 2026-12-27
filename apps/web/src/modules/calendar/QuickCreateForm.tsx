@@ -107,11 +107,12 @@ export const QuickCreateForm: React.FC<QuickCreateFormProps> = (props) => {
     setError(null);
     setRoomIdState(id);
   };
+  // Half-hour steps after the start, plus the current end when a drag left it between steps.
   const endOptions = useMemo(() => {
-    const out = [];
-    for (let h = draft.startHour + 0.5; h <= 24; h += 0.5) out.push({ value: String(h), label: formatHour(h % 24) });
-    return out;
-  }, [draft.startHour]);
+    const hours = new Set<number>([draft.endHour]);
+    for (let h = draft.startHour + 0.5; h <= 24; h += 0.5) hours.add(h);
+    return [...hours].sort((a, b) => a - b).map((h) => ({ value: String(h), label: formatHour(h % 24) }));
+  }, [draft.startHour, draft.endHour]);
 
   const moreOptions = () => {
     onHandOff();

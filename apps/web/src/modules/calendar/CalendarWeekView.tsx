@@ -12,6 +12,7 @@ import type { FocusRequest } from './useGridScroll';
 import { useSlotKeys } from './useSlotKeys';
 import { HourLabels, HourSlots } from './CalendarHourGrid';
 import { openNowHour, type FoldEdge } from './hourScale';
+import { useRangeDrag } from './useRangeDrag';
 import { QuickCreateDraft, startQuickDraft, useDropQuickDraftOnLeave, type QuickCreateContext } from './QuickCreateDraft';
 import { useHourGrid } from './useHourGrid';
 import type { CreateEventPrefill } from '../../store/calendarUiStore';
@@ -107,6 +108,7 @@ export const CalendarWeekView: React.FC<CalendarWeekViewProps> = ({
     focusRequest,
     onToggleFold,
   });
+  const rangeDrag = useRangeDrag(scale);
   const slotInfos = useMemo(
     () => visibleWeekDates.flatMap((iso) => scale.visibleHours.map((h) => ({ key: `${iso}T${h}`, dateIso: iso, hour: h }))),
     [visibleWeekDates, scale.visibleHours]
@@ -265,6 +267,8 @@ export const CalendarWeekView: React.FC<CalendarWeekViewProps> = ({
                   variant="week"
                   slotKeys={slotKeys}
                   onCreate={(date, hour) => (quickCreate ? startQuickDraft(date, hour) : onOpenCreateModal({ date, startHour: hour }))}
+                  onSlotPointerDown={quickCreate ? rangeDrag.onPointerDown : undefined}
+                  isDragClick={rangeDrag.takeDragClick}
                   onToggleFold={toggleFold}
                 />
 

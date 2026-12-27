@@ -115,7 +115,11 @@ export const HourSlots: React.FC<{
   slotKeys: ReturnType<typeof useSlotKeys>;
   onCreate: (dateIso: string, hour: number) => void;
   onToggleFold: (edge: FoldEdge) => void;
-}> = ({ scale, dateIso, variant, slotKeys, onCreate, onToggleFold }) => (
+  /** Starts a drag that drafts a range (see useRangeDrag); absent where a slot only opens the form. */
+  onSlotPointerDown?: (e: React.PointerEvent<HTMLElement>, dateIso: string) => void;
+  /** True for the click a finished drag leaves behind. */
+  isDragClick?: () => boolean;
+}> = ({ scale, dateIso, variant, slotKeys, onCreate, onToggleFold, onSlotPointerDown, isDragClick }) => (
   <>
     {scale.rows.map((row) => {
       if (row.kind === 'fold' && row.fold) {
@@ -144,7 +148,10 @@ export const HourSlots: React.FC<{
           onFocus={() => slotKeys.onSlotFocus(slotKey)}
           style={{ height: `${row.heightPx}px`, scrollMarginTop: 'var(--cal-sticky-header-height, 64px)' }}
           aria-label={`Schedule on ${formatShortDate(dateIso)} at ${formatHour(h)}`}
-          onClick={() => onCreate(dateIso, h)}
+          onPointerDown={onSlotPointerDown && ((e) => onSlotPointerDown(e, dateIso))}
+          onClick={() => {
+            if (!isDragClick?.()) onCreate(dateIso, h);
+          }}
           className={`group w-full border-b border-border/70 flex text-left hover:bg-primary/[0.04] transition-colors duration-150 cursor-pointer focus-visible:relative focus-visible:z-20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
             variant === 'day' ? 'items-center justify-end px-4' : 'items-start justify-end p-1.5'
           }`}
