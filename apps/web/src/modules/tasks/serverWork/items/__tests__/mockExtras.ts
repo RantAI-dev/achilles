@@ -1,14 +1,16 @@
-import type { Schemas } from './mockFixtures';
-import type { WorkDetail } from './mockFixtures';
+import type { Schemas, WorkDetail } from './mockFixtures';
 
 export interface MockExtrasDeps {
   role: 'owner' | 'member' | 'guest';
   currentUser: { id: string };
+  directory: readonly Schemas['DirectoryEntryResponse'][];
+  comments: Map<string, Schemas['WorkComment'][]>;
   apiError: (status: number, code: string, message: string) => Response;
   json: (body: unknown, status?: number) => Response;
   nextId: () => number;
   details: Map<string, WorkDetail>;
   savedViews: Map<string, Schemas['SavedWorkView']>;
+  registeredImages: Map<string, Set<string>>;
   summaryOf: (row: WorkDetail) => Schemas['WorkItemSummary'] & { facets: unknown };
   syncRelations: () => void;
   appendHistory: (itemId: string, actorId: string, event: string, version: number, reason?: string | null) => void;
@@ -22,8 +24,138 @@ export interface MockExtraRequest {
 }
 
 export function createMockExtras(d: MockExtrasDeps) {
+  const blobs = new Map<string, { id: string; contentType: string; sizeBytes: number; ready: boolean }>();
+  let blobSeq = 1;
+
   return function handleExtras(req: MockExtraRequest): Response | null {
     const { method, pathname, search, body } = req;
+
+    // Blob upload & download endpoints (for image tests).
+    if (pathname === '/v1/blobs' && method === 'POST') {
+      const input = body as { filename: string; contentType: string; sizeBytes: number; sha256: string };
+      const id = `11111111-1111-4111-8111-${String(blobSeq++).padStart(12, '0')}`;
+      const now = new Date().toISOString();
+      blobs.set(id, { id, contentType: input.contentType, sizeBytes: input.sizeBytes, ready: false });
+      return d.json(
+        {
+          blob: {
+            id,
+            filename: input.filename,
+            contentType: input.contentType,
+            sizeBytes: input.sizeBytes,
+            sha256: input.sha256,
+            status: 'pending',
+            createdAt: now,
+            uploadedAt: null,
+            expiresAt: now,
+          },
+          upload: {
+            method: 'PUT',
+            url: `https://blobs.demo.invalid/demo-uploads/${id}?token=tok-${id}`,
+            headers: [{ name: 'Content-Type', value: input.contentType }],
+            expiresAt: now,
+          },
+        },
+        201,
+      );
+    }
+    if (pathname.startsWith('/demo-uploads/') && method === 'PUT') {
+      return new Response(null, { status: 200 });
+    }
+    if (pathname.startsWith('/demo-downloads/') && method === 'GET') {
+      return new Response(new Uint8Array([137, 80, 78, 71]), {
+        status: 200,
+        headers: { 'Content-Type': 'image/png' },
+      });
+    }
+    const blobComplete = /^\/v1\/blobs\/([^/]+)\/complete$/.exec(pathname);
+    if (blobComplete && method === 'POST') {
+      const id = decodeURIComponent(blobComplete[1]!);
+      const rec = blobs.get(id);
+      if (!rec) return d.apiError(404, 'not_found', 'Not found.');
+      rec.ready = true;
+      const now = new Date().toISOString();
+      return d.json({
+        blob: {
+          id,
+          filename: 'image.png',
+          contentType: rec.contentType,
+          sizeBytes: rec.sizeBytes,
+          sha256: '0'.repeat(64),
+          status: 'ready',
+          createdAt: now,
+          uploadedAt: now,
+          expiresAt: now,
+        },
+      });
+    }
+    const blobDelete = /^\/v1\/blobs\/([^/]+)$/.exec(pathname);
+    if (blobDelete && method === 'DELETE') {
+      blobs.delete(decodeURIComponent(blobDelete[1]!));
+      return new Response(null, { status: 204 });
+    }
+
+    const workImgMatch = /^\/v1\/work-items\/([^/]+)\/images(?:\/([^/]+)\/download)?$/.exec(pathname);
+    if (workImgMatch) {
+      const itemId = decodeURIComponent(workImgMatch[1]!);
+      const blobId = workImgMatch[2] ? decodeURIComponent(workImgMatch[2]) : null;
+      const row = d.details.get(itemId);
+      if (!row) return d.apiError(404, 'not_found', 'Not found.');
+      if (!blobId && method === 'POST') {
+        const input = body as { blobId: string };
+        const rec = blobs.get(input.blobId);
+        if (!rec || !rec.ready) return d.apiError(404, 'not_found', 'Not found.');
+        const set = d.registeredImages.get(itemId) ?? new Set<string>();
+        set.add(input.blobId);
+        d.registeredImages.set(itemId, set);
+        return d.json(
+          {
+            blobId: input.blobId,
+            width: 640,
+            height: 480,
+            contentType: rec.contentType,
+            sizeBytes: rec.sizeBytes,
+          },
+          201,
+        );
+      }
+      if (blobId && method === 'GET') {
+        const set = d.registeredImages.get(itemId);
+        if (!set?.has(blobId)) return d.apiError(404, 'not_found', 'Not found.');
+        return d.json({
+          url: `https://blobs.demo.invalid/demo-downloads/${blobId}`,
+          contentType: 'image/png',
+          expiresAt: new Date(Date.now() + 60_000).toISOString(),
+        });
+      }
+    }
+
+    const mentionMatch = /^\/v1\/work-items\/([^/]+)\/mention-candidates$/.exec(pathname);
+    if (mentionMatch && method === 'GET') {
+      const itemId = decodeURIComponent(mentionMatch[1]!);
+      const row = d.details.get(itemId);
+      if (!row) return d.apiError(404, 'not_found', 'Not found.');
+      const q = (search.get('q') ?? '').trim().toLowerCase();
+      const guestAllowed =
+        d.role === 'guest'
+          ? new Set<string>([
+              ...(row.assigneeId ? [row.assigneeId] : []),
+              row.reporterId,
+              ...row.watcherIds,
+              ...(d.comments.get(itemId) ?? []).map((c) => c.actorId),
+            ])
+          : null;
+      const data = d.directory
+        .filter((u) => {
+          if (u.id === d.currentUser.id) return false;
+          if (guestAllowed && !guestAllowed.has(u.id)) return false;
+          if (q && !u.displayName.toLowerCase().includes(q)) return false;
+          return true;
+        })
+        .sort((a, b) => a.displayName.toLowerCase().localeCompare(b.displayName.toLowerCase()))
+        .map((u) => ({ id: u.id, displayName: u.displayName, isGuest: u.role === 'guest' }));
+      return d.json({ data, nextCursor: null });
+    }
     if (pathname === '/v1/work-items/bulk-edit' && method === 'POST') {
       if (d.role === 'guest') return d.apiError(403, 'permission_denied', 'Permission denied.');
       const input = body as { targets?: { id: string; expectedVersion: number }[]; changes?: Record<string, unknown> };

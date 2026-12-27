@@ -42,6 +42,8 @@ function apiError(status: number, code: string, message: string): Response {
 export interface MockServerOptions {
   role?: 'owner' | 'member' | 'guest';
   pageSize?: number;
+  isStorageConfigured?: boolean;
+  maxUploadBytes?: number | null;
 }
 
 export function createMockServer(options: MockServerOptions = {}) {
@@ -56,8 +58,8 @@ export function createMockServer(options: MockServerOptions = {}) {
     user: { id: currentUser.id, email: currentUser.email, displayName: currentUser.name },
     organization: { id: ORG_ID, name: 'RantAI', role },
     capabilities: ['tasks', 'contacts'],
-    isStorageConfigured: false,
-    maxUploadBytes: null,
+    isStorageConfigured: options.isStorageConfigured ?? true,
+    maxUploadBytes: options.maxUploadBytes ?? null,
     maxMultipartUploadBytes: null,
   };
   const fixtures = createFixtures();
@@ -65,6 +67,7 @@ export function createMockServer(options: MockServerOptions = {}) {
   const { details } = fixtures;
   const approvalLinks = new Map<string, WorkItemApprovalLink[]>();
   const savedViews = new Map<string, Schemas['SavedWorkView']>();
+  const registeredImages = new Map<string, Set<string>>();
   const requests: Recorded[] = [];
   let intercept: ((req: Recorded) => Response | null | Promise<Response | null>) | null = null;
   let nextId = 100;
@@ -170,18 +173,25 @@ export function createMockServer(options: MockServerOptions = {}) {
   }
 
   function bodyOf(init: RequestInit): unknown {
-    if (!init.body) return undefined;
-    return JSON.parse(String(init.body));
+    if (typeof init.body !== 'string') return undefined;
+    try {
+      return JSON.parse(init.body);
+    } catch {
+      return undefined;
+    }
   }
 
   const handleExtras = createMockExtras({
     role,
     currentUser,
+    directory,
+    comments,
     apiError,
     json,
     nextId: () => nextId++,
     details,
     savedViews,
+    registeredImages,
     summaryOf,
     syncRelations,
     appendHistory,
@@ -189,10 +199,8 @@ export function createMockServer(options: MockServerOptions = {}) {
 
   async function dispatch(req: Recorded): Promise<Response> {
     const { method, pathname, search, body } = req;
-    if (pathname === '/v1/work-items/bulk-edit' || pathname === '/v1/work-views' || pathname.startsWith('/v1/work-views/')) {
-      const handled = handleExtras(req);
-      if (handled) return handled;
-    }
+    const handled = handleExtras(req);
+    if (handled) return handled;
     if (method === 'GET' && pathname === '/v1/projects') {
       const offset = Number(search.get('cursor') ?? '0') || 0;
       const limit = Number(search.get('limit') ?? 50);
@@ -247,6 +255,9 @@ export function createMockServer(options: MockServerOptions = {}) {
         })),
       });
       details.set(id, row);
+      if (Array.isArray(input.imageBlobIds) && input.imageBlobIds.length > 0) {
+        registeredImages.set(id, new Set(input.imageBlobIds));
+      }
       appendHistory(id, currentUser.id, 'created', 1);
       syncRelations();
       return json(row, 201);
@@ -400,7 +411,7 @@ export function createMockServer(options: MockServerOptions = {}) {
       return json({ data: rows, nextCursor: null });
     }
     if (rest === 'comments' && method === 'POST') {
-      const input = body as { body: string; replyToId?: string | null };
+      const input = body as { body: string; replyToId?: string | null; mentionIds?: string[] };
       const text = (input.body ?? '').trim();
       if (!text) return apiError(400, 'invalid_request', 'Check the highlighted fields.');
       const comment: Schemas['WorkComment'] = {
@@ -410,7 +421,7 @@ export function createMockServer(options: MockServerOptions = {}) {
         replyToId: input.replyToId ?? null,
         body: text,
         attachmentIds: [],
-        mentionIds: [],
+        mentionIds: Array.isArray(input.mentionIds) ? [...new Set(input.mentionIds)] : [],
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
       };
@@ -558,7 +569,7 @@ export function createMockServer(options: MockServerOptions = {}) {
     currentUser,
     fetch: fakeFetch,
     requests,
-    state: { details, comments, history, approvalLinks, views: savedViews, projects },
+    state: { details, comments, history, approvalLinks, views: savedViews, projects, registeredImages },
     setIntercept(fn: typeof intercept) {
       intercept = fn;
     },
