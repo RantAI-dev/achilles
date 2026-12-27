@@ -22,7 +22,7 @@ export interface WorkDetailPanelProps {
   people: readonly PersonOption[];
   onOpen: (id: string) => void;
   onClose: () => void;
-  renderResources?: (item: WorkItemDetail) => React.ReactNode;
+  renderResources?: (item: WorkItemDetail, people?: readonly PersonOption[]) => React.ReactNode;
   hasMoreProjects: boolean;
   loadingMoreProjects: boolean;
   projectsLoadMoreError?: unknown;

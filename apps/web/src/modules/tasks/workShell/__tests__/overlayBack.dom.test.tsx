@@ -118,14 +118,15 @@ describe('browser Back closes only the open overlay', () => {
     await ready();
     const aside = await screen.findByRole('complementary', { name: `${INSPECTOR_TASK.key} details` });
 
-    const cases: Array<{ opener: string; title: string }> = [
-      { opener: 'Attach', title: `Attach to ${INSPECTOR_TASK.key}` },
+    const cases: Array<{ opener: string; title: string; choice?: string }> = [
+      { opener: 'Attach', title: `Attach to ${INSPECTOR_TASK.key}`, choice: 'From Drive' },
       { opener: 'Schedule time', title: 'Schedule time' },
       { opener: 'Edit links', title: 'Work links' },
       { opener: 'Add child', title: 'New work' },
     ];
-    for (const { opener, title } of cases) {
+    for (const { opener, title, choice } of cases) {
       fireEvent.click(within(aside).getByRole('button', { name: opener }));
+      if (choice) fireEvent.click(await screen.findByRole('menuitem', { name: choice }));
       await screen.findByRole('dialog', { name: title });
       await waitFor(() => expect(Boolean(phonePage())).toBe(true));
 
