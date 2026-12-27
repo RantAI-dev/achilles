@@ -3,7 +3,7 @@ import { afterEach, expect, it } from 'bun:test';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { resetAllStores } from '../../../../../store/resetRegistry';
 import { refreshLiveWork } from '../../liveRefresh';
-import { renderServerItems } from './harness';
+import { renderServerItems, typeDescription } from './harness';
 import { createMockServer, TASK_ID } from './mockServer';
 
 afterEach(() => resetAllStores());
@@ -30,7 +30,7 @@ async function openTask() {
 it('says beside Save what clashes and what the other person saved, then that the save went through', async () => {
   const { aside, field, save, besideSave, changeElsewhere } = await openTask();
   fireEvent.change(field('Title'), { target: { value: 'My title' } });
-  fireEvent.change(field('Description'), { target: { value: 'My notes' } });
+  await typeDescription(aside, 'My notes');
   changeElsewhere({ title: 'Their title', description: 'Their long notes' });
   fireEvent.click(save());
 

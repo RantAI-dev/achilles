@@ -1,9 +1,27 @@
+import { ArrowRightLeft, AtSign, Bell, MessageSquare, UserCheck, type LucideIcon } from 'lucide-react';
 import type { ActorView, NotificationView } from '../../components/notifications/types';
 import { readablePreview } from '../voiceMessage';
 
 export interface NotificationDescription {
   title: string;
   body: string | null;
+}
+
+const KIND_ICONS: Readonly<Record<string, LucideIcon>> = {
+  work_assigned: UserCheck,
+  work_mention: AtSign,
+  work_comment: MessageSquare,
+  work_status: ArrowRightLeft,
+};
+
+/** Returns a kind-specific icon when one is defined (e.g. Work item events), otherwise null. */
+export function notificationKindIcon(kind: string): LucideIcon | null {
+  return KIND_ICONS[kind] ?? null;
+}
+
+/** Returns the icon for a notification kind, falling back to `Bell`. */
+export function notificationIcon(kind: string): LucideIcon {
+  return KIND_ICONS[kind] ?? Bell;
 }
 
 /**
@@ -71,6 +89,18 @@ export function describeNotification(
     // The body is the document's title: the server groups these per document and person.
     case 'docs_mention':
       title = `${name} mentioned you in a document`;
+      break;
+    case 'work_assigned':
+      title = `${name} assigned you a work item`;
+      break;
+    case 'work_mention':
+      title = `${name} mentioned you on a work item`;
+      break;
+    case 'work_comment':
+      title = n.count > 1 ? `${n.count} new comments on a work item` : `${name} commented on a work item`;
+      break;
+    case 'work_status':
+      title = `${name} changed the status of a work item`;
       break;
     default:
       title = `${name} sent you a notification`;

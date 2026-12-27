@@ -12,6 +12,8 @@ import { GrowingText, Section } from '../taskDetailParts';
 import { detailGridClass, detailRestClass } from '../workDetail/detailStyles';
 import { WorkDrawer } from '../workDetail/WorkDrawer';
 import { CreateWorkDialog } from './CreateWorkDialog';
+import { recordDemoCommentMentions } from './demoMentionCandidates';
+import { useDemoWorkNotifier } from './demoWorkNotify';
 import { InspectorActivity } from './InspectorActivity';
 import { InspectorFields } from './InspectorFields';
 import { InspectorStructure } from './InspectorStructure';
@@ -37,6 +39,7 @@ export type WorkInspectorProps = ItemSurfaceProps & {
 export const WorkInspector: React.FC<WorkInspectorProps> = (props) => {
   const { item, projects, items, teams: workTeams, inContext, open, onClose, children } = props;
   const app = useAchilles();
+  const notifier = useDemoWorkNotifier();
   const { state: prefs } = useWorkPrefs();
   const customTypes = prefs.customTypes;
   const allItems = useMemo(() => ensureItemIncluded(item, items), [item, items]);
@@ -110,6 +113,9 @@ export const WorkInspector: React.FC<WorkInspectorProps> = (props) => {
       setError('Could not update this work.');
       return false;
     }
+    if ('assigneeId' in change && change.assigneeId && change.assigneeId !== item.assigneeId) {
+      notifier.notifyAssigned(item, change.assigneeId);
+    }
     setError('');
     return true;
   };
@@ -126,8 +132,30 @@ export const WorkInspector: React.FC<WorkInspectorProps> = (props) => {
       setError('Could not change status.');
       return false;
     }
+    if (status !== item.status) {
+      notifier.notifyStatusChanged(item, status);
+    }
     setError('');
     setLiveMessage(`Status changed to ${stageLabel({ ...item, status }, customTypes)}.`);
+    return true;
+  };
+
+  const postComment = (content: string, mentionIds: string[]): boolean => {
+    if (readOnly) {
+      setError(readOnlyReason ?? 'This work is read-only.');
+      return false;
+    }
+    const commentId = `cmt-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+    const now = new Date();
+    const time = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    const nextComments = [
+      ...(item.comments ?? []),
+      { id: commentId, authorId: app.currentUser.id, content, timestamp: `Today ${time}` },
+    ];
+    const ok = app.updateTask(item.id, { comments: nextComments });
+    if (!ok) return false;
+    recordDemoCommentMentions(commentId, mentionIds);
+    notifier.notifyCommented({ ...item, comments: nextComments }, content, mentionIds);
     return true;
   };
 
@@ -355,9 +383,13 @@ export const WorkInspector: React.FC<WorkInspectorProps> = (props) => {
 
           <InspectorActivity
             item={item}
+            currentUser={app.currentUser}
+            users={app.users}
+            projects={app.projects}
+            teams={app.teams}
             getUser={app.getUserById}
             readOnly={readOnly}
-            onComment={(content) => app.addTaskComment(item.id, content)}
+            onComment={postComment}
           />
         </div>
       </div>

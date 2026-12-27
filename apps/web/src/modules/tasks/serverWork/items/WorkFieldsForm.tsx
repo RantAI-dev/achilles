@@ -8,6 +8,7 @@ import type { TeamResponse } from '../../../../api/clients/teams';
 import { useAchilles } from '../../../../store/AchillesContext';
 import { GrowingText, Prop, Section } from '../../taskDetailParts';
 import { textareaClass } from '../../registryWork/formStyles';
+import { MAX_DESCRIPTION_LENGTH, WorkDescriptionField } from '../../workDetail/WorkDescriptionField';
 import {
   detailAboutClass,
   detailGridClass,
@@ -22,6 +23,7 @@ import { refusedSaveMessage } from './clashMessage';
 import { rebaseDraft } from './draftRebase';
 import { projectName } from './grouping';
 import { personName, type PersonOption } from './people';
+import { useServerItemImages } from './useServerWorkImages';
 import {
   parseCustomFields,
   sameCustomFieldsDraft,
@@ -125,6 +127,10 @@ export const WorkFieldsForm: React.FC<WorkFieldsFormProps> = ({
   const itemRef = useRef(detail.id);
   const draftRef = useRef<Draft>(draft);
   draftRef.current = draft;
+  const [editingDescription, setEditingDescription] = useState(false);
+  const [descriptionUploading, setDescriptionUploading] = useState(false);
+  const uploadingRef = useRef(false);
+  uploadingRef.current = descriptionUploading;
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const resultRef = useRef<HTMLDivElement>(null);
@@ -156,9 +162,14 @@ export const WorkFieldsForm: React.FC<WorkFieldsFormProps> = ({
     baselineRef.current = latest;
     versionRef.current = version;
   };
+  const workImages = useServerItemImages(detail.id);
 
   useEffect(() => {
     if (detail.id === itemRef.current) return follow(baseline, detail.version);
+    setEditingDescription(false);
+    setDescriptionUploading(false);
+    setError('');
+    setNotice('');
     itemRef.current = detail.id;
     release();
     baselineRef.current = baseline;
@@ -200,6 +211,7 @@ export const WorkFieldsForm: React.FC<WorkFieldsFormProps> = ({
     for (const key of rebaseDraft(next, answer, latest, sameValue).clashed) clashRef.current.add(key);
     if (clashRef.current.size) heldRef.current = updated.version;
     setDraft(next);
+    return next;
   };
 
   const submit = async (event: React.FormEvent) => {
@@ -207,6 +219,10 @@ export const WorkFieldsForm: React.FC<WorkFieldsFormProps> = ({
     if (patchMutation.isPending) return;
     if (readOnly) {
       setError(detail.isArchived ? 'Archived work is read-only.' : 'You cannot edit this work.');
+      return;
+    }
+    if (descriptionUploading) {
+      setError('Wait for image uploads to finish before saving.');
       return;
     }
     const title = draft.title.trim();
@@ -218,7 +234,7 @@ export const WorkFieldsForm: React.FC<WorkFieldsFormProps> = ({
       setError('Start date must be on or before the due date.');
       return;
     }
-    if (draft.description.length > 20_000) {
+    if (draft.description.length > MAX_DESCRIPTION_LENGTH) {
       setError('Keep the description under 20,000 characters.');
       return;
     }
@@ -244,9 +260,11 @@ export const WorkFieldsForm: React.FC<WorkFieldsFormProps> = ({
     const expectedVersion = heldRef.current ?? detail.version;
     try {
       const updated = await patchMutation.mutateAsync({ expectedVersion, changes: nextChanges });
-      accept(sent, updated);
+      const shown = accept(sent, updated);
       api.putDetail(updated);
       await api.invalidate();
+      // The reading view shows what is saved, so an unsaved text or a running upload keeps its editor.
+      if (shown.description === baselineRef.current.description && !uploadingRef.current) setEditingDescription(false);
       setNotice('Changes saved.');
     } catch (caught) {
       if (isWorkConflict(caught)) {
@@ -286,17 +304,26 @@ export const WorkFieldsForm: React.FC<WorkFieldsFormProps> = ({
       />
       <div className={detailGridClass}>
         <div className={detailAboutClass}>
-          <Section title="Description">
-            <textarea
-              aria-label="Description"
-              value={draft.description}
-              disabled={readOnly}
-              onChange={(event) => update('description', event.target.value)}
-              placeholder="Add a description…"
-              rows={3}
-              className="min-h-12 w-full resize-none field-sizing-content rounded-md border border-transparent bg-transparent px-0 py-1 text-sm leading-relaxed text-foreground placeholder:text-fg-3 hover:border-border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-70"
-            />
-          </Section>
+          <WorkDescriptionField
+            itemId={detail.id}
+            savedValue={detail.description}
+            draftValue={draft.description}
+            editing={editingDescription}
+            readOnly={readOnly}
+            saving={patchMutation.isPending}
+            typeWhileSaving
+            uploading={descriptionUploading}
+            images={workImages}
+            showActions={false}
+            onStartEdit={() => setEditingDescription(true)}
+            onChange={(value) => update('description', value)}
+            onCancel={() => {
+              update('description', detail.description);
+              setEditingDescription(false);
+              setDescriptionUploading(false);
+            }}
+            onBusyChange={setDescriptionUploading}
+          />
 
           <Section title="Acceptance criteria">
             <textarea
@@ -445,7 +472,13 @@ export const WorkFieldsForm: React.FC<WorkFieldsFormProps> = ({
                   type="submit"
                   form={formId}
                   size="sm"
-                  disabled={readOnly || !dirty || patchMutation.isPending}
+                  disabled={
+                    readOnly ||
+                    !dirty ||
+                    patchMutation.isPending ||
+                    descriptionUploading ||
+                    draft.description.length > MAX_DESCRIPTION_LENGTH
+                  }
                   className="max-md:h-11"
                 >
                   {patchMutation.isPending ? 'Saving…' : 'Save changes'}

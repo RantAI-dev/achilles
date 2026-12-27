@@ -4,7 +4,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { resetAllStores } from '../../../../../store/resetRegistry';
 import { groupSummaries } from '../grouping';
 import { refreshLiveWork } from '../../liveRefresh';
-import { renderServerItems } from './harness';
+import { renderServerItems, typeDescription } from './harness';
 import { createMockServer, COMMENT_1, OWNER_ID, PROJECT_1, TASK_ID } from './mockServer';
 
 const DETAIL = `/v1/work-items/${TASK_ID}`;
@@ -72,7 +72,7 @@ describe('open Work follows changes made by others', () => {
 
     expect(await within(aside).findByText('Colleague says hello')).toBeTruthy();
     expect((within(aside).getByLabelText('Priority') as HTMLSelectElement).value).toBe('urgent');
-    expect((within(aside).getByLabelText('Description') as HTMLTextAreaElement).value).toBe('Rewritten by a colleague');
+    expect(within(aside).getByText('Rewritten by a colleague')).toBeTruthy();
     expect(title.value).toBe('My unsaved title');
     expect(comment.value).toBe('half a sentence');
     expect(document.activeElement === title).toBe(true);
@@ -202,20 +202,20 @@ describe('saving and reviewing while Work moves underneath', () => {
     await waitFor(() => expect(patches(server)).toHaveLength(1));
 
     fireEvent.change(title, { target: { value: 'Second title' } });
-    fireEvent.change(field(aside, 'Description'), { target: { value: 'Typed during the save' } });
+    await typeDescription(aside, 'Typed during the save');
     changeElsewhere(server, { priority: 'urgent' });
     await act(async () => { answer(); });
     expect(await within(aside).findByText('Changes saved.')).toBeTruthy();
 
     expect(title.value).toBe('Second title');
-    expect(field(aside, 'Description').value).toBe('Typed during the save');
+    expect(within(aside).getByRole('textbox', { name: 'Description' }).textContent).toContain('Typed during the save');
     await waitFor(() => expect(field(aside, 'Priority').value).toBe('urgent'));
     server.setIntercept(() => null);
     save(aside);
     await waitFor(() => expect(patches(server)).toHaveLength(2));
     expect(patches(server)[1]!.body).toEqual({
       expectedVersion: 3,
-      changes: { title: 'Second title', description: 'Typed during the save' },
+      changes: { title: 'Second title', description: expect.stringContaining('Typed during the save') },
     });
   });
 
@@ -223,13 +223,13 @@ describe('saving and reviewing while Work moves underneath', () => {
     const server = createMockServer();
     const { view, aside, title } = await openTask(server);
     fireEvent.change(title, { target: { value: 'My title' } });
-    fireEvent.change(field(aside, 'Description'), { target: { value: 'My description' } });
+    await typeDescription(aside, 'My description');
     changeElsewhere(server, { title: 'Their title' });
     await later(view, 16);
     fireEvent.change(title, { target: { value: 'Their title' } });
     save(aside);
     await waitFor(() => expect(patches(server)).toHaveLength(1));
-    expect(patches(server)[0]!.body).toEqual({ expectedVersion: 2, changes: { description: 'My description' } });
+    expect(patches(server)[0]!.body).toEqual({ expectedVersion: 2, changes: { description: expect.stringContaining('My description') } });
   });
 
   it('drops the comments and history that were read once access is refused', async () => {

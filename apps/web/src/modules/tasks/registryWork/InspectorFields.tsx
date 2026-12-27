@@ -1,13 +1,14 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUpRight } from 'lucide-react';
-import { cn } from '../../../lib/cn';
 import { isTeamMember } from '../../../lib/permissions';
 import { useAchilles } from '../../../store/AchillesContext';
 import type { TaskItem, TaskProject, TaskSprint, TaskStatus, Team, UserProfile } from '../../../types/achilles';
 import { useGuestCollaboratorIds } from '../../chat/useGuestCollaboratorIds';
 import { Prop, Section } from '../taskDetailParts';
 import { detailAboutClass, detailSideClass, propInputClass, propListClass } from '../workDetail/detailStyles';
+import { MAX_DESCRIPTION_LENGTH, WorkDescriptionField } from '../workDetail/WorkDescriptionField';
 import { textareaClass } from './formStyles';
+import { useDemoWorkImages } from './useDemoWorkImages';
 import { PersonChip } from './Visuals';
 import type { CustomWorkType } from './types';
 import {
@@ -159,6 +160,39 @@ export const InspectorFields: React.FC<InspectorFieldsProps> = ({
   );
   const kind = kindOf(item);
   const info = typeInfo(kind, customTypes);
+  const demoImages = useDemoWorkImages();
+  const [editingDescription, setEditingDescription] = useState(false);
+  const [descriptionDraft, setDescriptionDraft] = useState(item.notes ?? '');
+  const [descriptionUploading, setDescriptionUploading] = useState(false);
+  const [descriptionError, setDescriptionError] = useState('');
+
+  useEffect(() => {
+    setEditingDescription(false);
+    setDescriptionDraft(item.notes ?? '');
+    setDescriptionUploading(false);
+    setDescriptionError('');
+  }, [item.id]);
+
+  useEffect(() => {
+    if (!editingDescription) {
+      setDescriptionDraft(item.notes ?? '');
+    }
+  }, [item.notes, editingDescription]);
+
+  const saveDescription = () => {
+    if (readOnly || descriptionUploading) return;
+    if (descriptionDraft.length > MAX_DESCRIPTION_LENGTH) {
+      setDescriptionError('Keep the description under 20,000 characters.');
+      return;
+    }
+    const ok = patch({ notes: descriptionDraft.trim() ? descriptionDraft : undefined });
+    if (!ok) {
+      setDescriptionError('Could not save description. Your text was kept.');
+      return;
+    }
+    setDescriptionError('');
+    setEditingDescription(false);
+  };
   const custom = info.custom;
   const customField = custom?.field ?? null;
   const project = item.projectId ? projects.find((p) => p.id === item.projectId) : undefined;
@@ -188,17 +222,34 @@ export const InspectorFields: React.FC<InspectorFieldsProps> = ({
   return (
     <>
       <div className={detailAboutClass}>
-        <Section title="Description">
-          <textarea
-            aria-label="Description"
-            value={item.notes ?? ''}
-            disabled={readOnly}
-            onChange={(event) => patch({ notes: event.target.value || undefined })}
-            placeholder="Add a description…"
-            rows={3}
-            className={cn(textareaClass, 'min-h-12 resize-none field-sizing-content border-transparent bg-transparent px-0 hover:border-transparent focus-visible:ring-0')}
-          />
-        </Section>
+        <WorkDescriptionField
+          itemId={item.id}
+          savedValue={item.notes ?? ''}
+          draftValue={descriptionDraft}
+          editing={editingDescription}
+          readOnly={readOnly}
+          uploading={descriptionUploading}
+          images={demoImages}
+          showActions
+          error={descriptionError}
+          onStartEdit={() => {
+            setDescriptionDraft(item.notes ?? '');
+            setDescriptionError('');
+            setEditingDescription(true);
+          }}
+          onChange={(value) => {
+            setDescriptionDraft(value);
+            setDescriptionError('');
+          }}
+          onSave={saveDescription}
+          onCancel={() => {
+            setDescriptionDraft(item.notes ?? '');
+            setDescriptionError('');
+            setDescriptionUploading(false);
+            setEditingDescription(false);
+          }}
+          onBusyChange={setDescriptionUploading}
+        />
 
         <Section title="Acceptance criteria">
           <textarea
