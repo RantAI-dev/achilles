@@ -2,6 +2,7 @@ import { useMemo, useState, type ReactNode } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AccessProvider } from '../../../../api/AccessProvider';
 import { createFetchTransport, type Transport, type TransportRequest } from '../../../../api/http';
+import type { DemoNotifyDraft } from '../../../../api/demoRuntimeTypes';
 import { demoRuntime } from '../../../../api/demoRuntime';
 import { RuntimeProvider, type RuntimeHandle } from '../../../../api/RuntimeProvider';
 import { TooltipProvider } from '../../../../components/ui/tooltip';
@@ -14,7 +15,10 @@ export interface RecordedCall {
   body: unknown;
 }
 
-export function makeDemoRuntime(recorded?: RecordedCall[]): RuntimeHandle {
+export function makeDemoRuntime(
+  recorded?: RecordedCall[],
+  onNotify?: (draft: DemoNotifyDraft) => void,
+): RuntimeHandle {
   const demo = demoRuntime!;
   const demoT = createFetchTransport({ fetch: demo.fetch, baseUrl: '' });
   const transport: Transport = {
@@ -28,17 +32,19 @@ export function makeDemoRuntime(recorded?: RecordedCall[]): RuntimeHandle {
     setActingUser: (userId: string) => demo.fetch.setActingUser(userId),
     resetDemo: () => {},
     ws: demo.ws,
+    notifyDemo: onNotify,
   };
 }
 
 export interface MountOptions {
   recorded?: RecordedCall[];
+  onNotify?: (draft: DemoNotifyDraft) => void;
   access?: { mode?: 'demo' | 'api'; hybrid?: boolean; capabilities?: string[] };
   client?: QueryClient;
 }
 
 export function Providers({ children, options = {} }: { children: ReactNode; options?: MountOptions }) {
-  const runtime = useMemo(() => makeDemoRuntime(options.recorded), [options.recorded]);
+  const runtime = useMemo(() => makeDemoRuntime(options.recorded, options.onNotify), [options.recorded, options.onNotify]);
   const [client] = useState(
     () => options.client ?? new QueryClient({ defaultOptions: { queries: { retry: false } } })
   );
