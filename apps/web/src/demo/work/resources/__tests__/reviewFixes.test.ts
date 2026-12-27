@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { DemoStore, type OrgRole } from '../../../store';
 import { createDemoFetchWithStore } from '../../../transport';
+import { getResourceExtras } from '../state';
 
 type Person = { userId: string; orgId: string; role: OrgRole; email: string; cookie: string };
 type JsonResponse = { status: number; body: unknown };
@@ -320,5 +321,38 @@ describe('work resources demo: review fixes (items 1 and 5)', () => {
     expect(body.data).toHaveLength(2);
     expect(body.nextCursor).toBeNull();
     expect(body.data.map((r) => r.partId).sort()).toEqual([m2.id, m3.id].sort());
+  });
+
+  test('r2 p8: purging a trashed Workspace asset removes linked contextDocs rows in demo', async () => {
+    const { store, org, api } = setup();
+    const { orgId, owner } = await org();
+    const ownerApi = api(owner);
+
+    const product = (await ownerApi('POST', '/v1/products', {
+      name: 'Purge Demo',
+      visibility: 'company',
+      ownerId: owner.userId,
+      memberIds: [],
+      vision: '',
+      audience: '',
+    })).body as { id: string };
+    const asset = (await ownerApi('POST', '/v1/workspace/assets', {
+      kind: 'doc',
+      title: 'Purge me',
+    })).body as { id: string };
+
+    expect((await ownerApi('POST', `/v1/work-contexts/product/${product.id}/documents`, {
+      assetId: asset.id,
+      expectedVersion: 1,
+    })).status).toBe(201);
+    const workState = store.work.get(orgId)!;
+    expect(getResourceExtras(workState).contextDocs.size).toBe(1);
+
+    expect((await ownerApi('POST', `/v1/workspace/assets/${asset.id}/trash`, {})).status).toBe(200);
+    expect((await ownerApi('DELETE', `/v1/workspace/assets/${asset.id}`)).status).toBe(204);
+
+    expect(getResourceExtras(workState).contextDocs.size).toBe(0);
+    const listed = (await ownerApi('GET', `/v1/work-contexts/product/${product.id}/documents`)).body as { data: unknown[] };
+    expect(listed.data).toEqual([]);
   });
 });
