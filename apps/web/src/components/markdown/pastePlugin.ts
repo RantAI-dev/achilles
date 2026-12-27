@@ -61,16 +61,8 @@ export function createMarkdownPastePlugin(uploads: MarkdownUploadManager): Plugi
   return new Plugin({
     key: pastePluginKey,
     props: {
-      handleDrop(view, event, _slice, moved) {
-        if (moved || !view.editable) return false;
-        const files = extractFiles(event.dataTransfer);
-        if (files.length === 0) return false;
-        event.preventDefault();
-        const coords = view.posAtCoords({ left: event.clientX, top: event.clientY });
-        uploads.add(files, coords?.pos ?? view.state.selection.to);
-        return true;
-      },
-
+      // File drops are handled at the editor container DOM level in MarkdownEditor.tsx so drops
+      // below the text or while disabled still prevent the browser from opening the file.
       handlePaste(view, event) {
         if (!view.editable) return false;
         const clipboard = event.clipboardData;

@@ -630,4 +630,136 @@ describe('MarkdownEditor', () => {
     expect(latest).toContain('[Top](#part)');
     expect(latest).toContain('[Files](ftp://files.example/a)');
   });
+
+  test('undo history resets after an external value change so Ctrl+Z never restores an earlier item', () => {
+    const emitted: string[] = [];
+    const { rerender } = render(
+      <MarkdownEditor value="Item one" onChange={(v) => emitted.push(v)} ariaLabel="Undo test" />,
+    );
+    const textbox = screen.getByRole('textbox', { name: 'Undo test' });
+
+    // Edit item one so undo history is populated.
+    dispatchPaste(textbox, { text: ' edited' });
+    expect(emitted[emitted.length - 1]).toContain('edited');
+    const countBeforeSwitch = emitted.length;
+
+    // Switch to a different external value (e.g. another task).
+    rerender(<MarkdownEditor value="Item two" onChange={(v) => emitted.push(v)} ariaLabel="Undo test" />);
+    expect(textbox.textContent).toBe('Item two');
+
+    // Ctrl+Z and Cmd+Z must NOT bring back "Item one" or emit onChange.
+    fireEvent.keyDown(textbox, { key: 'z', ctrlKey: true });
+    fireEvent.keyDown(textbox, { key: 'z', metaKey: true });
+    expect(textbox.textContent).toBe('Item two');
+    expect(emitted.length).toBe(countBeforeSwitch);
+  });
+
+  test('file drops below text and file picker upload without trailing &nbsp;; onChange precedes onBusyChange(false); disabled blocks drop and retry; unmount clears busy', async () => {
+    const events: string[] = [];
+    const blobSrc = '/v1/blobs/55555555-5555-4555-8555-555555555555';
+    let uploadCalls = 0;
+    let shouldFail = false;
+    let pendingSignal: AbortSignal | null = null;
+    let hangForever = false;
+
+    const images: MarkdownImages = {
+      upload: async (_file, opts) => {
+        uploadCalls += 1;
+        pendingSignal = opts.signal;
+        if (hangForever) return new Promise(() => {});
+        if (shouldFail) throw new Error('Network down');
+        return { src: blobSrc, width: 200, height: 100 };
+      },
+      resolve: async () => ({ url: 'blob:dropped' }),
+    };
+
+    const emitted: string[] = [];
+    const { container, rerender, unmount } = render(
+      <MarkdownEditor
+        value="Top line"
+        onChange={(v) => {
+          emitted.push(v);
+          events.push('onChange');
+        }}
+        onBusyChange={(busy) => events.push(`busy:${busy}`)}
+        images={images}
+        ariaLabel="Drop editor"
+      />,
+    );
+
+    const dropWithFiles = (target: Element, files: File[]) => {
+      const event = new Event('drop', { bubbles: true, cancelable: true }) as DragEvent;
+      Object.defineProperty(event, 'dataTransfer', {
+        value: { files, types: ['Files'], items: files.map((f) => ({ kind: 'file', getAsFile: () => f })) },
+      });
+      fireEvent(target, event);
+      return event;
+    };
+
+    // 1. Drop onto the outer container (empty area below text) -> prevented, uploaded at end, NO &nbsp;,
+    //    and onChange fires BEFORE onBusyChange(false).
+    const outerWrapper = container.firstElementChild!;
+    const dropEvent = dropWithFiles(outerWrapper, [new File(['img'], 'pic.png', { type: 'image/png' })]);
+    expect(dropEvent.defaultPrevented).toBe(true);
+
+    await waitFor(() => {
+      expect(events).toContain('busy:false');
+    });
+    expect(emitted[emitted.length - 1]).toBe(`Top line\n\n![pic.png](${blobSrc})`);
+    expect(emitted[emitted.length - 1]).not.toContain('&nbsp;');
+    expect(events.indexOf('onChange')).toBeLessThan(events.lastIndexOf('busy:false'));
+
+    // 2. File picker input triggers upload.
+    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"]')!;
+    const callsBeforePicker = uploadCalls;
+    fireEvent.change(fileInput, {
+      target: { files: [new File(['img2'], 'picked.png', { type: 'image/png' })] },
+    });
+    await waitFor(() => {
+      expect(uploadCalls).toBe(callsBeforePicker + 1);
+    });
+
+    // 3. Failed upload + turning disabled on -> Retry is disabled and does nothing; drop while disabled
+    //    still calls preventDefault() without uploading.
+    shouldFail = true;
+    dropWithFiles(outerWrapper, [new File(['img3'], 'fail.png', { type: 'image/png' })]);
+    await screen.findByText('Network down');
+
+    rerender(
+      <MarkdownEditor
+        value={emitted[emitted.length - 1]}
+        onChange={(v) => emitted.push(v)}
+        onBusyChange={(busy) => events.push(`busy:${busy}`)}
+        images={images}
+        disabled
+        ariaLabel="Drop editor"
+      />,
+    );
+    const retryBtn = screen.getByRole('button', { name: 'Retry' }) as HTMLButtonElement;
+    expect(retryBtn.disabled).toBe(true);
+    const callsBeforeDisabledActions = uploadCalls;
+    fireEvent.click(retryBtn);
+    const disabledDrop = dropWithFiles(outerWrapper, [new File(['img4'], 'nope.png', { type: 'image/png' })]);
+    expect(disabledDrop.defaultPrevented).toBe(true);
+    expect(uploadCalls).toBe(callsBeforeDisabledActions);
+
+    // 4. Unmounting while an upload is running aborts the upload and reports onBusyChange(false).
+    shouldFail = false;
+    hangForever = true;
+    rerender(
+      <MarkdownEditor
+        value={emitted[emitted.length - 1]}
+        onChange={(v) => emitted.push(v)}
+        onBusyChange={(busy) => events.push(`busy:${busy}`)}
+        images={images}
+        disabled={false}
+        ariaLabel="Drop editor"
+      />,
+    );
+    dropWithFiles(outerWrapper, [new File(['img5'], 'hanging.png', { type: 'image/png' })]);
+    expect(events[events.length - 1]).toBe('busy:true');
+    unmount();
+    expect(pendingSignal?.aborted).toBe(true);
+    expect(events[events.length - 1]).toBe('busy:false');
+  });
 });
