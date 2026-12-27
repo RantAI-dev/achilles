@@ -519,4 +519,11 @@ describe('MarkdownEditor', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add row' }));
     expect(container.querySelectorAll('tr')).toHaveLength(4);
   });
+
+  test('public index exports a lazy MarkdownEditor that loads cleanly', async () => {
+    const { MarkdownEditor: LazyEditor } = await import('../index');
+    render(<LazyEditor value="Lazy loaded" onChange={() => {}} ariaLabel="Lazy box" minRows={5} />);
+    const textbox = await screen.findByRole('textbox', { name: 'Lazy box' });
+    expect(textbox.textContent).toContain('Lazy loaded');
+  });
 });
