@@ -207,7 +207,7 @@ export const PortfolioSurface: React.FC<DeliverySurfaceProps> = (props) => {
                 No projects yet. Create a project to start tracking delivery.
               </EmptyState>
             ) : (
-              <div className="divide-y divide-border border-y border-border" role="list" aria-label="Projects">
+              <div className="@container/portfolio divide-y divide-border border-y border-border" role="list" aria-label="Projects">
                 {rows.map(({ project, delivery, health }) => {
                   const lead = userById.get(project.leadId);
                   return (
@@ -215,16 +215,16 @@ export const PortfolioSurface: React.FC<DeliverySurfaceProps> = (props) => {
                       key={project.id}
                       type="button"
                       onClick={() => props.open({ kind: 'project', id: project.id, tab: 'overview' })}
-                      className="flex w-full min-w-0 flex-wrap items-center gap-x-4 gap-y-2 py-3 text-left transition-colors md:grid md:grid-cols-[minmax(0,1fr)_112px_104px_136px_80px_16px] hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                      className="flex w-full min-w-0 flex-wrap items-center gap-x-4 gap-y-2 py-3 text-left transition-colors @[720px]/portfolio:grid @[720px]/portfolio:grid-cols-[minmax(180px,1fr)_112px_104px_136px_80px_16px] hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
                     >
-                      <span className="flex min-w-[180px] flex-1 items-center gap-2.5">
+                      <span className="flex min-w-0 basis-full items-center gap-2.5 @[520px]/portfolio:basis-[220px] @[520px]/portfolio:flex-1 @[720px]/portfolio:basis-auto">
                         <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: project.color }} aria-hidden="true" />
                         <span className="min-w-0">
                           <span className="block truncate text-sm font-medium text-foreground">{project.name}</span>
                           <span className="block text-xs text-fg-3">{project.key}</span>
                         </span>
                       </span>
-                      <span>
+                      <span className="shrink-0">
                         <HealthBadge health={health.health as ProjectHealth} />
                       </span>
                       <ProgressBar
@@ -267,7 +267,7 @@ export const PortfolioSurface: React.FC<DeliverySurfaceProps> = (props) => {
                     }
                     className="flex w-full flex-wrap items-center gap-x-4 gap-y-2 py-3 text-left hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
                   >
-                    <span className="flex min-w-[180px] flex-1 items-center gap-2.5">
+                    <span className="flex min-w-0 basis-full flex-1 items-center gap-2.5 sm:basis-[180px]">
                       <Target className="h-4 w-4 shrink-0 text-fg-2" aria-hidden="true" />
                       <span className="min-w-0">
                         <span className="block truncate text-sm font-medium text-foreground">{objective.name}</span>
