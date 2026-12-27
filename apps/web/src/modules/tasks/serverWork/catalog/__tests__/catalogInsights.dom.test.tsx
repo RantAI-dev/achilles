@@ -1,5 +1,6 @@
-import { afterEach, describe, expect, it } from 'bun:test';
+import { afterEach, describe, expect, it, setSystemTime } from 'bun:test';
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { useCalendarUiStore } from '../../../../../store/calendarUiStore';
 import { resetAllStores } from '../../../../../store/resetRegistry';
 import {
   CURRENT_USER,
@@ -255,5 +256,30 @@ describe('ServerCatalog insights', () => {
       ownerId: CURRENT_USER.id,
     });
     expect(calls.find((call) => call.key === 'POST /v1/metrics')?.headers['idempotency-key']).toBeTruthy();
+  }, 20000);
+
+  it('defaults observation date to the workspace time zone day instead of UTC', async () => {
+    // At 2026-12-11T18:30:00Z, UTC is Dec 11 while WIB (GMT+7) is already Dec 12.
+    setSystemTime(new Date('2026-12-11T18:30:00.000Z'));
+    try {
+      useCalendarUiStore.setState({ primaryTimezone: 'WIB (GMT+7)' });
+      const { runtime } = runtimeWith({
+        'GET /v1/products/p1/features': () => page([ROOT_FEATURE]),
+        'GET /v1/projects': () => page([PROJECT]),
+        'GET /v1/projects/prj1/product-links': () =>
+          page([{ id: 'pl1', productId: PRODUCT.id, mode: 'all', itemIds: [] }]),
+        'GET /v1/goals': () => page([]),
+        'GET /v1/initiatives': () => page([]),
+        'GET /v1/metrics': () => page([METRIC_2]),
+        'GET /v1/metrics/m2/observations': () => page([]),
+      });
+      mountCatalog(PRODUCT, 'insights', runtime);
+      const card = await screen.findByRole('region', { name: 'Metric Critical incidents' });
+      fireEvent.click(within(card).getByRole('button', { name: 'Log observation' }));
+      const form = screen.getByRole('form', { name: 'Log observation' });
+      expect((within(form).getByLabelText('Observed on') as HTMLInputElement).value).toBe('2026-12-12');
+    } finally {
+      setSystemTime();
+    }
   }, 20000);
 });
