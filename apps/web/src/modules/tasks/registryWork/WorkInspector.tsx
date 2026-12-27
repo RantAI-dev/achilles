@@ -11,7 +11,6 @@ import { detailGridClass, detailRestClass } from '../workDetail/detailStyles';
 import { isEditableElement } from '../workDetail/editableFocus';
 import { WorkDrawer } from '../workDetail/WorkDrawer';
 import { CreateWorkDialog } from './CreateWorkDialog';
-import { recordDemoCommentMentions } from './demoMentionCandidates';
 import { useDemoWorkNotifier } from './demoWorkNotify';
 import { InspectorActivity } from './InspectorActivity';
 import { InspectorFields } from './InspectorFields';
@@ -150,12 +149,17 @@ export const WorkInspector: React.FC<WorkInspectorProps> = (props) => {
     const time = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
     const nextComments = [
       ...(item.comments ?? []),
-      { id: commentId, authorId: app.currentUser.id, content, timestamp: `Today ${time}` },
+      {
+        id: commentId,
+        authorId: app.currentUser.id,
+        content,
+        timestamp: `Today ${time}`,
+        ...(mentionIds.length > 0 ? { mentionIds: [...mentionIds] } : {}),
+      },
     ];
     const ok = app.updateTask(item.id, { comments: nextComments });
     if (!ok) return false;
-    recordDemoCommentMentions(commentId, mentionIds);
-    notifier.notifyCommented({ ...item, comments: nextComments }, content, mentionIds);
+    notifier.notifyCommented({ ...item, comments: nextComments }, content, mentionIds, commentId);
     return true;
   };
 

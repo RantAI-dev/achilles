@@ -856,7 +856,7 @@ export const AchillesProvider: React.FC<{
       if (!nextUser) return;
 
       setActingUser(nextUser.id);
-      resetAllStores();
+      resetAllStores('persona');
       setCurrentUserId(nextUser.id);
       setActiveProjectScopeState(null);
 
@@ -1942,7 +1942,7 @@ export const AchillesProvider: React.FC<{
     );
   }, []);
 
-  useLiveSessionWriter(workspaceEpoch, currentUser.id, activeModule);
+  useLiveSessionWriter(workspaceEpoch, currentUser.id, activeModule, { tasks, projects, teams, users });
 
   // Any id opens the Workspace on that file; the server answers whether it may be seen.
   const openWorkspaceAsset = useCallback((assetId: string) => {

@@ -1,17 +1,28 @@
 // Demo-mode Work notifications written through the runtime's demoNotify bridge.
 // Mirrors docs/notifications.md "Work items": never notify the actor, only notify people who can
-// read the item, send at most one notification per person and action, and gate on the notifications route.
+// read the item, send at most one notification per person and action, use source "work" with
+// groupKey/groupSeq so visibility restriction and grouping match Door 2, and gate on route.
 import { useCallback } from 'react';
 import { useAccess } from '../../../api/AccessProvider';
 import type { FeatureKey, FeatureRoute } from '../../../api/access';
 import type { DemoNotifyDraft } from '../../../api/demoRuntimeTypes';
 import { useRuntime } from '../../../api/RuntimeProvider';
 import { useAchilles } from '../../../store/AchillesContext';
+import { registerWorkspaceReset } from '../../../store/resetRegistry';
 import type { TaskItem, TaskProject, TaskStatus, Team, UserProfile } from '../../../types/achilles';
 import { visibleWorkItems } from '../workShell/useWorkSurface';
 import { isTaskArchived } from './workRules';
 
 const MAX_PREVIEW_CHARS = 140;
+
+const groupSeqByKey = new Map<string, number>();
+registerWorkspaceReset(() => groupSeqByKey.clear());
+
+function nextGroupSeq(groupKey: string): number {
+  const next = (groupSeqByKey.get(groupKey) ?? 0) + 1;
+  groupSeqByKey.set(groupKey, next);
+  return next;
+}
 
 const STATUS_LABELS: Readonly<Record<TaskStatus, string>> = {
   triage: 'Triage',
@@ -77,13 +88,19 @@ export function notifyDemoWorkAssigned(
   const recipients = eligibleRecipients(ctx, nextItem, [newAssigneeId]);
   if (recipients.length === 0) return;
   const preview = trimPreview(`${keyPrefix(nextItem)}${nextItem.title}`);
+  const groupKey = `assigned:${nextItem.id}`;
+  const groupSeq = nextGroupSeq(groupKey);
   for (const recipientId of recipients) {
     ctx.notifyDemo({
       recipientId,
       kind: 'work_assigned',
+      source: 'work',
       actorId: ctx.actorId,
       target: { type: 'work_item', id: nextItem.id, parentId: null },
       preview,
+      groupKey,
+      groupSeq,
+      once: false,
     });
   }
 }
@@ -116,12 +133,17 @@ export function notifyDemoWorkBulkAssigned(
         ? `${keyPrefix(first)}${first.title}`
         : `${keyPrefix(first)}${first.title} and ${items.length - 1} more`,
     );
+    const groupKey = `assigned:${first.id}`;
     ctx.notifyDemo({
       recipientId,
       kind: 'work_assigned',
+      source: 'work',
       actorId: ctx.actorId,
       target: { type: 'work_item', id: first.id, parentId: null },
       preview,
+      groupKey,
+      groupSeq: nextGroupSeq(groupKey),
+      once: false,
     });
   }
 }
@@ -135,18 +157,24 @@ export function notifyDemoWorkCommented(
   item: TaskItem,
   body: string,
   mentionIds: readonly string[],
+  commentId?: string,
 ): void {
   if (!canNotify(ctx)) return;
   const preview = trimPreview(`${item.key ? `${item.key}: ` : ''}${body}`);
   const mentioned = eligibleRecipients(ctx, item, mentionIds);
   const mentionedSet = new Set(mentioned);
+  const mentionGroupKey = commentId ? `mention:${commentId}` : null;
   for (const recipientId of mentioned) {
     ctx.notifyDemo({
       recipientId,
       kind: 'work_mention',
+      source: 'work',
       actorId: ctx.actorId,
       target: { type: 'work_item', id: item.id, parentId: null },
       preview,
+      groupKey: mentionGroupKey,
+      groupSeq: null,
+      once: mentionGroupKey !== null,
     });
   }
 
@@ -156,13 +184,20 @@ export function notifyDemoWorkCommented(
     [item.assigneeId, item.reporterId, ...(item.watcherIds ?? [])],
     mentionedSet,
   );
+  if (watchers.length === 0) return;
+  const commentGroupKey = `comment:${item.id}`;
+  const commentSeq = nextGroupSeq(commentGroupKey);
   for (const recipientId of watchers) {
     ctx.notifyDemo({
       recipientId,
       kind: 'work_comment',
+      source: 'work',
       actorId: ctx.actorId,
       target: { type: 'work_item', id: item.id, parentId: null },
       preview,
+      groupKey: commentGroupKey,
+      groupSeq: commentSeq,
+      once: false,
     });
   }
 }
@@ -183,13 +218,19 @@ export function notifyDemoWorkStatusChanged(
   if (recipients.length === 0) return;
   const label = STATUS_LABELS[nextStatus] ?? nextStatus;
   const preview = trimPreview(`${keyPrefix(nextItem)}${nextItem.title}: ${label}`);
+  const groupKey = `status:${nextItem.id}`;
+  const groupSeq = nextGroupSeq(groupKey);
   for (const recipientId of recipients) {
     ctx.notifyDemo({
       recipientId,
       kind: 'work_status',
+      source: 'work',
       actorId: ctx.actorId,
       target: { type: 'work_item', id: nextItem.id, parentId: null },
       preview,
+      groupKey,
+      groupSeq,
+      once: false,
     });
   }
 }
@@ -224,8 +265,8 @@ export function useDemoWorkNotifier() {
   );
 
   const notifyCommented = useCallback(
-    (item: TaskItem, body: string, mentionIds: readonly string[]) =>
-      notifyDemoWorkCommented(ctx(), item, body, mentionIds),
+    (item: TaskItem, body: string, mentionIds: readonly string[], commentId?: string) =>
+      notifyDemoWorkCommented(ctx(), item, body, mentionIds, commentId),
     [ctx],
   );
 

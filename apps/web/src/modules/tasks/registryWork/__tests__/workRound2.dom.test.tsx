@@ -290,4 +290,63 @@ describe('Demo Work round-2 review fixes', () => {
     expect(app().tasks.find((t) => t.id === blockedId)?.status).toBe('todo');
     expect(notifications.filter((n) => n.kind === 'work_status')).toHaveLength(0);
   }, 15000);
+
+  it('preserves uploaded demo images and comment mention highlights across persona switches, denies unreadable personas, and clears on demo reset', async () => {
+    (globalThis as { IntersectionObserver?: unknown }).IntersectionObserver = undefined;
+    let selectId!: (id: string | null) => void;
+    const Host: React.FC<{ surface: WorkSurface; app: App }> = ({ surface, app }) => {
+      const [id, setId] = useState<string | null>(null);
+      selectId = setId;
+      const item = id ? app.tasks.find((t) => t.id === id) : undefined;
+      return item ? <WorkInspector {...surface} item={item} onClose={() => setId(null)} /> : null;
+    };
+
+    const { app } = mountDemo((surface, a) => <Host surface={surface} app={a} />);
+    await ready(app);
+
+    const project = app().projects.find((p) => p.status !== 'archived' && p.visibility === 'company')!;
+    const coworker = app().users.find((u) => u.id !== app().currentUser.id && u.orgRole !== 'guest')!;
+    const guest = app().users.find((u) => u.orgRole === 'guest')!;
+
+    let id = '';
+    act(() => {
+      id = app().addTask({ title: 'Cross-persona item', projectId: project.id, assigneeId: app().currentUser.id });
+    });
+    await waitFor(() => expect(app().tasks.some((t) => t.id === id)).toBe(true));
+    act(() => selectId(id));
+    const aside = await screen.findByRole('complementary');
+
+    // Upload image and save description.
+    fireEvent.click(within(aside).getByRole('button', { name: 'Edit' }));
+    const editor = await within(aside).findByRole('textbox', { name: 'Description' });
+    pasteInto(editor, { files: [new File([new Uint8Array([137, 80, 78, 71])], 'shared.png', { type: 'image/png' })] });
+    await waitFor(() => expect(within(aside).getByAltText('shared.png')).toBeTruthy());
+    fireEvent.click(within(aside).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(app().tasks.find((t) => t.id === id)?.notes).toContain('/v1/blobs/'));
+
+    // Post comment mentioning coworker (stored on TaskComment.mentionIds).
+    const user = userEvent.setup();
+    const commentBox = within(aside).getByLabelText('Comment') as HTMLTextAreaElement;
+    await user.type(commentBox, `Look @${coworker.name.split(' ')[0]}`);
+    await screen.findByRole('listbox', { name: 'People to mention' });
+    await user.keyboard('{Enter}');
+    fireEvent.keyDown(commentBox, { key: 'Enter', ctrlKey: true });
+    await waitFor(() => expect(app().tasks.find((t) => t.id === id)?.comments?.[0]?.mentionIds).toEqual([coworker.id]));
+
+    // Switch persona to coworker (who CAN read the item): image AND mention highlight stay visible!
+    act(() => app().switchCurrentUser(coworker.id));
+    await waitFor(() => expect(app().currentUser.id).toBe(coworker.id));
+    expect(await within(screen.getByRole('complementary')).findByAltText('shared.png')).toBeTruthy();
+    const mentionSpan = screen.getByRole('complementary').querySelector(`[data-mention="${coworker.id}"]`);
+    expect(mentionSpan?.textContent).toBe(`@${coworker.name}`);
+
+    // Switch persona to guest (who CANNOT read the company project): fallback refuses the image!
+    act(() => app().switchCurrentUser(guest.id));
+    await waitFor(() => expect(app().currentUser.id).toBe(guest.id));
+    await waitFor(() => expectAbsent(within(screen.getByRole('complementary')).queryByAltText('shared.png')));
+
+    // Demo reset clears the workspace blob cache.
+    act(() => app().resetDemoData());
+    await waitFor(() => expect(app().tasks.some((t) => t.id === id)).toBe(false));
+  }, 25000);
 });

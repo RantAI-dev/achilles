@@ -1,7 +1,7 @@
 import { errorResponse, parseUuid, type FieldError, fieldError } from '../../http';
 import type { RequestContext } from '../../handlers/auth';
 import type { DemoStore, OrgRole } from '../../store';
-import { type WorkState, type WorkItem, workContext } from '../state';
+import { canReadWorkItem, canReadWorkProject, type WorkState, type WorkItem, workContext } from '../state';
 import { getExtras, type WorkExtras } from './extras';
 import { activeBlockers } from './graph';
 
@@ -109,25 +109,10 @@ export function isProjectVisible(
   userId: string,
   role: OrgRole,
 ): boolean {
-  const project = state.projects.get(projectId);
-  if (!project) return false;
-  const admin = role === 'admin' || role === 'owner';
-  const guest = role === 'guest';
-  const member = project.memberIds.includes(userId) || project.leadId === userId;
-  const ownerTeam = project.ownerTeamId ? store.teams.get(project.ownerTeamId) : undefined;
-  const validTeam = ownerTeam?.orgId === orgId;
-  const isLead = validTeam && ownerTeam.leadId === userId;
-  const teamMember =
-    project.visibility === 'team' &&
-    store.teamMembers.some(
-      (m) => m.orgId === orgId && m.teamId === project.ownerTeamId && m.userId === userId,
-    );
-  const team = project.visibility === 'team' && (admin || isLead || teamMember);
-  if (project.visibility === 'company') return !guest;
-  return member || team;
+  return canReadWorkProject(store, state, orgId, projectId, userId, role);
 }
 
-/** Evaluates `achilles_tasks::access::item_read_for` for any org member. */
+/** Evaluates `achilles_tasks::access::item_read_for` for any org member via the shared rule. */
 export function canUserReadItem(
   store: DemoStore,
   state: WorkState,
@@ -136,25 +121,7 @@ export function canUserReadItem(
   userId: string,
   role: OrgRole,
 ): boolean {
-  if (item.projectId) {
-    return isProjectVisible(store, state, orgId, item.projectId, userId, role);
-  }
-  const admin = role === 'admin' || role === 'owner';
-  const guest = role === 'guest';
-  if (item.assigneeId !== null && item.assigneeId === userId) return true;
-  if (item.reporterId === userId) return true;
-  if (admin) return true;
-  if (guest) return false;
-  if (item.teamId) {
-    const team = store.teams.get(item.teamId);
-    if (team && team.orgId === orgId && team.leadId === userId) return true;
-  }
-  if (!item.teamId && item.category === 'triage') {
-    for (const team of store.teams.values()) {
-      if (team.orgId === orgId && team.leadId === userId) return true;
-    }
-  }
-  return false;
+  return canReadWorkItem(store, state, orgId, item, userId, role);
 }
 
 export function requireProjectRead(

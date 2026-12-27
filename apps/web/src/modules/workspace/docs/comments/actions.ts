@@ -1,6 +1,7 @@
 // Sending what a person wrote or chose, and saying what happened when the server refused it.
 import { isApiError } from '../../../../api/errors';
 import type { CommentCache } from '../../../../api/queries/useDocComments';
+import { activeMentions } from '../../../../components/mentions/mentionAt';
 import { randomUuid } from '../../../../lib/randomUuid';
 import type { CommentsStore, Named } from './commentsStore';
 
@@ -13,8 +14,8 @@ export const canSend = (text: string) => {
   return length > 0 && length <= MAX_BODY_CHARS;
 };
 
-/** The people whose `@name` still stands in the text. */
-export const namedIn = (body: string, people: readonly Named[]) => people.filter((p) => body.includes(`@${p.displayName}`));
+/** The people whose `@name` still stands in the text (longest names first, non-overlapping). */
+export const namedIn = (body: string, people: readonly Named[]) => activeMentions(body, people);
 
 /** One order whatever order they were picked in: the key of a send is decided by the request's text. */
 export const mentionIds = (people: readonly Named[]) => [...new Set(people.map((person) => person.id))].sort();

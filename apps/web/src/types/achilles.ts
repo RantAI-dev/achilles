@@ -263,6 +263,7 @@ export interface TaskComment {
   authorId: string;
   content: string;
   timestamp: string;
+  mentionIds?: string[];
 }
 
 export interface TaskActivityEntry {
