@@ -91,6 +91,12 @@ export function prepareMarkdownMentions(
       const lineNoNl = nl === -1 ? source.slice(i) : source.slice(i, nl).replace(/\r$/, '');
       const { depth, rest } = quoteDepthOf(lineNoNl);
 
+      // Leaving the blockquote closes a fence that was opened inside it.
+      if (fence !== null && depth < fence.quoteDepth) {
+        fence = null;
+        inParagraph = false;
+      }
+
       if (fence !== null) {
         out += source.slice(i, lineEnd);
         if (depth === fence.quoteDepth) {
