@@ -131,3 +131,11 @@ ALTER TABLE work_request_steps
     FOREIGN KEY (org_id, team_id)
     REFERENCES teams (org_id, id)
     ON DELETE SET NULL (team_id);
+
+-- Track rows whose team was cleared by team deletion so "no team, any team lead"
+-- access rules do not expose detached rows to unrelated team leads.
+ALTER TABLE tasks
+    ADD COLUMN IF NOT EXISTS team_detached boolean NOT NULL DEFAULT false;
+
+ALTER TABLE work_requests
+    ADD COLUMN IF NOT EXISTS team_detached boolean NOT NULL DEFAULT false;

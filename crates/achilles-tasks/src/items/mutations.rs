@@ -472,6 +472,7 @@ async fn apply_validated_changes(
              priority = $6,
              assignee_id = $7,
              team_id = $8,
+             team_detached = CASE WHEN $8::uuid IS NOT NULL THEN false ELSE team_detached END,
              start_on = $9::text::date,
              due_on = $10::text::date,
              publish_on = $11::text::date,

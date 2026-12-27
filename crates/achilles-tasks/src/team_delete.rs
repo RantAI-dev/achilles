@@ -101,11 +101,12 @@ impl TeamWorkDetach<PgConnection> for PgTeamWorkDetach {
             .await
             .map_err(|err| db_err(&err))?;
 
-            // Clear team_id on work items in canonical id order, bumping version and
+            // Clear team_id on work items in canonical id order, marking them team-detached
+            // so unrelated team leads do not gain triage access, bumping version and
             // recording history consistent with other item mutations.
             let cleared_items: Vec<(Uuid, i64)> = sqlx::query_as(
                 "UPDATE tasks
-                 SET team_id = NULL, version = version + 1, updated_at = now()
+                 SET team_id = NULL, team_detached = true, version = version + 1, updated_at = now()
                  WHERE org_id = $1 AND id IN (
                      SELECT id FROM tasks
                      WHERE org_id = $1 AND team_id = $2
@@ -140,9 +141,10 @@ impl TeamWorkDetach<PgConnection> for PgTeamWorkDetach {
             }
 
             // Clear team references on finished requests and steps while keeping the records.
+            // Mark detached requests so unrelated team leads do not gain visibility via leads_any_team.
             sqlx::query(
                 "UPDATE work_requests
-                 SET destination_team_id = NULL, version = version + 1, updated_at = now()
+                 SET destination_team_id = NULL, team_detached = true, version = version + 1, updated_at = now()
                  WHERE org_id = $1 AND id IN (
                      SELECT id FROM work_requests
                      WHERE org_id = $1 AND destination_team_id = $2
