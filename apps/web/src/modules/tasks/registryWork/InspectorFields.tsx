@@ -1,7 +1,10 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUpRight } from 'lucide-react';
 import { cn } from '../../../lib/cn';
+import { isTeamMember } from '../../../lib/permissions';
+import { useAchilles } from '../../../store/AchillesContext';
 import type { TaskItem, TaskProject, TaskSprint, TaskStatus, Team, UserProfile } from '../../../types/achilles';
+import { useGuestCollaboratorIds } from '../../chat/useGuestCollaboratorIds';
 import { Prop, Section } from '../taskDetailParts';
 import { detailAboutClass, detailSideClass, propInputClass, propListClass } from '../workDetail/detailStyles';
 import { textareaClass } from './formStyles';
@@ -140,6 +143,20 @@ export const InspectorFields: React.FC<InspectorFieldsProps> = ({
   workflow,
   children,
 }) => {
+  const { currentUser } = useAchilles();
+  const guestCollaboratorIds = useGuestCollaboratorIds();
+  const isGuest = currentUser.orgRole === 'guest';
+  const visibleUsers = useMemo(
+    () =>
+      guestCollaboratorIds
+        ? users.filter((user) => user.id === currentUser.id || guestCollaboratorIds.has(user.id))
+        : users,
+    [users, currentUser.id, guestCollaboratorIds],
+  );
+  const visibleTeams = useMemo(
+    () => (isGuest ? teams.filter((team) => isTeamMember(currentUser.id, team)) : teams),
+    [teams, isGuest, currentUser.id],
+  );
   const kind = kindOf(item);
   const info = typeInfo(kind, customTypes);
   const custom = info.custom;
@@ -273,10 +290,10 @@ export const InspectorFields: React.FC<InspectorFieldsProps> = ({
                 onChange={(event) => patch({ assigneeId: event.target.value })}
                 className={propInputClass}
               >
-                {!users.some((user) => user.id === item.assigneeId) && (
+                {!visibleUsers.some((user) => user.id === item.assigneeId) && (
                   <option value={item.assigneeId}>{item.assigneeId || 'Unassigned'}</option>
                 )}
-                {users.map((user) => (
+                {visibleUsers.map((user) => (
                   <option key={user.id} value={user.id}>
                     {user.name}
                   </option>
@@ -292,7 +309,7 @@ export const InspectorFields: React.FC<InspectorFieldsProps> = ({
                 className={propInputClass}
               >
                 <option value="__none__">No team</option>
-                {teams.map((team) => (
+                {visibleTeams.map((team) => (
                   <option key={team.id} value={team.id}>
                     {team.name}
                   </option>
