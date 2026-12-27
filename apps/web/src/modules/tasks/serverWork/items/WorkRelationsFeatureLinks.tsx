@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { Button } from '../../../../components/ui/button';
+import { LoadMoreFooter } from '../../../../components/ui/LoadMoreFooter';
 import { formatMutationError, isRefused } from '../../../../api/errors';
 import type { ReplaceWorkLinks, WorkItemDetail } from '../../../../api/clients/work/items';
 import type { WorkProduct } from '../../../../api/clients/work/contexts';
@@ -26,6 +27,7 @@ export interface WorkRelationsFeatureLinksProps {
   products: readonly WorkProduct[];
   hasMoreProducts: boolean;
   loadingMoreProducts: boolean;
+  productsLoadMoreError?: unknown;
   onLoadMoreProducts: () => void;
 }
 
@@ -79,6 +81,7 @@ export const WorkRelationsFeatureLinks: React.FC<WorkRelationsFeatureLinksProps>
   products,
   hasMoreProducts,
   loadingMoreProducts,
+  productsLoadMoreError,
   onLoadMoreProducts,
 }) => {
   const api = useWorkApi();
@@ -166,7 +169,11 @@ export const WorkRelationsFeatureLinks: React.FC<WorkRelationsFeatureLinksProps>
   };
 
   const searchDenied = search.isError && isRefused(search.error);
-  const searchError = search.isError && !searchDenied ? search.error : null;
+  const nextPageError =
+    search.isFetchNextPageError && !searchDenied && (search.data?.pages.length ?? 0) > 0
+      ? search.error
+      : null;
+  const searchError = search.isError && !searchDenied && !nextPageError ? search.error : null;
   const hasProduct = productId !== '';
 
   return (
@@ -227,16 +234,16 @@ export const WorkRelationsFeatureLinks: React.FC<WorkRelationsFeatureLinksProps>
                 ))}
               </select>
             </label>
-            {hasMoreProducts && (
-              <button
-                type="button"
-                onClick={onLoadMoreProducts}
-                disabled={loadingMoreProducts}
-                className="mt-1 text-left text-[11px] font-medium text-link hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-50 max-md:min-h-11 cursor-pointer"
-              >
-                {loadingMoreProducts ? 'Loading products…' : 'Load more feature products'}
-              </button>
-            )}
+            <LoadMoreFooter
+              hasNextPage={hasMoreProducts}
+              loadingMore={loadingMoreProducts}
+              error={productsLoadMoreError}
+              errorMessage={productsLoadMoreError ? formatMutationError(productsLoadMoreError) : undefined}
+              loadMoreLabel="Load more feature products"
+              loadingLabel="Loading products…"
+              onLoadMore={onLoadMoreProducts}
+              className="mt-1 pt-0"
+            />
           </div>
 
           <label className="block text-xs font-medium text-muted-foreground">
@@ -324,28 +331,18 @@ export const WorkRelationsFeatureLinks: React.FC<WorkRelationsFeatureLinksProps>
             </ul>
           )}
 
-          {hasProduct && search.hasNextPage && (
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={search.isFetchingNextPage || mutation.isPending}
-                onClick={() => void search.fetchNextPage()}
-                className="max-md:h-11"
-              >
-                {search.isFetchingNextPage ? 'Loading more features…' : 'Load more feature results'}
-              </Button>
-              {search.isFetchNextPageError && !isRefused(search.error) && (
-                <button
-                  type="button"
-                  onClick={() => void search.fetchNextPage()}
-                  className="text-xs font-medium text-link hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 max-md:min-h-11 cursor-pointer"
-                >
-                  Retry loading more features
-                </button>
-              )}
-            </div>
+          {hasProduct && (
+            <LoadMoreFooter
+              hasNextPage={Boolean(search.hasNextPage)}
+              loadingMore={search.isFetchingNextPage}
+              disabled={mutation.isPending}
+              error={nextPageError}
+              errorMessage={nextPageError ? formatMutationError(nextPageError) : undefined}
+              loadMoreLabel="Load more feature results"
+              loadingLabel="Loading more features…"
+              onLoadMore={() => void search.fetchNextPage()}
+              className="pt-0"
+            />
           )}
         </div>
       )}

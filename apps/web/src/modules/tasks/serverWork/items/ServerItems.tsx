@@ -487,9 +487,11 @@ function ServerItemsApi(props: ServerItemsProps) {
           renderResources={renderResources}
           hasMoreProjects={Boolean(projectsQuery.hasNextPage)}
           loadingMoreProjects={projectsQuery.isFetchingNextPage}
+          projectsLoadMoreError={projectsQuery.isFetchNextPageError ? projectsQuery.error : null}
           onLoadMoreProjects={() => void projectsQuery.fetchNextPage()}
           hasMoreProducts={Boolean(productsQuery.hasNextPage)}
           loadingMoreProducts={productsQuery.isFetchingNextPage}
+          productsLoadMoreError={productsQuery.isFetchNextPageError ? productsQuery.error : null}
           onLoadMoreProducts={() => void productsQuery.fetchNextPage()}
         />
       )}
@@ -509,9 +511,11 @@ function ServerItemsApi(props: ServerItemsProps) {
         items={displayItems}
         hasMoreProjects={Boolean(projectsQuery.hasNextPage)}
         loadingMoreProjects={projectsQuery.isFetchingNextPage}
+        projectsLoadMoreError={projectsQuery.isFetchNextPageError ? projectsQuery.error : null}
         onLoadMoreProjects={() => void projectsQuery.fetchNextPage()}
         hasMoreProducts={Boolean(productsQuery.hasNextPage)}
         loadingMoreProducts={productsQuery.isFetchingNextPage}
+        productsLoadMoreError={productsQuery.isFetchNextPageError ? productsQuery.error : null}
         onLoadMoreProducts={() => void productsQuery.fetchNextPage()}
         onCreated={(detail) => {
           setLiveMessage(`Created ${detail.key}.`);
