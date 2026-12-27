@@ -9,6 +9,7 @@ import { MIGRATED_MODULES } from '../../../../../api/migratedModules';
 import { emptyDataSource } from '../../../../../data/emptySnapshot';
 import { API_ONLY } from '../../../../../auth/__tests__/fakeServer';
 import { AchillesProvider } from '../../../../../store/AchillesContext';
+import { resetAllStores } from '../../../../../store/resetRegistry';
 import { TooltipProvider } from '../../../../../components/ui/tooltip';
 import { ServerItems, type ServerItemsProps } from '..';
 import type { MockServer } from './mockServer';
@@ -20,6 +21,7 @@ export interface RenderItemsOptions {
 }
 
 export function renderServerItems(server: MockServer, options: RenderItemsOptions = {}) {
+  resetAllStores();
   const baseRuntime = createAppRuntime(API_ONLY, null, {
     fetch: server.fetch,
     migrated: [...MIGRATED_MODULES, 'tasks'],
@@ -41,8 +43,11 @@ export function renderServerItems(server: MockServer, options: RenderItemsOption
   const calls: (string | null)[] = [];
   const dataSource = emptyDataSource(server.me);
 
+  let openItem: (id: string | undefined) => void = () => {};
+
   function Host() {
     const [itemId, setItemId] = useState<string | undefined>(options.itemId ?? options.props?.itemId);
+    openItem = setItemId;
     return (
       <ServerItems
         {...options.props}
@@ -78,5 +83,5 @@ export function renderServerItems(server: MockServer, options: RenderItemsOption
     </QueryClientProvider>,
   );
 
-  return { ...view, runtime, queryClient, calls, server };
+  return { ...view, runtime, queryClient, calls, server, openItem: (id: string | undefined) => openItem(id) };
 }

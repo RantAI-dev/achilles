@@ -32,7 +32,7 @@ export interface MyWorkProps extends WorkSurface {
 /** My work: the viewer's assigned, accepted items, intersected with the global focus after ACL. */
 export const MyWork: React.FC<MyWorkProps> = ({ bucket, isPhone, ...surface }) => {
   const { customTypes } = useWorkPrefs().state;
-  const { currentUser, toggleTask, updateTask, addTask, getUserById, showToast, selectedTaskId } = useAchilles();
+  const { currentUser, updateTask, addTask, getUserById, showToast, selectedTaskId } = useAchilles();
   const notifier = useDemoWorkNotifier();
   const [query, setQuery] = useState('');
   const [view, setView] = useState<'list' | 'board'>('list');
@@ -188,7 +188,19 @@ export const MyWork: React.FC<MyWorkProps> = ({ bucket, isPhone, ...surface }) =
               projects={surface.projects}
               grouping={phoneGrouping}
               onOpen={openItem}
-              onUpdate={updateTask}
+              onUpdate={(id, patch) => {
+                const target = tasks.find((item) => item.id === id);
+                const ok = updateTask(id, patch);
+                if (ok && target) {
+                  if (patch.status && patch.status !== target.status) {
+                    notifier.notifyStatusChanged(target, patch.status);
+                  }
+                  if (patch.assigneeId && patch.assigneeId !== target.assigneeId) {
+                    notifier.notifyAssigned(target, patch.assigneeId);
+                  }
+                }
+                return ok;
+              }}
               empty={empty}
             />
             {quickAdd}
@@ -220,9 +232,10 @@ export const MyWork: React.FC<MyWorkProps> = ({ bucket, isPhone, ...surface }) =
               onOpen={openItem}
               onToggle={(id) => {
                 const target = tasks.find((item) => item.id === id);
-                toggleTask(id);
-                if (target) {
-                  notifier.notifyStatusChanged(target, target.completed ? 'todo' : 'done');
+                if (!target) return;
+                const nextStatus = target.completed ? 'todo' : 'done';
+                if (updateTask(id, { status: nextStatus }) && nextStatus !== target.status) {
+                  notifier.notifyStatusChanged(target, nextStatus);
                 }
               }}
               empty={empty}

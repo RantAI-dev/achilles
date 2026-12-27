@@ -1,10 +1,23 @@
 import type { Schemas, WorkDetail } from './mockFixtures';
 
+export const ALLOWED_MOCK_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
+export const MAX_MOCK_DESCRIPTION_CHARS = 20_000;
+
+export interface MockBlobRecord {
+  id: string;
+  contentType: string;
+  sizeBytes: number;
+  ready: boolean;
+}
+
 export interface MockExtrasDeps {
   role: 'owner' | 'member' | 'guest';
   currentUser: { id: string };
   directory: readonly Schemas['DirectoryEntryResponse'][];
+  projects: readonly Schemas['WorkProject'][];
+  teamRows: readonly Schemas['TeamResponse'][];
   comments: Map<string, Schemas['WorkComment'][]>;
+  blobs: Map<string, MockBlobRecord>;
   apiError: (status: number, code: string, message: string) => Response;
   json: (body: unknown, status?: number) => Response;
   nextId: () => number;
@@ -16,6 +29,41 @@ export interface MockExtrasDeps {
   appendHistory: (itemId: string, actorId: string, event: string, version: number, reason?: string | null) => void;
 }
 
+export function canMockUserReadItem(
+  userId: string,
+  row: WorkDetail,
+  directory: readonly Schemas['DirectoryEntryResponse'][],
+  projects: readonly Schemas['WorkProject'][],
+  teamRows: readonly Schemas['TeamResponse'][],
+): boolean {
+  const user = directory.find((entry) => entry.id === userId);
+  if (!user) return false;
+  const isAdmin = user.role === 'owner' || user.role === 'admin';
+  const isGuest = user.role === 'guest';
+  if (row.projectId) {
+    const project = projects.find((entry) => entry.id === row.projectId);
+    if (!project) return false;
+    if (project.visibility === 'company') {
+      return !isGuest || row.assigneeId === userId;
+    }
+    if (project.visibility === 'private') {
+      return !isGuest && (project.leadId === userId || project.memberIds.includes(userId));
+    }
+    return (
+      isAdmin ||
+      project.leadId === userId ||
+      project.memberIds.includes(userId) ||
+      (project.ownerTeamId != null && user.teamIds.includes(project.ownerTeamId))
+    );
+  }
+  return (
+    isAdmin ||
+    row.assigneeId === userId ||
+    row.reporterId === userId ||
+    (!isGuest && row.teamId !== null && teamRows.some((t) => t.id === row.teamId && t.leadId === userId))
+  );
+}
+
 export interface MockExtraRequest {
   method: string;
   pathname: string;
@@ -24,8 +72,10 @@ export interface MockExtraRequest {
 }
 
 export function createMockExtras(d: MockExtrasDeps) {
-  const blobs = new Map<string, { id: string; contentType: string; sizeBytes: number; ready: boolean }>();
+  const { blobs } = d;
   let blobSeq = 1;
+  const canRead = (userId: string, row: WorkDetail) =>
+    canMockUserReadItem(userId, row, d.directory, d.projects, d.teamRows);
 
   return function handleExtras(req: MockExtraRequest): Response | null {
     const { method, pathname, search, body } = req;
@@ -100,11 +150,23 @@ export function createMockExtras(d: MockExtrasDeps) {
       const itemId = decodeURIComponent(workImgMatch[1]!);
       const blobId = workImgMatch[2] ? decodeURIComponent(workImgMatch[2]) : null;
       const row = d.details.get(itemId);
-      if (!row) return d.apiError(404, 'not_found', 'Not found.');
+      if (!row || !canRead(d.currentUser.id, row)) {
+        return d.apiError(404, 'not_found', 'Not found.');
+      }
       if (!blobId && method === 'POST') {
+        d.syncRelations();
+        if (d.role === 'guest') return d.apiError(403, 'permission_denied', 'Permission denied.');
+        if (row.isArchived) return d.apiError(409, 'conflict', 'The request conflicts with the current state.');
         const input = body as { blobId: string };
         const rec = blobs.get(input.blobId);
         if (!rec || !rec.ready) return d.apiError(404, 'not_found', 'Not found.');
+        if (!ALLOWED_MOCK_IMAGE_TYPES.has(rec.contentType)) {
+          return d.apiError(
+            400,
+            'invalid_request',
+            'Use a JPEG, PNG, WebP or GIF image of at most 16384 by 16384 pixels.',
+          );
+        }
         const set = d.registeredImages.get(itemId) ?? new Set<string>();
         set.add(input.blobId);
         d.registeredImages.set(itemId, set);
@@ -130,11 +192,48 @@ export function createMockExtras(d: MockExtrasDeps) {
       }
     }
 
+    const commentMatch = /^\/v1\/work-items\/([^/]+)\/comments$/.exec(pathname);
+    if (commentMatch) {
+      const itemId = decodeURIComponent(commentMatch[1]!);
+      const row = d.details.get(itemId);
+      if (!row || !canRead(d.currentUser.id, row)) return d.apiError(404, 'not_found', 'Not found.');
+      if (method === 'GET') {
+        return d.json({ data: d.comments.get(itemId) ?? [], nextCursor: null });
+      }
+      if (method === 'POST') {
+        d.syncRelations();
+        if (row.isArchived) return d.apiError(409, 'conflict', 'The request conflicts with the current state.');
+        if (!row.capabilities.canComment) return d.apiError(403, 'permission_denied', 'Permission denied.');
+        const input = body as { body: string; replyToId?: string | null; mentionIds?: string[] };
+        const text = (input.body ?? '').trim();
+        if (!text || text.length > 10_000) return d.apiError(400, 'invalid_request', 'Check the highlighted fields.');
+        const rawMentions = Array.isArray(input.mentionIds) ? input.mentionIds : [];
+        if (rawMentions.length > 50 || rawMentions.some((uid) => !canRead(uid, row))) {
+          return d.apiError(400, 'invalid_request', 'Every mentioned user must be an active member who can read this work item.');
+        }
+        const comment: Schemas['WorkComment'] = {
+          id: `comment-${Date.now()}-${Math.random().toString(16).slice(2)}`,
+          itemId,
+          actorId: d.currentUser.id,
+          replyToId: input.replyToId ?? null,
+          body: text,
+          attachmentIds: [],
+          mentionIds: [...new Set(rawMentions)],
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        };
+        d.comments.set(itemId, [...(d.comments.get(itemId) ?? []), comment]);
+        return d.json(comment, 201);
+      }
+    }
+
     const mentionMatch = /^\/v1\/work-items\/([^/]+)\/mention-candidates$/.exec(pathname);
     if (mentionMatch && method === 'GET') {
       const itemId = decodeURIComponent(mentionMatch[1]!);
       const row = d.details.get(itemId);
-      if (!row) return d.apiError(404, 'not_found', 'Not found.');
+      if (!row || !canRead(d.currentUser.id, row)) {
+        return d.apiError(404, 'not_found', 'Not found.');
+      }
       const q = (search.get('q') ?? '').trim().toLowerCase();
       const guestAllowed =
         d.role === 'guest'
@@ -148,6 +247,7 @@ export function createMockExtras(d: MockExtrasDeps) {
       const data = d.directory
         .filter((u) => {
           if (u.id === d.currentUser.id) return false;
+          if (!canRead(u.id, row)) return false;
           if (guestAllowed && !guestAllowed.has(u.id)) return false;
           if (q && !u.displayName.toLowerCase().includes(q)) return false;
           return true;
@@ -167,6 +267,9 @@ export function createMockExtras(d: MockExtrasDeps) {
       }
       if (changes.priority !== undefined && !['low', 'medium', 'high', 'urgent'].includes(String(changes.priority))) {
         return d.apiError(400, 'invalid_request', 'Check /changes/priority.');
+      }
+      if (typeof changes.description === 'string' && changes.description.length > MAX_MOCK_DESCRIPTION_CHARS) {
+        return d.apiError(400, 'invalid_request', 'Check /changes/description.');
       }
       const pending: WorkDetail[] = [];
       for (const target of targets) {

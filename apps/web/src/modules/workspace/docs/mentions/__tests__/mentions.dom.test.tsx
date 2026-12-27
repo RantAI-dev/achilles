@@ -32,7 +32,10 @@ beforeEach(() => {
 afterEach(cleanUp);
 
 const listbox = () => screen.queryByRole('listbox', { name: 'People to mention' });
-const options = () => within(listbox()!).queryAllByRole('option').map((option) => option.textContent);
+const options = () =>
+  within(listbox()!)
+    .queryAllByRole('option')
+    .map((option) => option.querySelector('[data-mention-name]')?.textContent ?? option.textContent);
 const chosen = () => listbox()!.querySelector('[aria-selected="true"]')?.textContent;
 const key = (name: string, init: Partial<KeyboardEventInit> = {}) =>
   act(() => void fireEvent.keyDown(textbox(), { key: name, ...init }));
@@ -358,5 +361,15 @@ describe('a mention in a comment', () => {
     });
     await userEvent.type(field(), '@');
     await waitFor(() => expect(options()).toEqual(['Jordan Lee']));
+    expect(listbox()!.querySelector('[role="option"] .user-avatar')).toBeTruthy();
+  }, 20000);
+
+  it('closes the mention list when sending clears the comment box', async () => {
+    const doc = await composing();
+    await userEvent.type(field(), 'Hello @Jor');
+    await waitFor(() => expect(options()).toEqual(['Jordan Lee']));
+    await userEvent.keyboard('{Control>}{Enter}{/Control}');
+    await waitFor(() => expect(doc.bodies.length).toBe(1));
+    await waitFor(() => expect(listbox() === null).toBe(true));
   }, 20000);
 });

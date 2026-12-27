@@ -75,11 +75,12 @@ export const InspectorFields: React.FC<InspectorFieldsProps> = ({
   const [descriptionError, setDescriptionError] = useState('');
 
   useEffect(() => {
+    demoImages.cancelPending();
     setEditingDescription(false);
     setDescriptionDraft(item.notes ?? '');
     setDescriptionUploading(false);
     setDescriptionError('');
-  }, [item.id]);
+  }, [item.id, demoImages.cancelPending]);
 
   useEffect(() => {
     if (!editingDescription) {
@@ -98,6 +99,7 @@ export const InspectorFields: React.FC<InspectorFieldsProps> = ({
       setDescriptionError('Could not save description. Your text was kept.');
       return;
     }
+    demoImages.commitUsed(descriptionDraft);
     setDescriptionError('');
     setEditingDescription(false);
   };
@@ -137,7 +139,7 @@ export const InspectorFields: React.FC<InspectorFieldsProps> = ({
           editing={editingDescription}
           readOnly={readOnly}
           uploading={descriptionUploading}
-          images={demoImages}
+          images={demoImages.images}
           showActions
           error={descriptionError}
           onStartEdit={() => {
@@ -151,6 +153,7 @@ export const InspectorFields: React.FC<InspectorFieldsProps> = ({
           }}
           onSave={saveDescription}
           onCancel={() => {
+            demoImages.cancelPending();
             setDescriptionDraft(item.notes ?? '');
             setDescriptionError('');
             setDescriptionUploading(false);

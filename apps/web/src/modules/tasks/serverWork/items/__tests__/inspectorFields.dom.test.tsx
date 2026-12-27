@@ -126,26 +126,23 @@ describe('API-mode Work inspector fields and lifecycle', () => {
     const aside = await screen.findByRole('complementary', { name: 'WRK-2 details' });
     const title = (await within(aside).findByLabelText('Title')) as HTMLTextAreaElement;
     fireEvent.change(title, { target: { value: 'Conflict draft' } });
-    server.setIntercept((req) =>
-      req.method === 'PATCH' && req.pathname === `/v1/work-items/${TASK_ID}`
-        ? server.apiError(409, 'conflict', 'The request conflicts with the current state.')
-        : null,
-    );
+    // Simulate a concurrent edit raising the server version to 2 so PATCH naturally returns 409.
+    server.state.details.get(TASK_ID)!.version = 2;
     fireEvent.click(within(aside).getByRole('button', { name: 'Save changes' }));
     expect(await within(aside).findByRole('alert')).toBeTruthy();
     expect(within(aside).getByRole('alert').textContent).toContain('Latest values were loaded');
     expect((within(aside).getByLabelText('Title') as HTMLTextAreaElement).value).toBe('Conflict draft');
     expect(server.state.details.get(TASK_ID)?.title).toBe('Review onboarding copy');
 
-    server.setIntercept(null);
     fireEvent.click(within(aside).getByRole('button', { name: 'Save changes' }));
     await waitFor(() => expect(apiCalls(server, 'PATCH', `/v1/work-items/${TASK_ID}`)).toHaveLength(2));
     expect(apiCalls(server, 'PATCH', `/v1/work-items/${TASK_ID}`)[1]!.body).toEqual({
-      expectedVersion: 1,
+      expectedVersion: 2,
       changes: { title: 'Conflict draft' },
     });
     expect(await within(aside).findByText('Changes saved.')).toBeTruthy();
     expect(server.state.details.get(TASK_ID)?.title).toBe('Conflict draft');
+    expect(server.state.details.get(TASK_ID)?.version).toBe(3);
   });
 
   it('hides detail content on a refused read and returns to the list', async () => {
@@ -292,15 +289,11 @@ describe('API-mode Work inspector fields and lifecycle', () => {
     expectAbsent(within(aside).queryByRole('textbox', { name: 'Description' }));
     expect(document.activeElement).toBe(within(aside).getByRole('button', { name: 'Edit' }));
 
-    // Conflict (409) on saving Description keeps typed text and explains.
+    // Conflict (409) on saving Description (real server version bump) keeps typed text and explains.
     fireEvent.click(within(aside).getByRole('button', { name: 'Edit' }));
     const editAgain = await within(aside).findByRole('textbox', { name: 'Description' });
     pasteInto(editAgain, { text: ' keep-me-409' });
-    server.setIntercept((req) =>
-      req.method === 'PATCH' && req.pathname === `/v1/work-items/${TASK_ID}`
-        ? server.apiError(409, 'conflict', 'The request conflicts with the current state.')
-        : null,
-    );
+    server.state.details.get(TASK_ID)!.version += 1;
     fireEvent.click(within(aside).getByRole('button', { name: 'Save changes' }));
     expect(await within(aside).findByRole('alert')).toBeTruthy();
     expect(within(aside).getByRole('textbox', { name: 'Description' }).textContent).toContain('keep-me-409');
@@ -311,13 +304,14 @@ describe('API-mode Work inspector fields and lifecycle', () => {
     pasteInto(within(aside).getByRole('textbox', { name: 'Description' }), { text: 'y'.repeat(2_000) });
     expect((within(aside).getByRole('button', { name: 'Save changes' }) as HTMLButtonElement).disabled).toBe(true);
 
-    // Switching to another item must not move text across items.
-    server.setIntercept(null);
-    view.unmount();
-    renderServerItems(server, { props: { itemId: STANDALONE_ID } });
+    // Switching itemId in place (without unmounting) must not move text across items.
+    act(() => view.openItem(STANDALONE_ID));
     const otherAside = await screen.findByRole('complementary', { name: 'WRK-4 details' });
     expect(await within(otherAside).findByText('Second item body')).toBeTruthy();
     expect(otherAside.textContent).not.toContain('keep-me-409');
+    fireEvent.click(within(otherAside).getByRole('button', { name: 'Edit' }));
+    const otherEditor = await within(otherAside).findByRole('textbox', { name: 'Description' });
+    expect(otherEditor.textContent).not.toContain('keep-me-409');
   }, 20000);
 
   it('uploads and resolves item images, blocks save while uploading, and sends imageBlobIds on create', async () => {
@@ -380,19 +374,33 @@ describe('API-mode Work inspector fields and lifecycle', () => {
     pasteInto(edit2, { files: [new File([new Uint8Array([137, 80, 78, 71])], 'full.png', { type: 'image/png' })] });
     expect(await within(aside).findByText(/Workspace storage limit/i)).toBeTruthy();
 
-    // Create dialog uploads blob, previews locally, and sends imageBlobIds only for images still in text.
+    // Create dialog uploads two blobs, removes one from the text, sends only the remaining blobId,
+    // and cancels the removed blob only after create succeeds.
     server.setIntercept(null);
     fireEvent.click(within(aside).getByRole('button', { name: 'Close details' }));
     fireEvent.click(screen.getByRole('button', { name: 'New work' }));
     const dialog = await screen.findByRole('dialog', { name: 'New work' });
     fireEvent.change(within(dialog).getByLabelText('Title'), { target: { value: 'With picture' } });
     const createDesc = await within(dialog).findByRole('textbox', { name: 'Description' });
-    pasteInto(createDesc, { files: [new File([new Uint8Array([137, 80, 78, 71])], 'pic.png', { type: 'image/png' })] });
-    await waitFor(() => expect(within(dialog).getByAltText('pic.png')).toBeTruthy());
+    const blobCountBefore = apiCalls(server, 'POST', '/v1/blobs').length;
+    pasteInto(createDesc, { files: [new File([new Uint8Array([137, 80, 78, 71])], 'pic1.png', { type: 'image/png' })] });
+    await waitFor(() => expect(within(dialog).getByAltText('pic1.png')).toBeTruthy());
+    // Separate ProseMirror history groups (>500ms) so Undo removes only pic2.png and keeps pic1.png.
+    await new Promise((resolve) => setTimeout(resolve, 550));
+    pasteInto(createDesc, { files: [new File([new Uint8Array([137, 80, 78, 71])], 'pic2.png', { type: 'image/png' })] });
+    await waitFor(() => expect(within(dialog).getByAltText('pic2.png')).toBeTruthy());
+    expect(apiCalls(server, 'POST', '/v1/blobs').length).toBe(blobCountBefore + 2);
+    createDesc.focus();
+    fireEvent.keyDown(createDesc, { key: 'z', ctrlKey: true });
+    await waitFor(() => expectAbsent(within(dialog).queryByAltText('pic2.png')));
+    expect(within(dialog).getByAltText('pic1.png')).toBeTruthy();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Create work' }));
     await waitFor(() => expect(apiCalls(server, 'POST', '/v1/work-items')).toHaveLength(1));
     const createBody = apiCalls(server, 'POST', '/v1/work-items')[0]!.body as { imageBlobIds?: string[]; description?: string };
     expect(createBody.imageBlobIds?.length).toBe(1);
     expect(createBody.description).toContain(`/v1/blobs/${createBody.imageBlobIds![0]}`);
+    await waitFor(() =>
+      expect(server.requests.some((req) => req.method === 'DELETE' && req.pathname.startsWith('/v1/blobs/'))).toBe(true),
+    );
   }, 25000);
 });
