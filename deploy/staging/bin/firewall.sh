@@ -42,23 +42,36 @@ EOF
 done
 
 lan_cidr="${opt_cidr:-${ACHILLES_LAN_CIDR:-$(env_get ACHILLES_LAN_CIDR)}}"
+# Optional. A router that forwards a port can put its own LAN address on the packets, so without this
+# they would pass as the office.
+lan_router="${ACHILLES_LAN_ROUTER:-$(env_get ACHILLES_LAN_ROUTER)}"
 
 require_cidr() {
   [ -n "$lan_cidr" ] || stg_die "ACHILLES_LAN_CIDR is unset (pass --cidr or set in $STG_ENV_FILE)"
+  [ -z "$lan_router" ] || [[ "$lan_router" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] \
+    || stg_die "ACHILLES_LAN_ROUTER must be one IPv4 address, without a prefix length"
+}
+
+# The rules between "established" and the final DROP, in order.
+source_rules() {
+  [ -z "$lan_router" ] || printf -- '-s %s/32 -j DROP\n' "$lan_router"
+  printf -- '-s %s -j RETURN\n' "$lan_cidr" "$BRIDGE_CIDR"
 }
 
 print_commands() {
   require_cidr
-  local i=0 target ip proto ports
+  local i=0 n=1 target ip proto ports rule
   cat <<EOF
 iptables -w -N ${CHAIN} || true
 iptables -w -I ${CHAIN} 1 -j DROP
 # Delete every older rule behind that DROP (iptables -w -D ${CHAIN} 2, repeated), then:
 iptables -w -I ${CHAIN} 1 -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN
-iptables -w -I ${CHAIN} 2 -s ${lan_cidr} -j RETURN
-iptables -w -I ${CHAIN} 3 -s ${BRIDGE_CIDR} -j RETURN
-# Insert the target jumps at positions 1..N, then remove any older -j ${CHAIN} jumps above N:
 EOF
+  while IFS= read -r rule; do
+    n=$((n + 1))
+    printf 'iptables -w -I %s %d %s\n' "$CHAIN" "$n" "$rule"
+  done < <(source_rules)
+  printf '# Insert the target jumps at positions 1..N, then remove any older -j %s jumps above N:\n' "$CHAIN"
   for target in "${TARGETS[@]}"; do
     i=$((i + 1))
     read -r ip proto ports <<<"$target"
@@ -92,8 +105,7 @@ chain_rules_ok() {
   expected="$(cat <<EOF
 -N ${CHAIN}
 -A ${CHAIN} -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN
--A ${CHAIN} -s ${lan_cidr} -j RETURN
--A ${CHAIN} -s ${BRIDGE_CIDR} -j RETURN
+$(source_rules | sed "s/^/-A ${CHAIN} /")
 -A ${CHAIN} -j DROP
 EOF
 )"
@@ -137,7 +149,7 @@ case "$mode" in
     if chain_rules_ok && docker_user_jump_ok; then
       exit 0
     fi
-    stg_log "firewall rules differ from expected (${CHAIN} for every interface, ${lan_cidr})"
+    stg_log "firewall rules differ from expected (${CHAIN} for every interface, ${lan_cidr}${lan_router:+, not ${lan_router}})"
     exit 1
     ;;
   apply)
@@ -159,8 +171,11 @@ case "$mode" in
         old_rules=$((old_rules - 1))
       done
       iptables -w -I "$CHAIN" 1 -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN
-      iptables -w -I "$CHAIN" 2 -s "$lan_cidr" -j RETURN
-      iptables -w -I "$CHAIN" 3 -s "$BRIDGE_CIDR" -j RETURN
+      n=1
+      while read -r -a rule; do
+        n=$((n + 1))
+        iptables -w -I "$CHAIN" "$n" "${rule[@]}"
+      done < <(source_rules)
     fi
     if ! docker_user_jump_ok; then
       i=0
