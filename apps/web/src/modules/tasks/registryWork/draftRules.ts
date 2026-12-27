@@ -41,6 +41,7 @@ export function validateCreateDraft(
 ): string | null {
   const title = draft.title.trim();
   if (!title || title.length > 160) return 'Use a title of 1 to 160 characters.';
+  if (draft.notes.length > 20_000) return 'Keep the description under 20,000 characters.';
   const type = typeInfo(draft.typeName, customTypes);
   if (draft.projectId) {
     const project = projects.find((p) => p.id === draft.projectId);

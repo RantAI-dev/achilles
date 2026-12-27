@@ -23,6 +23,47 @@ interface Entry {
 let current: Entry | null = null;
 const listeners = new Set<() => void>();
 
+export interface PendingWorkItemRequest {
+  id: string;
+  seq: number;
+}
+
+let pendingWorkItem: PendingWorkItemRequest | null = null;
+let pendingSeq = 0;
+const pendingListeners = new Set<() => void>();
+
+function emitPending() {
+  for (const listener of pendingListeners) listener();
+}
+
+export function requestOpenWorkItem(itemId: string): void {
+  pendingSeq += 1;
+  pendingWorkItem = { id: itemId, seq: pendingSeq };
+  emitPending();
+}
+
+export function clearPendingWorkItem(seq?: number): void {
+  if (seq !== undefined && pendingWorkItem?.seq !== seq) return;
+  if (pendingWorkItem === null) return;
+  pendingWorkItem = null;
+  emitPending();
+}
+
+export function snapshotPendingWorkItem(): PendingWorkItemRequest | null {
+  return pendingWorkItem;
+}
+
+export function subscribePendingWorkItem(listener: () => void): () => void {
+  pendingListeners.add(listener);
+  return () => {
+    pendingListeners.delete(listener);
+  };
+}
+
+export function usePendingWorkItem(): PendingWorkItemRequest | null {
+  return useSyncExternalStore(subscribePendingWorkItem, snapshotPendingWorkItem, snapshotPendingWorkItem);
+}
+
 function emit() {
   for (const listener of listeners) listener();
 }
@@ -46,7 +87,9 @@ export function writeWorkNav(scope: string, state: WorkNavState): void {
 
 export function resetWorkNav(): void {
   current = null;
+  pendingWorkItem = null;
   emit();
+  emitPending();
 }
 
 registerStoreReset(resetWorkNav);

@@ -9,6 +9,7 @@ import type { TasksFilter } from '../../../store/types';
 import type { TaskItem } from '../../../types/achilles';
 import { canCreateInProjects } from '../connectedWork/itemRules';
 import { CreateWorkDialog } from '../registryWork/CreateWorkDialog';
+import { useDemoWorkNotifier } from '../registryWork/demoWorkNotify';
 import { isTaskArchived } from '../registryWork/workRules';
 import type { WorkSurface } from '../workSurface';
 import { PhoneTaskGroupMenu, PhoneTaskList, usePhoneTaskGrouping } from '../PhoneTaskList';
@@ -33,6 +34,7 @@ export interface MyWorkProps extends WorkSurface {
 export const MyWork: React.FC<MyWorkProps> = ({ bucket, isPhone, ...surface }) => {
   const { customTypes } = useWorkPrefs().state;
   const { currentUser, toggleTask, updateTask, addTask, getUserById, showToast, selectedTaskId } = useAchilles();
+  const notifier = useDemoWorkNotifier();
   const [query, setQuery] = useState('');
   const [view, setView] = useState<'list' | 'board'>('list');
   const [phoneGrouping, setPhoneGrouping] = usePhoneTaskGrouping();
@@ -200,7 +202,10 @@ export const MyWork: React.FC<MyWorkProps> = ({ bucket, isPhone, ...surface }) =
             selectedId={selectedTaskId}
             onOpen={openItem}
             onMove={(id, status) => {
-              updateTask(id, { status });
+              const target = tasks.find((item) => item.id === id);
+              if (updateTask(id, { status }) && target && status !== target.status) {
+                notifier.notifyStatusChanged(target, status);
+              }
             }}
             backlogInTodo
           />
@@ -214,7 +219,13 @@ export const MyWork: React.FC<MyWorkProps> = ({ bucket, isPhone, ...surface }) =
               getUser={getUserById}
               selectedId={selectedTaskId}
               onOpen={openItem}
-              onToggle={toggleTask}
+              onToggle={(id) => {
+                const target = tasks.find((item) => item.id === id);
+                toggleTask(id);
+                if (target) {
+                  notifier.notifyStatusChanged(target, target.completed ? 'todo' : 'done');
+                }
+              }}
               empty={empty}
             />
             {quickAdd}

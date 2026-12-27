@@ -1,7 +1,7 @@
 import React from 'react';
-import { Bell, Check, Lock } from 'lucide-react';
+import { Check, Lock } from 'lucide-react';
 import { cn } from '../../lib/cn';
-import { describeNotification } from '../../lib/notifications/describe';
+import { describeNotification, notificationIcon, notificationKindIcon } from '../../lib/notifications/describe';
 import { formatRelative } from '../../lib/notifications/relativeTime';
 import { getInitials } from '../../lib/initials';
 import type { ActorView, NotificationView } from './types';
@@ -26,6 +26,8 @@ export const NotificationItem: React.FC<NotificationItemProps> = ({
   const relativeTime = formatRelative(notification.occurredAt, currentNow);
   const isRestricted = notification.isRestricted;
   const isUnread = !notification.isRead;
+  const FallbackIcon = notificationIcon(notification.kind);
+  const KindBadgeIcon = isRestricted ? null : notificationKindIcon(notification.kind);
 
   const handleClick = () => {
     if (isRestricted) return;
@@ -54,7 +56,7 @@ export const NotificationItem: React.FC<NotificationItemProps> = ({
           !isRestricted && 'cursor-pointer'
         )}
       >
-        <span className="mt-0.5 shrink-0">
+        <span className="relative mt-0.5 shrink-0">
           {isRestricted ? (
             <span
               aria-hidden="true"
@@ -67,7 +69,7 @@ export const NotificationItem: React.FC<NotificationItemProps> = ({
               aria-hidden="true"
               className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-muted text-muted-foreground"
             >
-              <Bell className="h-3.5 w-3.5" />
+              <FallbackIcon className="h-3.5 w-3.5" />
             </span>
           ) : actor.avatarUrl ? (
             <img
@@ -81,6 +83,15 @@ export const NotificationItem: React.FC<NotificationItemProps> = ({
               className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-secondary text-secondary-foreground text-xs font-semibold tracking-tight select-none"
             >
               {getInitials(actor.name)}
+            </span>
+          )}
+          {actor && KindBadgeIcon && (
+            <span
+              aria-hidden="true"
+              data-notification-icon={notification.kind}
+              className="absolute -bottom-0.5 -right-0.5 inline-flex h-4 w-4 items-center justify-center rounded-full border border-border bg-background text-muted-foreground"
+            >
+              <KindBadgeIcon className="h-2.5 w-2.5" />
             </span>
           )}
         </span>

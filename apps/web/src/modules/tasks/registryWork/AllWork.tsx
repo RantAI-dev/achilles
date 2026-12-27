@@ -36,6 +36,7 @@ import { inputClass } from './formStyles';
 import { SaveViewDialog } from './SaveViewDialog';
 import type { ColumnPrefs, GroupKey, Layout, SortKey, WorkFilters } from './types';
 import { DEFAULT_COLUMNS, DEFAULT_FILTERS } from './types';
+import { useDemoWorkNotifier } from './demoWorkNotify';
 import { useWorkPrefs } from './useWorkPrefs';
 import { useWorkTree } from './useWorkTree';
 import { directMoveBlocked, stageLabel } from './workflow';
@@ -80,6 +81,7 @@ const ActiveCount: React.FC<{ value: number }> = ({ value }) => (
 
 export const AllWork: React.FC<WorkSurface> = (surface) => {
   const app = useAchilles();
+  const notifier = useDemoWorkNotifier();
   const { state: prefs, store } = useWorkPrefs();
   const customTypes = prefs.customTypes;
   const [filters, setFilters] = useState<WorkFilters>({ ...DEFAULT_FILTERS });
@@ -205,6 +207,7 @@ export const AllWork: React.FC<WorkSurface> = (surface) => {
       setMoveError(`Could not move ${task.key ?? task.title}.`);
       return false;
     }
+    if (status !== task.status) notifier.notifyStatusChanged(task, status);
     setMoveError('');
     setLiveMessage(`Moved ${task.key ?? task.title} to ${stageLabel({ ...task, status }, customTypes)}.`);
     return true;
@@ -215,8 +218,10 @@ export const AllWork: React.FC<WorkSurface> = (surface) => {
     const problem = precheckBulk(ids, patch, baseItems, surface.projects, canEdit);
     if (problem) return problem;
     for (const id of ids) {
+      const target = baseItems.find((item) => item.id === id);
       const ok = app.updateTask(id, patch);
       if (!ok) return 'Could not apply some changes. Selection kept for retry.';
+      if (target && patch.assigneeId && patch.assigneeId !== target.assigneeId) notifier.notifyAssigned(target, patch.assigneeId);
     }
     setSelected(new Set());
     const message = `Updated ${ids.length} item${ids.length === 1 ? '' : 's'}.`;

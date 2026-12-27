@@ -7,6 +7,7 @@ import { computeTimelineWindow } from '../../../lib/taskDates';
 import { useAchilles } from '../../../store/AchillesContext';
 import type { TaskItem } from '../../../types/achilles';
 import { CreateWorkDialog } from '../registryWork/CreateWorkDialog';
+import { useDemoWorkNotifier } from '../registryWork/demoWorkNotify';
 import type { WorkSurface } from '../workSurface';
 import { SprintBar, TaskBacklog } from '../TaskSprints';
 import { TaskBoard } from '../TaskBoard';
@@ -36,6 +37,7 @@ export const ClassicProjectWork: React.FC<ClassicProjectWorkProps> = ({ projectI
     selectedTaskId,
     showToast,
   } = useAchilles();
+  const notifier = useDemoWorkNotifier();
   const [view, setView] = useState<ProjectView>('board');
   const [query, setQuery] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
@@ -237,7 +239,11 @@ export const ClassicProjectWork: React.FC<ClassicProjectWorkProps> = ({ projectI
               selectedId={selectedTaskId}
               onOpen={openItem}
               onMove={(id, status) => {
-                if (!archived) updateTask(id, { status });
+                if (archived) return;
+                const target = activeSprintIssues.find((item) => item.id === id);
+                if (updateTask(id, { status }) && target && status !== target.status) {
+                  notifier.notifyStatusChanged(target, status);
+                }
               }}
             />
           </div>

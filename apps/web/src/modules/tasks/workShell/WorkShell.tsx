@@ -36,8 +36,10 @@ import { useWorkSurface } from './useWorkSurface';
 import { WorkItemInspector, visibleSelectedItem } from './WorkItemInspector';
 import { WorkTeamSlot, type WorkTeamPageRenderer } from './WorkTeamSlot';
 import {
+  clearPendingWorkItem,
   defaultWorkState,
   stateFromLocation,
+  usePendingWorkItem,
   useWorkNavigation,
   useWorkScope,
   writeWorkNav,
@@ -72,6 +74,7 @@ export const WorkShell: React.FC<WorkShellProps> = ({ renderTeamPage }) => {
   const app = useAchilles();
   const teams = useWorkTeams();
   const nav = useWorkNavigation();
+  const pendingItem = usePendingWorkItem();
   const scope = useWorkScope();
   const isPhone = useIsPhone();
   const calSettings = useOrgCalendarSettings();
@@ -155,6 +158,17 @@ export const WorkShell: React.FC<WorkShellProps> = ({ renderTeamPage }) => {
     if (app.selectedTaskId) app.setSelectedTaskId(null);
     if (teams.page) teams.navigate(null);
   }, [scope]); // Only a real scope change resets Work.
+
+  // Notification target navigation (`work_item`): open the item or show the unavailable panel.
+  useEffect(() => {
+    if (!pendingItem) return;
+    clearPendingWorkItem(pendingItem.seq);
+    if (teams.page) teams.navigate(null);
+    const cur = stateRef.current;
+    const view = cur.view.kind === 'legacy' && cur.view.scope === 'triage' ? { kind: 'all' as const } : cur.view;
+    writeState({ view, itemId: pendingItem.id }, { url: true, push: true });
+    app.setSelectedTaskId(pendingItem.id);
+  }, [pendingItem, teams, writeState, app.setSelectedTaskId]);
 
   // App selectedTaskId is shared with Home, Chat, Calendar, Requests and legacy deep links.
   const prevStateItem = useRef<string | null | undefined>(undefined);

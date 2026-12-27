@@ -37,6 +37,10 @@ export const workKeys = {
     ['work', scope.epoch, scope.orgId, scope.userId, 'work-views'] as const,
   comments: (scope: WorkScope, itemId: string) =>
     ['work', scope.epoch, scope.orgId, scope.userId, 'items', 'comments', itemId] as const,
+  mentionCandidates: (scope: WorkScope, itemId: string, q: string) =>
+    ['work', scope.epoch, scope.orgId, scope.userId, 'items', 'mention-candidates', itemId, q] as const,
+  imageUrl: (scope: WorkScope, itemId: string, blobId: string) =>
+    ['work', scope.epoch, scope.orgId, scope.userId, 'items', 'image-url', itemId, blobId] as const,
   history: (scope: WorkScope, itemId: string) =>
     ['work', scope.epoch, scope.orgId, scope.userId, 'items', 'history', itemId] as const,
   approvals: (scope: WorkScope, itemId: string) =>

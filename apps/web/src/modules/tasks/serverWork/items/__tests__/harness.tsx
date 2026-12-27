@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render } from '@testing-library/react';
+import { fireEvent, render, within } from '@testing-library/react';
 import { createAppRuntime } from '../../../../../api/runtime';
 import { RuntimeProvider } from '../../../../../api/RuntimeProvider';
 import { AccessProvider } from '../../../../../api/AccessProvider';
@@ -70,4 +70,17 @@ export function renderServerItems(server: MockServer, options: RenderItemsOption
   );
 
   return { ...view, runtime, queryClient, calls, server };
+}
+
+/** Opens the description editor when it is closed and pastes `text` into it. */
+export async function typeDescription(aside: HTMLElement, text: string): Promise<HTMLElement> {
+  const edit = within(aside).queryByRole('button', { name: 'Edit' });
+  if (edit) fireEvent.click(edit);
+  const box = await within(aside).findByRole('textbox', { name: 'Description' });
+  const event = new Event('paste', { bubbles: true, cancelable: true });
+  Object.defineProperty(event, 'clipboardData', {
+    value: { files: [], items: [], getData: (type: string) => (type === 'text/plain' ? text : '') },
+  });
+  fireEvent(box, event);
+  return box;
 }
