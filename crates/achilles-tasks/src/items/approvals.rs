@@ -598,6 +598,17 @@ struct StepStateRow {
     reason: Option<String>,
 }
 
+fn sync_links_sql() -> String {
+    format!(
+        "SELECT id, item_id, revision, status, decided_by,
+                to_char(decided_at AT TIME ZONE 'UTC', '{TS_FMT}') AS decided_at, reason,
+                request_step_id
+         FROM work_approval_links
+         WHERE org_id = $1 AND request_id = $2
+         ORDER BY id"
+    )
+}
+
 /// Applies the authoritative decision transaction to linked item projections. Stale revisions
 /// never update any link or item.
 pub(crate) async fn sync_request_decision(
@@ -617,19 +628,13 @@ pub(crate) async fn sync_request_decision(
     let Some(request) = request else {
         return Ok(());
     };
-    let links: Vec<LinkStateRow> = sqlx::query_as(
-        "SELECT id, item_id, revision, status, decided_by,
-                to_char(decided_at AT TIME ZONE 'UTC', '{TS_FMT}') AS decided_at, reason,
-                request_step_id
-         FROM work_approval_links
-         WHERE org_id = $1 AND request_id = $2
-         ORDER BY id",
-    )
-    .bind(caller.org_id)
-    .bind(request_id)
-    .fetch_all(&mut *conn)
-    .await
-    .map_err(db)?;
+    let links_sql = sync_links_sql();
+    let links: Vec<LinkStateRow> = sqlx::query_as(AssertSqlSafe(links_sql.as_str()))
+        .bind(caller.org_id)
+        .bind(request_id)
+        .fetch_all(&mut *conn)
+        .await
+        .map_err(db)?;
     let target = projection_status(&request.decision_status);
     for link in links {
         // Never let a decision from another revision move this projection.
@@ -756,4 +761,19 @@ pub(crate) async fn sync_request_resubmission(
         .await?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{TS_FMT, sync_links_sql};
+
+    #[test]
+    fn sync_links_query_formats_timestamp_pattern() {
+        let sql = sync_links_sql();
+        assert!(
+            !sql.contains("{TS_FMT}"),
+            "query must interpolate TS_FMT instead of passing a literal placeholder"
+        );
+        assert!(sql.contains(TS_FMT));
+    }
 }
