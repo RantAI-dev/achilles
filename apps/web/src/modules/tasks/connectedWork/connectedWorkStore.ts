@@ -62,7 +62,8 @@ export function addItemLink(
   state: ConnectedWorkState,
   itemId: string,
   rawSource: ResourceRef,
-  relation: ItemResourceLink['relation'] = 'reference'
+  relation: ItemResourceLink['relation'] = 'reference',
+  addedByName?: string
 ): OpResult {
   const source = normalizeResourceRef(rawSource);
   if (!itemId || !source) return failure(state, 'Choose a valid resource to link.');
@@ -75,7 +76,14 @@ export function addItemLink(
     return failure(state, 'An origin is already recorded for this item.');
   }
   const id = createUniqueId('cwl');
-  const link: ItemResourceLink = { id, itemId, relation, source, createdAt: nowIso() };
+  const link: ItemResourceLink = {
+    id,
+    itemId,
+    relation,
+    source,
+    createdAt: nowIso(),
+    ...(addedByName ? { addedByName } : {}),
+  };
   return success({ ...state, itemLinks: [...state.itemLinks, link] }, id);
 }
 

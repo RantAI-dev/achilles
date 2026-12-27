@@ -48,13 +48,25 @@ export function taskSourceRef(task: TaskItem): ResourceRef | null {
 
 function assetVisibleResource(asset: AssetResponse): VisibleResource {
   const kind = asset.kind;
+  const resourceType =
+    kind === 'file'
+      ? 'file'
+      : kind === 'base'
+        ? 'base'
+        : kind === 'sheet'
+          ? 'sheet'
+          : kind === 'slide'
+            ? 'slide'
+            : kind === 'form'
+              ? 'form'
+              : 'document';
   return {
     ref: {
       sourceModule: 'workspace',
-      resourceType: kind === 'base' ? 'base' : 'document',
+      resourceType,
       resourceId: asset.id,
     },
-    title: asset.title,
+    title: asset.currentVersion?.filename ?? asset.title,
     subtitle: asset.space ? `Workspace · ${asset.space.name}` : 'Workspace · My Drive',
     moduleLabel: 'Workspace',
     kindLabel: ASSET_KIND_LABEL[kind] ?? 'File',
@@ -160,8 +172,15 @@ export function useConnectedResources() {
     return { ref, resource };
   };
 
-  const resolveRef = (ref: ResourceRef): VisibleResource | null =>
-    resourceByKey.get(resourceRefKey(ref)) ?? null;
+  const resolveRef = (ref: ResourceRef): VisibleResource | null => {
+    const direct = resourceByKey.get(resourceRefKey(ref));
+    if (direct) return direct;
+    if (ref.sourceModule === 'workspace') {
+      const asset = assetsById.get(ref.resourceId);
+      if (asset) return assetVisibleResource(asset);
+    }
+    return null;
+  };
 
   const openResource = (ref: ResourceRef) => {
     if (ref.sourceModule === 'workspace' || ref.sourceModule === 'base') {

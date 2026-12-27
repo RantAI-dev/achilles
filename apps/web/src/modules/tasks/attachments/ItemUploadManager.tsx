@@ -1,0 +1,431 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Upload } from 'lucide-react';
+import type { UploadSource } from '../../../api/clients/blobs';
+import { formatMutationError, isApiError } from '../../../api/errors';
+import { Button } from '../../../components/ui/button';
+import { Checkbox } from '../../../components/ui/checkbox';
+import { Dialog, DialogContent } from '../../../components/ui/dialog';
+import { formatBytes } from '../../../lib/formatBytes';
+import { useDriveUploads } from '../../workspace/uploads/driveUploadsHook';
+import { isSettled, type UploadItem } from '../../workspace/uploads/uploadQueueTypes';
+import {
+  describeShareRecipients,
+  resolveWorkRecipients,
+  type WorkPeopleTarget,
+  type WorkPerson,
+} from './workPeople';
+
+export type LinkPhase = 'waiting' | 'linking' | 'linked' | 'link_failed';
+
+export interface TrackedItemUpload {
+  id: string;
+  share: boolean;
+  linkPhase: LinkPhase;
+  linkError: string | null;
+  assetId: string | null;
+}
+
+const STEP_LABELS: Record<string, string> = {
+  hashing: 'Preparing upload…',
+  starting: 'Starting upload…',
+  finishing: 'Finishing upload…',
+  checking: 'Checking the file…',
+  attaching: 'Saving to Drive…',
+  uploading: 'Uploading…',
+  interrupted: 'Upload interrupted.',
+};
+
+function uploadErrorText(upload: UploadItem): string {
+  if (upload.message) return upload.message;
+  if (isApiError(upload.error, 'workspace_storage_limit_reached')) {
+    return 'Storage is full. Free space in Drive before uploading.';
+  }
+  if (isApiError(upload.error, 'payload_too_large')) {
+    return 'This file is too large to upload.';
+  }
+  if (isApiError(upload.error) && upload.error.status === 503) {
+    return 'Uploads are unavailable right now. Try again later.';
+  }
+  return formatMutationError(upload.error);
+}
+
+export interface UseItemFileUploadsOptions {
+  itemId: string;
+  isGuest: boolean;
+  onLinkUploadedAsset: (assetId: string, share: boolean) => Promise<string | null>;
+}
+
+/** Manages uploads started from one work item: uploads to Drive, links once landed, retries link without re-uploading. */
+export function useItemFileUploads({
+  itemId,
+  isGuest,
+  onLinkUploadedAsset,
+}: UseItemFileUploadsOptions) {
+  const drive = useDriveUploads();
+  const [tracked, setTracked] = useState<Record<string, TrackedItemUpload>>({});
+  const trackedRef = useRef(tracked);
+  trackedRef.current = tracked;
+  const linkFnRef = useRef(onLinkUploadedAsset);
+  linkFnRef.current = onLinkUploadedAsset;
+  const linkingIdsRef = useRef<Set<string>>(new Set());
+
+  // Reset tracked uploads when switching to a different work item.
+  useEffect(() => {
+    setTracked({});
+    linkingIdsRef.current.clear();
+  }, [itemId]);
+
+  const startUpload = useCallback(
+    (files: readonly UploadSource[], shareWithWorkPeople: boolean) => {
+      if (files.length === 0) return;
+      const share = !isGuest && shareWithWorkPeople;
+      const ids = drive.enqueue(files, null);
+      setTracked((previous) => {
+        const next = { ...previous };
+        for (const id of ids) {
+          next[id] = { id, share, linkPhase: 'waiting', linkError: null, assetId: null };
+        }
+        return next;
+      });
+    },
+    [drive, isGuest],
+  );
+
+  const linkOne = useCallback(async (uploadId: string, assetId: string, share: boolean) => {
+    if (linkingIdsRef.current.has(uploadId)) return;
+    linkingIdsRef.current.add(uploadId);
+    setTracked((previous) => {
+      const row = previous[uploadId];
+      if (!row) return previous;
+      return { ...previous, [uploadId]: { ...row, assetId, linkPhase: 'linking', linkError: null } };
+    });
+    try {
+      const error = await linkFnRef.current(assetId, share);
+      setTracked((previous) => {
+        const row = previous[uploadId];
+        if (!row) return previous;
+        if (error) {
+          return {
+            ...previous,
+            [uploadId]: { ...row, assetId, linkPhase: 'link_failed', linkError: error },
+          };
+        }
+        return { ...previous, [uploadId]: { ...row, assetId, linkPhase: 'linked', linkError: null } };
+      });
+    } finally {
+      linkingIdsRef.current.delete(uploadId);
+    }
+  }, []);
+
+  // Automatically link each tracked upload as soon as it lands in Drive with an assetId.
+  useEffect(() => {
+    for (const upload of drive.uploads) {
+      const entry = trackedRef.current[upload.id];
+      if (!entry || entry.linkPhase !== 'waiting') continue;
+      if (upload.status === 'done' && upload.assetId) {
+        void linkOne(upload.id, upload.assetId, entry.share);
+      }
+    }
+  }, [drive.uploads, linkOne]);
+
+  const rows = useMemo(() => {
+    const byId = new Map(drive.uploads.map((u) => [u.id, u]));
+    return Object.values(tracked)
+      .map((entry) => ({ entry, upload: byId.get(entry.id) ?? null }))
+      .filter((pair): pair is { entry: TrackedItemUpload; upload: UploadItem } => pair.upload !== null);
+  }, [tracked, drive.uploads]);
+
+  const dismiss = useCallback(
+    (id: string) => {
+      drive.dismiss(id);
+      setTracked((previous) => {
+        const next = { ...previous };
+        delete next[id];
+        return next;
+      });
+    },
+    [drive],
+  );
+
+  const retryLink = useCallback(
+    (id: string) => {
+      const entry = trackedRef.current[id];
+      if (!entry?.assetId) return;
+      void linkOne(id, entry.assetId, entry.share);
+    },
+    [linkOne],
+  );
+
+  return {
+    rows,
+    startUpload,
+    cancel: drive.cancel,
+    retryUpload: drive.retry,
+    retryLink,
+    dismiss,
+  };
+}
+
+export interface ItemUploadDialogProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  itemLabel: string;
+  itemPeopleTarget: WorkPeopleTarget;
+  people: readonly WorkPerson[];
+  currentUserId: string;
+  isGuest: boolean;
+  onStartUpload: (files: readonly File[], shareWithWorkPeople: boolean) => void;
+}
+
+export const ItemUploadDialog: React.FC<ItemUploadDialogProps> = ({
+  open,
+  onOpenChange,
+  itemLabel,
+  itemPeopleTarget,
+  people,
+  currentUserId,
+  isGuest,
+  onStartUpload,
+}) => {
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [shareChecked, setShareChecked] = useState(true);
+  const [dragging, setDragging] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    setShareChecked(!isGuest);
+    setDragging(false);
+  }, [open, isGuest]);
+
+  const recipients = useMemo(
+    () => resolveWorkRecipients(itemPeopleTarget, people, [currentUserId]),
+    [itemPeopleTarget, people, currentUserId],
+  );
+
+  const pickFiles = (fileList: FileList | readonly File[] | null) => {
+    if (!fileList || fileList.length === 0) return;
+    const files = Array.from(fileList);
+    onStartUpload(files, !isGuest && shareChecked);
+    onOpenChange(false);
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent
+        title={`Upload files to ${itemLabel}`}
+        description="Files are saved to your Drive and linked to this work item."
+      >
+        <div className="space-y-3 p-4">
+          <div
+            onDragOver={(event) => {
+              event.preventDefault();
+              setDragging(true);
+            }}
+            onDragLeave={() => setDragging(false)}
+            onDrop={(event) => {
+              event.preventDefault();
+              setDragging(false);
+              pickFiles(event.dataTransfer?.files ?? null);
+            }}
+            className={`flex flex-col items-center justify-center gap-2 rounded-md border border-dashed px-4 py-6 text-center transition-colors ${
+              dragging ? 'border-primary bg-primary/10' : 'border-border bg-muted/30'
+            }`}
+          >
+            <Upload className="h-5 w-5 text-muted-foreground" aria-hidden="true" />
+            <p className="text-xs text-muted-foreground">
+              Drop one or more files here, or choose from your device. Any Drive file type is supported.
+            </p>
+            <input
+              ref={inputRef}
+              type="file"
+              multiple
+              aria-label="Choose files to upload"
+              className="sr-only"
+              onChange={(event) => {
+                pickFiles(event.target.files);
+                event.target.value = '';
+              }}
+            />
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-8 max-md:h-11"
+              onClick={() => inputRef.current?.click()}
+            >
+              Choose files
+            </Button>
+          </div>
+
+          {!isGuest && (
+            <div className="space-y-1">
+              <label className="flex min-h-8 cursor-pointer items-center gap-2 text-xs font-medium text-foreground max-md:min-h-11">
+                <Checkbox
+                  checked={shareChecked}
+                  onCheckedChange={setShareChecked}
+                  aria-label="Let people on this work open the file"
+                />
+                <span>Let people on this work open the file</span>
+              </label>
+              <p className="pl-6 text-xs text-muted-foreground">
+                {describeShareRecipients(recipients)}
+              </p>
+            </div>
+          )}
+
+          <div className="flex justify-end">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-8 max-md:h-11"
+              onClick={() => onOpenChange(false)}
+            >
+              Cancel
+            </Button>
+          </div>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+};
+
+export interface ItemUploadProgressListProps {
+  rows: readonly { entry: TrackedItemUpload; upload: UploadItem }[];
+  onCancel: (id: string) => void;
+  onRetryUpload: (id: string) => void;
+  onRetryLink: (id: string) => void;
+  onDismiss: (id: string) => void;
+}
+
+export const ItemUploadProgressList: React.FC<ItemUploadProgressListProps> = ({
+  rows,
+  onCancel,
+  onRetryUpload,
+  onRetryLink,
+  onDismiss,
+}) => {
+  if (rows.length === 0) return null;
+
+  return (
+    <ul aria-label="File uploads" className="space-y-1.5">
+      {rows.map(({ entry, upload }) => {
+        const settled = isSettled(upload.status);
+        const percent = Math.round(upload.progress * 100);
+        const isLinkFailed = entry.linkPhase === 'link_failed';
+        const isLinking = entry.linkPhase === 'linking';
+        const isLinked = entry.linkPhase === 'linked';
+        const statusText = isLinkFailed
+          ? `Uploaded to Drive, but linking failed: ${entry.linkError ?? 'Could not link file.'}`
+          : isLinking
+            ? 'Linking to this work…'
+            : isLinked
+              ? 'Uploaded and linked'
+              : upload.status === 'failed'
+                ? uploadErrorText(upload)
+                : upload.status === 'cancelled'
+                  ? 'Upload cancelled'
+                  : upload.cancelPending
+                    ? 'Cancelling…'
+                    : upload.message ?? STEP_LABELS[upload.status] ?? 'Uploading…';
+        const isError = upload.status === 'failed' || isLinkFailed;
+
+        return (
+          <li
+            key={upload.id}
+            className="rounded-md border border-border bg-muted/20 px-2.5 py-2 text-xs"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="min-w-0 flex-1 truncate font-medium text-foreground">
+                {upload.name}
+              </span>
+              <div className="flex shrink-0 items-center gap-1.5">
+                {!upload.noCancel &&
+                  ((!settled && upload.assetId === null && !upload.cancelPending) ||
+                    upload.status === 'failed') && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-8 max-md:h-11"
+                      aria-label={`Cancel upload of ${upload.name}`}
+                      onClick={() => onCancel(upload.id)}
+                    >
+                      Cancel
+                    </Button>
+                  )}
+                {upload.status === 'failed' && upload.retryable && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-8 max-md:h-11"
+                    aria-label={`Retry upload of ${upload.name}`}
+                    onClick={() => onRetryUpload(upload.id)}
+                  >
+                    Retry
+                  </Button>
+                )}
+                {isLinkFailed && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-8 max-md:h-11"
+                    aria-label={`Link again ${upload.name}`}
+                    onClick={() => onRetryLink(upload.id)}
+                  >
+                    Link again
+                  </Button>
+                )}
+                {(settled || isLinked) && !isLinking && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="h-8 max-md:h-11"
+                    aria-label={`Dismiss upload of ${upload.name}`}
+                    onClick={() => onDismiss(upload.id)}
+                  >
+                    Dismiss
+                  </Button>
+                )}
+              </div>
+            </div>
+
+            {upload.status === 'uploading' && (
+              <div
+                role="progressbar"
+                aria-label={`Uploading ${upload.name}`}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={percent}
+                className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-muted"
+              >
+                <div
+                  className="h-full rounded-full bg-primary transition-[width] duration-150"
+                  style={{ width: `${percent}%` }}
+                />
+              </div>
+            )}
+
+            <p
+              role={isError ? 'alert' : 'status'}
+              aria-live="polite"
+              className={`mt-1 flex flex-wrap justify-between gap-2 ${
+                isError ? 'text-destructive' : 'text-muted-foreground'
+              }`}
+            >
+              <span>{statusText}</span>
+              {upload.large && upload.status === 'uploading' && (
+                <span className="tabular-nums">
+                  {formatBytes(upload.sentBytes, Math.floor)} of {formatBytes(upload.sizeBytes)}
+                </span>
+              )}
+            </p>
+          </li>
+        );
+      })}
+    </ul>
+  );
+};

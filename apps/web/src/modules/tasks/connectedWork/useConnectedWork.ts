@@ -87,7 +87,7 @@ export function useConnectedWork(): ConnectedWorkController {
 
   const actions: ConnectedWorkActions = {
     addItemLink: (itemId, source) =>
-      apply((s) => addItemLink(s, itemId, source, 'reference')).error,
+      apply((s) => addItemLink(s, itemId, source, 'reference', app.currentUser.name)).error,
     removeItemLink: (linkId) => apply((s) => removeItemLink(s, linkId)).error,
     linkContextDoc: (context, assetId) =>
       apply((s) => linkContextDoc(s, context, assetId)).error,
