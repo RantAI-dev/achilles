@@ -1,0 +1,221 @@
+import { describe, expect, test } from 'bun:test';
+import { DemoStore, type OrgRole } from '../../../store';
+import { createDemoFetchWithStore } from '../../../transport';
+
+type Person = { userId: string; orgId: string; role: OrgRole; email: string; cookie: string };
+type JsonResponse = { status: number; body: unknown };
+
+function setup() {
+  const store = new DemoStore();
+  const fetch = createDemoFetchWithStore(store, { browserSession: false, capabilities: [] });
+  const fixtures = store.contractFixtures();
+  async function make(orgId: string, role: OrgRole): Promise<Person> {
+    const user = await fixtures.createUser({ orgId, role });
+    const token = `session-${user.userId}`;
+    store.createSession(token, user.userId, orgId);
+    return { ...user, role, cookie: `achilles_session=${token}` };
+  }
+  async function org() {
+    const orgId = await fixtures.createOrg();
+    const owner = await make(orgId, 'owner');
+    const member = await make(orgId, 'member');
+    const admin = await make(orgId, 'admin');
+    const guest = await make(orgId, 'guest');
+    return { orgId, owner, member, admin, guest };
+  }
+  function api(person: Person) {
+    return async (method: string, path: string, body?: unknown, key?: string): Promise<JsonResponse> => {
+      const headers: Record<string, string> = { cookie: person.cookie };
+      if (body !== undefined) headers['content-type'] = 'application/json';
+      if (method !== 'GET' && method !== 'DELETE') {
+        headers['Idempotency-Key'] = key ?? `key-${crypto.randomUUID()}`;
+      }
+      const res = await fetch(path, {
+        method,
+        headers,
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+      const text = await res.text();
+      return { status: res.status, body: text ? (JSON.parse(text) as unknown) : null };
+    };
+  }
+  return { store, org, api };
+}
+
+describe('work resources demo: review fixes (items 1 and 5)', () => {
+  test('item 1: trashed context doc can be unlinked without asset access while active unreadable asset stays 404', async () => {
+    const { store, org, api } = setup();
+    const { orgId, owner, member, guest } = await org();
+    const ownerApi = api(owner);
+    const memberApi = api(member);
+    const guestApi = api(guest);
+
+    const productRes = await ownerApi('POST', '/v1/products', {
+      name: 'Company Product',
+      visibility: 'company',
+      ownerId: owner.userId,
+      memberIds: [],
+      vision: '',
+      audience: '',
+    });
+    const productId = (productRes.body as { id: string }).id;
+    const privateProjRes = await ownerApi('POST', '/v1/projects', {
+      name: 'Guest Project',
+      key: 'GST',
+      description: '',
+      color: '#2563eb',
+      visibility: 'private',
+      leadId: owner.userId,
+      ownerTeamId: null,
+      memberIds: [guest.userId],
+      targetOn: null,
+    });
+    const privateProjId = (privateProjRes.body as { id: string }).id;
+
+    // Owner creates an unshared My Drive doc and links it to the product and project.
+    const assetRes = await ownerApi('POST', '/v1/workspace/assets', { kind: 'doc', title: 'Private note' });
+    const assetId = (assetRes.body as { id: string }).id;
+    const prodLink = await ownerApi('POST', `/v1/work-contexts/product/${productId}/documents`, {
+      assetId,
+      expectedVersion: 1,
+    });
+    expect(prodLink.status).toBe(201);
+    const prodLinkId = (prodLink.body as { id: string }).id;
+    const projLink = await ownerApi('POST', `/v1/work-contexts/project/${privateProjId}/documents`, {
+      assetId,
+      expectedVersion: 1,
+    });
+    expect(projLink.status).toBe(201);
+    const projLinkId = (projLink.body as { id: string }).id;
+
+    // While active and unshared, member gets 404 trying to unlink.
+    expect((await memberApi('DELETE', `/v1/work-contexts/product/${productId}/documents/${prodLinkId}`)).status).toBe(404);
+
+    // Move the file to Trash.
+    const asset = store.workspace.assets.get(assetId)!;
+    asset.trashedAt = store.nowIso();
+
+    // Guest on the private project still gets 403 permission_denied.
+    const guestDel = await guestApi('DELETE', `/v1/work-contexts/project/${privateProjId}/documents/${projLinkId}`);
+    expect(guestDel.status).toBe(403);
+    expect((guestDel.body as { error: { code: string } }).error.code).toBe('permission_denied');
+
+    // Member who manages docs in the company product can unlink the trashed file without Trash access.
+    expect((await memberApi('DELETE', `/v1/work-contexts/product/${productId}/documents/${prodLinkId}`)).status).toBe(204);
+  });
+
+  test('item 5: includeParts=true returns every (part, item) pair of a chat room with partType, partId and cursor paging', async () => {
+    const { org, api } = setup();
+    const { owner, member } = await org();
+    const ownerApi = api(owner);
+    const memberApi = api(member);
+
+    const convRes = await ownerApi('POST', '/v1/conversations', {
+      kind: 'channel',
+      name: 'Launch room',
+      memberIds: [member.userId],
+    });
+    expect(convRes.status).toBe(201);
+    const roomId = (convRes.body as { id: string }).id;
+    const m1 = (await ownerApi('POST', `/v1/conversations/${roomId}/messages`, { body: 'First' })).body as { id: string };
+    const m2 = (await ownerApi('POST', `/v1/conversations/${roomId}/messages`, { body: 'Second' })).body as { id: string };
+
+    const pubProj = (await ownerApi('POST', '/v1/projects', {
+      name: 'Open',
+      key: 'OPN',
+      description: '',
+      color: '#2563eb',
+      visibility: 'company',
+      leadId: owner.userId,
+      ownerTeamId: null,
+      memberIds: [],
+      targetOn: null,
+    })).body as { id: string };
+    const privProj = (await ownerApi('POST', '/v1/projects', {
+      name: 'Secret',
+      key: 'SEC',
+      description: '',
+      color: '#000000',
+      visibility: 'private',
+      leadId: owner.userId,
+      ownerTeamId: null,
+      memberIds: [],
+      targetOn: null,
+    })).body as { id: string };
+
+    const mkItem = async (title: string, projectId: string) =>
+      (await ownerApi('POST', '/v1/work-items', {
+        title,
+        typeKey: 'task',
+        projectId,
+        teamId: null,
+        parentId: null,
+        assigneeId: owner.userId,
+        priority: 'medium',
+        startOn: null,
+        dueOn: null,
+        publishOn: null,
+        productIds: [],
+        featureIds: [],
+        fieldValues: {},
+      })).body as { id: string; version: number };
+
+    const itemA = await mkItem('Shared item', pubProj.id);
+    const itemB = await mkItem('Second item', pubProj.id);
+    const hiddenItem = await mkItem('Hidden item', privProj.id);
+
+    const chatSource = (partId: string) => ({
+      sourceModule: 'chat',
+      resourceType: 'channel',
+      resourceId: roomId,
+      partType: 'message',
+      partId,
+      revisionId: null,
+    });
+
+    // Link itemA to BOTH m1 and m2, itemB to m1, hiddenItem to m2.
+    expect((await ownerApi('POST', `/v1/work-items/${itemA.id}/resource-links`, { expectedVersion: 1, source: chatSource(m1.id) })).status).toBe(201);
+    expect((await ownerApi('POST', `/v1/work-items/${itemA.id}/resource-links`, { expectedVersion: 2, source: chatSource(m2.id) })).status).toBe(201);
+    expect((await ownerApi('POST', `/v1/work-items/${itemB.id}/resource-links`, { expectedVersion: 1, source: chatSource(m1.id) })).status).toBe(201);
+    expect((await ownerApi('POST', `/v1/work-items/${hiddenItem.id}/resource-links`, { expectedVersion: 1, source: chatSource(m2.id) })).status).toBe(201);
+
+    // Existing callers (no includeParts) still deduplicate per itemId.
+    const legacy = await memberApi(
+      'GET',
+      `/v1/work-resource-links?sourceModule=chat&resourceType=channel&resourceId=${roomId}`,
+    );
+    expect(legacy.status).toBe(200);
+    const legacyRows = (legacy.body as { data: Array<{ itemId: string }> }).data;
+    expect(legacyRows.map((r) => r.itemId).sort()).toEqual([itemA.id, itemB.id].sort());
+
+    // includeParts=true with limit=2 paginates all 3 readable (part, item) pairs without hiddenItem.
+    const page1 = await memberApi(
+      'GET',
+      `/v1/work-resource-links?sourceModule=chat&resourceType=channel&resourceId=${roomId}&includeParts=true&limit=2`,
+    );
+    expect(page1.status).toBe(200);
+    const p1Body = page1.body as { data: Array<{ itemId: string; partType: string | null; partId: string | null }>; nextCursor: string | null };
+    expect(p1Body.data).toHaveLength(2);
+    expect(p1Body.nextCursor).toBeTruthy();
+
+    const page2 = await memberApi(
+      'GET',
+      `/v1/work-resource-links?sourceModule=chat&resourceType=channel&resourceId=${roomId}&includeParts=true&limit=2&cursor=${encodeURIComponent(p1Body.nextCursor!)}`,
+    );
+    expect(page2.status).toBe(200);
+    const p2Body = page2.body as { data: Array<{ itemId: string; partType: string | null; partId: string | null }>; nextCursor: string | null };
+    expect(p2Body.data).toHaveLength(1);
+    expect(p2Body.nextCursor).toBeNull();
+
+    const allPairs = [...p1Body.data, ...p2Body.data]
+      .map((r) => `${r.partType}:${r.partId}:${r.itemId}`)
+      .sort();
+    expect(allPairs).toEqual(
+      [
+        `message:${m1.id}:${itemA.id}`,
+        `message:${m2.id}:${itemA.id}`,
+        `message:${m1.id}:${itemB.id}`,
+      ].sort(),
+    );
+  });
+});
