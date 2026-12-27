@@ -168,12 +168,11 @@ describe('Mermaid sandboxed iframe renderer', () => {
     expectAbsent(getMermaidRendererFrameForTest());
   });
 
-  test('drops queued jobs when aborted before being dispatched', async () => {
+  test('drops queued jobs when aborted before being dispatched and rejects the aborted promise', async () => {
     const posted: PostedRender[] = [];
     const first = renderMermaidSvg('flowchart TD\nA-->B', false);
     const controller = new AbortController();
     const dropped = renderMermaidSvg('flowchart TD\nX-->Y', false, controller.signal);
-    void dropped.catch(() => {});
 
     await waitFor(() => {
       expect(getMermaidRendererFrameForTest()).toBeTruthy();
@@ -181,8 +180,10 @@ describe('Mermaid sandboxed iframe renderer', () => {
     const frame = getMermaidRendererFrameForTest()!;
     const win = attachFakeFrameWindow(frame, posted);
 
-    // Cancel second job while still queued, before ready fires.
+    // Cancel second job while still queued, before ready fires -> must settle by rejecting.
     controller.abort();
+    await expect(dropped).rejects.toThrow(/cancelled/i);
+
     dispatchFrameMessage(win, { type: 'mermaid-ready' });
     expect(posted).toHaveLength(1);
     expect(posted[0].source).toContain('A-->B');
@@ -192,6 +193,117 @@ describe('Mermaid sandboxed iframe renderer', () => {
     expect(await first).toBe(okSvg);
     // Second cancelled diagram must never have been posted to the frame.
     expect(posted).toHaveLength(1);
+  });
+
+  test('rebuilds the renderer iframe if it was removed after becoming ready', async () => {
+    const posted1: PostedRender[] = [];
+    const first = renderMermaidSvg('flowchart TD\nA-->B', false);
+
+    await waitFor(() => {
+      expect(getMermaidRendererFrameForTest()).toBeTruthy();
+    });
+    const frame1 = getMermaidRendererFrameForTest()!;
+    const win1 = attachFakeFrameWindow(frame1, posted1);
+    dispatchFrameMessage(win1, { type: 'mermaid-ready' });
+    dispatchFrameMessage(win1, {
+      type: 'mermaid-result',
+      id: posted1[0].id,
+      ok: true,
+      svg: '<svg xmlns="http://www.w3.org/2000/svg"><text>1</text></svg>',
+    });
+    await first;
+
+    // Remove the ready iframe from DOM externally; the next render must rebuild a fresh iframe.
+    frame1.remove();
+    const posted2: PostedRender[] = [];
+    const second = renderMermaidSvg('flowchart TD\nC-->D', false);
+
+    await waitFor(() => {
+      const current = getMermaidRendererFrameForTest();
+      if (!current || current === frame1) throw new Error('waiting for rebuilt iframe');
+    });
+    const frame2 = getMermaidRendererFrameForTest()!;
+    const win2 = attachFakeFrameWindow(frame2, posted2);
+    dispatchFrameMessage(win2, { type: 'mermaid-ready' });
+    const svg2 = '<svg xmlns="http://www.w3.org/2000/svg"><text>2</text></svg>';
+    dispatchFrameMessage(win2, { type: 'mermaid-result', id: posted2[0].id, ok: true, svg: svg2 });
+    expect(await second).toBe(svg2);
+  });
+
+  test('MermaidBlock starting empty renders when source arrives later and keeps last image while updating', async () => {
+    const triggers: Array<() => void> = [];
+    globalThis.IntersectionObserver = class {
+      constructor(private readonly cb: IntersectionObserverCallback) {}
+      observe() {
+        triggers.push(() => {
+          this.cb([{ isIntersecting: true } as IntersectionObserverEntry], this as unknown as IntersectionObserver);
+        });
+      }
+      disconnect() {}
+      unobserve() {}
+      takeRecords() {
+        return [];
+      }
+    } as unknown as typeof IntersectionObserver;
+
+    const origCreate = URL.createObjectURL;
+    const origRevoke = URL.revokeObjectURL;
+    let seq = 0;
+    const revoked: string[] = [];
+    URL.createObjectURL = mock(() => `blob:mmd-live-${++seq}`) as typeof URL.createObjectURL;
+    URL.revokeObjectURL = mock((u: string) => void revoked.push(u)) as typeof URL.revokeObjectURL;
+
+    try {
+      // Starts completely empty (compact mode previously returned null without attaching ref).
+      const { rerender, unmount } = render(<MermaidBlock source="" compact />);
+
+      // Now source arrives -> IntersectionObserver observes the node and renders when visible.
+      rerender(<MermaidBlock source={'flowchart TD\nA-->B'} compact />);
+      for (const fire of triggers) fire();
+
+      await waitFor(() => {
+        expect(getMermaidRendererFrameForTest()).toBeTruthy();
+      });
+      const posted: PostedRender[] = [];
+      const frame = getMermaidRendererFrameForTest()!;
+      const win = attachFakeFrameWindow(frame, posted);
+      dispatchFrameMessage(win, { type: 'mermaid-ready' });
+      dispatchFrameMessage(win, {
+        type: 'mermaid-result',
+        id: posted[0].id,
+        ok: true,
+        svg: '<svg xmlns="http://www.w3.org/2000/svg"><text>v1</text></svg>',
+      });
+
+      const img1 = await screen.findByRole('img', { name: 'Mermaid diagram preview' });
+      expect(img1.getAttribute('src')).toBe('blob:mmd-live-1');
+
+      // Update source -> previous image stays visible without flickering to "Rendering diagram…".
+      rerender(<MermaidBlock source={'flowchart TD\nA-->B-->C'} compact />);
+      expect(screen.getByRole('img', { name: 'Mermaid diagram preview' }).getAttribute('src')).toBe('blob:mmd-live-1');
+      expectAbsent(screen.queryByText('Rendering diagram…'));
+
+      await waitFor(() => {
+        expect(posted.length).toBe(2);
+      });
+      dispatchFrameMessage(win, {
+        type: 'mermaid-result',
+        id: posted[1].id,
+        ok: true,
+        svg: '<svg xmlns="http://www.w3.org/2000/svg"><text>v2</text></svg>',
+      });
+
+      await waitFor(() => {
+        expect(screen.getByRole('img', { name: 'Mermaid diagram preview' }).getAttribute('src')).toBe('blob:mmd-live-2');
+      });
+      // Old blob URL revoked once replaced; new one revoked on unmount.
+      expect(revoked).toContain('blob:mmd-live-1');
+      unmount();
+      expect(revoked).toContain('blob:mmd-live-2');
+    } finally {
+      URL.createObjectURL = origCreate;
+      URL.revokeObjectURL = origRevoke;
+    }
   });
 
   test('MermaidBlock renders diagram as an <img>, never inserts SVG into app DOM, and revokes blob URL on unmount', async () => {
