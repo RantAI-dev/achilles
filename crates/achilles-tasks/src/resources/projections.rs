@@ -442,8 +442,7 @@ pub async fn base_work_items(
         let cursor_index = match query.cursor.as_deref() {
             None => None,
             Some(raw) => {
-                let key = decode_group_cursor(raw)?;
-                let target = if key.is_empty() { None } else { Some(key) };
+                let target = decode_group_cursor(raw)?;
                 let index = groups
                     .iter()
                     .position(|(candidate, _)| candidate == &target)
@@ -461,7 +460,7 @@ pub async fn base_work_items(
         }
         let next_cursor = if has_more {
             page.last()
-                .map(|(key, _)| encode_group_cursor(key.as_deref().unwrap_or("")))
+                .map(|(key, _)| encode_group_cursor(key.as_deref()))
         } else {
             None
         };
@@ -553,13 +552,28 @@ fn projection_row(row: &BaseItemRow, fields: &[String]) -> Map<String, Value> {
     map
 }
 
-fn encode_group_cursor(key: &str) -> String {
-    hex::encode(key.as_bytes())
+fn encode_group_cursor(key: Option<&str>) -> String {
+    match key {
+        None => hex::encode(b"0"),
+        Some(value) => {
+            let mut raw = Vec::with_capacity(1 + value.len());
+            raw.push(b'1');
+            raw.extend_from_slice(value.as_bytes());
+            hex::encode(raw)
+        }
+    }
 }
 
-fn decode_group_cursor(raw: &str) -> Result<String> {
+fn decode_group_cursor(raw: &str) -> Result<Option<String>> {
     let bytes = hex::decode(raw).map_err(|_| invalid("cursor"))?;
-    String::from_utf8(bytes).map_err(|_| invalid("cursor"))
+    let (tag, rest) = bytes.split_first().ok_or_else(|| invalid("cursor"))?;
+    match tag {
+        b'0' if rest.is_empty() => Ok(None),
+        b'1' => String::from_utf8(rest.to_vec())
+            .map(Some)
+            .map_err(|_| invalid("cursor")),
+        _ => Err(invalid("cursor")),
+    }
 }
 
 #[cfg(test)]
@@ -578,6 +592,21 @@ mod tests {
         assert!(parse_base_fields(Some("password")).is_err());
         assert!(validate_base_group_by(Some("team")).unwrap().is_some());
         assert!(validate_base_group_by(Some("secret")).is_err());
+    }
+
+    #[test]
+    fn group_cursor_encodes_unassigned_as_non_empty() {
+        let none_cursor = encode_group_cursor(None);
+        assert!(!none_cursor.is_empty());
+        assert_eq!(decode_group_cursor(&none_cursor).unwrap(), None);
+
+        let some_cursor = encode_group_cursor(Some("user-1"));
+        assert!(!some_cursor.is_empty());
+        assert_eq!(
+            decode_group_cursor(&some_cursor).unwrap(),
+            Some("user-1".to_owned())
+        );
+        assert!(decode_group_cursor("").is_err());
     }
 
     #[test]

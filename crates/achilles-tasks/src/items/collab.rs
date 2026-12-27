@@ -176,7 +176,7 @@ pub async fn create_comment(
 
     let mention_ids = crate::items::mentions::validate_comment_mentions(
         &mut tx,
-        caller.org_id,
+        caller,
         item_id,
         &input.mention_ids,
     )
