@@ -14,6 +14,7 @@ import { ProjectScopeMenu } from '../../../../components/layout/ProjectScopeMenu
 import { TooltipProvider } from '../../../../components/ui/tooltip';
 import { Providers } from '../../connectedWork/__tests__/harness';
 import { TasksModule } from '../../TasksModule';
+import { openNotificationTarget } from '../../../../lib/notifications/targetNav';
 import { TasksSidebarSection } from '../../TasksSidebarSection';
 import { WorkShell } from '../WorkShell';
 import type { WorkTeamPageProps } from '../WorkTeamSlot';
@@ -505,4 +506,45 @@ describe('Work permissions and focus filtering', () => {
     expect(app.activeProjectScope).toBe(secondProject.id);
     expect(screen.getByText(`Full detail · Focus remains ${secondProject.name}`)).toBeTruthy();
   }, 30000);
+
+  it('opens a work_item notification in WorkShell and shows an unavailable panel when inaccessible', async () => {
+    window.history.replaceState(null, '', '/tasks?view=all');
+    render(
+      <AccessProvider config={{ mode: 'demo', hybrid: false }} capabilities={['contacts']}>
+        <AchillesProvider dataSource={seedWorkspaceDataSource}>
+          <TooltipProvider>
+            <Probe />
+            <WorkShell />
+          </TooltipProvider>
+        </AchillesProvider>
+      </AccessProvider>,
+    );
+    await waitFor(() => expect(app.tasks.length).toBeGreaterThan(0));
+    const visible = visibleWorkItems(app.currentUser, app.tasks, app.projects, app.teams)[0]!;
+
+    act(() => {
+      openNotificationTarget(
+        {
+          kind: 'work_assigned',
+          isRestricted: false,
+          target: { type: 'work_item', id: visible.id, parentId: null },
+        },
+        () => {},
+      );
+    });
+    expect(await screen.findByDisplayValue(visible.title)).toBeTruthy();
+
+    act(() => {
+      openNotificationTarget(
+        {
+          kind: 'work_comment',
+          isRestricted: false,
+          target: { type: 'work_item', id: 'missing-work-item-id', parentId: null },
+        },
+        () => {},
+      );
+    });
+    expect(await screen.findByRole('heading', { name: 'Work item unavailable' })).toBeTruthy();
+    expect(screen.getByText(/no longer accessible/i)).toBeTruthy();
+  }, 20000);
 });
