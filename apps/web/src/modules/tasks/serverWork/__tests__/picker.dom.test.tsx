@@ -7,13 +7,20 @@ import { API_ONLY, scriptedRuntime } from '../../../../auth/__tests__/fakeServer
 import { ProjectScopeMenu } from '../../../../components/layout/ProjectScopeMenu';
 import { TooltipProvider } from '../../../../components/ui/tooltip';
 import { seedWorkspaceDataSource } from '../../../../demo/seedDataSource';
-import { AchillesProvider } from '../../../../store/AchillesContext';
+import { AchillesProvider, useAchilles } from '../../../../store/AchillesContext';
 import { resetAllStores } from '../../../../store/resetRegistry';
 import { useServerNavigation } from '../navigation';
 import { TasksSidebarSection } from '../../TasksSidebarSection';
 
 function Focus() {
-  return <output data-testid="focus">{useServerNavigation().focusKey ?? 'all'}</output>;
+  const { focusKey } = useServerNavigation();
+  const { activeProjectScope } = useAchilles();
+  return (
+    <>
+      <output data-testid="focus">{focusKey ?? 'all'}</output>
+      <output data-testid="scope">{activeProjectScope ?? 'none'}</output>
+    </>
+  );
 }
 
 afterEach(() => resetAllStores());
@@ -82,4 +89,84 @@ it('creates a product or project from the picker on the server', async () => {
   fireEvent.click(within(dialog).getByRole('button', { name: 'Create product' }));
   await waitFor(() => expect(window.location.search).toContain('product=p1'));
   expect(calls.map(call => call.key)).toContain('POST /v1/products');
+}, 20000);
+
+it('syncs activeProjectScope, keeps menu titles truthful and opens server project settings for managers', async () => {
+  window.history.replaceState(null, '', '/tasks?view=all');
+  const snap = seedWorkspaceDataSource.loadInitialSnapshot();
+  const matched = snap.projects.find((p) => p.status !== 'archived')!;
+  const me = snap.users.find((u) => u.id === snap.defaultUserId)!;
+  const empty = () => Response.json({ data: [], nextCursor: null });
+  const { runtime } = scriptedRuntime({
+    'GET /v1/products': () => Response.json({ data: [{ id: 'prod-1', name: 'Core Suite', isArchived: false }], nextCursor: null }),
+    'GET /v1/projects': () => Response.json({
+      data: [
+        {
+          id: matched.id,
+          name: matched.name,
+          key: matched.key,
+          color: matched.color,
+          visibility: 'company',
+          state: 'active',
+          leadId: me.id,
+          memberIds: [me.id],
+        },
+        {
+          id: 'srv-only-proj',
+          name: 'Server Only',
+          key: 'SRV',
+          color: '#2563eb',
+          visibility: 'private',
+          state: 'active',
+          leadId: 'other-lead',
+          memberIds: [],
+        },
+      ],
+      nextCursor: null,
+    }),
+    'GET /v1/work-teams?mine=true': empty,
+  }, { migrated: ['tasks', 'approvals'] });
+  runtime.setCapabilities(['tasks', 'approvals']);
+  render(<RuntimeProvider runtime={runtime}>
+    <AccessProvider config={API_ONLY} capabilities={['tasks', 'approvals']} migrated={['tasks', 'approvals']}>
+      <AchillesProvider dataSource={seedWorkspaceDataSource}>
+        <TooltipProvider><ProjectScopeMenu /><Focus /></TooltipProvider>
+      </AchillesProvider>
+    </AccessProvider>
+  </RuntimeProvider>);
+
+  const trigger = screen.getByRole('button', { name: 'All products & projects' });
+  expect(trigger.getAttribute('title')).toBe('Filter Work by product or project');
+
+  fireEvent.click(trigger);
+  fireEvent.click(await screen.findByRole('button', { name: `Focus on ${matched.name}` }));
+  await waitFor(() => expect(screen.getByTestId('focus').textContent).toBe(`project:${matched.id}`));
+  expect(screen.getByTestId('scope').textContent).toBe(matched.id);
+  expect(screen.getByRole('button', { name: matched.name }).getAttribute('title')).toBe(
+    `Focused on ${matched.name} (filters Work) — click to switch`,
+  );
+
+  // Switching to a product clears activeProjectScope so the earlier project never keeps filtering.
+  fireEvent.click(screen.getByRole('button', { name: matched.name }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Focus on Core Suite' }));
+  await waitFor(() => expect(screen.getByTestId('focus').textContent).toBe('product:prod-1'));
+  expect(screen.getByTestId('scope').textContent).toBe('none');
+  expect(screen.getByRole('button', { name: 'Core Suite' }).getAttribute('title')).not.toMatch(/Workspace|Copilot|Search/);
+
+  // Re-scope to matched, then switch to server-only project: clears stale activeProjectScope.
+  fireEvent.click(screen.getByRole('button', { name: 'Core Suite' }));
+  fireEvent.click(await screen.findByRole('button', { name: `Focus on ${matched.name}` }));
+  await waitFor(() => expect(screen.getByTestId('scope').textContent).toBe(matched.id));
+  fireEvent.click(screen.getByRole('button', { name: matched.name }));
+  expect(await screen.findByRole('button', { name: `Edit ${matched.name}` })).toBeTruthy();
+  expectAbsent(screen.queryByRole('button', { name: 'Edit Server Only' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Focus on Server Only' }));
+  await waitFor(() => expect(screen.getByTestId('focus').textContent).toBe('project:srv-only-proj'));
+  expect(screen.getByTestId('scope').textContent).toBe('none');
+
+  // Edit project navigates to the server project settings tab.
+  fireEvent.click(screen.getByRole('button', { name: 'Server Only' }));
+  fireEvent.click(await screen.findByRole('button', { name: `Edit ${matched.name}` }));
+  await waitFor(() => expect(window.location.search).toContain(`project=${matched.id}`));
+  expect(window.location.search).toContain('tab=settings');
 }, 20000);

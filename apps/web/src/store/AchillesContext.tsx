@@ -1574,21 +1574,23 @@ export const AchillesProvider: React.FC<{
         return;
       }
 
+      const cleanedKey = patch.key
+        ? patch.key.replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 5) || existing.key
+        : existing.key;
+      const updatedProject: TaskProject = {
+        ...existing,
+        ...patch,
+        key: cleanedKey,
+      };
+
       setProjects((prev) =>
-        prev.map((p) => {
-          if (p.id !== projectId) return p;
-          const cleanedKey = patch.key
-            ? patch.key.replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 5) || p.key
-            : p.key;
-          return {
-            ...p,
-            ...patch,
-            key: cleanedKey,
-          };
-        })
+        prev.map((p) => (p.id === projectId ? updatedProject : p))
       );
 
-      if (patch.status === 'archived' && activeProjectScope === projectId) {
+      if (
+        activeProjectScope === projectId &&
+        (updatedProject.status === 'archived' || !canViewProject(currentUser, updatedProject, teams))
+      ) {
         setActiveProjectScope(null);
       }
 
