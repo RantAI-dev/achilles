@@ -1,11 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Layers, Lock } from 'lucide-react';
-import { useOrgCalendarSettings } from '../../../api/queries/useCalendar';
 import { Button } from '../../../components/ui/button';
 import { useIsPhone } from '../../../lib/phone';
 import { useAchilles } from '../../../store/AchillesContext';
-import type { SelectOption } from '../../../components/ui/select';
-import type { TaskItem } from '../../../types/achilles';
 import { WorkHub } from '../connectedWork';
 import { PortfolioSurface, ProjectSurface } from '../deliveryWork';
 import { ProductSurface, useProductMembership } from '../productWork';
@@ -13,7 +10,6 @@ import { useEnsureAllProducts } from '../productWork/ui/hooks';
 import { useProductWorkStore } from '../productWork/store';
 import { AllWork } from '../registryWork';
 import { CreateWorkDialog } from '../registryWork/CreateWorkDialog';
-import { TaskDetailPanel } from '../TaskDetailPanel';
 import { usePhoneTaskPage } from '../usePhoneTaskPage';
 import type { WorkDestination, WorkSurface } from '../workSurface';
 import type { ContextKey } from '../workTeams/contract';
@@ -35,8 +31,10 @@ import { useWorkSurface } from './useWorkSurface';
 import { WorkItemInspector, visibleSelectedItem } from './WorkItemInspector';
 import { WorkTeamSlot, type WorkTeamPageRenderer } from './WorkTeamSlot';
 import {
+  clearPendingWorkItem,
   defaultWorkState,
   stateFromLocation,
+  usePendingWorkItem,
   useWorkNavigation,
   useWorkScope,
   writeWorkNav,
@@ -71,13 +69,9 @@ export const WorkShell: React.FC<WorkShellProps> = ({ renderTeamPage }) => {
   const app = useAchilles();
   const teams = useWorkTeams();
   const nav = useWorkNavigation();
+  const pendingItem = usePendingWorkItem();
   const scope = useWorkScope();
   const isPhone = useIsPhone();
-  const calSettings = useOrgCalendarSettings();
-  const holidayByDate = useMemo(
-    () => new Map(calSettings.holidays.map((h) => [h.date, h] as const)),
-    [calSettings.holidays],
-  );
 
   const initial = useMemo(() => {
     const base = nav.stored ? nav.state : defaultWorkState(app.taskScope, app.tasksFilter, app.activeProjectId);
@@ -153,6 +147,17 @@ export const WorkShell: React.FC<WorkShellProps> = ({ renderTeamPage }) => {
     if (app.selectedTaskId) app.setSelectedTaskId(null);
     if (teams.page) teams.navigate(null);
   }, [scope]); // Only a real scope change resets Work.
+
+  // Notification target navigation (`work_item`): open the item or show the unavailable panel.
+  useEffect(() => {
+    if (!pendingItem) return;
+    clearPendingWorkItem(pendingItem.seq);
+    if (teams.page) teams.navigate(null);
+    const cur = stateRef.current;
+    const view = cur.view.kind === 'legacy' && cur.view.scope === 'triage' ? { kind: 'all' as const } : cur.view;
+    writeState({ view, itemId: pendingItem.id }, { url: true, push: true });
+    app.setSelectedTaskId(pendingItem.id);
+  }, [pendingItem, teams, writeState, app.setSelectedTaskId]);
 
   // App selectedTaskId is shared with Home, Chat, Calendar, Requests and legacy deep links.
   const prevStateItem = useRef<string | null | undefined>(undefined);
@@ -345,8 +350,13 @@ export const WorkShell: React.FC<WorkShellProps> = ({ renderTeamPage }) => {
   const selected = visibleSelectedItem(surface, state.itemId);
   const triageView = state.view.kind === 'legacy' && state.view.scope === 'triage';
   const inspectorOpen = !!state.itemId && !triageView;
-  const phoneLegacyMy = isPhone && state.view.kind === 'my' && inspectorOpen && !!selected;
   const phoneDetailOpen = isPhone && inspectorOpen;
+  const phoneBackLabel =
+    state.view.kind === 'my'
+      ? state.view.bucket === 'all'
+        ? 'All'
+        : state.view.bucket[0].toUpperCase() + state.view.bucket.slice(1)
+      : 'Work';
   const pageRoot = usePhoneTaskPage(phoneDetailOpen, closeItem);
 
   const focus = teams.focus;
@@ -459,36 +469,13 @@ export const WorkShell: React.FC<WorkShellProps> = ({ renderTeamPage }) => {
     }
   };
 
-  const legacyTaskSprints = useMemo(() => {
-    if (!selected?.projectId) return [];
-    return app.sprints.filter((sprint) => sprint.projectId === selected.projectId && sprint.status !== 'completed');
-  }, [app.sprints, selected?.projectId]);
-  const legacyTaskEpics = useMemo(() => {
-    if (!selected?.projectId) return [];
-    return surface.items.filter(
-      (task) =>
-        task.projectId === selected.projectId && task.issueType === 'epic' && task.id !== selected.id,
-    );
-  }, [surface.items, selected?.projectId, selected?.id]);
-  const tasksByKey = useMemo(() => {
-    const map = new Map<string, TaskItem>();
-    for (const task of surface.items) if (task.key) map.set(task.key, task);
-    return map;
-  }, [surface.items]);
-  const assigneeOptions: SelectOption[] = app.users.map((user) => ({ value: user.id, label: user.name }));
-  const projectOptions: SelectOption[] = [
-    { value: '__none__', label: 'Personal (No project)' },
-    ...surface.projects
-      .filter((project) => project.status !== 'archived')
-      .map((project) => ({ value: project.id, label: `${project.key} · ${project.name}` })),
-  ];
-
   return (
     <div {...pageRoot} className="h-full flex flex-col bg-background overflow-hidden outline-none">
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
         <div className={`flex min-w-0 flex-1 flex-col overflow-hidden${inspectorOpen ? ' max-xl:hidden' : ''}`}>{renderMain()}</div>
-        {inspectorOpen && !isPhone && !phoneLegacyMy && (
+        {inspectorOpen && !isPhone && (
           <WorkItemInspector
+            key={state.itemId ?? 'missing'}
             {...surface}
             item={selected}
             itemId={state.itemId}
@@ -497,46 +484,15 @@ export const WorkShell: React.FC<WorkShellProps> = ({ renderTeamPage }) => {
         )}
       </div>
 
-      {isPhone && inspectorOpen && !phoneLegacyMy && (
+      {isPhone && inspectorOpen && (
         <WorkItemInspector
+          key={state.itemId ?? 'missing'}
           {...surface}
           item={selected}
           itemId={state.itemId}
           onClose={closeItem}
           phone
-        />
-      )}
-
-      {phoneLegacyMy && selected && (
-        <TaskDetailPanel
-          key={selected.id}
-          task={selected}
-          onClose={closeItem}
-          onOpenTask={(id) => {
-            app.setSelectedTaskId(id);
-          }}
-          tasksByKey={tasksByKey}
-          assigneeOptions={assigneeOptions}
-          projectOptions={projectOptions}
-          sprints={legacyTaskSprints}
-          epics={legacyTaskEpics}
-          sprintEndDate={
-            selected.projectId
-              ? app.sprints.find((sprint) => sprint.id === selected.sprintId)?.endDate ??
-                app.sprints.find((sprint) => sprint.projectId === selected.projectId && sprint.status === 'active')?.endDate
-              : undefined
-          }
-          weekStartsOn={calSettings.weekStartsOn}
-          workingDays={calSettings.workingDays}
-          holidayByDate={holidayByDate}
-          phone={{
-            back:
-              state.view.kind === 'my'
-                ? state.view.bucket === 'all'
-                  ? 'All'
-                  : state.view.bucket[0].toUpperCase() + state.view.bucket.slice(1)
-                : 'Work',
-          }}
+          backLabel={phoneBackLabel}
         />
       )}
 

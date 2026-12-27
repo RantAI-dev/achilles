@@ -1,38 +1,91 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUp } from 'lucide-react';
+import { MarkdownView } from '../../../components/markdown/MarkdownView';
+import type { MarkdownMention } from '../../../components/markdown/types';
+import { activeMentionIds } from '../../../components/mentions/mentionAt';
+import { SharedMentionTextarea } from '../../../components/mentions/MentionTextarea';
 import { UserAvatar } from '../../../components/ui/UserAvatar';
-import type { TaskItem, UserProfile } from '../../../types/achilles';
-import { isEnterToSend } from '../../../lib/enterToSend';
+import type { TaskItem, TaskProject, Team, UserProfile } from '../../../types/achilles';
 import { Section } from '../taskDetailParts';
-import { useTaskDraft } from '../taskDrafts';
+import { useCommentDraft } from '../taskDrafts';
+import { demoWorkMentionCandidates, getDemoCommentMentions } from './demoMentionCandidates';
 
 export interface InspectorActivityProps {
   item: TaskItem;
+  currentUser: UserProfile;
+  users: readonly UserProfile[];
+  projects: readonly TaskProject[];
+  teams: readonly Team[];
   getUser: (id: string) => UserProfile;
   readOnly: boolean;
-  onComment: (content: string) => void;
+  /** Returns false when posting failed, keeping the typed text and mentions intact. */
+  onComment: (content: string, mentionIds: string[]) => boolean;
 }
 
-export const InspectorActivity: React.FC<InspectorActivityProps> = ({ item, getUser, readOnly, onComment }) => {
-  const [comment, setComment] = useTaskDraft(item.id, 'comment');
+export const InspectorActivity: React.FC<InspectorActivityProps> = ({
+  item,
+  currentUser,
+  users,
+  projects,
+  teams,
+  getUser,
+  readOnly,
+  onComment,
+}) => {
+  const [draft, setDraft, clearDraft] = useCommentDraft(item.id);
+  const { text: comment, mentions: pickedMentions } = draft;
+  const [mentionQuery, setMentionQuery] = useState<string | null>(null);
+  const [error, setError] = useState('');
   const commentCount = item.comments?.length ?? 0;
-  const postedFrom = useRef<number | null>(null);
   const announcer = useRef<HTMLParagraphElement>(null);
+  const submittingRef = useRef(false);
 
   useEffect(() => {
-    if (postedFrom.current === null || commentCount <= postedFrom.current) return;
-    postedFrom.current = null;
-    setComment('');
-    if (announcer.current) announcer.current.textContent = `Comment posted. ${commentCount} in all.`;
-  }, [commentCount, setComment]);
+    setMentionQuery(null);
+    setError('');
+    submittingRef.current = false;
+  }, [item.id]);
+
+  // Release the double-submit guard once React commits the cleared draft.
+  useLayoutEffect(() => {
+    if (!comment) submittingRef.current = false;
+  }, [comment]);
+
+  const candidates = useMemo(
+    () => demoWorkMentionCandidates(item, currentUser, users, projects, teams, mentionQuery),
+    [item, currentUser, users, projects, teams, mentionQuery],
+  );
 
   const submit = (event: React.FormEvent) => {
     event.preventDefault();
+    if (submittingRef.current) return;
     const trimmed = comment.trim();
     if (!trimmed || readOnly) return;
-    postedFrom.current = commentCount;
-    onComment(trimmed);
+    if (trimmed.length > 10_000) {
+      setError('Keep comments under 10,000 characters.');
+      return;
+    }
+    submittingRef.current = true;
+    const mentionIds = activeMentionIds(trimmed, pickedMentions);
+    const ok = onComment(trimmed, mentionIds);
+    if (!ok) {
+      submittingRef.current = false;
+      setError('Could not post comment. Your text was kept.');
+      return;
+    }
+    setError('');
+    clearDraft();
+    setMentionQuery(null);
+    if (announcer.current) announcer.current.textContent = `Comment posted. ${commentCount + 1} in all.`;
   };
+
+  const mentionsFor = (commentId: string): MarkdownMention[] =>
+    getDemoCommentMentions(commentId)
+      .map((id) => {
+        const person = users.find((u) => u.id === id);
+        return person ? { id: person.id, name: person.name } : null;
+      })
+      .filter((entry): entry is MarkdownMention => entry !== null);
 
   return (
     <>
@@ -67,27 +120,52 @@ export const InspectorActivity: React.FC<InspectorActivityProps> = ({ item, getU
                     <span className="truncate text-[13px] font-medium text-foreground">{author.name}</span>
                     <span className="shrink-0 text-xs tabular-nums text-fg-3">{entry.timestamp}</span>
                   </div>
-                  <p className="mt-0.5 wrap-anywhere text-sm leading-relaxed text-fg-2">{entry.content}</p>
+                  <MarkdownView
+                    source={entry.content}
+                    mentions={mentionsFor(entry.id)}
+                    className="mt-0.5 text-fg-2"
+                  />
                 </div>
               </li>
             );
           })}
         </ol>
-        <form onSubmit={submit} className="mt-3 flex items-end gap-2 rounded-lg p-2 shadow-[inset_0_0_0_1px_var(--border)] focus-within:shadow-[inset_0_0_0_1px_var(--ring)]">
-          <textarea
+        {error && (
+          <p role="alert" className="cal-tone-red mt-2 rounded-md bg-[var(--ce-bg)] px-2.5 py-2 text-xs text-[var(--ce-text)]">
+            {error}
+          </p>
+        )}
+        <form
+          onSubmit={submit}
+          className="relative mt-3 flex items-end gap-2 rounded-lg p-2 shadow-[inset_0_0_0_1px_var(--border)] focus-within:shadow-[inset_0_0_0_1px_var(--ring)]"
+        >
+          <SharedMentionTextarea
             value={comment}
             disabled={readOnly}
-            onChange={(event) => setComment(event.target.value)}
+            people={candidates}
+            loading={false}
+            onQueryChange={setMentionQuery}
+            onText={(next, picked) => {
+              setDraft((prev) => ({
+                text: next,
+                mentions: picked
+                  ? [...prev.mentions.filter((p) => p.id !== picked.id), picked]
+                  : prev.mentions,
+              }));
+              setError('');
+            }}
             onKeyDown={(event) => {
-              if (isEnterToSend(event)) {
+              if (event.repeat || event.nativeEvent.isComposing || event.keyCode === 229) return;
+              if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
                 event.preventDefault();
                 event.currentTarget.form?.requestSubmit();
               }
             }}
             rows={1}
-            placeholder="Write a comment…"
+            placeholder="Write a comment… Use @ to mention"
             aria-label="Comment"
-            className="min-h-8 min-w-0 flex-1 resize-none bg-transparent px-1 py-1 text-sm text-foreground placeholder:text-fg-3 focus:outline-none disabled:opacity-50"
+            listClassName="absolute bottom-full left-0 z-30 mb-1"
+            className="my-auto max-h-48 min-w-0 flex-1 resize-none bg-transparent px-1 py-1 text-base leading-6 text-foreground placeholder:text-fg-3 focus:outline-none disabled:opacity-50 md:py-1.5 md:text-sm md:leading-5"
           />
           <button
             type="submit"

@@ -37,7 +37,7 @@ const OUTCOME_TONE: Record<string, Tone> = {
 };
 
 export function InsightsTab({ product, open }: { product: WorkProduct; open: ServerNavigation['open'] }) {
-  const { currentUser, users, isGuest, isAdmin } = useDirectoryIdentity();
+  const { currentUser, users, teams, isGuest, isAdmin } = useDirectoryIdentity();
   const { catalog, invalidate } = useCatalogApi();
   const canWrite = !isGuest && !product.isArchived;
   const featuresQuery = useFeaturesQuery(product.id, false);
@@ -119,16 +119,67 @@ export function InsightsTab({ product, open }: { product: WorkProduct; open: Ser
     [metrics, featureIds, projectIds, keyResultIds],
   );
 
+  const featuresById = useMemo(() => new Map(features.map((feature) => [feature.id, feature])), [features]);
+  const projectsById = useMemo(
+    () => new Map(projectEntries.map(({ project }) => [project.id, project])),
+    [projectEntries],
+  );
+  const keyResultTargets = useMemo(() => {
+    const map = new Map<string, { goal: GoalDetail; kr: GoalDetail['keyResults'][number] }>();
+    for (const goal of goalsAll) {
+      for (const kr of goal.keyResults) map.set(kr.id, { goal, kr });
+    }
+    return map;
+  }, [goalsAll]);
+
   const targets: MetricTargets = useMemo(
     () => ({
       features: features.map((feature) => ({ id: feature.id, name: feature.name })),
       projects: projectOptions,
-      keyResults: visibleGoals.flatMap((goal) =>
-        goal.keyResults.map((kr) => ({ id: kr.id, name: `${goal.title} · ${kr.title}` })),
-      ),
+      keyResults: visibleGoals
+        .filter((goal) => goal.status !== 'closed' && (isAdmin || goal.ownerId === currentUser.id))
+        .flatMap((goal) =>
+          goal.keyResults.map((kr) => ({ id: kr.id, name: `${goal.title} · ${kr.title}` })),
+        ),
     }),
-    [features, projectOptions, visibleGoals],
+    [features, projectOptions, visibleGoals, isAdmin, currentUser.id],
   );
+
+  const canRecordMetric = (metric: MetricDetail): boolean => {
+    if (isGuest) return false;
+    if (metric.keyResultId) {
+      const target = keyResultTargets.get(metric.keyResultId);
+      if (!target || target.goal.status === 'closed') return false;
+      return (
+        isAdmin ||
+        metric.ownerId === currentUser.id ||
+        target.kr.ownerId === currentUser.id ||
+        target.goal.ownerId === currentUser.id
+      );
+    }
+    if (metric.featureId) {
+      if (product.isArchived) return false;
+      const feature = featuresById.get(metric.featureId);
+      return (
+        isAdmin ||
+        metric.ownerId === currentUser.id ||
+        feature?.ownerId === currentUser.id ||
+        product.ownerId === currentUser.id
+      );
+    }
+    if (metric.projectId) {
+      const project = projectsById.get(metric.projectId);
+      if (!project || project.state === 'archived') return false;
+      const isTeamLead =
+        project.visibility !== 'private' &&
+        Boolean(
+          project.ownerTeamId &&
+            teams.some((team) => team.id === project.ownerTeamId && team.leadId === currentUser.id),
+        );
+      return isAdmin || metric.ownerId === currentUser.id || project.leadId === currentUser.id || isTeamLead;
+    }
+    return false;
+  };
   const hasMetricTargets =
     targets.features.length > 0 || targets.projects.length > 0 || targets.keyResults.length > 0;
   const metricsLoading =
@@ -362,6 +413,7 @@ export function InsightsTab({ product, open }: { product: WorkProduct; open: Ser
                 metric={metric}
                 resourceLabel={resourceLabel(metric)}
                 canWrite={canWrite}
+                canRecord={canRecordMetric(metric)}
                 users={users}
                 followUp={followUps[metric.id]}
                 onLog={(value) => setObservationTarget({ metric: value, correcting: false })}

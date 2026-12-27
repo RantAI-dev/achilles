@@ -33,6 +33,7 @@ export interface BacklinkQuery extends PageQuery {
   resourceId: string;
   partType?: string | null;
   partId?: string | null;
+  includeParts?: boolean;
 }
 
 export interface BaseWorkItemsQuery extends PageQuery {
@@ -129,6 +130,9 @@ function backlinkQuery(query: BacklinkQuery): string {
   append(params, 'resourceId', query.resourceId);
   append(params, 'partType', query.partType);
   append(params, 'partId', query.partId);
+  if (query.includeParts !== undefined) {
+    append(params, 'includeParts', query.includeParts ? 'true' : 'false');
+  }
   append(params, 'limit', query.limit);
   append(params, 'cursor', query.cursor);
   return `?${params.toString()}`;

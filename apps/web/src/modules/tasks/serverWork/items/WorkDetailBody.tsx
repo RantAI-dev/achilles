@@ -36,9 +36,11 @@ export interface WorkDetailBodyProps {
   renderResources?: (item: WorkItemDetail, people?: readonly PersonOption[]) => React.ReactNode;
   hasMoreProjects: boolean;
   loadingMoreProjects: boolean;
+  projectsLoadMoreError?: unknown;
   onLoadMoreProjects: () => void;
   hasMoreProducts: boolean;
   loadingMoreProducts: boolean;
+  productsLoadMoreError?: unknown;
   onLoadMoreProducts: () => void;
 }
 
@@ -68,9 +70,11 @@ export const WorkDetailBody: React.FC<WorkDetailBodyProps> = ({
   renderResources,
   hasMoreProjects,
   loadingMoreProjects,
+  projectsLoadMoreError,
   onLoadMoreProjects,
   hasMoreProducts,
   loadingMoreProducts,
+  productsLoadMoreError,
   onLoadMoreProducts,
 }) => {
   const api = useWorkApi();
@@ -168,6 +172,7 @@ export const WorkDetailBody: React.FC<WorkDetailBodyProps> = ({
           products={products}
           hasMoreProducts={hasMoreProducts}
           loadingMoreProducts={loadingMoreProducts}
+          productsLoadMoreError={productsLoadMoreError}
           onLoadMoreProducts={onLoadMoreProducts}
         />
         <WorkStructure
@@ -233,6 +238,7 @@ export const WorkDetailBody: React.FC<WorkDetailBodyProps> = ({
         teams={teams}
         hasMoreProjects={hasMoreProjects}
         loadingMoreProjects={loadingMoreProjects}
+        projectsLoadMoreError={projectsLoadMoreError}
         onLoadMoreProjects={onLoadMoreProjects}
         pending={moveMutation.isPending}
         error={moveError}
@@ -251,9 +257,11 @@ export const WorkDetailBody: React.FC<WorkDetailBodyProps> = ({
         items={items}
         hasMoreProjects={hasMoreProjects}
         loadingMoreProjects={loadingMoreProjects}
+        projectsLoadMoreError={projectsLoadMoreError}
         onLoadMoreProjects={onLoadMoreProjects}
         hasMoreProducts={hasMoreProducts}
         loadingMoreProducts={loadingMoreProducts}
+        productsLoadMoreError={productsLoadMoreError}
         onLoadMoreProducts={onLoadMoreProducts}
         onCreated={(child) => {
           setAnnouncement(`Child work ${child.key} created.`);

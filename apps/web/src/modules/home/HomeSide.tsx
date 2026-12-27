@@ -2,6 +2,7 @@ import React from 'react';
 import { CalendarDays, CircleCheck, Lock } from 'lucide-react';
 import { cn } from '../../lib/cn';
 import { CompleteCheck } from '../../components/ui/CompleteCheck';
+import { LoadMoreFooter } from '../../components/ui/LoadMoreFooter';
 import { formatTaskDueDate, isTaskDueToday, isTaskOverdue } from '../../lib/taskDates';
 import { HomeCard, HomeLink, ROW_BASE } from './homeUi';
 import type { ScheduleEvent } from './useHomeSchedule';
@@ -20,6 +21,7 @@ interface DueSoonProps {
   hasNextPage: boolean;
   onLoadMore: () => void;
   loadingMore: boolean;
+  nextPageError?: unknown;
   focusActive: boolean;
   focusName: string | null;
   onClearFocus: () => void;
@@ -37,6 +39,7 @@ export const HomeDueSoon: React.FC<DueSoonProps> = ({
   hasNextPage,
   onLoadMore,
   loadingMore,
+  nextPageError,
   focusActive,
   focusName,
   onClearFocus,
@@ -122,18 +125,13 @@ export const HomeDueSoon: React.FC<DueSoonProps> = ({
             </div>
           );
         })}
-        {hasNextPage ? (
-          <div className="pt-1">
-            <button
-              type="button"
-              onClick={onLoadMore}
-              disabled={loadingMore}
-              className="h-7 rounded-md px-2 text-xs font-medium text-fg-2 outline-none hover:bg-hover hover:text-foreground disabled:opacity-60 focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              {loadingMore ? 'Loading…' : 'Load more'}
-            </button>
-          </div>
-        ) : null}
+        <LoadMoreFooter
+          hasNextPage={hasNextPage}
+          loadingMore={loadingMore}
+          error={nextPageError}
+          errorMessage="Couldn’t load more work."
+          onLoadMore={onLoadMore}
+        />
       </>
     )}
   </HomeCard>

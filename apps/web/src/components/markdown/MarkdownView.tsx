@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useContext, useMemo } from 'react';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { cn } from '../../lib/cn';
@@ -6,9 +6,12 @@ import { Checkbox } from '../ui/checkbox';
 import { MARKDOWN_PROSE_STYLES } from './editorStyles';
 import { MermaidBlock } from './MermaidBlock';
 import { createRemarkMentions, remarkSoftBreaks, remarkUnwrapEscapedAutolinks } from './remarkPlugins';
+import { unpackTaskListItem } from './taskListItem';
 import type { MarkdownViewProps } from './types';
-import { isAllowedLinkUrl } from './urlPolicy';
+import { isAllowedLinkUrl, isInAppLinkUrl } from './urlPolicy';
 import { ViewerImage } from './ViewerImage';
+
+const InsideLinkContext = React.createContext(false);
 
 function extractPlainText(node: React.ReactNode): string {
   if (typeof node === 'string' || typeof node === 'number') return String(node);
@@ -17,49 +20,6 @@ function extractPlainText(node: React.ReactNode): string {
     return extractPlainText(node.props.children);
   }
   return '';
-}
-
-function stripCheckboxFromTaskItem(
-  children: React.ReactNode,
-  paragraphComponent: unknown,
-): { checked: boolean; rest: React.ReactNode[] } | null {
-  const list = React.Children.toArray(children);
-  const stripFromList = (nodes: React.ReactNode[]) => {
-    const first = nodes[0];
-    if (
-      React.isValidElement<{ type?: string; checked?: boolean; defaultChecked?: boolean }>(first) &&
-      first.type === 'input' &&
-      first.props.type === 'checkbox'
-    ) {
-      const checked = Boolean(first.props.checked ?? first.props.defaultChecked);
-      const rest = nodes.slice(1);
-      if (typeof rest[0] === 'string') {
-        const trimmed = rest[0].replace(/^ /, '');
-        if (trimmed.length === 0) rest.shift();
-        else rest[0] = trimmed;
-      }
-      return { checked, rest };
-    }
-    return null;
-  };
-
-  const direct = stripFromList(list);
-  if (direct) return direct;
-
-  const firstIdx = list.findIndex((item) => !(typeof item === 'string' && item.trim() === ''));
-  const firstEl = firstIdx >= 0 ? list[firstIdx] : null;
-  if (
-    React.isValidElement<{ children?: React.ReactNode }>(firstEl) &&
-    (firstEl.type === 'p' || firstEl.type === paragraphComponent)
-  ) {
-    const nested = stripFromList(React.Children.toArray(firstEl.props.children));
-    if (nested) {
-      const next = [...list];
-      next[firstIdx] = React.createElement('p', { key: firstEl.key ?? 'task-p' }, nested.rest);
-      return { checked: nested.checked, rest: next };
-    }
-  }
-  return null;
 }
 
 export const MarkdownView: React.FC<MarkdownViewProps> = ({
@@ -79,8 +39,9 @@ export const MarkdownView: React.FC<MarkdownViewProps> = ({
 
   const components = useMemo<Components>(() => {
     const ImgRenderer: NonNullable<Components['img']> = ({ src, alt, title }) => {
+      const insideLink = useContext(InsideLinkContext);
       if (!src) return null;
-      return <ViewerImage src={src} alt={alt} title={title} images={images} />;
+      return <ViewerImage src={src} alt={alt} title={title} images={images} lightbox={!insideLink} />;
     };
 
     const ParagraphRenderer: NonNullable<Components['p']> = ({ children }) => {
@@ -105,15 +66,16 @@ export const MarkdownView: React.FC<MarkdownViewProps> = ({
         if (!href || !isAllowedLinkUrl(href)) {
           return <span>{children}</span>;
         }
+        const inApp = isInAppLinkUrl(href);
         return (
           <a
             href={href}
             title={title}
-            target="_blank"
-            rel="noopener noreferrer"
+            target={inApp ? undefined : '_blank'}
+            rel={inApp ? undefined : 'noopener noreferrer'}
             className="text-link underline underline-offset-2"
           >
-            {children}
+            <InsideLinkContext.Provider value={true}>{children}</InsideLinkContext.Provider>
           </a>
         );
       },
@@ -126,7 +88,7 @@ export const MarkdownView: React.FC<MarkdownViewProps> = ({
       },
       li: ({ className: liClass, children }) => {
         if (liClass?.includes('task-list-item')) {
-          const parsed = stripCheckboxFromTaskItem(children, ParagraphRenderer);
+          const parsed = unpackTaskListItem(children, ParagraphRenderer);
           if (parsed) {
             const label = extractPlainText(parsed.rest).trim() || 'Task item';
             return (

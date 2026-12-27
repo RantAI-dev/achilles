@@ -1,11 +1,16 @@
-import React from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { ArrowUpRight } from 'lucide-react';
 import { Button } from '../../../components/ui/button';
-import { cn } from '../../../lib/cn';
+import { isTeamMember } from '../../../lib/permissions';
+import { useAchilles } from '../../../store/AchillesContext';
 import type { TaskItem, TaskProject, TaskSprint, TaskStatus, Team, UserProfile } from '../../../types/achilles';
+import { useGuestCollaboratorIds } from '../../chat/useGuestCollaboratorIds';
 import { Prop, Section } from '../taskDetailParts';
 import { detailAboutClass, detailSideClass, propInputClass, propListClass } from '../workDetail/detailStyles';
+import { MAX_DESCRIPTION_LENGTH, WorkDescriptionField } from '../workDetail/WorkDescriptionField';
 import { textareaClass } from './formStyles';
+import { useDemoWorkImages } from './useDemoWorkImages';
+import { LabelsInput } from './LabelsInput';
 import { PersonChip } from './Visuals';
 import type { CustomWorkType } from './types';
 import {
@@ -68,8 +73,57 @@ export const InspectorFields: React.FC<InspectorFieldsProps> = ({
   workflow,
   children,
 }) => {
+  const { currentUser } = useAchilles();
+  const guestCollaboratorIds = useGuestCollaboratorIds();
+  const isGuest = currentUser.orgRole === 'guest';
+  const visibleUsers = useMemo(
+    () =>
+      guestCollaboratorIds
+        ? users.filter((user) => user.id === currentUser.id || guestCollaboratorIds.has(user.id))
+        : users,
+    [users, currentUser.id, guestCollaboratorIds],
+  );
+  const visibleTeams = useMemo(
+    () => (isGuest ? teams.filter((team) => isTeamMember(currentUser.id, team)) : teams),
+    [teams, isGuest, currentUser.id],
+  );
   const kind = kindOf(item);
   const info = typeInfo(kind, customTypes);
+  const demoImages = useDemoWorkImages();
+  const [editingDescription, setEditingDescription] = useState(false);
+  const [descriptionDraft, setDescriptionDraft] = useState(item.notes ?? '');
+  const [descriptionUploading, setDescriptionUploading] = useState(false);
+  const [descriptionError, setDescriptionError] = useState('');
+
+  useEffect(() => {
+    demoImages.cancelPending();
+    setEditingDescription(false);
+    setDescriptionDraft(item.notes ?? '');
+    setDescriptionUploading(false);
+    setDescriptionError('');
+  }, [item.id, demoImages.cancelPending]);
+
+  useEffect(() => {
+    if (!editingDescription) {
+      setDescriptionDraft(item.notes ?? '');
+    }
+  }, [item.notes, editingDescription]);
+
+  const saveDescription = () => {
+    if (readOnly || descriptionUploading) return;
+    if (descriptionDraft.length > MAX_DESCRIPTION_LENGTH) {
+      setDescriptionError('Keep the description under 20,000 characters.');
+      return;
+    }
+    const ok = patch({ notes: descriptionDraft.trim() ? descriptionDraft : undefined });
+    if (!ok) {
+      setDescriptionError('Could not save description. Your text was kept.');
+      return;
+    }
+    demoImages.commitUsed(descriptionDraft);
+    setDescriptionError('');
+    setEditingDescription(false);
+  };
   const custom = info.custom;
   const customField = custom?.field ?? null;
   const project = item.projectId ? projects.find((p) => p.id === item.projectId) : undefined;
@@ -99,17 +153,35 @@ export const InspectorFields: React.FC<InspectorFieldsProps> = ({
   return (
     <>
       <div className={detailAboutClass}>
-        <Section title="Description">
-          <textarea
-            aria-label="Description"
-            value={item.notes ?? ''}
-            disabled={readOnly}
-            onChange={(event) => patch({ notes: event.target.value || undefined })}
-            placeholder="Add a description…"
-            rows={3}
-            className={cn(textareaClass, 'min-h-12 resize-none field-sizing-content border-transparent bg-transparent px-0 hover:border-transparent focus-visible:ring-0')}
-          />
-        </Section>
+        <WorkDescriptionField
+          itemId={item.id}
+          savedValue={item.notes ?? ''}
+          draftValue={descriptionDraft}
+          editing={editingDescription}
+          readOnly={readOnly}
+          uploading={descriptionUploading}
+          images={demoImages.images}
+          showActions
+          error={descriptionError}
+          onStartEdit={() => {
+            setDescriptionDraft(item.notes ?? '');
+            setDescriptionError('');
+            setEditingDescription(true);
+          }}
+          onChange={(value) => {
+            setDescriptionDraft(value);
+            setDescriptionError('');
+          }}
+          onSave={saveDescription}
+          onCancel={() => {
+            demoImages.cancelPending();
+            setDescriptionDraft(item.notes ?? '');
+            setDescriptionError('');
+            setDescriptionUploading(false);
+            setEditingDescription(false);
+          }}
+          onBusyChange={setDescriptionUploading}
+        />
 
         <Section title="Acceptance criteria">
           <textarea
@@ -194,7 +266,7 @@ export const InspectorFields: React.FC<InspectorFieldsProps> = ({
               </select>
             </Prop>
             <Prop label="Assignee">
-              <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+              <div className="w-full space-y-1.5">
                 <select
                   aria-label="Assignee"
                   value={item.assigneeId ?? ''}
@@ -203,10 +275,10 @@ export const InspectorFields: React.FC<InspectorFieldsProps> = ({
                   className={propInputClass}
                 >
                   <option value="">Unassigned</option>
-                  {item.assigneeId && !users.some((user) => user.id === item.assigneeId) && (
+                  {item.assigneeId && !visibleUsers.some((user) => user.id === item.assigneeId) && (
                     <option value={item.assigneeId}>{item.assigneeId}</option>
                   )}
-                  {users.map((user) => (
+                  {visibleUsers.map((user) => (
                     <option key={user.id} value={user.id}>
                       {user.name}
                     </option>
@@ -234,7 +306,7 @@ export const InspectorFields: React.FC<InspectorFieldsProps> = ({
                 className={propInputClass}
               >
                 <option value="__none__">No team</option>
-                {teams.map((team) => (
+                {visibleTeams.map((team) => (
                   <option key={team.id} value={team.id}>
                     {team.name}
                   </option>
@@ -332,20 +404,11 @@ export const InspectorFields: React.FC<InspectorFieldsProps> = ({
               </Prop>
             )}
             <Prop label="Labels">
-              <input
-                aria-label="Labels"
-                value={(item.labels ?? []).join(', ')}
-                disabled={readOnly}
-                onChange={(event) =>
-                  patch({
-                    labels: event.target.value
-                      .split(',')
-                      .map((label) => label.trim())
-                      .filter(Boolean),
-                  })
-                }
-                placeholder="Comma separated"
-                className={propInputClass}
+              <LabelsInput
+                key={item.id}
+                labels={item.labels}
+                readOnly={readOnly}
+                onCommit={(labels) => patch({ labels })}
               />
             </Prop>
             {item.sourceLabel && (

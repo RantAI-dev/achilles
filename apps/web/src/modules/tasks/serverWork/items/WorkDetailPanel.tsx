@@ -25,9 +25,11 @@ export interface WorkDetailPanelProps {
   renderResources?: (item: WorkItemDetail, people?: readonly PersonOption[]) => React.ReactNode;
   hasMoreProjects: boolean;
   loadingMoreProjects: boolean;
+  projectsLoadMoreError?: unknown;
   onLoadMoreProjects: () => void;
   hasMoreProducts: boolean;
   loadingMoreProducts: boolean;
+  productsLoadMoreError?: unknown;
   onLoadMoreProducts: () => void;
 }
 
@@ -43,9 +45,11 @@ export const WorkDetailPanel: React.FC<WorkDetailPanelProps> = ({
   renderResources,
   hasMoreProjects,
   loadingMoreProjects,
+  projectsLoadMoreError,
   onLoadMoreProjects,
   hasMoreProducts,
   loadingMoreProducts,
+  productsLoadMoreError,
   onLoadMoreProducts,
 }) => {
   const detailQuery = useWorkItemDetail(itemId);
@@ -160,9 +164,11 @@ export const WorkDetailPanel: React.FC<WorkDetailPanelProps> = ({
             renderResources={renderResources}
             hasMoreProjects={hasMoreProjects}
             loadingMoreProjects={loadingMoreProjects}
+            projectsLoadMoreError={projectsLoadMoreError}
             onLoadMoreProjects={onLoadMoreProjects}
             hasMoreProducts={hasMoreProducts}
             loadingMoreProducts={loadingMoreProducts}
+            productsLoadMoreError={productsLoadMoreError}
             onLoadMoreProducts={onLoadMoreProducts}
           />
         </>

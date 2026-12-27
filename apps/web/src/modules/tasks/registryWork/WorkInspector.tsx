@@ -8,8 +8,11 @@ import type { TaskItem, TaskStatus } from '../../../types/achilles';
 import type { ItemSurfaceProps } from '../workSurface';
 import { GrowingText, Section } from '../taskDetailParts';
 import { detailGridClass, detailRestClass } from '../workDetail/detailStyles';
+import { isEditableElement } from '../workDetail/editableFocus';
 import { WorkDrawer } from '../workDetail/WorkDrawer';
 import { CreateWorkDialog } from './CreateWorkDialog';
+import { recordDemoCommentMentions } from './demoMentionCandidates';
+import { useDemoWorkNotifier } from './demoWorkNotify';
 import { InspectorActivity } from './InspectorActivity';
 import { InspectorFields } from './InspectorFields';
 import { InspectorStructure } from './InspectorStructure';
@@ -23,7 +26,7 @@ import {
   stageLabel,
   statusForStage,
 } from './workflow';
-import { ensureItemIncluded, isTaskArchived, parentCycleError, parentOf } from './workRules';
+import { canEditTask, ensureItemIncluded, isTaskArchived, parentCycleError, parentOf } from './workRules';
 import { useWorkPrefs } from './useWorkPrefs';
 
 export type WorkInspectorProps = ItemSurfaceProps & {
@@ -34,6 +37,7 @@ export type WorkInspectorProps = ItemSurfaceProps & {
 export const WorkInspector: React.FC<WorkInspectorProps> = (props) => {
   const { item, projects, items, teams: workTeams, inContext, open, onClose, children } = props;
   const app = useAchilles();
+  const notifier = useDemoWorkNotifier();
   const { state: prefs } = useWorkPrefs();
   const customTypes = prefs.customTypes;
   const allItems = useMemo(() => ensureItemIncluded(item, items), [item, items]);
@@ -42,14 +46,20 @@ export const WorkInspector: React.FC<WorkInspectorProps> = (props) => {
   const projectMissing = !!item.projectId && !project;
   const focusContext = workTeams.focus ? workTeams.contexts.find((context) => context.key === workTeams.focus) : undefined;
   const focusArchived = !!workTeams.focus && !!focusContext?.archived && inContext(item, workTeams.focus);
-  const readOnly = archived || projectMissing || focusArchived;
+  const canEditByRole = canEditTask(item, projects, app.currentUser, app.teams);
+  const canEdit = !archived && !projectMissing && !focusArchived && canEditByRole;
+  // Separate capability matching server detail.rs (`can_edit` and `can_comment`).
+  const canComment = !archived && !projectMissing && !focusArchived && canEditByRole;
+  const readOnly = !canEdit;
   const readOnlyReason = archived
     ? 'Read-only · Archived project'
     : focusArchived
       ? 'Read-only · Archived context'
       : projectMissing
         ? 'This item is unavailable or you do not have permission to change it.'
-        : null;
+        : !canEditByRole
+          ? 'Read-only · You can view this work but cannot change it.'
+          : null;
 
   const [titleDraft, setTitleDraft] = useState(item.title);
   const [error, setError] = useState('');
@@ -66,14 +76,7 @@ export const WorkInspector: React.FC<WorkInspectorProps> = (props) => {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
-      const active = document.activeElement;
-      if (
-        active instanceof HTMLInputElement ||
-        active instanceof HTMLTextAreaElement ||
-        active instanceof HTMLSelectElement
-      ) {
-        return;
-      }
+      if (isEditableElement(document.activeElement)) return;
       if (document.querySelector('[aria-haspopup][aria-expanded="true"], [role="dialog"]')) return;
       onClose();
     };
@@ -103,6 +106,9 @@ export const WorkInspector: React.FC<WorkInspectorProps> = (props) => {
       setError('Could not update this work.');
       return false;
     }
+    if ('assigneeId' in change && change.assigneeId && change.assigneeId !== item.assigneeId) {
+      notifier.notifyAssigned(item, change.assigneeId);
+    }
     setError('');
     return true;
   };
@@ -127,8 +133,30 @@ export const WorkInspector: React.FC<WorkInspectorProps> = (props) => {
       setError('Could not change status.');
       return;
     }
+    if (status !== item.status) {
+      notifier.notifyStatusChanged(item, status);
+    }
     setError('');
     setLiveMessage(`Status changed to ${stageLabel({ ...item, status }, customTypes)}.`);
+  };
+
+  const postComment = (content: string, mentionIds: string[]): boolean => {
+    if (!canComment) {
+      setError(readOnlyReason ?? 'Comments are read-only for this work.');
+      return false;
+    }
+    const commentId = `cmt-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+    const now = new Date();
+    const time = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    const nextComments = [
+      ...(item.comments ?? []),
+      { id: commentId, authorId: app.currentUser.id, content, timestamp: `Today ${time}` },
+    ];
+    const ok = app.updateTask(item.id, { comments: nextComments });
+    if (!ok) return false;
+    recordDemoCommentMentions(commentId, mentionIds);
+    notifier.notifyCommented({ ...item, comments: nextComments }, content, mentionIds);
+    return true;
   };
 
   const changeTeam = (teamId: string | null) => {
@@ -338,9 +366,13 @@ export const WorkInspector: React.FC<WorkInspectorProps> = (props) => {
 
           <InspectorActivity
             item={item}
+            currentUser={app.currentUser}
+            users={app.users}
+            projects={app.projects}
+            teams={app.teams}
             getUser={app.getUserById}
-            readOnly={readOnly}
-            onComment={(content) => app.addTaskComment(item.id, content)}
+            readOnly={!canComment}
+            onComment={postComment}
           />
         </div>
       </div>

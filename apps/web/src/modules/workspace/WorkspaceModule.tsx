@@ -53,6 +53,7 @@ import { useEditorAsset } from './drive/useEditorAsset';
 import { useDocVersionHistory } from './drive/useDocVersionHistory';
 import { useShowsDocScreen, useShowsSheetScreen, useShowsSlideScreen } from './docs/liveEditor';
 import { useAssetProjectLinks } from './drive/projectLinks';
+import { useWorkFocusSetter } from '../tasks/useWorkFocus';
 import { useSessionEpoch } from '../../api/RuntimeProvider';
 import { useAssetDownload } from './drive/useAssetDownload';
 import { clearShareLinkEnd, markOpenedShareLinkUnstarred, useShareLinkEnd } from './shareLinkOpened';
@@ -75,7 +76,6 @@ const WorkspaceScreens: React.FC<{ driveUploads: DriveUploadsHandle }> = ({ driv
     projects,
     users,
     activeProjectScope,
-    setActiveProjectScope,
     activeAssetId,
     setActiveAssetId,
     driveSection,
@@ -86,6 +86,7 @@ const WorkspaceScreens: React.FC<{ driveUploads: DriveUploadsHandle }> = ({ driv
     showToast,
   } = useAchilles();
   const { canAccess, route, uploadLimits } = useAccess();
+  const { setProjectScope } = useWorkFocusSetter();
 
   const [layout, setLayout] = useDriveLayout(currentUser.id);
   const [searchQuery, setSearchQuery] = useState('');
@@ -565,7 +566,7 @@ const WorkspaceScreens: React.FC<{ driveUploads: DriveUploadsHandle }> = ({ driv
               <DriveEmptyState
                 scopedProject={scopedProject}
                 recentOnly={isRecent}
-                onClearProjectFilter={() => setActiveProjectScope(null)}
+                onClearProjectFilter={() => setProjectScope(null)}
                 hasFilters={hasFilters}
                 onClearFilters={clearFilters}
               />

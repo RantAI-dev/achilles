@@ -259,8 +259,15 @@ async fn compute_kr_status(
     let mut any_missed = false;
     for (mid, dir, base, tgt) in rows {
         let latest: Option<f64> = sqlx::query_scalar(
-            "SELECT value FROM metric_observations WHERE org_id=$1 AND metric_id=$2 \
-             ORDER BY observed_on DESC, recorded_at DESC, id DESC LIMIT 1",
+            "SELECT o.value FROM metric_observations o
+             WHERE o.org_id=$1 AND o.metric_id=$2
+               AND NOT EXISTS (
+                   SELECT 1 FROM metric_observations newer
+                   WHERE newer.org_id = o.org_id
+                     AND newer.metric_id = o.metric_id
+                     AND newer.supersedes_id = o.id
+               )
+             ORDER BY o.observed_on DESC, o.recorded_at DESC, o.id DESC LIMIT 1",
         )
         .bind(org_id)
         .bind(mid)
@@ -593,6 +600,49 @@ pub async fn create_goal(
     Ok(result)
 }
 
+pub(crate) struct EditableGoal {
+    pub owner_id: Uuid,
+    pub title: String,
+    pub description: String,
+    pub status: String,
+    pub version: i64,
+}
+
+/// Checks read access (404), edit authority (403: goal owner or org admin, never guest),
+/// and open state (409 when closed), locking the goal row `FOR UPDATE`.
+pub(crate) async fn require_goal_edit(
+    conn: &mut PgConnection,
+    caller: &Caller,
+    goal_id: Uuid,
+) -> Result<EditableGoal> {
+    if !can_read_goal(conn, caller, goal_id).await? {
+        return Err(missing());
+    }
+    let (owner_id, title, description, status, version): (Uuid, String, String, String, i64) =
+        sqlx::query_as(
+            "SELECT owner_id, title, description, status, version FROM goals WHERE org_id=$1 AND id=$2 FOR UPDATE",
+        )
+        .bind(caller.org_id)
+        .bind(goal_id)
+        .fetch_optional(&mut *conn)
+        .await
+        .map_err(db)?
+        .ok_or_else(missing)?;
+    if caller.is_guest() || (owner_id != caller.user_id && !caller.is_org_admin()) {
+        return Err(denied());
+    }
+    if status == "closed" {
+        return Err(conflict());
+    }
+    Ok(EditableGoal {
+        owner_id,
+        title,
+        description,
+        status,
+        version,
+    })
+}
+
 pub async fn update_goal(
     pool: &PgPool,
     caller: &Caller,
@@ -603,22 +653,13 @@ pub async fn update_goal(
         return Err(invalid("/expectedVersion"));
     }
     let mut tx = begin(pool, caller, true).await?;
-    if !can_read_goal(&mut tx, caller, goal_id).await? {
-        return Err(missing());
-    }
-    let (owner_id, cur_title, cur_desc, cur_status, cur_ver): (Uuid, String, String, String, i64) =
-        sqlx::query_as(
-            "SELECT owner_id, title, description, status, version FROM goals WHERE org_id=$1 AND id=$2 FOR UPDATE",
-        )
-        .bind(caller.org_id)
-        .bind(goal_id)
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(db)?
-        .ok_or_else(missing)?;
-    if caller.is_guest() || (owner_id != caller.user_id && !caller.is_org_admin()) {
-        return Err(denied());
-    }
+    let EditableGoal {
+        owner_id,
+        title: cur_title,
+        description: cur_desc,
+        status: cur_status,
+        version: cur_ver,
+    } = require_goal_edit(&mut tx, caller, goal_id).await?;
     if cur_ver != input.expected_version {
         return Err(conflict());
     }
@@ -847,7 +888,11 @@ pub async fn create_initiative(
     }
     let receipt = Receipt::new(caller, "/initiatives", key, &input)?;
     if let Some(saved) = receipt.replay::<InitiativeDetail>(&mut tx).await? {
-        return Ok(saved);
+        let saved_id = parse_id(&saved.id, "id")?;
+        if !can_read_initiative(&mut tx, caller, saved_id).await? {
+            return Err(missing());
+        }
+        return hydrate_initiative(&mut tx, caller, saved_id).await;
     }
     let title = non_empty_trimmed(&input.title, 200, "/title")?;
     check_len(&input.description, 4000, "/description")?;

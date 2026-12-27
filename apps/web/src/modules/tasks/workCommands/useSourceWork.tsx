@@ -24,6 +24,8 @@ export interface SourceWorkOptions {
   defaultAssigneeId?: string | null;
   defaultDueDate?: string | null;
   defaultPriority?: TaskPriority;
+  /** Preloaded backlinks from a room-level query so dialogs do not re-fetch per part. */
+  sharedLinks?: WorkBacklinkRow[];
   /** Guests cannot push meeting actions into internal Work (existing meeting policy). */
   restrictGuest?: boolean;
   onCreated?: (itemId: string) => void;
@@ -104,6 +106,7 @@ export function useSourceWorkController(options: SourceWorkOptions) {
     source: options.source,
     createOpen,
     linkOpen,
+    sharedLinks: options.sharedLinks,
     defaultTitle: options.defaultTitle,
     defaultProjectId: options.defaultProjectId,
     defaultAssigneeId: options.defaultAssigneeId,

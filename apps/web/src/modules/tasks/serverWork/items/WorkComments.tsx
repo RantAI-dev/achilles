@@ -1,14 +1,19 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { ArrowUp } from 'lucide-react';
+import { MarkdownView } from '../../../../components/markdown/MarkdownView';
+import type { MarkdownMention } from '../../../../components/markdown/types';
+import { activeMentionIds } from '../../../../components/mentions/mentionAt';
+import { SharedMentionTextarea } from '../../../../components/mentions/MentionTextarea';
 import { PersonAvatar } from '../../../../components/profile/PersonAvatar';
 import { Button } from '../../../../components/ui/button';
+import { LoadMoreFooter } from '../../../../components/ui/LoadMoreFooter';
 import { formatMutationError } from '../../../../api/errors';
-import type { WorkItemDetail } from '../../../../api/clients/work/items';
-import { isEnterToSend } from '../../../../lib/enterToSend';
+import type { NewWorkComment, WorkItemDetail } from '../../../../api/clients/work/items';
 import { Section } from '../../taskDetailParts';
+import { useCommentDraft } from '../../taskDrafts';
 import { useWorkApi, useIdempotencyKey, isWorkConflict, isWorkRefused } from './api';
-import { useWorkComments } from './queries';
+import { useWorkComments, useWorkMentionCandidates } from './queries';
 import { personById, type PersonOption } from './people';
 import { formatDateTime } from './labels';
 
@@ -21,9 +26,34 @@ export const WorkComments: React.FC<WorkCommentsProps> = ({ detail, people }) =>
   const api = useWorkApi();
   const keys = useIdempotencyKey();
   const commentsQuery = useWorkComments(detail.id, true);
-  const [comment, setComment] = useState('');
+  const [draft, setDraft, clearDraft] = useCommentDraft(detail.id);
+  const { text: comment, mentions: pickedMentions } = draft;
+  const [mentionQuery, setMentionQuery] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const submittingRef = useRef(false);
+  // Remember candidate names we saw so newly posted mentions highlight even if absent from `people`.
+  const seenNamesRef = useRef(new Map<string, string>());
+  for (const picked of pickedMentions) {
+    seenNamesRef.current.set(picked.id, picked.displayName);
+  }
+
+  const resetKey = keys.reset;
+  useEffect(() => {
+    setMentionQuery(null);
+    setError('');
+    setNotice('');
+    submittingRef.current = false;
+    resetKey();
+  }, [detail.id, resetKey]);
+
+  const { people: candidates, loading: candidatesLoading } = useWorkMentionCandidates(
+    detail.id,
+    mentionQuery,
+  );
+  for (const candidate of candidates) {
+    seenNamesRef.current.set(candidate.id, candidate.displayName);
+  }
 
   const comments = useMemo(
     () => commentsQuery.data?.pages.flatMap((page) => page.data) ?? [],
@@ -31,15 +61,15 @@ export const WorkComments: React.FC<WorkCommentsProps> = ({ detail, people }) =>
   );
 
   const mutation = useMutation({
-    mutationFn: ({ body, key }: { body: string; key: string }) =>
-      api.items.createWorkItemComment(detail.id, { body }, { idempotencyKey: key }),
+    mutationFn: ({ body, key }: { body: NewWorkComment; key: string }) =>
+      api.items.createWorkItemComment(detail.id, body, { idempotencyKey: key }),
   });
 
   const canComment = detail.capabilities.canComment && !detail.isArchived;
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (mutation.isPending) return;
+    if (submittingRef.current || mutation.isPending) return;
     if (!canComment) {
       setError('Comments are read-only for this work.');
       return;
@@ -53,15 +83,20 @@ export const WorkComments: React.FC<WorkCommentsProps> = ({ detail, people }) =>
       setError('Keep comments under 10,000 characters.');
       return;
     }
+    const mentionIds = activeMentionIds(trimmed, pickedMentions);
+    const payload: NewWorkComment = mentionIds.length > 0 ? { body: trimmed, mentionIds } : { body: trimmed };
+    submittingRef.current = true;
     setError('');
     setNotice('');
     try {
-      await mutation.mutateAsync({ body: trimmed, key: keys.keyFor({ body: trimmed }) });
+      await mutation.mutateAsync({ body: payload, key: keys.keyFor(payload) });
       keys.reset();
-      setComment('');
+      clearDraft();
+      setMentionQuery(null);
       await api.invalidate();
       setNotice('Comment posted.');
     } catch (caught) {
+      // Keep the typed text and picked mentions so the user can fix or retry.
       if (isWorkConflict(caught)) {
         await api.invalidate();
         setError(
@@ -70,7 +105,19 @@ export const WorkComments: React.FC<WorkCommentsProps> = ({ detail, people }) =>
       } else {
         setError(formatMutationError(caught));
       }
+    } finally {
+      submittingRef.current = false;
     }
+  };
+
+  const mentionsFor = (ids: readonly string[] | undefined): MarkdownMention[] => {
+    if (!ids || ids.length === 0) return [];
+    const list: MarkdownMention[] = [];
+    for (const id of ids) {
+      const name = personById(people, id)?.name ?? seenNamesRef.current.get(id);
+      if (name) list.push({ id, name });
+    }
+    return list;
   };
 
   const fetchError = commentsQuery.isFetchNextPageError ? commentsQuery.error : null;
@@ -126,9 +173,11 @@ export const WorkComments: React.FC<WorkCommentsProps> = ({ detail, people }) =>
                       {formatDateTime(entry.createdAt)}
                     </span>
                   </div>
-                  <p className="mt-0.5 whitespace-pre-wrap break-words text-sm leading-relaxed text-fg-2">
-                    {entry.body}
-                  </p>
+                  <MarkdownView
+                    source={entry.body}
+                    mentions={mentionsFor(entry.mentionIds)}
+                    className="mt-0.5 text-fg-2"
+                  />
                 </div>
               </li>
             );
@@ -136,27 +185,16 @@ export const WorkComments: React.FC<WorkCommentsProps> = ({ detail, people }) =>
         </ol>
       )}
 
-      {fetchError && (
-        <p role="alert" className="cal-tone-red mt-2 rounded-md bg-[var(--ce-bg)] px-2.5 py-2 text-xs text-[var(--ce-text)]">
-          {formatMutationError(fetchError)}
-        </p>
-      )}
-      {commentsQuery.hasNextPage && (
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          disabled={commentsQuery.isFetchingNextPage}
-          onClick={() => void commentsQuery.fetchNextPage()}
-          className="mt-2 max-md:h-11"
-        >
-          {commentsQuery.isFetchingNextPage
-            ? 'Loading comments…'
-            : commentsQuery.isFetchNextPageError
-              ? 'Retry loading comments'
-              : 'Load more comments'}
-        </Button>
-      )}
+      <LoadMoreFooter
+        hasNextPage={Boolean(commentsQuery.hasNextPage)}
+        loadingMore={commentsQuery.isFetchingNextPage}
+        error={fetchError}
+        errorMessage={fetchError ? formatMutationError(fetchError) : undefined}
+        loadMoreLabel="Load more comments"
+        loadingLabel="Loading comments…"
+        onLoadMore={() => void commentsQuery.fetchNextPage()}
+        className="mt-2 pt-0"
+      />
 
       {error && (
         <p role="alert" className="cal-tone-red mt-2 rounded-md bg-[var(--ce-bg)] px-2.5 py-2 text-xs text-[var(--ce-text)]">
@@ -172,25 +210,36 @@ export const WorkComments: React.FC<WorkCommentsProps> = ({ detail, people }) =>
       {canComment ? (
         <form
           onSubmit={submit}
-          className="mt-3 flex items-end gap-2 rounded-lg p-2 shadow-[inset_0_0_0_1px_var(--border)] focus-within:shadow-[inset_0_0_0_1px_var(--ring)]"
+          className="relative mt-3 flex items-end gap-2 rounded-lg p-2 shadow-[inset_0_0_0_1px_var(--border)] focus-within:shadow-[inset_0_0_0_1px_var(--ring)]"
         >
-          <textarea
+          <SharedMentionTextarea
             value={comment}
             disabled={mutation.isPending}
-            onChange={(event) => {
-              setComment(event.target.value);
+            people={candidates}
+            loading={candidatesLoading}
+            onQueryChange={setMentionQuery}
+            onText={(next, picked) => {
+              if (picked) seenNamesRef.current.set(picked.id, picked.displayName);
+              setDraft((prev) => ({
+                text: next,
+                mentions: picked
+                  ? [...prev.mentions.filter((p) => p.id !== picked.id), picked]
+                  : prev.mentions,
+              }));
               setError('');
             }}
             onKeyDown={(event) => {
-              if (isEnterToSend(event)) {
+              if (event.repeat || event.nativeEvent.isComposing || event.keyCode === 229) return;
+              if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
                 event.preventDefault();
                 event.currentTarget.form?.requestSubmit();
               }
             }}
             rows={1}
-            placeholder="Write a comment…"
+            placeholder="Write a comment… Use @ to mention"
             aria-label="Comment"
-            className="min-h-8 min-w-0 flex-1 resize-none bg-transparent px-1 py-1 text-sm text-foreground placeholder:text-fg-3 focus:outline-none disabled:opacity-50"
+            listClassName="absolute bottom-full left-0 z-30 mb-1"
+            className="my-auto max-h-48 min-w-0 flex-1 resize-none bg-transparent px-1 py-1 text-base leading-6 text-foreground placeholder:text-fg-3 focus:outline-none disabled:opacity-50 md:py-1.5 md:text-sm md:leading-5"
           />
           <button
             type="submit"

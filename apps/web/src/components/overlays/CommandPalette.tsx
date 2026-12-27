@@ -43,6 +43,7 @@ import { formatTaskDueDate } from '../../lib/taskDates';
 import { PeopleCommandItems, type PersonItem } from '../profile/PeopleCommandItems';
 import { buildQuickActions } from './buildQuickActions';
 import { useCreatableKinds } from '../../modules/workspace/createKinds';
+import { useWorkFocusSetter } from '../../modules/tasks/useWorkFocus';
 import { CommandPaletteFiles, paletteValueFilter } from './CommandPaletteFiles';
 import { useCreateFile } from '../../modules/workspace/useCreateFile';
 
@@ -55,7 +56,6 @@ export const CommandPalette: React.FC = () => {
     projects,
     agents,
     activeProjectScope,
-    setActiveProjectScope,
     tasks,
     approvals,
     users,
@@ -74,11 +74,12 @@ export const CommandPalette: React.FC = () => {
     openBaseTemplateModal,
   } = useAchilles();
   const { createFile } = useCreateFile();
+  const { setProjectScope } = useWorkFocusSetter();
   const creatableKinds = useCreatableKinds();
   const setCalendarSelectedDate = useCalendarUiStore((s) => s.setSelectedDate);
   const setCreateEventModalOpen = useCalendarUiStore((s) => s.setCreateEventModalOpen);
   const primaryIanaTz = getTimezoneIana(useCalendarUiStore((s) => s.primaryTimezone));
-  const { canAccess } = useAccess();
+  const { canAccess, route } = useAccess();
 
   // The palette's calendar window and result dates live on the calendar zone's day, like the
   // Calendar itself, so the two never disagree about which day "today" is.
@@ -335,7 +336,7 @@ export const CommandPalette: React.FC = () => {
                 {scopedProject && (
                   <Command.Item
                     value="clear project scope all projects"
-                    onSelect={() => closeAnd(() => setActiveProjectScope(null))}
+                    onSelect={() => closeAnd(() => setProjectScope(null))}
                     className="flex items-center justify-between gap-3 rounded-md px-2.5 py-2 cursor-pointer transition-colors data-[selected=true]:bg-accent data-[selected=true]:text-accent-foreground"
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
@@ -353,7 +354,7 @@ export const CommandPalette: React.FC = () => {
                     <Command.Item
                       key={p.id}
                       value={`scope project ${p.key} ${p.name}`}
-                      onSelect={() => closeAnd(() => setActiveProjectScope(p.id))}
+                      onSelect={() => closeAnd(() => setProjectScope(p.id))}
                       className="flex items-center justify-between gap-3 rounded-md px-2.5 py-2 cursor-pointer transition-colors data-[selected=true]:bg-accent data-[selected=true]:text-accent-foreground"
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
@@ -559,7 +560,7 @@ export const CommandPalette: React.FC = () => {
                             )}
                           </div>
                           <p className="text-xs text-muted-foreground truncate">
-                            {t.sourceLabel} · {formatTaskDueDate(t.dueDate, { completed: t.completed, status: t.status, includeOverduePrefix: true })}
+                            {t.sourceLabel} · {formatTaskDueDate(t.dueDate, { completed: t.completed, status: t.status, includeOverduePrefix: true, ...(route('tasks') === 'api' ? { todayIso: zoneTodayIso } : {}) })}
                           </p>
                         </div>
                       </div>

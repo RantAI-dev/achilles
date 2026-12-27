@@ -92,8 +92,11 @@ describe('ItemResources', () => {
     await user.click(screen.getByRole('button', { name: 'Attach' }));
     await user.click(await screen.findByRole('menuitem', { name: 'From Drive' }));
     expect(await screen.findByText(/Attach to Q4L-201/)).toBeTruthy();
+    const attachFileBtn = screen.getByRole('button', { name: 'Attach file' }) as HTMLButtonElement;
+    expect(attachFileBtn.disabled).toBe(true);
     await user.click(await screen.findByRole('radio', { name: /Team Onboarding Guide/ }));
-    await user.click(screen.getByRole('button', { name: 'Attach resource' }));
+    expect(attachFileBtn.disabled).toBe(false);
+    await user.click(attachFileBtn);
 
     expect(await screen.findByRole('button', { name: /^Team Onboarding Guide/ })).toBeTruthy();
     expect(
@@ -222,6 +225,8 @@ describe('ItemResources', () => {
     await user.click(screen.getByRole('button', { name: 'Unlink release-notes.txt' }));
     await waitFor(() => expectAbsent(screen.queryByRole('button', { name: 'Preview release-notes.txt' })));
     expect(screen.getByText(/file was not deleted/i)).toBeTruthy();
+    // Item 11: focus returns to the Attach trigger after unlinking the last row.
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Attach' })));
 
     // Confirm the uploaded file still exists in Drive after unlinking.
     const driveList = await demoRuntime!.fetch('/v1/workspace/assets?view=my_drive&limit=50', { method: 'GET' });
@@ -257,7 +262,9 @@ describe('ItemResources', () => {
     if (shareBox) {
       expect(shareBox.getAttribute('aria-checked')).toBe('false');
     }
-    await user.click(screen.getByRole('button', { name: 'Attach resource' }));
+    const attachBtn = screen.getByRole('button', { name: 'Attach file' }) as HTMLButtonElement;
+    expect(attachBtn.disabled).toBe(false);
+    await user.click(attachBtn);
     expect(await screen.findByRole('button', { name: /^Team Onboarding Guide/ })).toBeTruthy();
   }, 20000);
 
@@ -287,5 +294,40 @@ describe('ItemResources', () => {
 
     const previewButton = await screen.findByRole('button', { name: 'Preview walkthrough.mp4' }, { timeout: 10000 });
     expect(previewButton.textContent).toContain('MP4');
+  }, 20000);
+
+  it('shows a locked row without title for a trashed linked Drive document and hides Unlink for a demo guest', async () => {
+    const user = userEvent.setup();
+    const DOC_ID = '59cd5757-90e0-5c1d-b6c4-0d478fabfd8c';
+    const view = render(
+      <Providers>
+        <TaskHost itemId={Q4L_201} />
+      </Providers>
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Attach' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'From Drive' }));
+    await user.click(await screen.findByRole('radio', { name: /Team Onboarding Guide/ }));
+    await user.click(screen.getByRole('button', { name: 'Attach file' }));
+    expect(await screen.findByRole('button', { name: /^Team Onboarding Guide/ })).toBeTruthy();
+
+    // Trash the Drive doc and remount TaskHost inside the same Providers (preserving connectedWork store).
+    const trashRes = await demoRuntime!.fetch(`/v1/workspace/assets/${DOC_ID}/trash`, { method: 'POST' });
+    expect(trashRes.status).toBe(200);
+    view.rerender(
+      <Providers>
+        <TaskHost itemId={Q4L_201} key="after-trash" />
+      </Providers>
+    );
+    expect(await screen.findByText('Restricted file')).toBeTruthy();
+    expectAbsent(screen.queryByText('Team Onboarding Guide'));
+
+    // Restore doc and switch to a demo guest -> no Attach or Unlink buttons.
+    await demoRuntime!.fetch(`/v1/workspace/assets/${DOC_ID}/restore`, { method: 'POST' });
+    const guest = latestApp!.users.find((u) => u.orgRole === 'guest')!;
+    latestApp!.switchCurrentUser(guest.id);
+    await waitFor(() => expect(latestApp!.currentUser.orgRole).toBe('guest'));
+    expectAbsent(screen.queryByRole('button', { name: 'Attach' }));
+    expectAbsent(screen.queryByRole('button', { name: /^Unlink / }));
   }, 20000);
 });

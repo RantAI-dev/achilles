@@ -32,6 +32,7 @@ export function MetricCard({
   resourceLabel,
   releaseName,
   canWrite,
+  canRecord = canWrite,
   users,
   followUp,
   onLog,
@@ -43,6 +44,7 @@ export function MetricCard({
   resourceLabel: string;
   releaseName?: string;
   canWrite: boolean;
+  canRecord?: boolean;
   users: ReadonlyArray<{ id: string; name: string }>;
   followUp?: ObservationFollowup;
   onLog: (metric: MetricDetail) => void;
@@ -128,18 +130,22 @@ export function MetricCard({
       </p>
 
       <div className="flex flex-wrap gap-1.5">
-        <Button type="button" size="sm" variant="outline" disabled={!canWrite} onClick={() => onLog(metric)}>
-          Log observation
-        </Button>
-        <Button
-          type="button"
-          size="sm"
-          variant="ghost"
-          disabled={!canWrite || !latest}
-          onClick={() => latest && onCorrect(metric, latest.id)}
-        >
-          Correct latest
-        </Button>
+        {canRecord && (
+          <>
+            <Button type="button" size="sm" variant="outline" onClick={() => onLog(metric)}>
+              Log observation
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              disabled={!latest}
+              onClick={() => latest && onCorrect(metric, latest.id)}
+            >
+              Correct latest
+            </Button>
+          </>
+        )}
         <Button
           type="button"
           size="sm"

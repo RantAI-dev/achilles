@@ -31,6 +31,15 @@ export type NewWorkComment = Schemas['NewWorkComment'];
 export type ReplaceWatchers = Schemas['ReplaceWatchers'];
 export type NewWorkView = Schemas['NewWorkView'];
 export type PatchWorkView = Schemas['PatchWorkView'];
+export type WorkItemImage = Schemas['WorkItemImage'];
+export type RegisterWorkItemImage = Schemas['RegisterWorkItemImage'];
+export type WorkImageDownloadResponse = Schemas['FileDownloadResponse'];
+export type MentionCandidate = Schemas['MentionCandidate'];
+export type MentionCandidatePage = Schemas['Page_MentionCandidate'];
+
+export interface MentionCandidatesQuery extends PageQuery {
+  q?: string;
+}
 
 /** Query for `GET /v1/work-items`; repeated dimensions accept one or many values. */
 export interface WorkItemListQuery {
@@ -295,6 +304,45 @@ export function createWorkItemsClient(transport: Transport) {
       return transport.request<WorkComment>(
         writeRequest('POST', `${itemPath(itemId)}/comments`, body, options, false, signal),
       );
+    },
+
+    listWorkItemMentionCandidates(
+      itemId: string,
+      query?: MentionCandidatesQuery,
+      signal?: AbortSignal,
+    ): Promise<MentionCandidatePage> {
+      const params = new URLSearchParams();
+      appendValue(params, 'q', query?.q);
+      appendValue(params, 'limit', query?.limit);
+      appendValue(params, 'cursor', query?.cursor);
+      const search = params.toString();
+      const path = `${itemPath(itemId)}/mention-candidates${search ? `?${search}` : ''}`;
+      return transport.request<MentionCandidatePage>({ method: 'GET', path, signal });
+    },
+
+    registerWorkItemImage(
+      itemId: string,
+      body: RegisterWorkItemImage,
+      signal?: AbortSignal,
+    ): Promise<WorkItemImage> {
+      return transport.request<WorkItemImage>({
+        method: 'POST',
+        path: `${itemPath(itemId)}/images`,
+        body,
+        signal,
+      });
+    },
+
+    getWorkItemImageDownload(
+      itemId: string,
+      blobId: string,
+      signal?: AbortSignal,
+    ): Promise<WorkImageDownloadResponse> {
+      return transport.request<WorkImageDownloadResponse>({
+        method: 'GET',
+        path: `${itemPath(itemId)}/images/${enc(blobId)}/download`,
+        signal,
+      });
     },
 
     replaceWorkItemWatchers(

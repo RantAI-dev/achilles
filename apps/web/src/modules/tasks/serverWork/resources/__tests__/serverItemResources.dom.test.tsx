@@ -443,7 +443,7 @@ describe('Server Work item resources', () => {
               id: 'g-1',
               role: 'editor',
               createdAt: T0,
-              subject: { id: ALICE_ID, type: 'user', displayName: 'Alice Chen', email: 'alice@example.com' },
+              subject: { id: ALICE_ID, type: 'guest', displayName: 'Alice Chen', email: 'alice@example.com' },
             },
           ],
           nextCursor: null,
@@ -491,8 +491,13 @@ describe('Server Work item resources', () => {
     await user.click(await screen.findByRole('menuitem', { name: 'From Drive' }));
     expect(await screen.findByRole('radio', { name: /demo-clip\.mp4/ })).toBeTruthy();
 
+    // Item 16: nothing is selected at first and "Attach file" is disabled until a file is chosen.
+    const attachButton = screen.getByRole('button', { name: 'Attach file' }) as HTMLButtonElement;
+    expect(attachButton.disabled).toBe(true);
+
     // Selecting a file the user cannot share hides the share checkbox.
     await user.click(screen.getByRole('radio', { name: /shared-readonly\.pdf/ }));
+    expect(attachButton.disabled).toBe(false);
     expectAbsent(screen.queryByRole('checkbox', { name: 'Let people on this work open the file' }));
 
     // Selecting a shareable file shows the checkbox unchecked by default and names who gets access.
@@ -502,7 +507,7 @@ describe('Server Work item resources', () => {
     expect(screen.getByText(/Alice Chen, Bob Kim and Carol Diaz/)).toBeTruthy();
 
     await user.click(checkbox);
-    await user.click(screen.getByRole('button', { name: 'Attach resource' }));
+    await user.click(attachButton);
 
     const fileRow = await screen.findByRole('button', { name: 'Preview demo-clip.mp4' });
     expect(fileRow.textContent).toContain('MP4');
@@ -656,5 +661,168 @@ describe('Server Work item resources', () => {
     expect(await screen.findByText('Restricted file')).toBeTruthy();
     expect(container.innerHTML).not.toContain('TopSecretSalaries.pdf');
     expect(container.innerHTML).not.toContain(LOCKED_FILE_ID);
+  }, 20000);
+
+  it('hides Unlink on archived or read-only items and moves focus to Attach after unlinking the last row', async () => {
+    const user = userEvent.setup();
+    let rows = [linkRow({})];
+    const routes: Record<string, Route> = {
+      [LIST_PATH]: () => ok({ data: rows, nextCursor: null }),
+      [DELETE_PATH]: () => {
+        rows = [];
+        return new Response(null, { status: 204 });
+      },
+    };
+
+    // Archived item: no Unlink button.
+    const archivedView = mountResources(null, routes, {
+      item: detailOf(ITEM_ID, 'WRK-2', { version: 3, isArchived: true }),
+    });
+    expect(await screen.findByText('Launch sync')).toBeTruthy();
+    expectAbsent(screen.queryByRole('button', { name: 'Unlink Launch sync' }));
+    archivedView.unmount();
+
+    // Read-only item (canEdit: false): no Unlink button.
+    const readOnlyView = mountResources(null, routes, {
+      item: detailOf(ITEM_ID, 'WRK-2', {
+        version: 3,
+        capabilities: { canEdit: false, canComment: true, canMove: false, canTransition: false, canPromoteChecklist: false },
+      }),
+    });
+    expect(await screen.findByText('Launch sync')).toBeTruthy();
+    expectAbsent(screen.queryByRole('button', { name: 'Unlink Launch sync' }));
+    readOnlyView.unmount();
+
+    // Editable item: unlinking the last row moves focus to the Attach trigger (never document.body).
+    mountResources(null, routes);
+    const unlinkBtn = await screen.findByRole('button', { name: 'Unlink Launch sync' });
+    await user.click(unlinkBtn);
+    await waitFor(() => expectAbsent(screen.queryByText('Launch sync')));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Attach' })));
+  }, 20000);
+
+  it('keeps an in-flight upload linking and sharing after panel unmount and preserves per-file share warnings across multi-file uploads', async () => {
+    const user = userEvent.setup();
+    const ASSET_1 = '0193b2c4-ffff-7fff-8fff-fffffffffff1';
+    const ASSET_2 = '0193b2c4-ffff-7fff-8fff-fffffffffff2';
+    const BLOB_1 = '0193b2c4-1111-7111-8111-111111111111';
+    const BLOB_2 = '0193b2c4-1111-7111-8111-111111111112';
+    const CAROL_ID = '0193b2c4-bbbb-7bbb-8bbb-bbbbbbbbbbb3';
+
+    let releaseSecondAttach!: () => void;
+    let blobSeq = 0;
+    let currentVersion = 3;
+    const linkVersions: number[] = [];
+    const linkedAssets: string[] = [];
+
+    const makeAsset = (id: string, name: string) => ({
+      id,
+      kind: 'file',
+      title: name,
+      owner: { id: ME.user.id, displayName: ME.user.displayName },
+      space: null,
+      spaceScope: 'my_drive',
+      isStarred: false,
+      aiExcluded: false,
+      trashedAt: null,
+      purgeAt: null,
+      createdAt: T0,
+      updatedAt: T0,
+      access: { canShare: true, canRename: true, canMove: true, canDuplicate: true, role: 'owner' },
+      fileSummary: { contentType: 'text/plain', sizeBytes: 5, currentVersionId: `v-${id}`, hasThumbnail: false },
+      currentVersion: { id: `v-${id}`, filename: name, contentType: 'text/plain', sizeBytes: 5, versionNumber: 1, hasThumbnail: false },
+    });
+    const asset1 = makeAsset(ASSET_1, 'first.txt');
+    const asset2 = makeAsset(ASSET_2, 'second.txt');
+    const people: PersonOption[] = [
+      { id: ME.user.id, name: ME.user.displayName, email: ME.user.email, orgRole: 'admin', jobTitle: 'Admin', teamIds: [] },
+      { id: CAROL_ID, name: 'Carol Diaz', email: 'carol@example.com', orgRole: 'member', jobTitle: 'QA', teamIds: [] },
+    ];
+    const item = detailOf(ITEM_ID, 'WRK-2', { version: 3, assigneeId: CAROL_ID });
+
+    const routes: Record<string, Route> = {
+      [LIST_PATH]: () => ok({ data: [], nextCursor: null }),
+      'POST /v1/workspace/uploads': () => {
+        blobSeq += 1;
+        const blobId = blobSeq === 1 ? BLOB_1 : BLOB_2;
+        return ok(
+          {
+            blob: { id: blobId },
+            upload: { method: 'PUT', url: `https://blobs.demo.invalid/put-${blobSeq}`, headers: [], expiresAt: '2099-01-01T00:00:00.000Z' },
+          },
+          201,
+        );
+      },
+      [`POST /v1/blobs/${BLOB_1}/complete`]: () => ok({ blob: { id: BLOB_1, status: 'ready' } }),
+      [`POST /v1/blobs/${BLOB_2}/complete`]: () => ok({ blob: { id: BLOB_2, status: 'ready' } }),
+      'POST /v1/workspace/files': async (raw) => {
+        const body = raw as { blobId: string };
+        if (body.blobId === BLOB_2) {
+          await new Promise<void>((resolve) => {
+            releaseSecondAttach = resolve;
+          });
+          return ok(asset2, 201);
+        }
+        return ok(asset1, 201);
+      },
+      [`GET /v1/workspace/assets/${ASSET_1}`]: () => ok(asset1),
+      [`GET /v1/workspace/assets/${ASSET_2}`]: () => ok(asset2),
+      [`GET /v1/workspace/assets/${ASSET_1}/grants?limit=100`]: () => ok({ data: [], nextCursor: null }),
+      [`GET /v1/workspace/assets/${ASSET_2}/grants?limit=100`]: () => ok({ data: [], nextCursor: null }),
+      [`POST /v1/workspace/assets/${ASSET_1}/grants`]: () =>
+        envelope(403, 'permission_denied', { message: 'Cannot share file 1.' }),
+      [`POST /v1/workspace/assets/${ASSET_2}/grants`]: () =>
+        ok({ id: 'g-ok', role: 'viewer', createdAt: T0, subject: { id: CAROL_ID, type: 'user', email: 'carol@example.com' } }, 201),
+      [`POST /v1/work-items/${ITEM_ID}/resource-links`]: (raw) => {
+        const body = raw as { expectedVersion: number; source: { resourceId: string } };
+        linkVersions.push(body.expectedVersion);
+        linkedAssets.push(body.source.resourceId);
+        currentVersion += 1;
+        return ok(
+          linkRow({
+            id: `l-${currentVersion}`,
+            linkId: `l-${currentVersion}`,
+            source: body.source,
+            itemVersion: currentVersion,
+          }),
+          201,
+        );
+      },
+    };
+
+    const view = mountResources(null, routes, {
+      item,
+      people,
+      external: async () => new Response(null, { status: 200 }),
+    });
+    expect(await screen.findByText('No linked resources.')).toBeTruthy();
+
+    await user.click(screen.getByRole('button', { name: 'Attach' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Upload' }));
+    fireEvent.change(await screen.findByLabelText('Choose files to upload'), {
+      target: {
+        files: [
+          new File(['one'], 'first.txt', { type: 'text/plain' }),
+          new File(['two'], 'second.txt', { type: 'text/plain' }),
+        ],
+      },
+    });
+
+    // Wait for first file to link & record its share warning while second file is still in-flight.
+    await waitFor(() => expect(linkedAssets).toContain(ASSET_1));
+    await waitFor(() => expect(releaseSecondAttach).toBeDefined());
+
+    // Close/unmount panel mid-upload; release second upload -> it still links with incremented version!
+    view.unmount();
+    releaseSecondAttach();
+    await waitFor(() => expect(linkedAssets).toEqual([ASSET_1, ASSET_2]));
+    expect(linkVersions).toEqual([3, 4]);
+
+    // Remounting the panel still shows file 1's share warning until explicitly dismissed.
+    mountResources(null, routes, { item: detailOf(ITEM_ID, 'WRK-2', { version: 5, assigneeId: CAROL_ID }), people });
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('Carol Diaz');
+    await user.click(screen.getByRole('button', { name: 'Dismiss sharing warning' }));
+    expectAbsent(screen.queryByRole('alert'));
   }, 20000);
 });

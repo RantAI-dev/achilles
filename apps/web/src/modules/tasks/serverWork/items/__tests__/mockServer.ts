@@ -1,7 +1,17 @@
 import type { MeResponse } from '../../../../../auth/__tests__/fakeServer';
 import type { WorkItemApprovalLink } from '../../../../../api/clients/work/delivery';
 import type { WorkFacets } from '../../../workQuery/contract';
-import { createMockExtras } from './mockExtras';
+import {
+  ALLOWED_MOCK_IMAGE_TYPES,
+  createMockExtras,
+  handleMockRank,
+  MAX_MOCK_ACCEPTANCE_CHARS,
+  MAX_MOCK_CHECKLIST_STEP_CHARS,
+  MAX_MOCK_CHECKLIST_STEPS,
+  MAX_MOCK_DESCRIPTION_CHARS,
+  validateMockCreateEssentials,
+  type MockBlobRecord,
+} from './mockExtras';
 import { listMockItems } from './mockListItems';
 
 import {
@@ -42,6 +52,8 @@ function apiError(status: number, code: string, message: string): Response {
 export interface MockServerOptions {
   role?: 'owner' | 'member' | 'guest';
   pageSize?: number;
+  isStorageConfigured?: boolean;
+  maxUploadBytes?: number | null;
 }
 
 export function createMockServer(options: MockServerOptions = {}) {
@@ -56,8 +68,8 @@ export function createMockServer(options: MockServerOptions = {}) {
     user: { id: currentUser.id, email: currentUser.email, displayName: currentUser.name },
     organization: { id: ORG_ID, name: 'RantAI', role },
     capabilities: ['tasks', 'contacts'],
-    isStorageConfigured: false,
-    maxUploadBytes: null,
+    isStorageConfigured: options.isStorageConfigured ?? true,
+    maxUploadBytes: options.maxUploadBytes ?? null,
     maxMultipartUploadBytes: null,
   };
   const fixtures = createFixtures();
@@ -66,6 +78,8 @@ export function createMockServer(options: MockServerOptions = {}) {
   const rankOrder: string[] = [...details.keys()];
   const approvalLinks = new Map<string, WorkItemApprovalLink[]>();
   const savedViews = new Map<string, Schemas['SavedWorkView']>();
+  const registeredImages = new Map<string, Set<string>>();
+  const blobs = new Map<string, MockBlobRecord>();
   const requests: Recorded[] = [];
   let intercept: ((req: Recorded) => Response | null | Promise<Response | null>) | null = null;
   let nextId = 100;
@@ -171,18 +185,28 @@ export function createMockServer(options: MockServerOptions = {}) {
   }
 
   function bodyOf(init: RequestInit): unknown {
-    if (!init.body) return undefined;
-    return JSON.parse(String(init.body));
+    if (typeof init.body !== 'string') return undefined;
+    try {
+      return JSON.parse(init.body);
+    } catch {
+      return undefined;
+    }
   }
 
   const handleExtras = createMockExtras({
     role,
     currentUser,
+    directory,
+    projects,
+    teamRows,
+    comments,
+    blobs,
     apiError,
     json,
     nextId: () => nextId++,
     details,
     savedViews,
+    registeredImages,
     summaryOf,
     syncRelations,
     appendHistory,
@@ -190,10 +214,8 @@ export function createMockServer(options: MockServerOptions = {}) {
 
   async function dispatch(req: Recorded): Promise<Response> {
     const { method, pathname, search, body } = req;
-    if (pathname === '/v1/work-items/bulk-edit' || pathname === '/v1/work-views' || pathname.startsWith('/v1/work-views/')) {
-      const handled = handleExtras(req);
-      if (handled) return handled;
-    }
+    const handled = handleExtras(req);
+    if (handled) return handled;
     if (method === 'GET' && pathname === '/v1/projects') {
       const offset = Number(search.get('cursor') ?? '0') || 0;
       const limit = Number(search.get('limit') ?? 50);
@@ -217,6 +239,16 @@ export function createMockServer(options: MockServerOptions = {}) {
       const input = body as Partial<Schemas['NewWorkItem']>;
       if (!input.title || !input.typeKey) {
         return apiError(400, 'invalid_request', 'Check the highlighted fields.');
+      }
+      const createErr = validateMockCreateEssentials(input);
+      if (createErr) return apiError(400, 'invalid_request', createErr);
+      if (Array.isArray(input.imageBlobIds)) {
+        for (const blobId of input.imageBlobIds) {
+          const rec = blobs.get(blobId);
+          if (!rec || !rec.ready || !ALLOWED_MOCK_IMAGE_TYPES.has(rec.contentType)) {
+            return apiError(400, 'invalid_request', 'Check /imageBlobIds.');
+          }
+        }
       }
       const id = `0193b2c4-9999-7999-8999-${String(nextId++).padStart(12, '0')}`;
       const key = `WRK-${nextKey++}`;
@@ -249,6 +281,9 @@ export function createMockServer(options: MockServerOptions = {}) {
       });
       details.set(id, row);
       rankOrder.push(id);
+      if (Array.isArray(input.imageBlobIds) && input.imageBlobIds.length > 0) {
+        registeredImages.set(id, new Set(input.imageBlobIds));
+      }
       appendHistory(id, currentUser.id, 'created', 1);
       syncRelations();
       return json(row, 201);
@@ -315,8 +350,14 @@ export function createMockServer(options: MockServerOptions = {}) {
       if (role === 'guest' && (input.changes.assigneeId !== undefined || input.changes.teamId !== undefined)) {
         return apiError(403, 'permission_denied', 'Permission denied.');
       }
+      if (typeof input.changes.description === 'string' && input.changes.description.length > MAX_MOCK_DESCRIPTION_CHARS) {
+        return apiError(400, 'invalid_request', 'Keep description under 20,000 characters.');
+      }
       if (input.expectedVersion !== row.version) {
         return apiError(409, 'conflict', 'The request conflicts with the current state.');
+      }
+      if (typeof input.changes.acceptance === 'string' && input.changes.acceptance.length > MAX_MOCK_ACCEPTANCE_CHARS) {
+        return apiError(400, 'invalid_request', 'Keep acceptance criteria under 10,000 characters.');
       }
       Object.assign(row, input.changes);
       if (input.changes.title === null) row.title = '';
@@ -327,23 +368,7 @@ export function createMockServer(options: MockServerOptions = {}) {
       return json(row);
     }
     if (rest === 'rank' && method === 'POST') {
-      const input = body as { beforeId?: string | null; afterId?: string | null };
-      if (role === 'guest' && row.assigneeId !== currentUser.id) {
-        return apiError(403, 'permission_denied', 'Permission denied.');
-      }
-      if (row.isArchived) return apiError(409, 'conflict', 'The request conflicts with the current state.');
-      const hasBefore = typeof input.beforeId === 'string' && input.beforeId.length > 0;
-      const hasAfter = typeof input.afterId === 'string' && input.afterId.length > 0;
-      if (hasBefore === hasAfter) return apiError(400, 'invalid_request', 'Check the highlighted fields.');
-      const anchorId = (hasBefore ? input.beforeId : input.afterId)!;
-      if (anchorId === itemId) return apiError(400, 'invalid_request', 'Check the highlighted fields.');
-      if (!details.has(anchorId)) return apiError(404, 'not_found', 'Not found.');
-      const without = rankOrder.filter((id) => id !== itemId);
-      const pos = without.indexOf(anchorId);
-      if (pos < 0) without.push(itemId);
-      else without.splice(hasBefore ? pos : pos + 1, 0, itemId);
-      rankOrder.splice(0, rankOrder.length, ...without);
-      return new Response(null, { status: 204 });
+      return handleMockRank({ role, itemId, row, body, projects, details, rankOrder, apiError });
     }
     if (rest === 'transition' && method === 'POST') {
       const input = body as { expectedVersion: number; category: string; reason?: string | null };
@@ -416,28 +441,6 @@ export function createMockServer(options: MockServerOptions = {}) {
       syncRelations();
       return json(row);
     }
-    if (rest === 'comments' && method === 'GET') {
-      const rows = comments.get(itemId) ?? [];
-      return json({ data: rows, nextCursor: null });
-    }
-    if (rest === 'comments' && method === 'POST') {
-      const input = body as { body: string; replyToId?: string | null };
-      const text = (input.body ?? '').trim();
-      if (!text) return apiError(400, 'invalid_request', 'Check the highlighted fields.');
-      const comment: Schemas['WorkComment'] = {
-        id: `comment-${Date.now()}-${Math.random().toString(16).slice(2)}`,
-        itemId,
-        actorId: currentUser.id,
-        replyToId: input.replyToId ?? null,
-        body: text,
-        attachmentIds: [],
-        mentionIds: [],
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-      };
-      comments.set(itemId, [...(comments.get(itemId) ?? []), comment]);
-      return json(comment, 201);
-    }
     if (rest === 'watchers' && method === 'PUT') {
       if (role === 'guest') return apiError(403, 'permission_denied', 'Permission denied.');
       const input = body as { userIds: string[] };
@@ -454,7 +457,9 @@ export function createMockServer(options: MockServerOptions = {}) {
         return apiError(409, 'conflict', 'The request conflicts with the current state.');
       }
       const text = (input.text ?? '').trim();
-      if (!text) return apiError(400, 'invalid_request', 'Check the highlighted fields.');
+      if (!text || text.length > MAX_MOCK_CHECKLIST_STEP_CHARS || row.checklist.length >= MAX_MOCK_CHECKLIST_STEPS) {
+        return apiError(400, 'invalid_request', 'Check the highlighted fields.');
+      }
       const entry: Schemas['ChecklistEntry'] = {
         id: `check-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
         itemId,
@@ -579,7 +584,7 @@ export function createMockServer(options: MockServerOptions = {}) {
     currentUser,
     fetch: fakeFetch,
     requests,
-    state: { details, comments, history, approvalLinks, views: savedViews, projects },
+    state: { details, comments, history, approvalLinks, views: savedViews, projects, registeredImages, directory },
     setIntercept(fn: typeof intercept) {
       intercept = fn;
     },

@@ -1,8 +1,9 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { Button } from '../../../../components/ui/button';
 import { Checkbox } from '../../../../components/ui/checkbox';
 import { Dialog, DialogContent } from '../../../../components/ui/dialog';
+import { LoadMoreFooter } from '../../../../components/ui/LoadMoreFooter';
 import { formatMutationError } from '../../../../api/errors';
 import type {
   NewWorkItem,
@@ -12,42 +13,24 @@ import type {
 import type { WorkProduct, WorkProject } from '../../../../api/clients/work/contexts';
 import type { TeamResponse } from '../../../../api/clients/teams';
 import { useAchilles } from '../../../../store/AchillesContext';
-import { inputClass, labelClass, textareaClass } from '../../registryWork/formStyles';
-import {
-  validateAcceptance,
-  validateChecklistRows,
-  type ChecklistRow,
-} from '../../ChecklistEditor';
+import { inputClass, labelClass } from '../../registryWork/formStyles';
 import { CreateOptionalDetails } from '../../CreateOptionalDetails';
+import { MAX_DESCRIPTION_LENGTH } from '../../workDetail/WorkDescriptionField';
+import { isContentEditableElement } from '../../workDetail/editableFocus';
+import { DescriptionCharNotice, WorkMarkdownEditor } from '../../workDetail/WorkMarkdownEditor';
 import { useWorkApi, useIdempotencyKey } from './api';
 import { BUILTIN_TYPE_KEYS, typeLabel } from './labels';
 import type { PersonOption } from './people';
 import type { CreateDefaults, WorkListContext } from './types';
+import type { CustomFieldsDraft } from './customFields';
 import {
-  emptyCustomFieldsDraft,
-  validateCustomFields,
-  type CustomFieldsDraft,
-} from './customFields';
+  buildCreateWorkBody,
+  initialCreateDraft,
+  parentOptions,
+  type CreateWorkDraft,
+} from './createWorkRules';
+import { useServerCreateImages } from './useServerWorkImages';
 import { WorkCustomFields } from './WorkCustomFields';
-
-interface Draft {
-  title: string;
-  typeKey: string;
-  projectId: string;
-  parentId: string;
-  teamId: string;
-  assigneeId: string;
-  priority: string;
-  startOn: string;
-  dueOn: string;
-  publishOn: string;
-  description: string;
-  acceptance: string;
-  labels: string;
-  checklist: ChecklistRow[];
-  productIds: string[];
-  custom: CustomFieldsDraft;
-}
 
 export interface CreateWorkDialogProps {
   open: boolean;
@@ -61,69 +44,13 @@ export interface CreateWorkDialogProps {
   items: readonly WorkItemSummary[];
   hasMoreProjects: boolean;
   loadingMoreProjects: boolean;
+  projectsLoadMoreError?: unknown;
   onLoadMoreProjects: () => void;
   hasMoreProducts: boolean;
   loadingMoreProducts: boolean;
+  productsLoadMoreError?: unknown;
   onLoadMoreProducts: () => void;
   onCreated: (detail: WorkItemDetail) => void;
-}
-
-function initialDraft(
-  context: WorkListContext,
-  defaults: CreateDefaults | undefined,
-  currentUserId: string,
-): Draft {
-  return {
-    title: '',
-    typeKey: defaults?.typeKey ?? 'task',
-    projectId: defaults?.projectId !== undefined ? defaults.projectId : context.projectId ?? '',
-    parentId: defaults?.parentId ?? '',
-    teamId: defaults?.teamId !== undefined ? defaults.teamId : context.teamId ?? '',
-    assigneeId: defaults?.assigneeId !== undefined ? (defaults.assigneeId ?? '') : currentUserId,
-    priority: 'medium',
-    startOn: '',
-    dueOn: defaults?.dueOn ?? '',
-    publishOn: '',
-    description: '',
-    acceptance: '',
-    labels: '',
-    checklist: [],
-    productIds:
-      defaults?.productIds !== undefined
-        ? [...new Set(defaults.productIds)]
-        : context.productId
-          ? [context.productId]
-          : [],
-    custom: emptyCustomFieldsDraft(),
-  };
-}
-
-function parentOptions(items: readonly WorkItemSummary[], draft: Draft): WorkItemSummary[] {
-  if (draft.typeKey === 'epic') return [];
-  const byId = new Map(items.map((item) => [item.id, item]));
-  const depthOf = (id: string): number => {
-    let depth = 0;
-    let current = byId.get(id)?.parentId ?? null;
-    const seen = new Set<string>([id]);
-    while (current && !seen.has(current) && depth < 10) {
-      seen.add(current);
-      depth += 1;
-      current = byId.get(current)?.parentId ?? null;
-    }
-    return depth;
-  };
-  return items.filter((candidate) => {
-    if ((candidate.projectId ?? '') !== draft.projectId) return false;
-    if (candidate.typeKey === 'approval') return false;
-    if (depthOf(candidate.id) >= 2) return false;
-    if (
-      (candidate.category === 'done' || candidate.category === 'declined') &&
-      candidate.typeKey !== 'epic'
-    ) {
-      return false;
-    }
-    return true;
-  });
 }
 
 export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
@@ -138,19 +65,26 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
   items,
   hasMoreProjects,
   loadingMoreProjects,
+  projectsLoadMoreError,
   onLoadMoreProjects,
   hasMoreProducts,
   loadingMoreProducts,
+  productsLoadMoreError,
   onLoadMoreProducts,
   onCreated,
 }) => {
   const api = useWorkApi();
   const app = useAchilles();
   const keys = useIdempotencyKey();
-  const [draft, setDraft] = useState<Draft>(() =>
-    initialDraft(context, defaults, app.currentUser.id),
+  const createImages = useServerCreateImages();
+  const [draft, setDraft] = useState<CreateWorkDraft>(() =>
+    initialCreateDraft(context, defaults, app.currentUser.id),
   );
+  const [descriptionUploading, setDescriptionUploading] = useState(false);
+  const [editorSession, setEditorSession] = useState(0);
   const [error, setError] = useState('');
+  const createdRef = useRef(false);
+  const wasOpenRef = useRef(open);
 
   const createMutation = useMutation({
     mutationFn: ({ body, key }: { body: NewWorkItem; key: string }) =>
@@ -158,14 +92,24 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
   });
 
   useEffect(() => {
+    const prevOpen = wasOpenRef.current;
+    wasOpenRef.current = open;
+    if (prevOpen && !open) {
+      if (!createdRef.current) createImages.cancelAll();
+      createdRef.current = false;
+      return;
+    }
     if (!open) return;
-    setDraft(initialDraft(context, defaults, app.currentUser.id));
+    createdRef.current = false;
+    setDraft(initialCreateDraft(context, defaults, app.currentUser.id));
+    setDescriptionUploading(false);
+    setEditorSession((n) => n + 1);
     setError('');
     keys.reset();
     // Reset only when the dialog opens; the caller keeps defaults stable for that open.
   }, [open]); // Reset only when the dialog opens.
 
-  const set = <K extends keyof Draft>(field: K, value: Draft[K]) => {
+  const set = <K extends keyof CreateWorkDraft>(field: K, value: CreateWorkDraft[K]) => {
     setDraft((previous) => ({ ...previous, [field]: value }));
     setError('');
   };
@@ -225,67 +169,23 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
     if (createMutation.isPending) return;
-    const title = draft.title.trim();
-    if (title.length < 1 || title.length > 160) {
-      setError('Use a title of 1 to 160 characters.');
+    if (descriptionUploading) {
+      setError('Wait for image uploads to finish before creating.');
       return;
     }
-    if (draft.typeKey === 'epic' && draft.parentId) {
-      setError('An epic must stay at the top level.');
+    const usedBlobIds = createImages.blobIdsIn(draft.description);
+    const built = buildCreateWorkBody(draft, usedBlobIds);
+    if (!built.ok) {
+      setError(built.error);
       return;
     }
-    if (draft.startOn && draft.dueOn && draft.startOn > draft.dueOn) {
-      setError('Start date must be on or before the due date.');
-      return;
-    }
-    const labels = draft.labels
-      .split(',')
-      .map((label) => label.trim())
-      .filter(Boolean);
-    if (labels.length > 50) {
-      setError('Use at most 50 labels.');
-      return;
-    }
-    const acceptanceError = validateAcceptance(draft.acceptance);
-    if (acceptanceError) {
-      setError(acceptanceError);
-      return;
-    }
-    const checklistResult = validateChecklistRows(draft.checklist);
-    if (!checklistResult.ok) {
-      setError(checklistResult.error);
-      return;
-    }
-    const checklist = checklistResult.steps;
-    const customResult = validateCustomFields({}, draft.custom, draft.typeKey);
-    if (!customResult.ok) {
-      setError(customResult.error ?? 'Check the custom fields.');
-      return;
-    }
-    const body: NewWorkItem = {
-      title,
-      typeKey: draft.typeKey,
-      projectId: draft.projectId || null,
-      parentId: draft.parentId || null,
-      teamId: draft.teamId || null,
-      assigneeId: draft.assigneeId || null,
-      priority: draft.priority,
-      startOn: draft.startOn || null,
-      dueOn: draft.dueOn || null,
-      publishOn: draft.publishOn || null,
-      description: draft.description,
-      acceptance: draft.acceptance,
-      labels,
-      checklist,
-      productIds: draft.productIds,
-      featureIds: [],
-      fieldValues: customResult.fieldValues,
-    };
     setError('');
     try {
-      const key = keys.keyFor(body);
-      const created = await createMutation.mutateAsync({ body, key });
+      const key = keys.keyFor(built.body);
+      const created = await createMutation.mutateAsync({ body: built.body, key });
       keys.reset();
+      createImages.onCreateSuccess(usedBlobIds);
+      createdRef.current = true;
       await api.putDetail(created);
       await api.invalidate();
       onOpenChange(false);
@@ -296,7 +196,15 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog
+      open={open}
+      onOpenChange={(next, details) => {
+        if (!next && details?.reason === 'escape-key' && isContentEditableElement(document.activeElement)) {
+          return;
+        }
+        onOpenChange(next);
+      }}
+    >
       <DialogContent
         title="New work"
         description="Only a title is required; add context and execution details as needed."
@@ -330,34 +238,36 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
                   ))}
                 </select>
               </label>
-              <label className={labelClass}>
-                <span>Project</span>
-                <select
-                  value={draft.projectId}
-                  onChange={(event) => changeProject(event.target.value)}
-                  className={inputClass}
-                >
-                  <option value="">No project</option>
-                  {draft.projectId && !projectInList && (
-                    <option value={draft.projectId}>Current project</option>
-                  )}
-                  {activeProjects.map((project) => (
-                    <option key={project.id} value={project.id}>
-                      {project.name}
-                    </option>
-                  ))}
-                </select>
-                {hasMoreProjects && (
-                  <button
-                    type="button"
-                    onClick={onLoadMoreProjects}
-                    disabled={loadingMoreProjects}
-                    className="text-left text-[11px] font-medium text-link hover:underline disabled:opacity-50 cursor-pointer"
+              <div className="space-y-1">
+                <label className={labelClass}>
+                  <span>Project</span>
+                  <select
+                    value={draft.projectId}
+                    onChange={(event) => changeProject(event.target.value)}
+                    className={inputClass}
                   >
-                    {loadingMoreProjects ? 'Loading projects…' : 'Load more projects'}
-                  </button>
-                )}
-              </label>
+                    <option value="">No project</option>
+                    {draft.projectId && !projectInList && (
+                      <option value={draft.projectId}>Current project</option>
+                    )}
+                    {activeProjects.map((project) => (
+                      <option key={project.id} value={project.id}>
+                        {project.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <LoadMoreFooter
+                  hasNextPage={hasMoreProjects}
+                  loadingMore={loadingMoreProjects}
+                  error={projectsLoadMoreError}
+                  errorMessage={projectsLoadMoreError ? formatMutationError(projectsLoadMoreError) : undefined}
+                  loadMoreLabel="Load more projects"
+                  loadingLabel="Loading projects…"
+                  onLoadMore={onLoadMoreProjects}
+                  className="pt-0"
+                />
+              </div>
               <label className={labelClass}>
                 <span>Parent</span>
                 <select
@@ -498,16 +408,16 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
                   </label>
                 ))}
               </div>
-              {hasMoreProducts && (
-                <button
-                  type="button"
-                  onClick={onLoadMoreProducts}
-                  disabled={loadingMoreProducts}
-                  className="text-left text-[11px] font-medium text-link hover:underline disabled:opacity-50 cursor-pointer"
-                >
-                  {loadingMoreProducts ? 'Loading products…' : 'Load more products'}
-                </button>
-              )}
+              <LoadMoreFooter
+                hasNextPage={hasMoreProducts}
+                loadingMore={loadingMoreProducts}
+                error={productsLoadMoreError}
+                errorMessage={productsLoadMoreError ? formatMutationError(productsLoadMoreError) : undefined}
+                loadMoreLabel="Load more products"
+                loadingLabel="Loading products…"
+                onLoadMore={onLoadMoreProducts}
+                className="pt-0"
+              />
             </fieldset>
             <WorkCustomFields
               typeKey={draft.typeKey}
@@ -517,16 +427,29 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
               showLegend
               onChange={setCustomFields}
             />
-            <label className={labelClass}>
+            <div className={labelClass}>
               <span>Description</span>
-              <textarea
-                value={draft.description}
-                onChange={(event) => set('description', event.target.value)}
-                placeholder="Add a description…"
-                rows={3}
-                className={textareaClass}
-              />
-            </label>
+              {open && (
+                <WorkMarkdownEditor
+                  key={`create-work-${editorSession}`}
+                  value={draft.description}
+                  onChange={(value) => set('description', value)}
+                  ariaLabel="Description"
+                  placeholder="Add a description…"
+                  disabled={createMutation.isPending}
+                  images={createImages.images}
+                  maxLength={MAX_DESCRIPTION_LENGTH}
+                  minRows={4}
+                  onBusyChange={setDescriptionUploading}
+                />
+              )}
+              <DescriptionCharNotice length={draft.description.length} maxLength={MAX_DESCRIPTION_LENGTH} />
+              {descriptionUploading && (
+                <span role="status" className="text-[11px] font-normal text-fg-2">
+                  Uploading image… Creating is available once uploads finish.
+                </span>
+              )}
+            </div>
             <CreateOptionalDetails
               open={open}
               acceptance={draft.acceptance}
@@ -554,7 +477,15 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
             >
               Cancel
             </Button>
-            <Button type="submit" disabled={createMutation.isPending} className="max-md:h-11">
+            <Button
+              type="submit"
+              disabled={
+                createMutation.isPending ||
+                descriptionUploading ||
+                draft.description.length > MAX_DESCRIPTION_LENGTH
+              }
+              className="max-md:h-11"
+            >
               {createMutation.isPending ? 'Creating…' : 'Create work'}
             </Button>
           </div>

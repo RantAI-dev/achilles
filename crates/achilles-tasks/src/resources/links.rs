@@ -46,6 +46,8 @@ pub struct BacklinkRow {
     pub title: String,
     pub category: String,
     pub relation: String,
+    pub part_type: Option<String>,
+    pub part_id: Option<String>,
     pub has_open_access: bool,
     pub has_detach_access: bool,
     pub created_at: String,
@@ -475,30 +477,61 @@ struct BacklinkSqlRow {
     title: String,
     category: String,
     relation: String,
+    part_type: Option<String>,
+    part_id: Option<String>,
     is_archived: bool,
     created_at: String,
 }
 
-/// Returns reverse links from one source resource to readable work items, deduplicated per item.
+/// Returns reverse links from one source resource to readable work items.
+///
+/// By default (or when a specific part is requested) rows are deduplicated per `item_id` and
+/// paginated by `item_id`. When `include_parts` is true on a whole-resource query, every
+/// `(part_type, part_id, item_id)` pair is returned once and paginated by `link_id`.
 pub async fn reverse_lookup(
     pool: &PgPool,
     caller: &Caller,
     source: ResourceRef,
     page: PageQuery,
+    include_parts: bool,
 ) -> Result<Page<BacklinkRow>> {
     let (cursor, limit) = page.bounds()?;
     let mut tx = begin(pool, caller, false).await?;
     let item_read = access::item_read();
     let has_part = source.part_type.is_some();
+    let chat_conversation_id =
+        if source.source_module == "chat" && source.resource_type != "message" {
+            Uuid::parse_str(&source.resource_id).ok()
+        } else {
+            None
+        };
     let sql = format!(
         "SELECT l.id::text AS link_id, l.item_id::text AS item_id, w.key AS item_key,
-                w.title, w.category, l.relation, w.is_archived,
+                w.title, w.category, l.relation, l.part_type, l.part_id, w.is_archived,
                 to_char(l.created_at AT TIME ZONE 'UTC', '{TS_FMT}') AS created_at
          FROM work_resource_links l
          JOIN tasks w ON w.org_id = l.org_id AND w.id = l.item_id
          WHERE l.org_id = $1 AND l.removed_at IS NULL
            AND l.source_module = $5 AND l.resource_type = $6 AND l.resource_id = $7
            AND (NOT $8::boolean OR (l.part_type = $9 AND l.part_id = $10))
+           AND (
+               NOT (l.source_module = 'chat' AND l.part_type IS NOT NULL)
+               OR (
+                   $11::uuid IS NOT NULL
+                   AND EXISTS (
+                       SELECT 1
+                       FROM conversation_members cm
+                       JOIN messages m
+                         ON m.conversation_id = cm.conversation_id
+                        AND m.id::text = l.part_id
+                       WHERE cm.conversation_id = $11
+                         AND cm.org_id = $1
+                         AND cm.user_id = $2
+                         AND m.seq > cm.hidden_through_seq
+                         AND m.thread_seq > cm.hidden_through_seq
+                   )
+               )
+           )
            AND ($3::boolean IS NOT NULL) AND {item_read}
          ORDER BY l.item_id ASC, (l.relation = 'origin') DESC, l.id ASC"
     );
@@ -513,9 +546,52 @@ pub async fn reverse_lookup(
         .bind(has_part)
         .bind(source.part_type.as_deref())
         .bind(source.part_id.as_deref())
+        .bind(chat_conversation_id)
         .fetch_all(&mut *tx)
         .await
         .map_err(db)?;
+
+    let limit_usize = usize::try_from(limit).unwrap_or(usize::MAX);
+    if include_parts && !has_part {
+        let mut seen = std::collections::HashSet::new();
+        let mut deduped: Vec<(Uuid, BacklinkRow)> = Vec::new();
+        for row in rows {
+            let item_id = parse_id(&row.item_id, "itemId")?;
+            let key = (row.part_type.clone(), row.part_id.clone(), item_id);
+            if !seen.insert(key) {
+                continue;
+            }
+            let link_id = parse_id(&row.link_id, "linkId")?;
+            let has_detach_access =
+                row.relation == "reference" && !caller.is_guest() && !row.is_archived;
+            deduped.push((
+                link_id,
+                BacklinkRow {
+                    link_id: row.link_id,
+                    item_id: row.item_id,
+                    item_key: row.item_key,
+                    title: row.title,
+                    category: row.category,
+                    relation: row.relation,
+                    part_type: row.part_type,
+                    part_id: row.part_id,
+                    has_open_access: true,
+                    has_detach_access,
+                    created_at: row.created_at,
+                },
+            ));
+        }
+        deduped.sort_by_key(|(link_id, _)| *link_id);
+        let mut paged: Vec<BacklinkRow> = deduped
+            .into_iter()
+            .filter(|(link_id, _)| *link_id > cursor)
+            .map(|(_, row)| row)
+            .collect();
+        if paged.len() > limit_usize {
+            paged.truncate(limit_usize + 1);
+        }
+        return Ok(Page::new(paged, limit, |row| row.link_id.clone()));
+    }
 
     let mut seen = std::collections::HashSet::new();
     let mut deduped = Vec::new();
@@ -536,12 +612,13 @@ pub async fn reverse_lookup(
             title: row.title,
             category: row.category,
             relation: row.relation,
+            part_type: row.part_type,
+            part_id: row.part_id,
             has_open_access: true,
             has_detach_access,
             created_at: row.created_at,
         });
     }
-    let limit_usize = usize::try_from(limit).unwrap_or(usize::MAX);
     if deduped.len() > limit_usize {
         deduped.truncate(limit_usize + 1);
     }

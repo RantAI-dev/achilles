@@ -365,9 +365,26 @@ describe('API-mode Work registry', () => {
     fireEvent.change(within(displayDialog).getByLabelText('Group by'), { target: { value: 'Assignee' } });
     fireEvent.click(within(displayDialog).getByRole('button', { name: 'Done' }));
     expect(await screen.findByRole('region', { name: 'Unassigned' })).toBeTruthy();
+
+    // Clear grouping and bulk-clear assignee on WRK-2.
+    fireEvent.click(screen.getByRole('button', { name: 'Display options' }));
+    const displayDialog2 = await screen.findByRole('dialog');
+    fireEvent.change(within(displayDialog2).getByLabelText('Group by'), { target: { value: 'None' } });
+    fireEvent.click(within(displayDialog2).getByRole('button', { name: 'Done' }));
+
+    fireEvent.click(screen.getByRole('button', { name: /Bulk edit/ }));
+    const bulkDialog = await screen.findByRole('dialog', { name: 'Bulk edit' });
+    fireEvent.click(within(bulkDialog).getByRole('checkbox', { name: /Bulk select WRK-2/ }));
+    fireEvent.change(within(bulkDialog).getByLabelText('Assignee'), { target: { value: '__none__' } });
+    fireEvent.click(within(bulkDialog).getByRole('button', { name: 'Apply changes' }));
+    await waitFor(() => expect(calls(server, 'POST', '/v1/work-items/bulk-edit')).toHaveLength(1));
+    expect(calls(server, 'POST', '/v1/work-items/bulk-edit')[0]!.body).toMatchObject({
+      changes: { assigneeId: null },
+    });
+    expect(server.state.details.get('0193b2c4-6666-7666-8666-666666666662')?.assigneeId).toBeNull();
   });
 
-  it('reorders via Manual order (sort=rank), serializes quick moves, rolls back on refusal, and disables while sorted or filtered', async () => {
+  it('reorders via Manual order (sort=rank), serializes quick moves, rolls back on refusal, clears stale optimistic order, and hides menu outside Manual order', async () => {
     const server = createMockServer();
     const user = userEvent.setup();
     renderServerItems(server, { props: { backlog: true } });
@@ -375,33 +392,93 @@ describe('API-mode Work registry', () => {
 
     // Backlog defaults to sort=rank.
     expect(calls(server, 'GET', '/v1/work-items').some((req) => req.search.get('sort') === 'rank')).toBe(true);
+    const rowIds = () =>
+      [...document.querySelectorAll('[data-work-id]')].map((el) => el.getAttribute('data-work-id'));
 
-    // Move sibling WRK-3 up before WRK-2 via the keyboard row menu.
-    const menuTrigger = screen.getByRole('button', { name: 'Order actions for WRK-3' });
-    await user.click(menuTrigger);
+    // Queue two quick moves back-to-back while the first rank request is held pending.
+    let releaseFirst!: () => void;
+    let firstHeld = true;
+    server.setIntercept(async (req) => {
+      if (req.method === 'POST' && req.pathname.endsWith('/rank') && firstHeld) {
+        firstHeld = false;
+        await new Promise<void>((resolve) => {
+          releaseFirst = resolve;
+        });
+      }
+      return null;
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Order actions for WRK-3' }));
     await user.click(await screen.findByRole('menuitem', { name: 'Move up' }));
+    await user.click(screen.getByRole('button', { name: 'Order actions for WRK-3' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Move down' }));
+    releaseFirst();
 
     await waitFor(() =>
       expect(
-        calls(server, 'POST', '/v1/work-items/').some((req) => req.pathname.endsWith('/rank')),
-      ).toBe(true),
+        calls(server, 'POST', '/v1/work-items/').filter((req) => req.pathname.endsWith('/rank')),
+      ).toHaveLength(2),
     );
-    const rankCall = calls(server, 'POST', '/v1/work-items/').find((req) => req.pathname.endsWith('/rank'))!;
-    expect(rankCall.body).toEqual({ beforeId: '0193b2c4-6666-7666-8666-666666666662' });
+    const rankCalls = calls(server, 'POST', '/v1/work-items/').filter((req) => req.pathname.endsWith('/rank'));
+    expect(rankCalls[0]!.body).toEqual({ beforeId: '0193b2c4-6666-7666-8666-666666666662' });
+    expect(rankCalls[1]!.body).toEqual({ afterId: '0193b2c4-6666-7666-8666-666666666662' });
+    server.setIntercept(null);
 
-    // Server refusal rolls back and shows an alert.
+    // Server refusal rolls back the DOM row order and shows an alert.
+    const orderBeforeConflict = rowIds();
     server.setIntercept((req) =>
       req.method === 'POST' && req.pathname.endsWith('/rank')
         ? server.apiError(409, 'conflict', 'The request conflicts with the current state.')
         : null,
     );
     await user.click(screen.getByRole('button', { name: 'Order actions for WRK-3' }));
-    await user.click(await screen.findByRole('menuitem', { name: 'Move down' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Move up' }));
     expect(await screen.findByRole('alert')).toBeTruthy();
     expect(screen.getByRole('alert').textContent).toContain('The request conflicts with the current state.');
+    await waitFor(() => expect(rowIds()).toEqual(orderBeforeConflict));
     server.setIntercept(null);
 
-    // Switching sort to Due date disables reordering with a clear reason.
+    // Grouping in Manual order disables reorder with grouping-specific message (not "Clear filters").
+    fireEvent.click(screen.getByRole('button', { name: 'Display options' }));
+    const groupDialog = await screen.findByRole('dialog');
+    fireEvent.change(within(groupDialog).getByLabelText('Group by'), { target: { value: 'Assignee' } });
+    fireEvent.click(within(groupDialog).getByRole('button', { name: 'Done' }));
+    await user.click(screen.getByRole('button', { name: 'Order actions for WRK-3' }));
+    expect(await screen.findByText('Turn off grouping to reorder work.')).toBeTruthy();
+    await user.keyboard('{Escape}');
+
+    // Turn off grouping and apply a filter -> disabled with filter reason.
+    fireEvent.click(screen.getByRole('button', { name: 'Display options' }));
+    const ungroupDialog = await screen.findByRole('dialog');
+    fireEvent.change(within(ungroupDialog).getByLabelText('Group by'), { target: { value: 'None' } });
+    fireEvent.click(within(ungroupDialog).getByRole('button', { name: 'Done' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Filter' }));
+    const filterDialog = await screen.findByRole('dialog', { name: 'Filter work' });
+    fireEvent.change(within(filterDialog).getByLabelText('Priority'), { target: { value: 'high' } });
+    fireEvent.click(within(filterDialog).getByRole('button', { name: /Apply/ }));
+    await screen.findByRole('button', { name: 'Reset' });
+    await user.click(screen.getByRole('button', { name: 'Order actions for WRK-2' }));
+    expect(await screen.findByText('Clear filters to reorder work.')).toBeTruthy();
+    await user.keyboard('{Escape}');
+    fireEvent.click(screen.getByRole('button', { name: 'Reset' }));
+    await screen.findByText('Ship brief');
+
+    // Item 1: if server returns a different order after rank refetch, stale optimistic order clears and never overrides Due date sort.
+    let dropRankServerSide = true;
+    server.setIntercept((req) => {
+      if (req.method === 'POST' && req.pathname.endsWith('/rank') && dropRankServerSide) {
+        dropRankServerSide = false;
+        return new Response(null, { status: 204 });
+      }
+      return null;
+    });
+    const serverOrderBefore = rowIds();
+    await user.click(screen.getByRole('button', { name: 'Order actions for WRK-3' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Move up' }));
+    await waitFor(() => expect(rowIds()).toEqual(serverOrderBefore));
+    server.setIntercept(null);
+
+    // Item 14: switching sort to Due date removes the reorder menu from rows completely.
     fireEvent.click(screen.getByRole('button', { name: 'Display options' }));
     const displayDialog = await screen.findByRole('dialog');
     fireEvent.change(within(displayDialog).getByLabelText('Sort by'), { target: { value: 'Due date' } });
@@ -409,8 +486,7 @@ describe('API-mode Work registry', () => {
     await waitFor(() =>
       expect(calls(server, 'GET', '/v1/work-items').some((req) => req.search.get('sort') === 'dueOn')).toBe(true),
     );
-    await user.click(screen.getByRole('button', { name: 'Order actions for WRK-3' }));
-    expect(await screen.findByText(/Switch to Manual order to reorder work/)).toBeTruthy();
+    expectAbsent(screen.queryByRole('button', { name: 'Order actions for WRK-3' }));
   });
 
   it('offers closed-by-default Acceptance criteria and row-based Checklist for every work type, enforces limits, and resets between items', async () => {
@@ -435,13 +511,28 @@ describe('API-mode Work registry', () => {
     expect(within(dialog).getByRole('button', { name: /Acceptance criteria/ })).toBeTruthy();
     expect(within(dialog).getByRole('button', { name: /Checklist/ })).toBeTruthy();
 
-    // Open both and exercise Enter, Backspace, multi-line paste, keyboard move, and length limit.
-    await user.click(acceptanceToggle);
-    fireEvent.change(within(dialog).getByLabelText('Acceptance criteria'), {
-      target: { value: 'All smoke checks green.' },
-    });
+    // Open both and exercise focus + scrollIntoView (Item 15), Enter, Backspace, multi-line paste, button move focus (Item 11), and length limit.
+    let scrolled = 0;
+    const origScroll = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = () => {
+      scrolled += 1;
+    };
+    try {
+      await user.click(acceptanceToggle);
+      const acceptanceArea = within(dialog).getByLabelText('Acceptance criteria');
+      expect(document.activeElement).toBe(acceptanceArea);
+      expect(scrolled).toBeGreaterThanOrEqual(1);
+      fireEvent.change(acceptanceArea, {
+        target: { value: 'All smoke checks green.' },
+      });
 
-    await user.click(checklistToggle);
+      await user.click(checklistToggle);
+      const step1 = within(dialog).getByLabelText('Checklist step 1');
+      expect(document.activeElement).toBe(step1);
+      expect(scrolled).toBeGreaterThanOrEqual(2);
+    } finally {
+      HTMLElement.prototype.scrollIntoView = origScroll;
+    }
     const step1 = within(dialog).getByLabelText('Checklist step 1');
     await user.type(step1, 'First{Enter}');
     const step2 = await within(dialog).findByLabelText('Checklist step 2');
@@ -461,7 +552,12 @@ describe('API-mode Work registry', () => {
     expect((within(dialog).getByLabelText('Checklist step 2') as HTMLInputElement).value).toBe('Review with QA');
     expect((within(dialog).getByLabelText('Checklist step 3') as HTMLInputElement).value).toBe('Ship release');
 
-    // Keyboard reorder: Alt+ArrowUp moves step 3 up to position 2.
+    // Moving step 2 up to first position via button keeps focus on moved row (never document.body).
+    await user.click(within(dialog).getByRole('button', { name: 'Move step 2 up' }));
+    expect(document.activeElement).toBe(within(dialog).getByLabelText('Checklist step 1'));
+    expect((within(dialog).getByLabelText('Checklist step 1') as HTMLInputElement).value).toBe('Review with QA');
+    // Move it back down to row 2, then keyboard Alt+ArrowUp moves step 3 up to position 2.
+    await user.click(within(dialog).getByRole('button', { name: 'Move step 1 down' }));
     fireEvent.keyDown(within(dialog).getByLabelText('Checklist step 3'), {
       key: 'ArrowUp',
       altKey: true,
@@ -502,5 +598,38 @@ describe('API-mode Work registry', () => {
     expectAbsent(within(secondDialog).queryByLabelText('Acceptance criteria'));
     await user.click(within(secondDialog).getByRole('button', { name: /Checklist/ }));
     expect((within(secondDialog).getByLabelText('Checklist step 1') as HTMLInputElement).value).toBe('');
+  });
+
+  it('mock server enforces checklist, acceptance, and archived-project rank limits', async () => {
+    const server = createMockServer();
+    const post = (path: string, body: unknown) =>
+      server.fetch(path, { method: 'POST', body: JSON.stringify(body) });
+
+    const tooManySteps = await post('/v1/work-items', {
+      title: 'Over 100 steps',
+      typeKey: 'task',
+      checklist: Array.from({ length: 101 }, (_, i) => `Step ${i}`),
+    });
+    expect(tooManySteps.status).toBe(400);
+
+    const tooLongStep = await post('/v1/work-items', {
+      title: 'Step too long',
+      typeKey: 'task',
+      checklist: ['x'.repeat(161)],
+    });
+    expect(tooLongStep.status).toBe(400);
+
+    const tooLongAcceptance = await post('/v1/work-items', {
+      title: 'Acceptance too long',
+      typeKey: 'task',
+      acceptance: 'a'.repeat(10_001),
+    });
+    expect(tooLongAcceptance.status).toBe(400);
+
+    server.state.projects[0]!.state = 'archived';
+    const archivedRank = await post('/v1/work-items/0193b2c4-6666-7666-8666-666666666663/rank', {
+      beforeId: '0193b2c4-6666-7666-8666-666666666662',
+    });
+    expect(archivedRank.status).toBe(409);
   });
 });

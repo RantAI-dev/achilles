@@ -227,6 +227,64 @@ const CASES: readonly (readonly [name: string, document: PmNode])[] = [
     blockquote.create(null, [p(txt('Keep backward compatibility.'))]),
     codeBlock.create({ language: 'mermaid' }, txt('sequenceDiagram\n  Web->>API: POST /v1/tasks')),
   )],
+  ['48 hard break inside bold, italic and strike', d(
+    p(txt('bold1', [bold()]), hardBreak.create(null, null, [bold()]), txt('bold2', [bold()])),
+    p(txt('em1', [italic()]), hardBreak.create(null, null, [italic()]), txt('em2', [italic()])),
+    p(txt('del1', [strike()]), hardBreak.create(null, null, [strike()]), txt('del2', [strike()])),
+  )],
+  ['49 raw HTML block, inline HTML and footnotes preserved word for word', d(
+    p(
+      txt('Water is H'),
+      schema.nodes.rawInline.create({ raw: '<sub>' }),
+      txt('2'),
+      schema.nodes.rawInline.create({ raw: '</sub>' }),
+      txt('O'),
+      schema.nodes.rawInline.create({ raw: '[^1]' }),
+    ),
+    schema.nodes.rawBlock.create({ raw: '[^1]: Chemical formula footnote' }),
+    schema.nodes.rawBlock.create({ raw: '<details>\n<summary>More</summary>\nHidden body\n</details>' }),
+  )],
+  ['50 rawInline inside bold, italic and single link', d(
+    p(
+      schema.nodes.rawInline.create({ raw: '[docs][ref]' }, null, [bold()]),
+      txt(' and '),
+      schema.nodes.rawInline.create({ raw: '![alt](https://example.com/a.png)' }, null, [italic()]),
+      txt(' and '),
+      txt('H', [link('https://example.com')]),
+      schema.nodes.rawInline.create({ raw: '<sub>' }, null, [link('https://example.com')]),
+      txt('2', [link('https://example.com')]),
+      schema.nodes.rawInline.create({ raw: '</sub>' }, null, [link('https://example.com')]),
+      txt('O', [link('https://example.com')]),
+    ),
+    schema.nodes.rawBlock.create({ raw: '[ref]: https://example.com/docs' }),
+  )],
+  ['51 hard break inside bold followed by heading and list markers', d(
+    p(
+      txt('top', [bold()]),
+      hardBreak.create(null, null, [bold()]),
+      txt('# not heading', [bold()]),
+      hardBreak.create(null, null, [bold()]),
+      txt('- not list', [bold()]),
+    ),
+  )],
+  ['52 consecutive lists inside a list item stay separate', d(
+    bulletList.create(null, [
+      listItem.create(null, [
+        p(txt('outer')),
+        bulletList.create(null, [listItem.create(null, [p(txt('a'))])]),
+        taskList.create(null, [taskItem.create({ checked: true }, [p(txt('b'))])]),
+      ]),
+    ]),
+  )],
+  ['53 table cell with <br> preserved and inline code containing pipe', d(
+    table.create(null, [
+      tableRow.create(null, [th([txt('Line')]), th([txt('Code')])]),
+      tableRow.create(null, [
+        td([txt('a'), schema.nodes.rawInline.create({ raw: '<br>' }), txt('b')]),
+        td([txt('x|y', [code()])]),
+      ]),
+    ]),
+  )],
 ];
 
 describe('Markdown parse/serialize round-trip', () => {
@@ -239,5 +297,165 @@ describe('Markdown parse/serialize round-trip', () => {
     const parsed = parseMarkdownToDoc(markdown, schema);
     expect(parsed.toJSON()).toEqual(document.toJSON());
     expect(document.eq(parsed)).toBe(true);
+    // Second pass stability check.
+    const secondMarkdown = serializeDocToMarkdown(parsed);
+    expect(secondMarkdown).toBe(markdown);
+  });
+
+  test('raw HTML, footnotes and <br> survive parse -> serialize verbatim', () => {
+    const source = [
+      'Line one<br>Line two with note[^1] and <sub>sub</sub>.',
+      '',
+      '[^1]: Footnote body text',
+      '',
+      '<details>',
+      '<summary>Toggle</summary>',
+      'Inner text',
+      '</details>',
+    ].join('\n');
+    const doc1 = parseMarkdownToDoc(source, schema);
+    const out1 = serializeDocToMarkdown(doc1);
+    expect(out1).toBe(source);
+    const doc2 = parseMarkdownToDoc(out1, schema);
+    expect(serializeDocToMarkdown(doc2)).toBe(out1);
+  });
+
+  test('editing one paragraph in a long multi-construct document leaves every other line identical character for character', async () => {
+    const { EditorState } = await import('@tiptap/pm/state');
+    const untouchedRest = [
+      '**[docs][ref]** and *![alt](https://example.com/a.png)* and [H<sub>2</sub>O](https://example.com)',
+      '',
+      '',
+      '> <details>',
+      '> <summary>Quoted details</summary>',
+      '> Body line',
+      '> </details>',
+      '',
+      '- <details>',
+      '  <summary>Listed details</summary>',
+      '  Inner line',
+      '  </details>',
+      '',
+      '| Cell | Code |',
+      '| --- | --- |',
+      '| a<br>b | `foo\\|bar` |',
+      '',
+      '[![logo](/v1/blobs/11111111-1111-4111-8111-111111111111)](https://example.com)',
+      '',
+      'See footnote[^1].',
+      '',
+      '[^1]: Multi-line footnote',
+      '  second line',
+      '',
+      '[ref]: https://example.com/docs',
+    ].join('\n');
+
+    const fullSource = `Intro paragraph to edit\n\n${untouchedRest}`;
+    const parsed = parseMarkdownToDoc(fullSource, schema);
+    const state = EditorState.create({ doc: parsed });
+    // Edit ONLY the first paragraph (add "!" at the end of "Intro paragraph to edit").
+    const editedDoc = state.tr.insertText('!', 1 + 'Intro paragraph to edit'.length).doc;
+    const output = serializeDocToMarkdown(editedDoc);
+
+    expect(output).toBe(`Intro paragraph to edit!\n\n${untouchedRest}`);
+  });
+
+  test('editing each complex construct twice produces zero growth and keeps structure intact', async () => {
+    const { EditorState } = await import('@tiptap/pm/state');
+    const editParagraphAt = (src: string, append: string) => {
+      const parsed = parseMarkdownToDoc(src, schema);
+      // Force the target block to be mutated (bypassing WeakMap) by inserting text inside it.
+      const state = EditorState.create({ doc: parsed });
+      let textPos = 1;
+      parsed.descendants((node, pos) => {
+        if (node.isTextblock && textPos === 1) {
+          textPos = pos + node.nodeSize - 1;
+          return false;
+        }
+        return true;
+      });
+      return serializeDocToMarkdown(state.tr.insertText(append, textPos).doc);
+    };
+
+    // 1. Marked rawInline: bold ref, italic remote image, link wrapping inline HTML.
+    const a1 = '**[docs][ref]** *![alt](https://example.com/a.png)* [H<sub>2</sub>O](https://example.com) end\n\n[ref]: https://example.com';
+    const a1Pass1 = editParagraphAt(a1, ' x');
+    const a1Pass2 = editParagraphAt(a1Pass1, ' y');
+    expect(a1Pass2).toContain('**[docs][ref]**');
+    expect(a1Pass2).toContain('*![alt](https://example.com/a.png)*');
+    expect(a1Pass2).toContain('[H<sub>2</sub>O](https://example.com)');
+    expect(a1Pass2).toContain('[ref]: https://example.com');
+
+    // 2. Multi-line raw HTML & footnote inside quote and list: no growing `> ` or indent across 2 edits.
+    const mutateContainer = (src: string) => {
+      const parsed = parseMarkdownToDoc(src, schema);
+      const state = EditorState.create({ doc: parsed });
+      // Insert a sibling paragraph inside the first container so the container node itself is rewritten.
+      const first = parsed.firstChild!;
+      const tr =
+        first.type.name === 'blockquote'
+          ? state.tr.insert(first.nodeSize - 1, p(txt('note')))
+          : state.tr.insert(first.nodeSize - 2, p(txt('note')));
+      return serializeDocToMarkdown(tr.doc);
+    };
+    const quotedHtml = '> <details>\n> <summary>Hi</summary>\n> </details>';
+    const q1 = mutateContainer(quotedHtml);
+    const q2 = mutateContainer(q1);
+    expect(q1).not.toContain('> > <summary>');
+    expect(q2).not.toContain('> > <summary>');
+    expect(q2).toContain('> <summary>Hi</summary>');
+
+    const listedHtml = '- <details>\n  <summary>Hi</summary>\n  </details>';
+    const l1 = mutateContainer(listedHtml);
+    const l2 = mutateContainer(l1);
+    expect(l1).not.toContain('    <summary>');
+    expect(l2).not.toContain('    <summary>');
+    expect(l2).toContain('  <summary>Hi</summary>');
+
+    const quotedFn = '> [^1]: line one\n>   line two';
+    const f1 = mutateContainer(quotedFn);
+    const f2 = mutateContainer(f1);
+    expect(f1).not.toContain('> >');
+    expect(f2).not.toContain('> >');
+
+    // 3. Table cell with <br> and inline code with `\|` (must not turn <br> into space or break table).
+    const tableWithCodePipe = d(
+      table.create(null, [
+        tableRow.create(null, [th([txt('A')]), th([txt('B')])]),
+        tableRow.create(null, [
+          td([txt('x'), schema.nodes.rawInline.create({ raw: '<br>' }), txt('y')]),
+          td([txt('a\\|b', [code()])]),
+        ]),
+      ]),
+    );
+    const tableMd1 = serializeDocToMarkdown(tableWithCodePipe);
+    const reparsedTable = parseMarkdownToDoc(tableMd1, schema);
+    expect(reparsedTable.firstChild?.type.name).toBe('table');
+    expect(tableMd1).toContain('x<br>y');
+    const tableMd2 = serializeDocToMarkdown(reparsedTable);
+    expect(parseMarkdownToDoc(tableMd2, schema).firstChild?.type.name).toBe('table');
+
+    // 4. Hard break inside bold followed by `# x` or `- x` stays bold text (not heading/list).
+    const boldBreaks = d(
+      p(
+        txt('lead', [bold()]),
+        hardBreak.create(null, null, [bold()]),
+        txt('# x', [bold()]),
+        hardBreak.create(null, null, [bold()]),
+        txt('- y', [bold()]),
+      ),
+    );
+    const bbMd = serializeDocToMarkdown(boldBreaks);
+    const bbDoc = parseMarkdownToDoc(bbMd, schema);
+    expect(bbDoc.childCount).toBe(1);
+    expect(bbDoc.firstChild?.type.name).toBe('paragraph');
+    expect(bbDoc.eq(boldBreaks)).toBe(true);
+
+    // 5. Linked blob image keeps its link and adds no extra &nbsp; when edited.
+    const linkedImg = '[![logo](/v1/blobs/11111111-1111-4111-8111-111111111111)](https://example.com)';
+    const li1 = editParagraphAt(linkedImg, ' caption');
+    const li2 = editParagraphAt(li1, '!');
+    expect(li2).toBe(`${linkedImg} caption!`);
+    expect(li2).not.toContain('&nbsp;');
   });
 });

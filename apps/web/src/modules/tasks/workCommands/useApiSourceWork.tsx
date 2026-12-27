@@ -37,11 +37,20 @@ export interface ApiSourceWorkOptions {
   source: WorkSource;
   createOpen: boolean;
   linkOpen: boolean;
+  /** Preloaded backlinks from a room-level query so dialogs do not re-fetch per part. */
+  sharedLinks?: WorkBacklinkRow[];
   defaultTitle?: string;
   defaultProjectId?: string | null;
   defaultAssigneeId?: string | null;
   defaultDueDate?: string | null;
   defaultPriority?: TaskPriority;
+}
+
+export interface ApiResourcePartScope {
+  sourceModule: string;
+  resourceType: string;
+  resourceId: string;
+  partType: string;
 }
 
 export interface SourceLinkResult {
@@ -86,6 +95,98 @@ function useApiBacklinks(source: WorkSource | null, enabled: boolean) {
     [query.data, query.isError],
   );
   return { query, rows, clients, queryClient, scope, linksKey };
+}
+
+const EMPTY_BACKLINKS: WorkBacklinkRow[] = [];
+
+/**
+ * Loads every (part, item) backlink of one whole resource (e.g. a Chat room) in one paged query
+ * and indexes them by `partId` so individual message rows never issue per-message requests.
+ */
+export function useApiResourcePartBacklinks(
+  resource: ApiResourcePartScope | null,
+  enabled: boolean,
+) {
+  const transport = useFeatureTransport('tasks');
+  const { scope } = useServerNavigation();
+  const queryClient = useWorkQueryClient();
+  const clients = useMemo(() => clientsFor(transport), [transport]);
+  const queryKey = [
+    'work',
+    scope,
+    'room-backlinks',
+    resource?.sourceModule ?? '',
+    resource?.resourceType ?? '',
+    resource?.resourceId ?? '',
+  ] as const;
+  const query = useQuery(
+    {
+      queryKey,
+      queryFn: ({ signal }) =>
+        collectWorkPages(
+          (cursor) =>
+            clients.resources.reverseResourceLinks(
+              {
+                sourceModule: resource!.sourceModule,
+                resourceType: resource!.resourceType,
+                resourceId: resource!.resourceId,
+                includeParts: true,
+                limit: 100,
+                cursor,
+              },
+              signal,
+            ),
+          signal,
+        ),
+      enabled: enabled && Boolean(resource),
+      retry: false,
+    },
+    queryClient,
+  );
+  const { byPart, byLinkId } = useMemo(() => {
+    const partMap = new Map<string, WorkBacklinkRow[]>();
+    const linkMap = new Map<string, WorkBacklinkRow>();
+    if (!query.isError && resource) {
+      for (const raw of query.data ?? []) {
+        if (raw.partType !== resource.partType || !raw.partId) continue;
+        const [mapped] = backlinkRowsFromApi([raw]);
+        if (!mapped) continue;
+        const bucket = partMap.get(raw.partId);
+        if (bucket) bucket.push(mapped);
+        else partMap.set(raw.partId, [mapped]);
+        if (mapped.linkId) linkMap.set(mapped.linkId, mapped);
+      }
+    }
+    return { byPart: partMap, byLinkId: linkMap };
+  }, [query.data, query.isError, resource?.partType]);
+
+  const rowsForPart = useCallback(
+    (partId: string): WorkBacklinkRow[] => byPart.get(partId) ?? EMPTY_BACKLINKS,
+    [byPart],
+  );
+
+  const unlink = useCallback(
+    async (linkId: string): Promise<string | null> => {
+      const row = byLinkId.get(linkId);
+      if (!row || row.relation !== 'reference' || !row.canUnlink) {
+        return 'Only references you are authorized to remove can be unlinked.';
+      }
+      try {
+        const detail = await clients.items.getWorkItem(row.item.id);
+        await clients.resources.unlinkItemResourceLink(row.item.id, linkId, detail.version);
+        await queryClient.invalidateQueries({ queryKey: ['work'] });
+        return null;
+      } catch (caught) {
+        if (isApiError(caught, 'conflict')) {
+          await queryClient.invalidateQueries({ queryKey: ['work'] });
+        }
+        return formatMutationError(caught);
+      }
+    },
+    [byLinkId, clients, queryClient],
+  );
+
+  return { rowsForPart, unlink };
 }
 
 export function useApiSourceBacklinks(source: WorkSource | null, enabled: boolean) {
@@ -134,8 +235,8 @@ export function useApiSourceWork(options: ApiSourceWorkOptions) {
     [],
   );
 
-  const linksQuery = useApiBacklinks(source, enabled);
-  const links = linksQuery.rows;
+  const linksQuery = useApiBacklinks(source, enabled && options.sharedLinks === undefined);
+  const links = options.sharedLinks ?? linksQuery.rows;
   const contactsApi = access.route('contacts') === 'api';
   const projectsKey = ['work', scope, 'source-options', 'projects'] as const;
   const readProjects = useCallback(

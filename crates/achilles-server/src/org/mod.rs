@@ -34,11 +34,13 @@ use achilles_core::meetings::{
 };
 use achilles_core::request_id::RequestId;
 use achilles_core::team_space::TeamSpaceProvisioner;
+use achilles_core::team_work::TeamWorkDetach;
 use achilles_docs::comments::{
     DocsCommentsService, NoopThreadChangeNotifier, ThreadChangeNotifier,
 };
 use achilles_perm::PermissionService;
 use achilles_realtime::gateway::Gateway;
+use achilles_tasks::PgTeamWorkDetach;
 use achilles_workspace::assets::{AssetGrant, GrantSubjectType};
 use achilles_workspace::{PgTeamSpaceProvisioner, WorkspaceHooks, WorkspaceService};
 use axum::Router;
@@ -75,6 +77,8 @@ pub struct OrgState {
     workspace_hooks: WorkspaceHooks,
     /// Creates a team's default Space inside team transactions; the production provisioner by default.
     team_space_provisioner: Arc<dyn TeamSpaceProvisioner<PgConnection>>,
+    /// Checks and detaches Work references inside team delete transactions.
+    team_work_detach: Arc<dyn TeamWorkDetach<PgConnection>>,
     /// Counts the detached thumbnail tasks, so shutdown can wait for them.
     thumbnail_tasks: crate::ThumbnailTasks,
     /// Counts the detached blob completion tasks, so shutdown can wait for them.
@@ -105,6 +109,7 @@ impl OrgState {
             blobs: None,
             workspace_hooks: WorkspaceHooks::default(),
             team_space_provisioner: Arc::new(PgTeamSpaceProvisioner::new()),
+            team_work_detach: Arc::new(PgTeamWorkDetach::new()),
             thumbnail_tasks: crate::ThumbnailTasks::default(),
             complete_tasks: crate::CompleteTasks::default(),
             thread_notifier: Arc::new(NoopThreadChangeNotifier),
@@ -222,6 +227,16 @@ impl OrgState {
         self
     }
 
+    /// Attaches the Work detach hook called inside team delete transactions.
+    #[must_use]
+    pub fn with_team_work_detach(
+        mut self,
+        work_detach: Arc<dyn TeamWorkDetach<PgConnection>>,
+    ) -> Self {
+        self.team_work_detach = work_detach;
+        self
+    }
+
     /// Attaches the post-commit live room notifier for document comment changes.
     #[must_use]
     pub fn with_thread_notifier(mut self, notifier: Arc<dyn ThreadChangeNotifier>) -> Self {
@@ -270,10 +285,11 @@ impl OrgState {
         }
     }
 
-    /// The team service with this state's outbox wake and team Space provisioner.
+    /// The team service with this state's outbox wake, team Space provisioner, and Work detach hook.
     pub(crate) fn team_service(&self) -> TeamService {
         let service = TeamService::new(self.pool.clone(), Arc::clone(&self.perm))
-            .with_space_provisioner(Arc::clone(&self.team_space_provisioner));
+            .with_space_provisioner(Arc::clone(&self.team_space_provisioner))
+            .with_work_detach(Arc::clone(&self.team_work_detach));
         match &self.outbox_wake {
             Some(wake) => service.with_outbox_wake(Arc::clone(wake)),
             None => service,

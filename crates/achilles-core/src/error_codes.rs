@@ -53,6 +53,7 @@ pub enum ErrorCode {
     SpaceLegalHold,
     UpdateTooCostly,
     RecordingWithdrawalNotSupported,
+    TeamHasOpenRequests,
 }
 
 #[rustfmt::skip]
@@ -107,6 +108,7 @@ impl ErrorCode {
         ErrorCode::SpaceLegalHold,
         ErrorCode::UpdateTooCostly,
         ErrorCode::RecordingWithdrawalNotSupported,
+        ErrorCode::TeamHasOpenRequests,
     ];
 
     /// The string sent to clients.
@@ -161,6 +163,7 @@ impl ErrorCode {
             Self::SpaceLegalHold => "space_legal_hold",
             Self::UpdateTooCostly => "update_too_costly",
             Self::RecordingWithdrawalNotSupported => "recording_withdrawal_not_supported",
+            Self::TeamHasOpenRequests => "team_has_open_requests",
         }
     }
 
@@ -217,6 +220,7 @@ impl ErrorCode {
             Self::SpaceLegalHold => 409,
             Self::UpdateTooCostly => 413,
             Self::RecordingWithdrawalNotSupported => 409,
+            Self::TeamHasOpenRequests => 409,
         }
     }
 
@@ -273,6 +277,7 @@ impl ErrorCode {
             Self::SpaceLegalHold => "This Space is under a legal hold and cannot be deleted.",
             Self::UpdateTooCostly => "The change is too costly to apply.",
             Self::RecordingWithdrawalNotSupported => "This recording does not support withdrawing consent. Leave the meeting instead.",
+            Self::TeamHasOpenRequests => "This team still has open requests or pending approvals. Finish or reassign them before deleting the team.",
         }
     }
 }

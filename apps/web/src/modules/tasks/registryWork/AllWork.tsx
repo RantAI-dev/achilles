@@ -1,18 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  CalendarRange,
-  Columns3,
-  Filter,
-  Layers,
-  List,
-  ListChecks,
-  Pin,
-  Plus,
-  RotateCcw,
-  Search,
-  Shapes,
-  SlidersHorizontal,
-  X,
+  CalendarRange, Columns3, Filter, Layers, List, ListChecks, Pin, Plus,
+  RotateCcw, Search, Shapes, SlidersHorizontal, X,
 } from 'lucide-react';
 import { Button } from '../../../components/ui/button';
 import { SegmentedControl } from '../../../components/ui/SegmentedControl';
@@ -26,16 +15,13 @@ import { filterRows } from '../workQuery/engine';
 import { ExplorerControls } from '../workQuery/ui';
 import { OutlineToggleAll } from '../workOutline';
 import type { WorkSurface } from '../workSurface';
+import { AllWorkDialogs, type AllWorkDialogName } from './AllWorkDialogs';
 import { AllWorkResults } from './AllWorkResults';
-import { BulkDialog } from './BulkDialog';
-import { CreateWorkDialog, type CreateWorkDefaults } from './CreateWorkDialog';
-import { CustomTypeDialog } from './CustomTypeDialog';
-import { DisplayDialog } from './DisplayDialog';
-import { FilterDialog } from './FilterDialog';
+import type { CreateWorkDefaults } from './CreateWorkDialog';
 import { inputClass } from './formStyles';
-import { SaveViewDialog } from './SaveViewDialog';
 import type { ColumnPrefs, GroupKey, Layout, SortKey, WorkFilters } from './types';
 import { DEFAULT_COLUMNS, DEFAULT_FILTERS } from './types';
+import { useDemoWorkNotifier } from './demoWorkNotify';
 import { useWorkPrefs } from './useWorkPrefs';
 import { useWorkTree } from './useWorkTree';
 import { directMoveBlocked, stageLabel } from './workflow';
@@ -70,10 +56,11 @@ import { useWorkQueryModel } from './useWorkQuery';
 import { useDemoReorder } from './useDemoReorder';
 import { legacyFilterLookup } from './workQueryAdapter';
 
-type DialogName = 'filter' | 'display' | 'bulk' | 'save' | 'create' | 'type' | null;
+type DialogName = AllWorkDialogName;
 
 export const AllWork: React.FC<WorkSurface> = (surface) => {
   const app = useAchilles();
+  const notifier = useDemoWorkNotifier();
   const { state: prefs, store } = useWorkPrefs();
   const customTypes = prefs.customTypes;
   const [filters, setFilters] = useState<WorkFilters>({ ...DEFAULT_FILTERS });
@@ -103,10 +90,20 @@ export const AllWork: React.FC<WorkSurface> = (surface) => {
     }),
     [surface.projects, app.teams, app.users, customTypes, surface.teams, surface.inContext, queryModel],
   );
+  const focus = surface.teams.focus;
+  const focusProjectId = focus?.startsWith('project:') ? focus.slice(8) : null;
+  const isArchivedProject = Boolean(
+    focusProjectId && surface.projects.find((p) => p.id === focusProjectId)?.status === 'archived',
+  );
   const manualOrder = useDemoReorder({
-    sort, hasFilter: hasActiveFilters(filters) || hasExplorerWhere(explorer),
-    canEdit: app.currentUser.orgRole !== 'guest', hasExplorerOrder: explorer.order.length > 0,
-    visibleIds: baseItems.map((item) => item.id), announce: setLiveMessage,
+    sort,
+    hasFilter: hasActiveFilters(filters) || hasExplorerWhere(explorer),
+    canEdit: app.currentUser.orgRole !== 'guest',
+    hasExplorerOrder: explorer.order.length > 0,
+    isGrouped: group !== '' || explorer.groups.length > 0,
+    isArchivedProject,
+    visibleIds: baseItems.map((item) => item.id),
+    announce: setLiveMessage,
   });
   const legacyFiltered = useMemo(
     () => sortItems(filterItems(baseItems, filters, lookups), sort, manualOrder.manualOrder),
@@ -139,7 +136,6 @@ export const AllWork: React.FC<WorkSurface> = (surface) => {
   );
   const captions = activeFilterCaptions(filters, lookups, queryModel.context.options);
   const hasLocalFilters = hasActiveFilters(filters) || hasExplorerWhere(explorer);
-  const focus = surface.teams.focus;
   const focusName = focus ? surface.teams.contexts.find((context) => context.key === focus)?.name ?? focus : '';
   const views = prefs.savedViews.filter((view) => view.ownerId === app.currentUser.id);
   const saved = views.find((view) => view.id === activeSaved);
@@ -204,6 +200,7 @@ export const AllWork: React.FC<WorkSurface> = (surface) => {
       setMoveError(`Could not move ${task.key ?? task.title}.`);
       return;
     }
+    if (status !== task.status) notifier.notifyStatusChanged(task, status);
     setMoveError('');
     setLiveMessage(`Moved ${task.key ?? task.title} to ${stageLabel({ ...task, status }, customTypes)}.`);
   };
@@ -212,10 +209,18 @@ export const AllWork: React.FC<WorkSurface> = (surface) => {
     const ids = [...visibleSelected];
     const problem = precheckBulk(ids, patch, baseItems, surface.projects, canEdit);
     if (problem) return problem;
+    const newlyAssigned: TaskItem[] = [];
     for (const id of ids) {
-      const ok = app.updateTask(id, patch);
-      if (!ok) return 'Could not apply some changes. Selection kept for retry.';
+      const target = baseItems.find((item) => item.id === id);
+      if (!app.updateTask(id, patch)) {
+        notifier.notifyBulkAssigned(newlyAssigned);
+        return 'Could not apply some changes. Selection kept for retry.';
+      }
+      if (target && patch.assigneeId && patch.assigneeId !== target.assigneeId) {
+        newlyAssigned.push({ ...target, ...patch, assigneeId: patch.assigneeId });
+      }
     }
+    notifier.notifyBulkAssigned(newlyAssigned);
     setSelected(new Set());
     const message = `Updated ${ids.length} item${ids.length === 1 ? '' : 's'}.`;
     setLiveMessage(message);
@@ -317,17 +322,19 @@ export const AllWork: React.FC<WorkSurface> = (surface) => {
           {saved?.name ?? 'All Work'}
         </h1>
         <div className="flex flex-wrap items-center gap-1.5">
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            aria-label="New work type"
-            onClick={() => setDialog('type')}
-            className="max-md:h-11"
-          >
-            <Shapes className="h-3.5 w-3.5" />
-            <span className="max-sm:sr-only">New work type</span>
-          </Button>
+          {app.currentUser.orgRole !== 'guest' && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              aria-label="New work type"
+              onClick={() => setDialog('type')}
+              className="max-md:h-11"
+            >
+              <Shapes className="h-3.5 w-3.5" />
+              <span className="max-sm:sr-only">New work type</span>
+            </Button>
+          )}
           <Button type="button" size="sm" onClick={() => openCreate()} className="max-md:h-11">
             <Plus className="h-3.5 w-3.5" />
             New work
@@ -547,53 +554,34 @@ export const AllWork: React.FC<WorkSurface> = (surface) => {
         </div>
       )}
 
-      <FilterDialog
-        open={dialog === 'filter'}
-        onOpenChange={(open) => setDialog(open ? 'filter' : null)}
+      <AllWorkDialogs
+        dialog={dialog}
+        setDialog={setDialog}
         surface={surface}
-        items={baseItems}
+        baseItems={baseItems}
+        bulkCandidates={bulkCandidates}
         projects={surface.projects}
+        teams={app.teams}
         customTypes={customTypes}
         filters={filters}
-        onChange={setFilters}
+        onFiltersChange={setFilters}
         productChoices={queryModel.context.options.product}
         featureChoices={queryModel.context.options.feature}
-        onReset={resetLocal}
-      />
-      <DisplayDialog
-        open={dialog === 'display'}
-        onOpenChange={(open) => setDialog(open ? 'display' : null)}
+        onResetLocal={resetLocal}
         group={group}
         sort={sort}
         columns={columns}
         onGroupChange={handleGroupChange}
         onSortChange={handleSortChange}
         onColumnsChange={setColumns}
-      />
-      <BulkDialog
-        open={dialog === 'bulk'}
-        onOpenChange={(open) => setDialog(open ? 'bulk' : null)}
-        candidates={bulkCandidates}
-        projects={surface.projects}
-        teams={app.teams}
-        selectedIds={visibleSelected}
-        onToggle={toggleSelect}
-        onApply={applyBulk}
-      />
-      <SaveViewDialog
-        open={dialog === 'save'}
-        onOpenChange={(open) => setDialog(open ? 'save' : null)}
-        onSave={saveView}
-        initialName={saved?.name ?? ''}
-      />
-      <CreateWorkDialog
-        open={dialog === 'create'}
-        onOpenChange={(open) => setDialog(open ? 'create' : null)}
-        surface={surface}
-        defaults={createDefaults}
+        visibleSelected={visibleSelected}
+        onToggleSelect={toggleSelect}
+        onApplyBulk={applyBulk}
+        onSaveView={saveView}
+        savedName={saved?.name ?? ''}
+        createDefaults={createDefaults}
         onCreated={(id) => setLiveMessage(`Created ${baseItems.find((item) => item.id === id)?.key ?? 'work'}.`)}
       />
-      <CustomTypeDialog open={dialog === 'type'} onOpenChange={(open) => setDialog(open ? 'type' : null)} />
     </div>
   );
 };

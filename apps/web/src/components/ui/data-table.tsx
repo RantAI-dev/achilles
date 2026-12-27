@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { ArrowDown, ArrowUp, ArrowUpDown } from 'lucide-react';
 import { cn } from '../../lib/cn';
 import { Tooltip } from './tooltip';
@@ -38,6 +38,8 @@ export interface DataTableProps<T> {
   /** Leave the header out, for a table stacked under another with the same columns. Its labels stay
    * for screen readers as plain text, out of the tab order: the visible table sorts. */
   headerless?: boolean;
+  /** Called when column sorting turns on or off. */
+  onSortChange?: (active: boolean) => void;
   className?: string;
 }
 
@@ -51,8 +53,12 @@ const compareValues = (a: string | number, b: string | number) =>
  * sort on click (ascending, descending, off). Rows keep the order they were given until a column
  * is sorted, so a page's own ordering stays the default.
  */
-export function DataTable<T>({ rows, columns, rowKey, ariaLabel, onRowClick, selectedKey, rowClassName, rowProps, empty, headerless, className }: DataTableProps<T>) {
+export function DataTable<T>({ rows, columns, rowKey, ariaLabel, onRowClick, selectedKey, rowClassName, rowProps, empty, headerless, onSortChange, className }: DataTableProps<T>) {
   const [sort, setSort] = useState<Sort>(null);
+
+  useEffect(() => {
+    onSortChange?.(sort !== null);
+  }, [sort, onSortChange]);
 
   const sorted = useMemo(() => {
     const col = sort && columns.find((c) => c.id === sort.id);

@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import { act, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { AccessProvider } from '../../../../api/AccessProvider';
 import { seedWorkspaceDataSource } from '../../../../demo/seedDataSource';
+import { getCollaboratorIdsForGuest } from '../../../../lib/permissions';
 import { AchillesProvider, useAchilles } from '../../../../store/AchillesContext';
 import type { WorkDestination, WorkSurface } from '../../workSurface';
 import { useWorkTeams } from '../../workTeams/useWorkTeams';
@@ -314,9 +315,30 @@ describe('All Work registry', () => {
     fireEvent.change(within(displayDialog).getByLabelText('Group by'), { target: { value: 'Assignee' } });
     fireEvent.click(within(displayDialog).getByRole('button', { name: 'Apply display' }));
     expect(await screen.findByRole('region', { name: 'Unassigned' })).toBeTruthy();
+
+    // Reset filter/group, add an assigned task, and bulk-clear its assignee to Unassigned.
+    fireEvent.click(screen.getByRole('button', { name: 'Reset' }));
+    let assignedId = '';
+    act(() => {
+      assignedId = app().addTask({
+        title: 'Bulk clear target',
+        projectId: undefined,
+        assigneeId: app().currentUser.id,
+      });
+    });
+    await screen.findByText('Bulk clear target');
+    const assignedKey = app().tasks.find((task) => task.id === assignedId)!.key!;
+    fireEvent.click(screen.getByRole('button', { name: /Bulk edit/ }));
+    const bulkDialog = await screen.findByRole('dialog', { name: 'Bulk edit' });
+    fireEvent.click(within(bulkDialog).getByRole('checkbox', { name: `Bulk select ${assignedKey}` }));
+    fireEvent.change(within(bulkDialog).getByLabelText('Assignee'), { target: { value: '__none__' } });
+    fireEvent.click(within(bulkDialog).getByRole('button', { name: 'Apply changes' }));
+    await waitFor(() =>
+      expect(app().tasks.find((task) => task.id === assignedId)?.assigneeId).toBeNull(),
+    );
   }, 20000);
 
-  it('supports Manual order via keyboard row menu and disables reordering while sorted by Due date in demo mode', async () => {
+  it('hides reorder menu outside Manual order, reorders in Manual order, and explains grouping refusal in demo mode', async () => {
     const { app } = mount(false);
     await ready(app);
     let firstId = '';
@@ -329,10 +351,8 @@ describe('All Work registry', () => {
     const firstKey = app().tasks.find((t) => t.id === firstId)!.key!;
     const secondKey = app().tasks.find((t) => t.id === secondId)!.key!;
 
-    // While sorted by Due date, order menu explains why reordering is off.
-    fireEvent.click(screen.getByRole('button', { name: `Order actions for ${secondKey}` }));
-    expect(await screen.findByText(/Switch to Manual order to reorder work/)).toBeTruthy();
-    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+    // Outside Manual order (Due date sort), the reorder menu is not rendered.
+    expectAbsent(screen.queryByRole('button', { name: `Order actions for ${secondKey}` }));
 
     // Switch to Manual order.
     fireEvent.click(screen.getByRole('button', { name: 'Display options' }));
@@ -357,6 +377,14 @@ describe('All Work registry', () => {
       const after = rowOrder();
       expect(after.indexOf(targetId)).toBeLessThan(Math.max(firstPosBefore, secondPosBefore));
     });
+
+    // Grouping in Manual order disables reordering with the grouping message (not "Clear filters").
+    fireEvent.click(screen.getByRole('button', { name: 'Display options' }));
+    const groupDialog = screen.getByRole('dialog');
+    fireEvent.change(within(groupDialog).getByLabelText('Group by'), { target: { value: 'Assignee' } });
+    fireEvent.click(within(groupDialog).getByRole('button', { name: 'Apply display' }));
+    fireEvent.click(screen.getByRole('button', { name: `Order actions for ${targetKey}` }));
+    expect(await screen.findByText('Turn off grouping to reorder work.')).toBeTruthy();
   }, 20000);
 
   it('offers closed-by-default Acceptance criteria and row-based Checklist for every work type in demo mode and resets between items', async () => {
@@ -422,5 +450,40 @@ describe('All Work registry', () => {
     expectAbsent(within(secondDialog).queryByLabelText('Acceptance criteria'));
     fireEvent.click(within(secondDialog).getByRole('button', { name: /Acceptance criteria/ }));
     expect((within(secondDialog).getByLabelText('Acceptance criteria') as HTMLTextAreaElement).value).toBe('');
+  }, 20000);
+
+  it('restricts a guest in New work to visible collaborators, hides internal teams, and hides Request type and New work type', async () => {
+    const { app } = mount();
+    await ready(app);
+    const guest = app().users.find((user) => user.orgRole === 'guest')!;
+    const allowedCollaborators = getCollaboratorIdsForGuest(
+      guest,
+      [],
+      app().projects,
+      app().spaces,
+      app().teams,
+    );
+    const hiddenMember = app().users.find(
+      (user) => user.id !== guest.id && !allowedCollaborators.has(user.id),
+    );
+    expect(hiddenMember).toBeTruthy();
+
+    act(() => app().switchCurrentUser(guest.id));
+    await waitFor(() => expect(app().currentUser.id).toBe(guest.id));
+
+    expectAbsent(screen.queryByRole('button', { name: 'New work type' }));
+    fireEvent.click(screen.getByRole('button', { name: 'New work' }));
+    const dialog = await screen.findByRole('dialog', { name: 'New work' });
+
+    const assigneeSelect = within(dialog).getByLabelText('Assignee') as HTMLSelectElement;
+    const assigneeValues = [...assigneeSelect.options].map((option) => option.value);
+    expect(assigneeValues).toContain(guest.id);
+    expect(assigneeValues).not.toContain(hiddenMember!.id);
+
+    const teamSelect = within(dialog).getByLabelText('Team') as HTMLSelectElement;
+    expect([...teamSelect.options].map((option) => option.textContent)).toEqual(['No team']);
+
+    const typeSelect = within(dialog).getByLabelText('Type') as HTMLSelectElement;
+    expect([...typeSelect.options].map((option) => option.value)).not.toContain('Request');
   }, 20000);
 });

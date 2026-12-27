@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { textareaClass } from './registryWork/formStyles';
 import {
@@ -20,7 +20,8 @@ export interface CreateOptionalDetailsProps {
 
 /**
  * Collapsible Acceptance criteria and Checklist disclosures shared by both create forms.
- * Both start closed and remember nothing between two created items.
+ * Both start closed, remember nothing between two created items, and focus + scroll their
+ * first input into view when opened.
  */
 export const CreateOptionalDetails: React.FC<CreateOptionalDetailsProps> = ({
   open,
@@ -32,6 +33,8 @@ export const CreateOptionalDetails: React.FC<CreateOptionalDetailsProps> = ({
 }) => {
   const [acceptanceOpen, setAcceptanceOpen] = useState(false);
   const [checklistOpen, setChecklistOpen] = useState(false);
+  const acceptanceRef = useRef<HTMLTextAreaElement>(null);
+  const checklistBoxRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -39,15 +42,31 @@ export const CreateOptionalDetails: React.FC<CreateOptionalDetailsProps> = ({
     setChecklistOpen(false);
   }, [open]);
 
+  useEffect(() => {
+    if (!acceptanceOpen) return;
+    const node = acceptanceRef.current;
+    if (!node) return;
+    node.focus();
+    node.scrollIntoView?.({ block: 'nearest' });
+  }, [acceptanceOpen]);
+
+  useEffect(() => {
+    if (!checklistOpen) return;
+    const firstInput = checklistBoxRef.current?.querySelector<HTMLInputElement>('input[type="text"]');
+    if (!firstInput) return;
+    firstInput.focus();
+    firstInput.scrollIntoView?.({ block: 'nearest' });
+  }, [checklistOpen]);
+
   const filledSteps = checklist.filter((row) => row.text.trim().length > 0).length;
   const acceptanceTooLong = acceptance.length > ACCEPTANCE_MAX_CHARS;
 
   const toggleChecklist = () => {
     const next = !checklistOpen;
-    setChecklistOpen(next);
     if (next && checklist.length === 0) {
       onChecklistChange([createChecklistRow('')]);
     }
+    setChecklistOpen(next);
   };
 
   return (
@@ -72,6 +91,7 @@ export const CreateOptionalDetails: React.FC<CreateOptionalDetailsProps> = ({
         {acceptanceOpen && (
           <div className="mt-1.5 space-y-1">
             <textarea
+              ref={acceptanceRef}
               aria-label="Acceptance criteria"
               aria-invalid={acceptanceTooLong || undefined}
               value={acceptance}
@@ -109,7 +129,7 @@ export const CreateOptionalDetails: React.FC<CreateOptionalDetailsProps> = ({
           )}
         </button>
         {checklistOpen && (
-          <div className="mt-1.5">
+          <div ref={checklistBoxRef} className="mt-1.5">
             <ChecklistEditor
               rows={checklist}
               onChange={onChecklistChange}

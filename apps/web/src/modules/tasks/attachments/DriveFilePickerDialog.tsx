@@ -82,14 +82,11 @@ export const DriveFilePickerDialog: React.FC<DriveFilePickerDialogProps> = ({
     setSubmitting(false);
   }, [open]);
 
+  // Clear selection only if the chosen file disappears from filtered results; never auto-pick the first file.
   useEffect(() => {
-    if (!open) return;
-    if (available.length === 0) {
+    if (!open || !selectedId) return;
+    if (!available.some((asset) => asset.id === selectedId)) {
       setSelectedId('');
-      return;
-    }
-    if (!selectedId || !available.some((asset) => asset.id === selectedId)) {
-      setSelectedId(available[0]!.id);
     }
   }, [open, available, selectedId]);
 
@@ -259,7 +256,7 @@ export const DriveFilePickerDialog: React.FC<DriveFilePickerDialogProps> = ({
               disabled={!selectedAsset || submitting}
               onClick={() => void submit()}
             >
-              {submitting ? 'Attaching…' : 'Attach resource'}
+              {submitting ? 'Attaching…' : 'Attach file'}
             </Button>
           </div>
         </div>

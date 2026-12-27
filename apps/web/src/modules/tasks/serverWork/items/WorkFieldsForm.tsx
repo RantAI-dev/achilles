@@ -8,6 +8,7 @@ import type { TeamResponse } from '../../../../api/clients/teams';
 import { useAchilles } from '../../../../store/AchillesContext';
 import { GrowingText, Prop, Section } from '../../taskDetailParts';
 import { textareaClass } from '../../registryWork/formStyles';
+import { MAX_DESCRIPTION_LENGTH, WorkDescriptionField } from '../../workDetail/WorkDescriptionField';
 import {
   detailAboutClass,
   detailGridClass,
@@ -19,6 +20,7 @@ import {
 import { useWorkApi, isWorkConflict, isGuestUser } from './api';
 import { projectName } from './grouping';
 import { personName, type PersonOption } from './people';
+import { useServerItemImages } from './useServerWorkImages';
 import {
   parseCustomFields,
   sameCustomFieldsDraft,
@@ -132,13 +134,23 @@ export const WorkFieldsForm: React.FC<WorkFieldsFormProps> = ({
   const itemRef = useRef(detail.id);
   const draftRef = useRef<Draft>(draft);
   draftRef.current = draft;
+  const [editingDescription, setEditingDescription] = useState(false);
+  const [descriptionUploading, setDescriptionUploading] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const workImages = useServerItemImages(detail.id);
 
   useEffect(() => {
     const previous = baselineRef.current;
-    if (detail.id !== itemRef.current || sameDraft(draftRef.current, previous)) {
+    const itemChanged = detail.id !== itemRef.current;
+    if (itemChanged || sameDraft(draftRef.current, previous)) {
       setDraft(baseline);
+    }
+    if (itemChanged) {
+      setEditingDescription(false);
+      setDescriptionUploading(false);
+      setError('');
+      setNotice('');
     }
     itemRef.current = detail.id;
     baselineRef.current = baseline;
@@ -195,6 +207,10 @@ export const WorkFieldsForm: React.FC<WorkFieldsFormProps> = ({
       setError(detail.isArchived ? 'Archived work is read-only.' : 'You cannot edit this work.');
       return;
     }
+    if (descriptionUploading) {
+      setError('Wait for image uploads to finish before saving.');
+      return;
+    }
     const title = draft.title.trim();
     if (title.length < 1 || title.length > 160) {
       setError('Use a title of 1 to 160 characters.');
@@ -204,7 +220,7 @@ export const WorkFieldsForm: React.FC<WorkFieldsFormProps> = ({
       setError('Start date must be on or before the due date.');
       return;
     }
-    if (draft.description.length > 20_000) {
+    if (draft.description.length > MAX_DESCRIPTION_LENGTH) {
       setError('Keep the description under 20,000 characters.');
       return;
     }
@@ -228,11 +244,13 @@ export const WorkFieldsForm: React.FC<WorkFieldsFormProps> = ({
         expectedVersion: detail.version,
         changes: nextChanges,
       });
+      const nextBaseline = draftFrom(updated);
       api.putDetail(updated);
-      await api.invalidate();
-      setDraft(draftFrom(updated));
-      baselineRef.current = draftFrom(updated);
+      setDraft(nextBaseline);
+      baselineRef.current = nextBaseline;
+      setEditingDescription(false);
       setNotice('Changes saved.');
+      await api.invalidate();
     } catch (caught) {
       if (isWorkConflict(caught)) {
         await api.invalidate();
@@ -271,17 +289,25 @@ export const WorkFieldsForm: React.FC<WorkFieldsFormProps> = ({
 
       <div className={detailGridClass}>
         <div className={detailAboutClass}>
-          <Section title="Description">
-            <textarea
-              aria-label="Description"
-              value={draft.description}
-              disabled={readOnly}
-              onChange={(event) => update('description', event.target.value)}
-              placeholder="Add a description…"
-              rows={3}
-              className="min-h-12 w-full resize-none field-sizing-content rounded-md border border-transparent bg-transparent px-0 py-1 text-sm leading-relaxed text-foreground placeholder:text-fg-3 hover:border-border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-70"
-            />
-          </Section>
+          <WorkDescriptionField
+            itemId={detail.id}
+            savedValue={detail.description}
+            draftValue={draft.description}
+            editing={editingDescription}
+            readOnly={readOnly}
+            saving={patchMutation.isPending}
+            uploading={descriptionUploading}
+            images={workImages}
+            showActions={false}
+            onStartEdit={() => setEditingDescription(true)}
+            onChange={(value) => update('description', value)}
+            onCancel={() => {
+              update('description', detail.description);
+              setEditingDescription(false);
+              setDescriptionUploading(false);
+            }}
+            onBusyChange={setDescriptionUploading}
+          />
 
           <Section title="Acceptance criteria">
             <textarea
@@ -321,7 +347,7 @@ export const WorkFieldsForm: React.FC<WorkFieldsFormProps> = ({
                 </select>
               </Prop>
               <Prop label="Assignee">
-                <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                <div className="w-full space-y-1.5">
                   <select
                     aria-label="Assignee"
                     value={draft.assigneeId}
@@ -430,7 +456,13 @@ export const WorkFieldsForm: React.FC<WorkFieldsFormProps> = ({
                 type="submit"
                 form={formId}
                 size="sm"
-                disabled={readOnly || !dirty || patchMutation.isPending}
+                disabled={
+                  readOnly ||
+                  !dirty ||
+                  patchMutation.isPending ||
+                  descriptionUploading ||
+                  draft.description.length > MAX_DESCRIPTION_LENGTH
+                }
                 className="max-md:h-11"
               >
                 {patchMutation.isPending ? 'Saving…' : 'Save changes'}

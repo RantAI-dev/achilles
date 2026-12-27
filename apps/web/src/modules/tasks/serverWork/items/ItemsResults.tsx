@@ -1,5 +1,6 @@
 import React from 'react';
 import { Button } from '../../../../components/ui/button';
+import { LoadMoreFooter } from '../../../../components/ui/LoadMoreFooter';
 import { formatMutationError } from '../../../../api/errors';
 import type { WorkItemSummary } from '../../../../api/clients/work/items';
 import type { WorkProject } from '../../../../api/clients/work/contexts';
@@ -163,30 +164,16 @@ export const ItemsGroupedResults: React.FC<ItemsGroupedResultsProps> = ({
           );
         }}
       </GroupedResults>
-      {nextPageError ? (
-        <div className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-muted/40 px-3 py-2 text-xs text-fg-2">
-          <span role="alert" className="min-w-0 flex-1">
-            {formatMutationError(nextPageError)}
-          </span>
-          <Button type="button" variant="outline" size="sm" onClick={onRetryNextPage} className="max-md:h-11">
-            Retry loading more
-          </Button>
-        </div>
-      ) : null}
-      {showLoadMore && !nextPageError ? (
-        <div className="flex justify-center pt-1">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={loadingMore}
-            onClick={onLoadMore}
-            className="max-md:h-11"
-          >
-            {loadingMore ? 'Loading more…' : 'Load more work'}
-          </Button>
-        </div>
-      ) : null}
+      <LoadMoreFooter
+        hasNextPage={showLoadMore}
+        loadingMore={loadingMore}
+        error={nextPageError}
+        errorMessage={nextPageError ? formatMutationError(nextPageError) : undefined}
+        loadMoreLabel="Load more work"
+        loadingLabel="Loading more…"
+        onLoadMore={nextPageError ? onRetryNextPage : onLoadMore}
+        className={nextPageError ? undefined : 'flex justify-center pt-1'}
+      />
     </div>
   </>
 );

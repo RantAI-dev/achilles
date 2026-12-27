@@ -4,10 +4,12 @@ import { render } from '@testing-library/react';
 import { createAppRuntime } from '../../../../../api/runtime';
 import { RuntimeProvider } from '../../../../../api/RuntimeProvider';
 import { AccessProvider } from '../../../../../api/AccessProvider';
+import { uploadLimitsFromMe } from '../../../../../api/uploadLimits';
 import { MIGRATED_MODULES } from '../../../../../api/migratedModules';
 import { emptyDataSource } from '../../../../../data/emptySnapshot';
 import { API_ONLY } from '../../../../../auth/__tests__/fakeServer';
 import { AchillesProvider } from '../../../../../store/AchillesContext';
+import { resetAllStores } from '../../../../../store/resetRegistry';
 import { TooltipProvider } from '../../../../../components/ui/tooltip';
 import { ServerItems, type ServerItemsProps } from '..';
 import type { MockServer } from './mockServer';
@@ -19,11 +21,19 @@ export interface RenderItemsOptions {
 }
 
 export function renderServerItems(server: MockServer, options: RenderItemsOptions = {}) {
-  const runtime = createAppRuntime(API_ONLY, null, {
+  resetAllStores();
+  const baseRuntime = createAppRuntime(API_ONLY, null, {
     fetch: server.fetch,
     migrated: [...MIGRATED_MODULES, 'tasks'],
   });
-  runtime.setCapabilities(['tasks', 'contacts']);
+  baseRuntime.setCapabilities(['tasks', 'contacts']);
+  const runtime = {
+    ...baseRuntime,
+    router: {
+      ...baseRuntime.router,
+      external: () => server.fetch,
+    },
+  };
   const queryClient = new QueryClient({
     defaultOptions: {
       queries: { retry: false },
@@ -33,8 +43,11 @@ export function renderServerItems(server: MockServer, options: RenderItemsOption
   const calls: (string | null)[] = [];
   const dataSource = emptyDataSource(server.me);
 
+  let openItem: (id: string | undefined) => void = () => {};
+
   function Host() {
     const [itemId, setItemId] = useState<string | undefined>(options.itemId ?? options.props?.itemId);
+    openItem = setItemId;
     return (
       <ServerItems
         {...options.props}
@@ -55,6 +68,7 @@ export function renderServerItems(server: MockServer, options: RenderItemsOption
           config={API_ONLY}
           capabilities={['tasks', 'contacts']}
           migrated={[...MIGRATED_MODULES, 'tasks']}
+          uploadLimits={uploadLimitsFromMe(server.me)}
         >
           <AchillesProvider dataSource={dataSource}>
             <TooltipProvider>
@@ -69,5 +83,5 @@ export function renderServerItems(server: MockServer, options: RenderItemsOption
     </QueryClientProvider>,
   );
 
-  return { ...view, runtime, queryClient, calls, server };
+  return { ...view, runtime, queryClient, calls, server, openItem: (id: string | undefined) => openItem(id) };
 }

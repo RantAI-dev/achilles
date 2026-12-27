@@ -48,11 +48,21 @@ export function reorderDisabledReason(input: {
   hasFilter: boolean;
   canEdit: boolean;
   hasExplorerOrder?: boolean;
+  isGrouped?: boolean;
+  hasMorePages?: boolean;
+  isSubsetView?: boolean;
+  isArchivedProject?: boolean;
+  hasColumnSort?: boolean;
 }): string | null {
+  if (input.isArchivedProject) return 'Archived project is read-only.';
   if (!input.canEdit) return 'You do not have permission to reorder work here.';
+  if (input.hasColumnSort) return 'Clear column sort to reorder work.';
   if (input.sort !== 'Manual order' || input.hasExplorerOrder) {
     return 'Switch to Manual order to reorder work.';
   }
+  if (input.isGrouped) return 'Turn off grouping to reorder work.';
+  if (input.isSubsetView) return 'Open the full project or work list to reorder work.';
+  if (input.hasMorePages) return 'Load all work items before reordering.';
   if (input.hasFilter) return 'Clear filters to reorder work.';
   return null;
 }

@@ -179,4 +179,23 @@ describe('NotificationItem', () => {
     );
     expectAbsent(screen.queryByRole('button', { name: /Unread/ }));
   });
+
+  it('renders clear text and a kind icon badge for work notifications', () => {
+    const { container } = render(
+      <NotificationItem
+        notification={makeNotification({
+          kind: 'work_assigned',
+          source: 'work',
+          target: { type: 'work_item', id: 'w-1', parentId: null },
+          preview: 'WRK-9 Ship onboarding',
+        })}
+        actor={{ name: 'Alice Chen', avatarUrl: null }}
+        onOpen={() => {}}
+        now={now}
+      />
+    );
+    expect(screen.getByRole('button', { name: /Alice Chen assigned you a work item/ })).toBeTruthy();
+    expect(screen.getByText('WRK-9 Ship onboarding')).toBeTruthy();
+    expect(container.querySelector('[data-notification-icon="work_assigned"]')).toBeTruthy();
+  });
 });

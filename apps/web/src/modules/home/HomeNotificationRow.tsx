@@ -1,10 +1,10 @@
 import React from 'react';
-import { Bell, Lock, Sparkles } from 'lucide-react';
+import { Lock, Sparkles } from 'lucide-react';
 import type { NotificationResponse } from '../../api/clients/notifications';
 import { Tooltip } from '../../components/ui/tooltip';
 import { UserAvatar } from '../../components/ui/UserAvatar';
 import { cn } from '../../lib/cn';
-import { describeNotification } from '../../lib/notifications/describe';
+import { describeNotification, notificationIcon, notificationKindIcon } from '../../lib/notifications/describe';
 import { formatRelative } from '../../lib/notifications/relativeTime';
 import type { UserProfile } from '../../types/achilles';
 
@@ -31,6 +31,8 @@ export const HomeNotificationRow: React.FC<HomeNotificationRowProps> = ({
   );
   const unread = !notif.isRead;
   const timestamp = formatRelative(notif.occurredAt, new Date());
+  const FallbackIcon = notificationIcon(notif.kind);
+  const KindBadgeIcon = notif.isRestricted ? null : notificationKindIcon(notif.kind);
 
   return (
     <div
@@ -49,15 +51,24 @@ export const HomeNotificationRow: React.FC<HomeNotificationRowProps> = ({
         )}
       >
         <div className="relative shrink-0 mt-0.5">
-          {actor ? (
+          {notif.isRestricted ? (
+            <span className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-muted text-muted-foreground">
+              <Lock className="h-3.5 w-3.5" />
+            </span>
+          ) : actor ? (
             <UserAvatar user={actor} size="sm" />
           ) : (
             <span className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-muted text-muted-foreground">
-              {notif.isRestricted ? (
-                <Lock className="h-3.5 w-3.5" />
-              ) : (
-                <Bell className="h-3.5 w-3.5" />
-              )}
+              <FallbackIcon className="h-3.5 w-3.5" />
+            </span>
+          )}
+          {actor && KindBadgeIcon && (
+            <span
+              aria-hidden="true"
+              data-notification-icon={notif.kind}
+              className="absolute -bottom-0.5 -right-0.5 inline-flex h-4 w-4 items-center justify-center rounded-full border border-border bg-background text-muted-foreground"
+            >
+              <KindBadgeIcon className="h-2.5 w-2.5" />
             </span>
           )}
           {unread && (

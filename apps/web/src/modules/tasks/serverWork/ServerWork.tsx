@@ -7,7 +7,7 @@ import { Button } from '../../../components/ui/button';
 import { useFeatureTransport } from '../../../api/RuntimeProvider';
 import { createWorkItemsClient } from '../../../api/clients/work/items';
 import { ServerRequests } from '../../approvals/serverRequests';
-import { writeWorkNav } from '../workShell/workNavStore';
+import { clearPendingWorkItem, usePendingWorkItem, writeWorkNav } from '../workShell/workNavStore';
 import { ServerContexts } from './contexts';
 import { TeamView } from './contexts/TeamView';
 import { ServerDelivery } from './delivery';
@@ -69,6 +69,7 @@ function WorkRoutes() {
   const { state, scope, open, navigate, projectId, productId } = useServerNavigation();
   const { view, teamPage, itemId } = state;
   const access = useAccess();
+  const pendingItem = usePendingWorkItem();
   useEffect(() => {
     const restore = () => {
       if (window.location.pathname.startsWith('/tasks')) {
@@ -79,6 +80,12 @@ function WorkRoutes() {
     window.addEventListener('popstate', restore);
     return () => window.removeEventListener('popstate', restore);
   }, [scope]);
+
+  useEffect(() => {
+    if (!pendingItem) return;
+    clearPendingWorkItem(pendingItem.seq);
+    open({ kind: 'item', id: pendingItem.id });
+  }, [pendingItem, open]);
 
   const items = <ServerItems renderResources={(item, people) => <>
     <CalendarSource kind="item" id={item.id} />

@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUpRight,
   CalendarClock,
@@ -26,13 +26,16 @@ import { instantToWallClock } from '../../../lib/zonedTime';
 import { useAchilles } from '../../../store/AchillesContext';
 import { useCalendarUiStore } from '../../../store/calendarUiStore';
 import { AttachMenuButton } from '../attachments/AttachMenuButton';
-import { DriveFilePickerDialog } from '../attachments/DriveFilePickerDialog';
-import { FilePreviewDialog } from '../attachments/FilePreviewDialog';
+import {
+  focusNextRowOrTrigger,
+  hasDroppedFiles,
+  ItemAttachmentModals,
+} from '../attachments/ItemAttachmentModals';
 import { ItemFileRow, LockedResourceRow } from '../attachments/ItemFileRow';
 import {
-  ItemUploadDialog,
   ItemUploadProgressList,
   useItemFileUploads,
+  type LinkShareResult,
 } from '../attachments/ItemUploadManager';
 import { useLinkedWorkspaceAssets } from '../attachments/useLinkedWorkspaceAssets';
 import {
@@ -45,7 +48,11 @@ import {
 } from '../attachments/workPeople';
 import type { ItemSurfaceProps } from '../workSurface';
 import { ItemScheduleDialog } from './ItemScheduleDialog';
-import { resourceRefKey } from './connectedWorkStore';
+import {
+  addItemLink as addItemLinkOp,
+  connectedWorkSessionStore,
+  resourceRefKey,
+} from './connectedWorkStore';
 import { canChangeWorkItem } from './itemRules';
 import { useConnectedResources } from './useConnectedResources';
 import { useConnectedWork } from './useConnectedWork';
@@ -65,10 +72,6 @@ function startParts(startLocal: string): { hhmm: string } {
   return { hhmm: startLocal.slice(11, 16) };
 }
 
-function hasDroppedFiles(event: React.DragEvent): boolean {
-  return Array.from(event.dataTransfer?.types ?? []).includes('Files');
-}
-
 export const ItemResources: React.FC<ItemSurfaceProps> = (props) => {
   const app = useAchilles();
   const access = useAccess();
@@ -86,7 +89,10 @@ export const ItemResources: React.FC<ItemSurfaceProps> = (props) => {
   const [previewAsset, setPreviewAsset] = useState<AssetResponse | null>(null);
   const [dragOver, setDragOver] = useState(false);
   const [notice, setNotice] = useState('');
-  const [shareWarning, setShareWarning] = useState('');
+
+  const attachTriggerRef = useRef<HTMLButtonElement>(null);
+  const listRef = useRef<HTMLUListElement>(null);
+  const pendingFocusIndexRef = useRef<number | null>(null);
 
   const projects = props.projects.length > 0 ? props.projects : app.projects;
   const isGuest = app.currentUser.orgRole === 'guest';
@@ -155,12 +161,11 @@ export const ItemResources: React.FC<ItemSurfaceProps> = (props) => {
           });
           continue;
         }
-        if (isWorkspaceFile(link.source)) {
-          if (!canUseWorkspace || fetched?.locked || (!fetched?.isPending && !asset)) {
-            rows.push({ link, resource: null, asset: null, locked: true });
-          }
-          continue;
+        // Any trashed or inaccessible linked Drive resource shows as locked without revealing its title.
+        if (!canUseWorkspace || fetched?.locked || Boolean(asset?.trashedAt) || (!fetched?.isPending && !asset)) {
+          rows.push({ link, resource: null, asset: null, locked: true });
         }
+        continue;
       }
       const resource = resources.resolveRef(link.source);
       if (!resource) continue;
@@ -168,6 +173,15 @@ export const ItemResources: React.FC<ItemSurfaceProps> = (props) => {
     }
     return rows;
   }, [itemLinks, sourceKey, linkedAssets, assetsById, resources, canUseWorkspace]);
+
+  useEffect(() => {
+    if (pendingFocusIndexRef.current === null) return;
+    const idx = pendingFocusIndexRef.current;
+    pendingFocusIndexRef.current = null;
+    requestAnimationFrame(() => {
+      focusNextRowOrTrigger(listRef.current, idx, attachTriggerRef.current);
+    });
+  }, [resolvedLinks.length]);
 
   const alreadyLinkedAssetIds = useMemo(() => {
     const ids = new Set<string>();
@@ -183,29 +197,73 @@ export const ItemResources: React.FC<ItemSurfaceProps> = (props) => {
   );
   const timeBlock = state.timeBlocks.find((block) => block.itemId === props.item.id);
 
-  const runSharing = useCallback(
-    async (assetId: string, ownerId: string | null | undefined) => {
-      const recipients = resolveWorkRecipients(itemPeopleTarget, workPeople, [
-        app.currentUser.id,
-        ownerId,
-      ]);
-      const outcome = await shareAssetWithWorkPeople(
+  /** Self-contained demo linker that patches the session connected-work store even after unmount. */
+  const makeLinker = useCallback(() => {
+    const targetItemId = props.item.id;
+    const actorId = app.currentUser.id;
+    const actorName = app.currentUser.name;
+    const connectedScope = JSON.stringify([epoch, app.organization.id, actorId]);
+    const connectedStore = connectedWorkSessionStore(app.resetDemoData, connectedScope);
+    const capturedTarget = itemPeopleTarget;
+    const capturedPeople = workPeople;
+    return async (assetId: string, share: boolean): Promise<LinkShareResult> => {
+      let ownerId: string = actorId;
+      let kind = 'file';
+      try {
+        const loaded = await getAsset(workspaceTransport, assetId);
+        ownerId = loaded.owner.id;
+        kind = loaded.kind;
+        workspaceQueryClient.setQueryData(workspaceKeys.asset(epoch, assetId), loaded);
+      } catch {
+        // Proceed with linking; row metadata query will retry.
+      }
+      const apiRef = workItemResourceRef({ id: assetId, kind });
+      const ref: ResourceRef = {
+        sourceModule: apiRef.sourceModule as ResourceModule,
+        resourceType: apiRef.resourceType,
+        resourceId: apiRef.resourceId,
+      };
+      const outcome = addItemLinkOp(connectedStore.snapshot(), targetItemId, ref, 'reference', actorName);
+      if (!outcome.ok) return { error: outcome.error };
+      connectedStore.patch(outcome.state);
+      void invalidateAssetReads(workspaceQueryClient, epoch);
+      if (!share) return { error: null };
+      const recipients = resolveWorkRecipients(capturedTarget, capturedPeople, [actorId, ownerId]);
+      const shareResult = await shareAssetWithWorkPeople(
         workspaceTransport,
         assetId,
         ownerId,
         recipients,
       );
-      const formatted = formatShareOutcome(outcome);
-      if (formatted.notice) setNotice(formatted.notice);
-      if (formatted.warning) setShareWarning(formatted.warning);
-    },
-    [itemPeopleTarget, workPeople, app.currentUser.id, workspaceTransport],
-  );
+      const formatted = formatShareOutcome(shareResult);
+      return {
+        error: null,
+        shareNotice: formatted.notice,
+        shareWarning: formatted.warning,
+      };
+    };
+  }, [
+    props.item.id,
+    app.currentUser.id,
+    app.currentUser.name,
+    app.organization.id,
+    app.resetDemoData,
+    epoch,
+    itemPeopleTarget,
+    workPeople,
+    workspaceTransport,
+    workspaceQueryClient,
+  ]);
 
-  const attachAsset = useCallback(
-    async (asset: Pick<AssetResponse, 'id' | 'kind' | 'owner'>, share: boolean): Promise<string | null> => {
+  const uploads = useItemFileUploads({
+    itemId: props.item.id,
+    isGuest,
+    makeLinker,
+  });
+
+  const attachFromDrive = useCallback(
+    async (asset: AssetResponse, share: boolean): Promise<string | null> => {
       setNotice('');
-      setShareWarning('');
       const apiRef = workItemResourceRef(asset);
       const ref: ResourceRef = {
         sourceModule: apiRef.sourceModule as ResourceModule,
@@ -215,43 +273,39 @@ export const ItemResources: React.FC<ItemSurfaceProps> = (props) => {
       const error = actions.addItemLink(props.item.id, ref);
       if (error) return error;
       if (share) {
-        await runSharing(asset.id, asset.owner.id);
+        const recipients = resolveWorkRecipients(itemPeopleTarget, workPeople, [
+          app.currentUser.id,
+          asset.owner.id,
+        ]);
+        const outcome = await shareAssetWithWorkPeople(
+          workspaceTransport,
+          asset.id,
+          asset.owner.id,
+          recipients,
+        );
+        const formatted = formatShareOutcome(outcome);
+        if (formatted.notice) setNotice(formatted.notice);
+        if (formatted.warning) uploads.addShareWarning(asset.id, formatted.warning);
       }
       return null;
     },
-    [actions, props.item.id, runSharing],
+    [
+      actions,
+      props.item.id,
+      itemPeopleTarget,
+      workPeople,
+      app.currentUser.id,
+      workspaceTransport,
+      uploads,
+    ],
   );
 
-  const handleLinkUploadedAsset = useCallback(
-    async (assetId: string, share: boolean): Promise<string | null> => {
-      let ownerId: string = app.currentUser.id;
-      try {
-        const loaded = await getAsset(workspaceTransport, assetId);
-        ownerId = loaded.owner.id;
-        workspaceQueryClient.setQueryData(workspaceKeys.asset(epoch, assetId), loaded);
-      } catch {
-        // Proceed with link; metadata query will retry.
-      }
-      const err = await attachAsset(
-        { id: assetId, kind: 'file', owner: { id: ownerId, displayName: app.currentUser.name } },
-        share,
-      );
-      if (!err) void invalidateAssetReads(workspaceQueryClient, epoch);
-      return err;
-    },
-    [app.currentUser.id, app.currentUser.name, workspaceTransport, workspaceQueryClient, epoch, attachAsset],
-  );
-
-  const uploads = useItemFileUploads({
-    itemId: props.item.id,
-    isGuest,
-    onLinkUploadedAsset: handleLinkUploadedAsset,
-  });
-
-  const unlinkRow = (linkId: string, isFile: boolean) => {
-    setShareWarning('');
+  const unlinkRow = (linkId: string, isFile: boolean, rowIndex: number) => {
+    if (!canEdit || isGuest) return;
+    uploads.clearShareWarnings();
     const err = actions.removeItemLink(linkId);
     if (!err) {
+      pendingFocusIndexRef.current = rowIndex;
       setNotice(
         isFile
           ? 'Reference removed. The file was not deleted and remains in Drive.'
@@ -302,6 +356,7 @@ export const ItemResources: React.FC<ItemSurfaceProps> = (props) => {
         <h3 className="text-[13px] font-semibold text-foreground">Linked resources</h3>
         {canAttach && (
           <AttachMenuButton
+            triggerRef={attachTriggerRef}
             onPickFromDrive={() => setDrivePickerOpen(true)}
             onUpload={() => setUploadOpen(true)}
           />
@@ -400,8 +455,8 @@ export const ItemResources: React.FC<ItemSurfaceProps> = (props) => {
       )}
 
       {resolvedLinks.length > 0 && (
-        <ul className="flex flex-col gap-1.5">
-          {resolvedLinks.map(({ link, resource, asset, locked }) => {
+        <ul ref={listRef} className="flex flex-col gap-1.5">
+          {resolvedLinks.map(({ link, resource, asset, locked }, index) => {
             if (locked) {
               return (
                 <LockedResourceRow
@@ -417,9 +472,9 @@ export const ItemResources: React.FC<ItemSurfaceProps> = (props) => {
                   key={link.id}
                   asset={asset}
                   addedBy={link.addedByName ?? asset.owner.displayName}
-                  canUnlink={canEdit && link.relation !== 'origin'}
+                  canUnlink={canEdit && !isGuest && link.relation !== 'origin'}
                   onPreview={setPreviewAsset}
-                  onUnlink={() => unlinkRow(link.id, true)}
+                  onUnlink={() => unlinkRow(link.id, true, index)}
                 />
               );
             }
@@ -444,10 +499,10 @@ export const ItemResources: React.FC<ItemSurfaceProps> = (props) => {
                   </span>
                   <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
                 </button>
-                {canEdit && link.relation !== 'origin' && (
+                {canEdit && !isGuest && link.relation !== 'origin' && (
                   <button
                     type="button"
-                    onClick={() => unlinkRow(link.id, false)}
+                    onClick={() => unlinkRow(link.id, false, index)}
                     aria-label={`Unlink ${resource.title}`}
                     title="Unlink reference (keeps both the item and the resource)"
                     className="grid h-8 w-8 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 max-md:h-11 max-md:w-11"
@@ -467,47 +522,31 @@ export const ItemResources: React.FC<ItemSurfaceProps> = (props) => {
         </p>
       )}
 
-      {shareWarning && (
-        <p
-          role="alert"
-          className="cal-tone-orange mt-2 rounded-md bg-[var(--ce-bg)] px-2.5 py-2 text-xs text-[var(--ce-text)]"
-        >
-          {shareWarning}
-        </p>
-      )}
       {notice && (
         <p role="status" className="mt-2 text-xs text-muted-foreground">
           {notice}
         </p>
       )}
 
-      <DriveFilePickerDialog
-        open={drivePickerOpen}
-        onOpenChange={setDrivePickerOpen}
+      <ItemAttachmentModals
         itemLabel={props.item.key ?? props.item.title}
         itemPeopleTarget={itemPeopleTarget}
         people={workPeople}
         currentUserId={app.currentUser.id}
         isGuest={isGuest}
         alreadyLinkedAssetIds={alreadyLinkedAssetIds}
-        onAttach={(asset, share) => attachAsset(asset, share)}
-      />
-
-      <ItemUploadDialog
-        open={uploadOpen}
-        onOpenChange={setUploadOpen}
-        itemLabel={props.item.key ?? props.item.title}
-        itemPeopleTarget={itemPeopleTarget}
-        people={workPeople}
-        currentUserId={app.currentUser.id}
-        isGuest={isGuest}
+        drivePickerOpen={drivePickerOpen}
+        onDrivePickerOpenChange={setDrivePickerOpen}
+        onAttachFromDrive={attachFromDrive}
+        uploadOpen={uploadOpen}
+        onUploadOpenChange={setUploadOpen}
         onStartUpload={(files, share) => uploads.startUpload(files, share)}
-      />
-
-      <FilePreviewDialog
-        asset={previewAsset}
-        onClose={() => setPreviewAsset(null)}
+        previewAsset={previewAsset}
+        onClosePreview={() => setPreviewAsset(null)}
         onOpenInDrive={(assetId) => app.openWorkspaceAsset(assetId)}
+        shareWarnings={uploads.shareWarnings}
+        onDismissShareWarning={uploads.dismissShareWarning}
+        warningClassName="mt-2"
       />
 
       <ItemScheduleDialog
