@@ -1,7 +1,12 @@
 import type { MeResponse } from '../../../../../auth/__tests__/fakeServer';
 import type { WorkItemApprovalLink } from '../../../../../api/clients/work/delivery';
 import type { WorkFacets } from '../../../workQuery/contract';
-import { createMockExtras } from './mockExtras';
+import {
+  ALLOWED_MOCK_IMAGE_TYPES,
+  createMockExtras,
+  MAX_MOCK_DESCRIPTION_CHARS,
+  type MockBlobRecord,
+} from './mockExtras';
 import { listMockItems } from './mockListItems';
 
 import {
@@ -68,6 +73,7 @@ export function createMockServer(options: MockServerOptions = {}) {
   const approvalLinks = new Map<string, WorkItemApprovalLink[]>();
   const savedViews = new Map<string, Schemas['SavedWorkView']>();
   const registeredImages = new Map<string, Set<string>>();
+  const blobs = new Map<string, MockBlobRecord>();
   const requests: Recorded[] = [];
   let intercept: ((req: Recorded) => Response | null | Promise<Response | null>) | null = null;
   let nextId = 100;
@@ -185,7 +191,10 @@ export function createMockServer(options: MockServerOptions = {}) {
     role,
     currentUser,
     directory,
+    projects,
+    teamRows,
     comments,
+    blobs,
     apiError,
     json,
     nextId: () => nextId++,
@@ -224,6 +233,17 @@ export function createMockServer(options: MockServerOptions = {}) {
       const input = body as Partial<Schemas['NewWorkItem']>;
       if (!input.title || !input.typeKey || !input.assigneeId) {
         return apiError(400, 'invalid_request', 'Check the highlighted fields.');
+      }
+      if ((input.description ?? '').length > MAX_MOCK_DESCRIPTION_CHARS) {
+        return apiError(400, 'invalid_request', 'Keep description under 20,000 characters.');
+      }
+      if (Array.isArray(input.imageBlobIds)) {
+        for (const blobId of input.imageBlobIds) {
+          const rec = blobs.get(blobId);
+          if (!rec || !rec.ready || !ALLOWED_MOCK_IMAGE_TYPES.has(rec.contentType)) {
+            return apiError(400, 'invalid_request', 'Check /imageBlobIds.');
+          }
+        }
       }
       const id = `0193b2c4-9999-7999-8999-${String(nextId++).padStart(12, '0')}`;
       const key = `WRK-${nextKey++}`;
@@ -324,6 +344,9 @@ export function createMockServer(options: MockServerOptions = {}) {
       if (role === 'guest' && (input.changes.assigneeId !== undefined || input.changes.teamId !== undefined)) {
         return apiError(403, 'permission_denied', 'Permission denied.');
       }
+      if (typeof input.changes.description === 'string' && input.changes.description.length > MAX_MOCK_DESCRIPTION_CHARS) {
+        return apiError(400, 'invalid_request', 'Keep description under 20,000 characters.');
+      }
       if (input.expectedVersion !== row.version) {
         return apiError(409, 'conflict', 'The request conflicts with the current state.');
       }
@@ -405,28 +428,6 @@ export function createMockServer(options: MockServerOptions = {}) {
       appendHistory(itemId, currentUser.id, 'links_updated', row.version);
       syncRelations();
       return json(row);
-    }
-    if (rest === 'comments' && method === 'GET') {
-      const rows = comments.get(itemId) ?? [];
-      return json({ data: rows, nextCursor: null });
-    }
-    if (rest === 'comments' && method === 'POST') {
-      const input = body as { body: string; replyToId?: string | null; mentionIds?: string[] };
-      const text = (input.body ?? '').trim();
-      if (!text) return apiError(400, 'invalid_request', 'Check the highlighted fields.');
-      const comment: Schemas['WorkComment'] = {
-        id: `comment-${Date.now()}-${Math.random().toString(16).slice(2)}`,
-        itemId,
-        actorId: currentUser.id,
-        replyToId: input.replyToId ?? null,
-        body: text,
-        attachmentIds: [],
-        mentionIds: Array.isArray(input.mentionIds) ? [...new Set(input.mentionIds)] : [],
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-      };
-      comments.set(itemId, [...(comments.get(itemId) ?? []), comment]);
-      return json(comment, 201);
     }
     if (rest === 'watchers' && method === 'PUT') {
       if (role === 'guest') return apiError(403, 'permission_denied', 'Permission denied.');

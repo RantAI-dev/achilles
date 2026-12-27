@@ -38,32 +38,31 @@ export function useDemoWorkImages() {
   const limitsRef = useRef(access.uploadLimits);
   limitsRef.current = access.uploadLimits;
   const pendingIdsRef = useRef(new Set<string>());
-  const transport = runtime.router.forFeature('tasks');
-  const external = runtime.router.external('tasks');
+  const transportRef = useRef(runtime.router.forFeature('tasks'));
+  transportRef.current = runtime.router.forFeature('tasks');
+  const externalRef = useRef(runtime.router.external('tasks'));
+  externalRef.current = runtime.router.external('tasks');
 
   const cancelPending = useCallback(() => {
     for (const id of pendingIdsRef.current) {
       demoUploadedBlobs.delete(id);
-      void cancelBlob(transport, id).catch(() => {});
+      void cancelBlob(transportRef.current, id).catch(() => {});
     }
     pendingIdsRef.current.clear();
-  }, [transport]);
+  }, []);
 
   useEffect(() => cancelPending, [cancelPending]);
 
-  const commitUsed = useCallback(
-    (markdown: string) => {
-      const used = new Set(extractBlobIdsFromMarkdown(markdown));
-      for (const id of pendingIdsRef.current) {
-        if (!used.has(id)) {
-          demoUploadedBlobs.delete(id);
-          void cancelBlob(transport, id).catch(() => {});
-        }
+  const commitUsed = useCallback((markdown: string) => {
+    const used = new Set(extractBlobIdsFromMarkdown(markdown));
+    for (const id of pendingIdsRef.current) {
+      if (!used.has(id)) {
+        demoUploadedBlobs.delete(id);
+        void cancelBlob(transportRef.current, id).catch(() => {});
       }
-      pendingIdsRef.current.clear();
-    },
-    [transport],
-  );
+    }
+    pendingIdsRef.current.clear();
+  }, []);
 
   const images = useMemo<MarkdownImages>(
     () => ({
@@ -71,7 +70,10 @@ export function useDemoWorkImages() {
       async upload(file, { signal, onProgress }) {
         let uploadedId: string | null = null;
         try {
-          const blob = await uploadWorkBlob(transport, external, file, { signal, onProgress });
+          const blob = await uploadWorkBlob(transportRef.current, externalRef.current, file, {
+            signal,
+            onProgress,
+          });
           uploadedId = blob.id;
           if (signal.aborted) throw createAbortError();
           const { width, height } = await readLocalImageDimensions(file);
@@ -83,7 +85,7 @@ export function useDemoWorkImages() {
           return { src: `${BLOB_SRC_PREFIX}${blob.id}`, width, height };
         } catch (err) {
           if (uploadedId) {
-            void cancelBlob(transport, uploadedId).catch(() => {});
+            void cancelBlob(transportRef.current, uploadedId).catch(() => {});
           }
           if (isAbortFailure(err, signal)) throw err;
           throw new Error(formatImageUploadError(err));
@@ -94,14 +96,14 @@ export function useDemoWorkImages() {
         const blobId = blobIdFromSrc(src);
         if (!blobId) throw new Error('Invalid image address.');
         try {
-          const res = await transport.request<DemoBlobDownloadResponse>({
+          const res = await transportRef.current.request<DemoBlobDownloadResponse>({
             method: 'GET',
             path: `/v1/blobs/${encodeURIComponent(blobId)}/download`,
             signal,
           });
           if (signal.aborted) throw createAbortError();
           const resolved = await resolveInlineMediaSrc(
-            external,
+            externalRef.current,
             res.download.url,
             res.blob.contentType || 'image/png',
             signal,
@@ -120,7 +122,7 @@ export function useDemoWorkImages() {
         }
       },
     }),
-    [external, transport],
+    [],
   );
 
   return { images, commitUsed, cancelPending };
