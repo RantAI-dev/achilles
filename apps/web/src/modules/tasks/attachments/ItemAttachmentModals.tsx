@@ -4,7 +4,7 @@ import type { AssetResponse } from '../../../api/clients/workspace';
 import { DriveFilePickerDialog } from './DriveFilePickerDialog';
 import { FilePreviewDialog } from './FilePreviewDialog';
 import { ItemUploadDialog, type ShareWarningItem } from './ItemUploadManager';
-import type { WorkPeopleTarget, WorkPerson } from './workPeople';
+import type { WorkPerson } from './workPeople';
 
 export function hasDroppedFiles(event: React.DragEvent): boolean {
   return Array.from(event.dataTransfer?.types ?? []).includes('Files');
@@ -30,8 +30,10 @@ export function focusNextRowOrTrigger(
 
 export interface ItemAttachmentModalsProps {
   itemLabel: string;
-  itemPeopleTarget: WorkPeopleTarget;
+  /** The people on the item, without the viewer, who can open the item. */
   people: readonly WorkPerson[];
+  /** Shown in place of their names while they are not known. */
+  peopleNote?: string;
   currentUserId: string;
   isGuest: boolean;
   alreadyLinkedAssetIds: ReadonlySet<string>;
@@ -40,6 +42,7 @@ export interface ItemAttachmentModalsProps {
   onAttachFromDrive: (asset: AssetResponse, shareWithWorkPeople: boolean) => Promise<string | null>;
   uploadOpen: boolean;
   onUploadOpenChange: (open: boolean) => void;
+  droppedFiles: readonly File[];
   onStartUpload: (files: readonly File[], shareWithWorkPeople: boolean) => void;
   previewAsset: AssetResponse | null;
   onClosePreview: () => void;
@@ -52,8 +55,8 @@ export interface ItemAttachmentModalsProps {
 /** Shared share-warning banners and Drive picker / Upload / Preview dialogs for server and demo. */
 export const ItemAttachmentModals: React.FC<ItemAttachmentModalsProps> = ({
   itemLabel,
-  itemPeopleTarget,
   people,
+  peopleNote,
   currentUserId,
   isGuest,
   alreadyLinkedAssetIds,
@@ -62,6 +65,7 @@ export const ItemAttachmentModals: React.FC<ItemAttachmentModalsProps> = ({
   onAttachFromDrive,
   uploadOpen,
   onUploadOpenChange,
+  droppedFiles,
   onStartUpload,
   previewAsset,
   onClosePreview,
@@ -93,8 +97,8 @@ export const ItemAttachmentModals: React.FC<ItemAttachmentModalsProps> = ({
       open={drivePickerOpen}
       onOpenChange={onDrivePickerOpenChange}
       itemLabel={itemLabel}
-      itemPeopleTarget={itemPeopleTarget}
       people={people}
+      peopleNote={peopleNote}
       currentUserId={currentUserId}
       isGuest={isGuest}
       alreadyLinkedAssetIds={alreadyLinkedAssetIds}
@@ -104,10 +108,10 @@ export const ItemAttachmentModals: React.FC<ItemAttachmentModalsProps> = ({
     <ItemUploadDialog
       open={uploadOpen}
       onOpenChange={onUploadOpenChange}
+      droppedFiles={droppedFiles}
       itemLabel={itemLabel}
-      itemPeopleTarget={itemPeopleTarget}
       people={people}
-      currentUserId={currentUserId}
+      peopleNote={peopleNote}
       isGuest={isGuest}
       onStartUpload={onStartUpload}
     />

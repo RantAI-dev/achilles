@@ -35,7 +35,6 @@ import {
   formatShareOutcome,
   isWorkspaceFile,
   resolveWorkRecipients,
-  shareAssetWithWorkPeople,
   workItemResourceRef,
   type WorkPerson,
 } from '../../attachments/workPeople';
@@ -43,6 +42,7 @@ import { isGuestUser } from '../items/api';
 import type { PersonOption } from '../items/people';
 import { useServerNavigation, useWorkQueryClient } from '../navigation';
 import { collectWorkPages } from '../pages';
+import { shareWithReadableWorkPeople, useReadableWorkPeople } from './readableWorkPeople';
 import { ServerResourceRow, sourceLabel } from './ServerResourceRow';
 
 export { sourceLabel };
@@ -85,6 +85,7 @@ export const ServerItemResources: React.FC<ServerItemResourcesProps> = ({ item, 
   const [notice, setNotice] = useState('');
   const [drivePickerOpen, setDrivePickerOpen] = useState(false);
   const [uploadOpen, setUploadOpen] = useState(false);
+  const [droppedFiles, setDroppedFiles] = useState<readonly File[]>([]);
   const [previewAsset, setPreviewAsset] = useState<AssetResponse | null>(null);
   const [dragOver, setDragOver] = useState(false);
   const [addedByMap, setAddedByMap] = useState<Record<string, string>>({});
@@ -117,6 +118,17 @@ export const ServerItemResources: React.FC<ServerItemResourcesProps> = ({ item, 
       watcherIds: item.watcherIds,
     }),
     [item.assigneeId, item.reporterId, item.watcherIds],
+  );
+  const peopleOnItem = useMemo(
+    () => resolveWorkRecipients(itemPeopleTarget, workPeople, [app.currentUser.id]),
+    [itemPeopleTarget, workPeople, app.currentUser.id],
+  );
+  const shareable = useReadableWorkPeople(
+    tasksTransport,
+    item.id,
+    item.version,
+    peopleOnItem,
+    canAttach && (drivePickerOpen || uploadOpen),
   );
 
   const linksQuery = useQuery(
@@ -199,16 +211,16 @@ export const ServerItemResources: React.FC<ServerItemResourcesProps> = ({ item, 
         await queryClient.invalidateQueries({ queryKey: ['work'] });
         void invalidateAssetReads(workspaceQueryClient, epoch);
         if (!share) return { error: null };
-        const recipients = resolveWorkRecipients(capturedPeopleTarget, capturedPeople, [
-          actorId,
-          ownerId,
-        ]);
-        const outcome = await shareAssetWithWorkPeople(
+        const outcome = await shareWithReadableWorkPeople({
+          tasksTransport,
           workspaceTransport,
+          itemId: targetItemId,
           assetId,
           ownerId,
-          recipients,
-        );
+          target: capturedPeopleTarget,
+          people: capturedPeople,
+          excludeIds: [actorId, ownerId],
+        });
         const formatted = formatShareOutcome(outcome);
         return {
           error: null,
@@ -236,6 +248,7 @@ export const ServerItemResources: React.FC<ServerItemResourcesProps> = ({ item, 
     workPeople,
     app.currentUser.id,
     app.currentUser.name,
+    tasksTransport,
     workspaceTransport,
     workspaceQueryClient,
     epoch,
@@ -265,16 +278,16 @@ export const ServerItemResources: React.FC<ServerItemResourcesProps> = ({ item, 
         setAddedByMap((previous) => ({ ...previous, [asset.id]: app.currentUser.name }));
         await queryClient.invalidateQueries({ queryKey: ['work'] });
         if (share) {
-          const recipients = resolveWorkRecipients(itemPeopleTarget, workPeople, [
-            app.currentUser.id,
-            asset.owner.id,
-          ]);
-          const outcome = await shareAssetWithWorkPeople(
+          const outcome = await shareWithReadableWorkPeople({
+            tasksTransport,
             workspaceTransport,
-            asset.id,
-            asset.owner.id,
-            recipients,
-          );
+            itemId: item.id,
+            assetId: asset.id,
+            ownerId: asset.owner.id,
+            target: itemPeopleTarget,
+            people: workPeople,
+            excludeIds: [app.currentUser.id, asset.owner.id],
+          });
           const formatted = formatShareOutcome(outcome);
           if (formatted.notice) setNotice(formatted.notice);
           if (formatted.warning) uploads.addShareWarning(asset.id, formatted.warning);
@@ -298,10 +311,16 @@ export const ServerItemResources: React.FC<ServerItemResourcesProps> = ({ item, 
       queryClient,
       itemPeopleTarget,
       workPeople,
+      tasksTransport,
       workspaceTransport,
       uploads,
     ],
   );
+
+  const changeUploadOpen = (open: boolean) => {
+    setUploadOpen(open);
+    if (!open) setDroppedFiles([]);
+  };
 
   const unlink = async (row: ItemResourceLinkResponse, rowIndex: number) => {
     if (!canDetach(row, item, isGuest) || !row.linkId || pendingId) return;
@@ -397,7 +416,9 @@ export const ServerItemResources: React.FC<ServerItemResourcesProps> = ({ item, 
         event.preventDefault();
         setDragOver(false);
         const files = Array.from(event.dataTransfer?.files ?? []);
-        if (files.length > 0) uploads.startUpload(files, !isGuest);
+        if (files.length === 0) return;
+        setDroppedFiles(files);
+        setUploadOpen(true);
       }}
     >
       {canAttach && (
@@ -494,8 +515,8 @@ export const ServerItemResources: React.FC<ServerItemResourcesProps> = ({ item, 
 
       <ItemAttachmentModals
         itemLabel={item.key}
-        itemPeopleTarget={itemPeopleTarget}
-        people={workPeople}
+        people={shareable.people}
+        peopleNote={shareable.note}
         currentUserId={app.currentUser.id}
         isGuest={isGuest}
         alreadyLinkedAssetIds={alreadyLinkedAssetIds}
@@ -503,7 +524,8 @@ export const ServerItemResources: React.FC<ServerItemResourcesProps> = ({ item, 
         onDrivePickerOpenChange={setDrivePickerOpen}
         onAttachFromDrive={attachFromDrive}
         uploadOpen={uploadOpen}
-        onUploadOpenChange={setUploadOpen}
+        onUploadOpenChange={changeUploadOpen}
+        droppedFiles={droppedFiles}
         onStartUpload={(files, share) => uploads.startUpload(files, share)}
         previewAsset={previewAsset}
         onClosePreview={() => setPreviewAsset(null)}

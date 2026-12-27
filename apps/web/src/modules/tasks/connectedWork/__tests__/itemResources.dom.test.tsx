@@ -268,7 +268,9 @@ describe('ItemResources', () => {
     expect(await screen.findByRole('button', { name: /^Team Onboarding Guide/ })).toBeTruthy();
   }, 20000);
 
-  it('supports dropping a video file onto the resources section to upload and attach it', async () => {
+  it('asks before sharing a dropped file, and shares it only with people who can open the work', async () => {
+    const user = userEvent.setup();
+    const recorded: RecordedCall[] = [];
     const item = baseTask({
       id: 'drop-video-task',
       key: 'Q4L-217',
@@ -277,11 +279,21 @@ describe('ItemResources', () => {
       assigneeId: ALEX,
       reporterId: ALEX,
     });
-    render(
-      <Providers>
+    const view = render(
+      <Providers options={{ recorded }}>
         <TaskHost item={item} />
       </Providers>
     );
+    await screen.findByRole('region', { name: 'Linked resources' });
+    const member = latestApp!.users.find((u) => u.id !== ALEX && u.orgRole === 'member')!;
+    // The guest still reports the item but cannot open it: it is in a project of the whole company.
+    const guest = latestApp!.users.find((u) => u.orgRole === 'guest')!;
+    view.rerender(
+      <Providers options={{ recorded }}>
+        <TaskHost item={{ ...item, assigneeId: member.id, reporterId: guest.id }} />
+      </Providers>
+    );
+    const grants = () => recorded.filter((call) => call.method === 'POST' && call.path.endsWith('/grants'));
 
     const section = await screen.findByRole('region', { name: 'Linked resources' });
     const video = new File(['fake-mp4-bytes'], 'walkthrough.mp4', { type: 'video/mp4' });
@@ -292,8 +304,25 @@ describe('ItemResources', () => {
       },
     });
 
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog.textContent).toContain('walkthrough.mp4');
+    expect(dialog.textContent).toContain(member.name);
+    expect(dialog.textContent).not.toContain(guest.name);
+    expect(recorded.some((call) => call.path === '/v1/workspace/uploads')).toBe(false);
+    await user.click(screen.getByRole('checkbox', { name: 'Let people on this work open the file' }));
+    await user.click(screen.getByRole('button', { name: 'Upload' }));
+
     const previewButton = await screen.findByRole('button', { name: 'Preview walkthrough.mp4' }, { timeout: 10000 });
     expect(previewButton.textContent).toContain('MP4');
+    expect(grants()).toHaveLength(0);
+
+    fireEvent.drop(section, {
+      dataTransfer: { types: ['Files'], files: [new File(['notes'], 'notes.txt', { type: 'text/plain' })] },
+    });
+    await screen.findByRole('dialog');
+    await user.click(screen.getByRole('button', { name: 'Upload' }));
+    await screen.findByRole('button', { name: 'Preview notes.txt' }, { timeout: 10000 });
+    await waitFor(() => expect(grants().map((call) => (call.body as { email: string }).email)).toEqual([member.email]));
   }, 20000);
 
   it('shows a locked row without title for a trashed linked Drive document and hides Unlink for a demo guest', async () => {
