@@ -461,7 +461,11 @@ pub(crate) async fn can_decide_step(
         }
         return Err(denied());
     }
-    can_triage_request(conn, caller, row, steps).await
+    // A step without a team or named approver can only be decided by an org admin.
+    if caller.is_org_admin() {
+        return Ok(());
+    }
+    Err(denied())
 }
 
 pub(crate) async fn can_fulfill_request(
