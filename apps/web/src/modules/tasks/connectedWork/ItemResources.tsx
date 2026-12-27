@@ -432,7 +432,7 @@ export const ItemResources: React.FC<ItemSurfaceProps> = (props) => {
               <span className="block truncate font-medium underline decoration-border underline-offset-[3px] group-hover/link:decoration-current">
                 {source.resource.title}
               </span>
-              <span className="block truncate text-[11px] text-muted-foreground">
+              <span className="block truncate text-xs text-muted-foreground">
                 Source · {source.resource.moduleLabel} · {source.resource.kindLabel}
               </span>
             </span>
@@ -447,7 +447,7 @@ export const ItemResources: React.FC<ItemSurfaceProps> = (props) => {
           </span>
           <span className="min-w-0 flex-1">
             <span className="block font-medium text-foreground">Restricted source</span>
-            <span className="block text-[11px] text-muted-foreground">
+            <span className="block text-xs text-muted-foreground">
               You do not have access to the original source.
             </span>
           </span>
@@ -493,7 +493,7 @@ export const ItemResources: React.FC<ItemSurfaceProps> = (props) => {
                     <span className="block truncate font-medium underline decoration-border underline-offset-[3px] group-hover/link:decoration-current">
                       {resource.title}
                     </span>
-                    <span className="block truncate text-[11px] text-muted-foreground">
+                    <span className="block truncate text-xs text-muted-foreground">
                       {resource.moduleLabel} · {resource.kindLabel}
                     </span>
                   </span>
