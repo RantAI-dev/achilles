@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 #[tokio::test]
 async fn item1_purge_linked_workspace_asset_and_unlink_trashed_file() {
     let env = Env::new().await;
+    let admin = env.invite("admin@acme.test", OrgRole::Admin).await;
     let member = env.invite("member@acme.test", OrgRole::Member).await;
     let guest = env.invite("guest@acme.test", OrgRole::Guest).await;
 
@@ -35,7 +36,7 @@ async fn item1_purge_linked_workspace_asset_and_unlink_trashed_file() {
                 "name": "Purge Test",
                 "description": "",
                 "color": "#2563eb",
-                "visibility": "private",
+                "visibility": "company",
                 "leadId": env.owner.id,
                 "ownerTeamId": null,
                 "memberIds": [guest.id],
@@ -91,7 +92,37 @@ async fn item1_purge_linked_workspace_asset_and_unlink_trashed_file() {
         .await;
     assert_eq!(purge_status, StatusCode::NO_CONTENT);
 
-    // 1b. Unlink a trashed file without Workspace access to the file.
+    // 1b. Non-manager member cannot add, pin, or remove product/project documents (403),
+    // even before the link id is looked up.
+    let (st, member_asset) = env
+        .post(
+            &member,
+            "/v1/workspace/assets",
+            json!({ "kind": "doc", "title": "Member doc" }),
+        )
+        .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let member_asset_id = member_asset["id"].as_str().unwrap();
+    let (st, body) = env
+        .post(
+            &member,
+            &format!("/v1/work-contexts/product/{prod_id}/documents"),
+            json!({ "assetId": member_asset_id, "expectedVersion": 2 }),
+        )
+        .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+    assert_eq!(error_code(&body), "permission_denied");
+    let (st, body) = env
+        .post(
+            &member,
+            &format!("/v1/work-contexts/project/{proj_id}/documents"),
+            json!({ "assetId": member_asset_id, "expectedVersion": 2 }),
+        )
+        .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+    assert_eq!(error_code(&body), "permission_denied");
+
+    // 1c. Unlink a trashed file without Workspace Trash access (requires product/project edit right).
     let (st, asset2) = env
         .post(
             &env.owner,
@@ -120,10 +151,21 @@ async fn item1_purge_linked_workspace_asset_and_unlink_trashed_file() {
     assert_eq!(st, StatusCode::CREATED);
     let proj_link_id = proj_link["id"].as_str().unwrap();
 
-    // While active & unshared, member without asset access still gets 404.
+    // Non-manager member gets 403 on DELETE before link lookup (even for a nonexistent link id).
+    let bogus_link = uuid::Uuid::now_v7();
     let (st, body) = env
         .delete(
             &member,
+            &format!("/v1/work-contexts/product/{prod_id}/documents/{bogus_link}"),
+        )
+        .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+    assert_eq!(error_code(&body), "permission_denied");
+
+    // While active & unshared, admin (who manages the product, no Workspace access to owner's file) gets 404.
+    let (st, body) = env
+        .delete(
+            &admin,
             &format!("/v1/work-contexts/product/{prod_id}/documents/{prod_link_id}"),
         )
         .await;
@@ -142,21 +184,38 @@ async fn item1_purge_linked_workspace_asset_and_unlink_trashed_file() {
         StatusCode::OK
     );
 
-    // Guest (cannot manage project documents) still gets 403 permission_denied.
+    // Non-manager member still gets 403 permission_denied even after the file is trashed.
     let (st, body) = env
         .delete(
-            &guest,
+            &member,
+            &format!("/v1/work-contexts/product/{prod_id}/documents/{prod_link_id}"),
+        )
+        .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+    assert_eq!(error_code(&body), "permission_denied");
+    let (st, body) = env
+        .delete(
+            &member,
             &format!("/v1/work-contexts/project/{proj_id}/documents/{proj_link_id}"),
         )
         .await;
     assert_eq!(st, StatusCode::FORBIDDEN);
     assert_eq!(error_code(&body), "permission_denied");
 
-    // Member (can manage company product documents, no Trash access to owner's My Drive file) succeeds!
+    // Guest on company project cannot even read it (404); admin who manages product/project unlinks trashed file (204).
     assert_eq!(
         env.delete(
-            &member,
+            &admin,
             &format!("/v1/work-contexts/product/{prod_id}/documents/{prod_link_id}"),
+        )
+        .await
+        .0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        env.delete(
+            &admin,
+            &format!("/v1/work-contexts/project/{proj_id}/documents/{proj_link_id}"),
         )
         .await
         .0,
