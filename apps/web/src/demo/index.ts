@@ -1,6 +1,7 @@
 import type { DemoRuntime } from '../api/demoRuntimeTypes';
 import { attachDemoCallPeers } from './callPeers';
 import { seedFileVersions } from './fileVersionsSeed';
+import { seedMeetingSchedule } from './meetingScheduleSeed';
 import { resolveChannelWorkspaceIntersection } from './channelWorkspaceIntersection';
 import orgFixture from './fixtures/org.json';
 import { createStoreRosterSource } from './media/rosterSource';
@@ -24,8 +25,12 @@ export function createDemoRuntime(store: DemoStore = new DemoStore()): DemoRunti
     seedDataSource: seedWorkspaceDataSource,
     fetch,
     showExampleFiles: () => {
-      store.seedExamples = seedFileVersions;
-      seedFileVersions(store);
+      const seed = (s: DemoStore) => {
+        seedFileVersions(s);
+        seedMeetingSchedule(s);
+      };
+      store.seedExamples = seed;
+      seed(store);
     },
     initialMe: buildDemoMe(DEFAULT_DEMO_USER),
     ws: createDemoWs({ fetch, WebSocketImpl }),
