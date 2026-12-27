@@ -1,9 +1,12 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Pin, PinOff, Plus, Search, UsersRound } from 'lucide-react';
 import { Button } from '../../../../components/ui/button';
 import { PageHeader } from '../../../../components/layout/PageHeader';
 import { formatUserFacingError, isRefused } from '../../../../api/errors';
 import { canDeleteOrCreateTeam } from '../../../../lib/permissions';
+import { useIsPhone } from '../../../../lib/phone';
+import { setContactsSearchOpen, useContactsSearchOpen } from '../../../contacts/contactsSearchState';
+import { useAchilles } from '../../../../store/AchillesContext';
 import type { ServerDestination } from '../contract';
 import { CreateWorkTeamDialog } from './CreateWorkTeamDialog';
 import { useInvalidateDirectory, useWorkApi, useWorkTeamsQuery } from './data';
@@ -24,6 +27,25 @@ export const DirectoryView: React.FC<{
   const query = useWorkTeamsQuery(search);
   const teams = query.isError ? [] : query.data ?? [];
   const canCreate = !isGuest && canDeleteOrCreateTeam(currentUser);
+  // In Contacts on a phone the shell's bar names the page, as on every other Contacts list. In Work it does not.
+  const { activeModule } = useAchilles();
+  const phoneContacts = useIsPhone() && activeModule === 'contacts';
+  const searchRef = useRef<HTMLInputElement>(null);
+  const searchAsked = useContactsSearchOpen();
+
+  // The field is always on this page, so the phone bar's Search button moves into it instead of opening another.
+  useEffect(() => {
+    if (!searchAsked) return;
+    searchRef.current?.focus();
+    setContactsSearchOpen(false);
+  }, [searchAsked]);
+
+  const newTeam = canCreate ? (
+    <Button type="button" size="sm" className="max-md:h-11" onClick={() => setCreateOpen(true)}>
+      <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+      New team
+    </Button>
+  ) : undefined;
 
   const togglePin = async (teamId: string, pinned: boolean) => {
     if (pinningId) return;
@@ -42,19 +64,16 @@ export const DirectoryView: React.FC<{
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background">
-      <PageHeader
-        title="Teams"
-        count={query.data ? teams.length : undefined}
-        leading={<span className="grid h-8 w-8 place-items-center rounded-lg border border-border bg-card text-fg-2" aria-hidden="true"><UsersRound className="h-4 w-4" /></span>}
-        className="max-md:h-auto max-md:px-4 max-md:flex-wrap max-md:gap-y-2 max-md:py-2.5"
-      >
-        {canCreate && (
-          <Button type="button" size="sm" onClick={() => setCreateOpen(true)}>
-            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-            New team
-          </Button>
-        )}
-      </PageHeader>
+      {!phoneContacts && (
+        <PageHeader
+          title="Teams"
+          count={query.data ? teams.length : undefined}
+          leading={<span className="grid h-8 w-8 place-items-center rounded-lg border border-border bg-card text-fg-2" aria-hidden="true"><UsersRound className="h-4 w-4" /></span>}
+          className="max-md:h-auto max-md:px-4 max-md:flex-wrap max-md:gap-y-2 max-md:py-2.5"
+        >
+          {newTeam}
+        </PageHeader>
+      )}
 
       <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-12 md:px-6">
         <div className="space-y-3">
@@ -62,6 +81,7 @@ export const DirectoryView: React.FC<{
             <label className="relative min-w-[180px] flex-1 sm:max-w-sm">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-fg-3" aria-hidden="true" />
               <input
+                ref={searchRef}
                 type="search"
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
@@ -70,6 +90,7 @@ export const DirectoryView: React.FC<{
                 className="h-9 w-full rounded-md border border-input bg-background pl-8 pr-3 text-sm text-foreground placeholder:text-fg-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 max-md:h-11"
               />
             </label>
+            {phoneContacts && newTeam}
             {query.isFetching && !query.isPending && (
               <span role="status" className="text-xs text-fg-3">
                 Searching teams…
@@ -96,14 +117,7 @@ export const DirectoryView: React.FC<{
             />
           ) : teams.length === 0 ? (
             <EmptyState
-              action={
-                canCreate ? (
-                  <Button type="button" size="sm" onClick={() => setCreateOpen(true)}>
-                    <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                    New team
-                  </Button>
-                ) : undefined
-              }
+              action={phoneContacts ? undefined : newTeam}
             >
               {search.trim()
                 ? `No teams match “${search.trim()}”.`

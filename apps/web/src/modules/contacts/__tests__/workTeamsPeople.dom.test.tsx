@@ -100,6 +100,9 @@ describe('People Teams and profile roles', () => {
     const row = within(list).getByText('Engineering').closest('li')!;
     expect(within(row).getByText('3 members')).toBeTruthy();
     expect(within(row).getByText('2 contexts')).toBeTruthy();
+    const labels = list.previousElementSibling!;
+    expect(Array.from(labels.children, (label) => label.textContent)).toEqual(['Team', 'Members', 'Contexts']);
+    expect(labels.getAttribute('aria-hidden')).toBe('true');
 
     await user.click(within(row).getByRole('button', { name: 'Pin Engineering' }));
     expect(within(row).getByRole('button', { name: 'Unpin Engineering' }).getAttribute('aria-pressed')).toBe('true');
