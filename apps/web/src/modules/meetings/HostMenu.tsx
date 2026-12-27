@@ -30,12 +30,17 @@ export function showsHostMenu(
 }
 
 /** Lock, lobby, mute everyone and end, in one menu (Zoom's Security menu, Lark's host panel). */
-export const HostMenu: React.FC<{ meeting: MeetingDetail; host: MeetingHostActions }> = ({ meeting, host }) => (
+export const HostMenu: React.FC<{ meeting: MeetingDetail; host: MeetingHostActions; triggerClassName?: string; side?: 'top' | 'bottom' }> = ({
+  meeting,
+  host,
+  triggerClassName,
+  side = 'top',
+}) => (
   <MenuRoot>
-    <MenuTrigger aria-label="Host controls" className={controlButtonClass()}>
+    <MenuTrigger aria-label="Host controls" className={triggerClassName ?? controlButtonClass()}>
       <ShieldCheck aria-hidden="true" className="h-[18px] w-[18px] shrink-0" />
     </MenuTrigger>
-    <MenuContent aria-label="Host controls" side="top" align="end">
+    <MenuContent aria-label="Host controls" side={side} align="end">
       <MenuItem disabled={host.isBusy} onClick={host.onToggleLock}>
         {meeting.isLocked ? 'Unlock meeting' : 'Lock meeting'}
       </MenuItem>

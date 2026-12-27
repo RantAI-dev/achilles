@@ -95,7 +95,7 @@ describe('MeetingsModule and the calendar', () => {
     await arrangeOldMeeting(store, demo, 20);
     mount(demo);
 
-    expect(await screen.findByText(`Open ${AGENDA.title} →`, undefined, { timeout: 4000 })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: new RegExp(`^${AGENDA.title}`) }, { timeout: 4000 })).toBeTruthy();
   });
 
   it('reads the agenda from the linked calendar event, whatever its date', async () => {
@@ -109,7 +109,7 @@ describe('MeetingsModule and the calendar', () => {
     meeting.calendarEventId = eventId;
     mount(demo);
 
-    expect(await screen.findByText(`Open ${AGENDA.title} →`, undefined, { timeout: 4000 })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: new RegExp(`^${AGENDA.title}`) }, { timeout: 4000 })).toBeTruthy();
   });
 
   it('adds one meeting linked to a new calendar event when adding to the calendar', async () => {

@@ -85,7 +85,7 @@ describe('meeting linked file from the server', () => {
     const docId = await setup.createAsset('doc', 'Server Meeting Agenda');
     await arrange(setup, docId);
     mount(setup);
-    expect(await screen.findByText(/Open Server Meeting Agenda/)).toBeTruthy();
+    expect(await screen.findByRole('button', { name: /^Server Meeting Agenda/ })).toBeTruthy();
   });
 
   it('a refused linked file shows no co-view button', async () => {
@@ -101,5 +101,6 @@ describe('meeting linked file from the server', () => {
     );
     await tick(200);
     expect(screen.queryAllByText(/Co-Viewing Active Doc/)).toHaveLength(0);
+    expect(screen.queryAllByText('Meeting doc')).toHaveLength(0);
   });
 });

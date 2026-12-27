@@ -115,6 +115,6 @@ describe('meeting agenda fallback', () => {
 
     setActiveMeetingId(meetingId);
     mount(demo, MAYA_ID);
-    expect(await screen.findByText(`Open ${AGENDA.title} →`, undefined, { timeout: 4000 })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: new RegExp(`^${AGENDA.title}`) }, { timeout: 4000 })).toBeTruthy();
   });
 });
