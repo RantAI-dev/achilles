@@ -77,7 +77,7 @@ export interface ServerItemsProps {
   onOpen: (itemId: string | null) => void;
   mine?: boolean;
   personalBucket?: TasksFilter;
-  renderResources?: (item: WorkItemDetail) => React.ReactNode;
+  renderResources?: (item: WorkItemDetail, people?: readonly PersonOption[]) => React.ReactNode;
 }
 
 function ServerItemsApi(props: ServerItemsProps) {

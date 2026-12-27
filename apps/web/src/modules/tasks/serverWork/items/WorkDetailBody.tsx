@@ -33,7 +33,7 @@ export interface WorkDetailBodyProps {
   people: readonly PersonOption[];
   getRef: (id: string | null | undefined) => WorkRef | undefined;
   onOpen: (id: string) => void;
-  renderResources?: (item: WorkItemDetail) => React.ReactNode;
+  renderResources?: (item: WorkItemDetail, people?: readonly PersonOption[]) => React.ReactNode;
   hasMoreProjects: boolean;
   loadingMoreProjects: boolean;
   onLoadMoreProjects: () => void;
@@ -160,7 +160,7 @@ export const WorkDetailBody: React.FC<WorkDetailBodyProps> = ({
         }
       >
         <Section title="Linked resources">
-          {renderResources ? renderResources(detail) : <p className="text-[13px] text-fg-3">No linked resources.</p>}
+          {renderResources ? renderResources(detail, people) : <p className="text-[13px] text-fg-3">No linked resources.</p>}
         </Section>
 
         <WorkProductLinks

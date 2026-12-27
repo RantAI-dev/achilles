@@ -90,6 +90,7 @@ describe('ItemResources', () => {
     expect(source).toBeTruthy();
 
     await user.click(screen.getByRole('button', { name: 'Attach' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'From Drive' }));
     expect(await screen.findByText(/Attach to Q4L-201/)).toBeTruthy();
     await user.click(await screen.findByRole('radio', { name: /Team Onboarding Guide/ }));
     await user.click(screen.getByRole('button', { name: 'Attach resource' }));
@@ -167,4 +168,124 @@ describe('ItemResources', () => {
     expect(await screen.findByText('Restricted source')).toBeTruthy();
     expectAbsent(screen.queryByText('Q4 Product Launch Plan'));
   });
+
+  it('uploads a file to demo Drive, shares viewer access with work people, previews, and unlinks without deleting', async () => {
+    const user = userEvent.setup();
+    const PEER = 'bbe2cf7c-b6d5-565d-80bc-6c8ba52fdf2e';
+    const recorded: RecordedCall[] = [];
+    const item = baseTask({
+      id: 'upload-task',
+      key: 'Q4L-215',
+      sourceModule: undefined,
+      sourceEntityId: undefined,
+      assigneeId: PEER,
+      reporterId: ALEX,
+      watcherIds: [],
+    });
+    render(
+      <Providers options={{ recorded }}>
+        <TaskHost item={item} />
+      </Providers>
+    );
+
+    const peerUser = latestApp!.users.find((u) => u.id === PEER)!;
+    expect(peerUser).toBeTruthy();
+
+    await user.click(screen.getByRole('button', { name: 'Attach' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Upload' }));
+    expect(await screen.findByText(/Upload files to Q4L-215/)).toBeTruthy();
+    const shareBox = screen.getByRole('checkbox', { name: 'Let people on this work open the file' });
+    expect(shareBox.getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByText(new RegExp(`Viewer access for ${peerUser.name}`))).toBeTruthy();
+
+    const fileInput = screen.getByLabelText('Choose files to upload');
+    const file = new File(['hello demo file'], 'release-notes.txt', { type: 'text/plain' });
+    fireEvent.change(fileInput, { target: { files: [file] } });
+
+    const previewButton = await screen.findByRole('button', { name: 'Preview release-notes.txt' }, { timeout: 10000 });
+    expect(previewButton.textContent).toContain('TXT');
+    expect(previewButton.textContent).toContain(`Added by ${latestApp!.currentUser.name}`);
+
+    await waitFor(() => {
+      const grantCalls = recorded.filter(
+        (call) => call.method === 'POST' && /\/v1\/workspace\/assets\/[^/]+\/grants$/.test(call.path)
+      );
+      expect(grantCalls).toHaveLength(1);
+      expect((grantCalls[0]!.body as Record<string, unknown>).role).toBe('viewer');
+    });
+
+    await user.click(previewButton);
+    expect(await screen.findByRole('button', { name: 'Open in Drive' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Download' })).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Close dialog' }));
+
+    await user.click(screen.getByRole('button', { name: 'Unlink release-notes.txt' }));
+    await waitFor(() => expectAbsent(screen.queryByRole('button', { name: 'Preview release-notes.txt' })));
+    expect(screen.getByText(/file was not deleted/i)).toBeTruthy();
+
+    // Confirm the uploaded file still exists in Drive after unlinking.
+    const driveList = await demoRuntime!.fetch('/v1/workspace/assets?view=my_drive&limit=50', { method: 'GET' });
+    const listJson = (await driveList.json()) as { data: { title: string }[] };
+    expect(listJson.data.some((row) => row.title === 'release-notes.txt')).toBe(true);
+  }, 20000);
+
+  it('searches Drive files and defaults sharing off for From Drive picks', async () => {
+    const user = userEvent.setup();
+    const SARAH = '5359d65d-a5ba-54a7-98b8-1678f5c76e0d';
+    const item = baseTask({
+      id: 'drive-pick-task',
+      key: 'Q4L-216',
+      sourceModule: undefined,
+      sourceEntityId: undefined,
+      assigneeId: SARAH,
+      reporterId: ALEX,
+    });
+    render(
+      <Providers>
+        <TaskHost item={item} />
+      </Providers>
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Attach' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'From Drive' }));
+    expect(await screen.findByText(/Attach to Q4L-216/)).toBeTruthy();
+    const search = screen.getByLabelText('Search Drive files');
+    await user.type(search, 'Onboarding');
+    const radio = await screen.findByRole('radio', { name: /Team Onboarding Guide/ });
+    await user.click(radio);
+    const shareBox = screen.queryByRole('checkbox', { name: 'Let people on this work open the file' });
+    if (shareBox) {
+      expect(shareBox.getAttribute('aria-checked')).toBe('false');
+    }
+    await user.click(screen.getByRole('button', { name: 'Attach resource' }));
+    expect(await screen.findByRole('button', { name: /^Team Onboarding Guide/ })).toBeTruthy();
+  }, 20000);
+
+  it('supports dropping a video file onto the resources section to upload and attach it', async () => {
+    const item = baseTask({
+      id: 'drop-video-task',
+      key: 'Q4L-217',
+      sourceModule: undefined,
+      sourceEntityId: undefined,
+      assigneeId: ALEX,
+      reporterId: ALEX,
+    });
+    render(
+      <Providers>
+        <TaskHost item={item} />
+      </Providers>
+    );
+
+    const section = await screen.findByRole('region', { name: 'Linked resources' });
+    const video = new File(['fake-mp4-bytes'], 'walkthrough.mp4', { type: 'video/mp4' });
+    fireEvent.drop(section, {
+      dataTransfer: {
+        types: ['Files'],
+        files: [video],
+      },
+    });
+
+    const previewButton = await screen.findByRole('button', { name: 'Preview walkthrough.mp4' }, { timeout: 10000 });
+    expect(previewButton.textContent).toContain('MP4');
+  }, 20000);
 });

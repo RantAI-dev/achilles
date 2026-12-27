@@ -22,6 +22,7 @@ export interface ItemResourceLink {
   relation: 'origin' | 'reference';
   source: ResourceRef;
   createdAt: string;
+  addedByName?: string;
 }
 
 export interface ContextDocLink {
