@@ -111,11 +111,13 @@ active member, `visible()` true, DND makes the row silent).
 
 | Kind | From | Recipients | Target | Preview | Group key | Group seq |
 |---|---|---|---|---|---|---|
-| `work_assigned` | create, patch, bulk edit, capture when assignee changes to a person | new assignee, if still assigned when consumed | `work_item:{itemId}` | `{KEY} {title}` | `assigned:{itemId}` | item `version` |
+| `work_assigned` | create, patch, bulk edit, capture when assignee changes to a person | new assignee, if still assigned when consumed | `work_item:{itemId}` | `{KEY} {title}`, or `{KEY} {title} and {N} more` for bulk edits | `assigned:{itemId}` | item `version` |
 | `work_mention` | comment with `mentionIds` | everyone in `mentionIds` | `work_item:{itemId}` | `{KEY}: {body}` | `mention:{commentId}` (`once`) | none |
 | `work_comment` | comment | assignee, reporter and watchers, minus `mentionIds` | `work_item:{itemId}` | `{KEY}: {body}` | `comment:{itemId}` | comment sequence |
 | `work_status` | workflow transition | assignee, reporter and watchers | `work_item:{itemId}` | `{KEY} {title}: {Label}` | `status:{itemId}` | item `version` |
 
+- One bulk edit produces at most one `work_assigned` notification per recipient, targeting the first
+  item in request order that was assigned to them; items archived by the same change send nothing.
 - Status labels are `Triage`, `Backlog`, `To do`, `In progress`, `In review`, `Done`, `Declined`.
 - Previews are cut to 140 characters with `trim_preview`.
 - `visible()` evaluates the shared `item_read` rule for the viewer. An item the viewer can no longer

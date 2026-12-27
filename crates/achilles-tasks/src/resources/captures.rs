@@ -265,10 +265,11 @@ pub async fn capture(
         .as_deref()
         .map(|value| parse_id(value, "/draft/parentId"))
         .transpose()?;
-    let assignee_id = match draft.assignee_id.as_deref() {
-        Some(value) => parse_id(value, "/draft/assigneeId")?,
-        None => caller.user_id,
-    };
+    let assignee_id = draft
+        .assignee_id
+        .as_deref()
+        .map(|value| parse_id(value, "/draft/assigneeId"))
+        .transpose()?;
     let product_ids = dedup_uuids(&draft.product_ids, "/draft/productIds")?;
     let feature_ids = dedup_uuids(&draft.feature_ids, "/draft/featureIds")?;
 
@@ -279,14 +280,9 @@ pub async fn capture(
     if let Some(tid) = team_id {
         team_exists(&mut tx, caller.org_id, tid).await?;
     }
-    assignee_checked(
-        &mut tx,
-        caller.org_id,
-        assignee_id,
-        project_id,
-        "/draft/assigneeId",
-    )
-    .await?;
+    if let Some(aid) = assignee_id {
+        assignee_checked(&mut tx, caller.org_id, aid, project_id, "/draft/assigneeId").await?;
+    }
 
     if let Some(pid) = parent_id {
         if type_key == "epic" {
@@ -473,15 +469,17 @@ pub async fn capture(
         }),
     )
     .await?;
-    crate::items::events::emit_item_assigned(
-        &mut tx,
-        caller.org_id,
-        item_id,
-        caller.user_id,
-        assignee_id,
-        1,
-    )
-    .await?;
+    if let Some(aid) = assignee_id {
+        crate::items::events::emit_item_assigned(
+            &mut tx,
+            caller.org_id,
+            item_id,
+            caller.user_id,
+            aid,
+            1,
+        )
+        .await?;
+    }
 
     let outcome = CaptureOutcome {
         result: CaptureResult {

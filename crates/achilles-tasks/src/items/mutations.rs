@@ -1,5 +1,5 @@
 //! Work item write commands: create, patch, and atomic bulk edit.
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
 pub use crate::items::actions::{move_item, reparent_item, transition_item};
@@ -477,7 +477,7 @@ async fn apply_validated_changes(
     changes: &ValidatedChanges,
     expected_version: i64,
     prefix: &str,
-) -> Result<i64> {
+) -> Result<(i64, Option<Uuid>)> {
     if item.version != expected_version {
         return Err(conflict());
     }
@@ -585,19 +585,10 @@ async fn apply_validated_changes(
         recompute_epic_category(conn, caller.org_id, pid).await?;
     }
 
-    if next_assignee != item.assignee_id
-        && let Some(new_assignee) = next_assignee
-    {
-        events::emit_item_assigned(
-            conn,
-            caller.org_id,
-            item.id,
-            caller.user_id,
-            new_assignee,
-            new_version,
-        )
-        .await?;
-    }
+    // An item archived by the same change sends no assignment notification.
+    let newly_assigned = (!next_archived && next_assignee != item.assignee_id)
+        .then_some(next_assignee)
+        .flatten();
 
     let event = match (item.is_archived, next_archived) {
         (false, true) => "archived",
@@ -617,7 +608,7 @@ async fn apply_validated_changes(
     )
     .await?;
 
-    Ok(new_version)
+    Ok((new_version, newly_assigned))
 }
 
 /// Patches allowed fields of a work item with optimistic locking (`expectedVersion`).
@@ -634,7 +625,7 @@ pub async fn patch_item(
     access::item(&mut tx, caller, id, true).await?;
     let changes = validate_changes(&mut tx, caller, input.changes, "/changes").await?;
     let locked = load_locked_item(&mut tx, caller.org_id, id).await?;
-    let _ = apply_validated_changes(
+    let (new_version, newly_assigned) = apply_validated_changes(
         &mut tx,
         caller,
         &locked,
@@ -643,6 +634,18 @@ pub async fn patch_item(
         "/changes",
     )
     .await?;
+
+    if let Some(new_assignee) = newly_assigned {
+        events::emit_item_assigned(
+            &mut tx,
+            caller.org_id,
+            id,
+            caller.user_id,
+            new_assignee,
+            new_version,
+        )
+        .await?;
+    }
 
     caller
         .audit(
@@ -709,16 +712,16 @@ pub async fn bulk_edit_items(
         if !seen.insert(id) {
             return Err(invalid("/targets"));
         }
-        pairs.push((id, target.expected_version));
+        pairs.push((idx, id, target.expected_version));
     }
-    // Sort by ID for deterministic lock ordering (C03).
-    pairs.sort_by_key(|(id, _)| *id);
+    // Sort by ID for deterministic lock ordering (C03), keeping `idx` for request-order events.
+    pairs.sort_by_key(|&(_, id, _)| id);
 
     let changes = validate_changes(&mut tx, caller, input.changes, "/changes").await?;
 
     // Phase 1: validate ACL, lock, version, archive, assignee, and date range for EVERY target.
     let mut locked_rows = Vec::with_capacity(pairs.len());
-    for &(id, expected_version) in &pairs {
+    for &(req_idx, id, expected_version) in &pairs {
         access::item(&mut tx, caller, id, true).await?;
         let locked = load_locked_item(&mut tx, caller.org_id, id).await?;
         if locked.version != expected_version {
@@ -746,13 +749,14 @@ pub async fn bulk_edit_items(
             None => locked.due_on.as_deref(),
         };
         validate_date_range(next_start, next_due, "/changes/dueOn")?;
-        locked_rows.push((locked, expected_version));
+        locked_rows.push((req_idx, locked, expected_version));
     }
 
     // Phase 2: apply updates atomically within the same transaction.
     let mut ids = Vec::with_capacity(locked_rows.len());
-    for (locked, expected_version) in &locked_rows {
-        let _ = apply_validated_changes(
+    let mut assigned_by_recipient: BTreeMap<Uuid, Vec<(usize, Uuid, i64)>> = BTreeMap::new();
+    for (req_idx, locked, expected_version) in &locked_rows {
+        let (new_version, newly_assigned) = apply_validated_changes(
             &mut tx,
             caller,
             locked,
@@ -761,7 +765,29 @@ pub async fn bulk_edit_items(
             "/changes",
         )
         .await?;
+        if let Some(recipient) = newly_assigned {
+            assigned_by_recipient.entry(recipient).or_default().push((
+                *req_idx,
+                locked.id,
+                new_version,
+            ));
+        }
         ids.push(locked.id);
+    }
+
+    for (recipient, mut items) in assigned_by_recipient {
+        items.sort_by_key(|&(req_idx, _, _)| req_idx);
+        let item_ids: Vec<Uuid> = items.iter().map(|&(_, id, _)| id).collect();
+        let first_seq = items.first().map_or(1, |&(_, _, v)| v);
+        events::emit_items_assigned(
+            &mut tx,
+            caller.org_id,
+            &item_ids,
+            caller.user_id,
+            recipient,
+            first_seq,
+        )
+        .await?;
     }
 
     caller
