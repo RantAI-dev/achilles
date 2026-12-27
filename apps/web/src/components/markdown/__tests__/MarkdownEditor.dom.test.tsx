@@ -64,6 +64,14 @@ describe('MarkdownEditor', () => {
     // Closing without editing never rewrites the description.
     unmount();
     expect(onChange).not.toHaveBeenCalled();
+
+    // Mounting again and making a real edit emits serialized Markdown.
+    const emitted: string[] = [];
+    render(<MarkdownEditor value="Plain line" onChange={(v) => emitted.push(v)} ariaLabel="Editable description" />);
+    expect(emitted).toHaveLength(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Heading' }));
+    expect(emitted).toHaveLength(1);
+    expect(emitted[0]).toBe('## Plain line');
   });
 
   test('toolbar exposes buttons, arrow-key roving focus, and omits Image when images prop is absent', () => {
@@ -269,18 +277,39 @@ describe('MarkdownEditor', () => {
   test('external value updates only replace content when different and preserve caret when equal', () => {
     const emitted: string[] = [];
     const { rerender } = render(
-      <MarkdownEditor value="Initial" onChange={(v) => emitted.push(v)} ariaLabel="Controlled" />,
+      <MarkdownEditor value="Initial text" onChange={(v) => emitted.push(v)} ariaLabel="Controlled" />,
     );
     const textbox = screen.getByRole('textbox', { name: 'Controlled' });
 
-    // Simulate user edit via paste.
+    // Focus and place a real caret at offset 4 inside "Initial text".
+    const textNode = textbox.querySelector('p')?.firstChild;
+    expect(textNode?.nodeType).toBe(3);
+    textbox.focus();
+    const sel = window.getSelection()!;
+    const range = document.createRange();
+    range.setStart(textNode!, 4);
+    range.collapse(true);
+    sel.removeAllRanges();
+    sel.addRange(range);
+    expect(sel.anchorOffset).toBe(4);
+
+    // Parent re-renders with the exact same value -> must preserve both focus and exact caret offset.
+    rerender(<MarkdownEditor value="Initial text" onChange={(v) => emitted.push(v)} ariaLabel="Controlled" />);
+    expect(document.activeElement === textbox).toBe(true);
+    expect(window.getSelection()?.anchorOffset).toBe(4);
+    expect(emitted).toHaveLength(0);
+
+    // Edit via paste, then echo back the exact value we emitted -> must NOT reset or emit again.
     dispatchPaste(textbox, { text: ' **more**' });
     const latest = emitted[emitted.length - 1];
     const countAfterEdit = emitted.length;
+    const anchorBeforeEcho = window.getSelection()?.anchorNode;
+    const offsetBeforeEcho = window.getSelection()?.anchorOffset;
 
-    // Parent echoes back the exact value we just emitted -> must NOT reset or emit again.
     rerender(<MarkdownEditor value={latest} onChange={(v) => emitted.push(v)} ariaLabel="Controlled" />);
     expect(emitted.length).toBe(countAfterEdit);
+    expect(window.getSelection()?.anchorNode === anchorBeforeEcho).toBe(true);
+    expect(window.getSelection()?.anchorOffset).toBe(offsetBeforeEcho);
     expect(textbox.textContent).toContain('more');
 
     // Parent passes a brand-new external value -> replaces content without calling onChange.
@@ -525,5 +554,33 @@ describe('MarkdownEditor', () => {
     render(<LazyEditor value="Lazy loaded" onChange={() => {}} ariaLabel="Lazy box" minRows={5} />);
     const textbox = await screen.findByRole('textbox', { name: 'Lazy box' });
     expect(textbox.textContent).toContain('Lazy loaded');
+  });
+
+  test('schema commands refuse disallowed link schemes and non-blob image sources', async () => {
+    const { Editor } = await import('@tiptap/core');
+    const { createMarkdownExtensions } = await import('../schema');
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const editor = new Editor({
+      element: host,
+      extensions: createMarkdownExtensions(),
+      content: '<p>hello</p>',
+    });
+    try {
+      editor.commands.selectAll();
+      expect(editor.commands.setLink({ href: 'ftp://files.example.com/a' })).toBe(false);
+      expect(editor.commands.setLink({ href: 'javascript:alert(1)' })).toBe(false);
+      expect(editor.commands.setLink({ href: 'tel:+12345' })).toBe(false);
+      expect(editor.isActive('link')).toBe(false);
+
+      expect(editor.commands.setLink({ href: 'https://example.com' })).toBe(true);
+      expect(editor.isActive('link')).toBe(true);
+
+      expect(editor.commands.setImage({ src: 'https://evil.example/pixel.png' })).toBe(false);
+      expect(editor.commands.setImage({ src: '/v1/blobs/11111111-1111-4111-8111-111111111111' })).toBe(true);
+    } finally {
+      editor.destroy();
+      host.remove();
+    }
   });
 });
