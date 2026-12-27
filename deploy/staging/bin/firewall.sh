@@ -48,29 +48,32 @@ lan_router="${ACHILLES_LAN_ROUTER:-$(env_get ACHILLES_LAN_ROUTER)}"
 
 require_cidr() {
   [ -n "$lan_cidr" ] || stg_die "ACHILLES_LAN_CIDR is unset (pass --cidr or set in $STG_ENV_FILE)"
-  [ -z "$lan_router" ] || [[ "$lan_router" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] \
+  # Checked in full, because a value iptables refuses would stop the rewrite after the old rules are gone.
+  local part='(0|[1-9][0-9]?|1[0-9]{2}|2[0-4][0-9]|25[0-5])'
+  [ -z "$lan_router" ] || [[ "$lan_router" =~ ^${part}(\.${part}){3}$ ]] \
     || stg_die "ACHILLES_LAN_ROUTER must be one IPv4 address, without a prefix length"
 }
 
-# The rules between "established" and the final DROP, in order.
-source_rules() {
+# The rules in front of the final DROP, in order. The router comes before "established", so that a
+# flow that is already open ends too.
+front_rules() {
   [ -z "$lan_router" ] || printf -- '-s %s/32 -j DROP\n' "$lan_router"
+  printf -- '-m conntrack --ctstate RELATED,ESTABLISHED -j RETURN\n'
   printf -- '-s %s -j RETURN\n' "$lan_cidr" "$BRIDGE_CIDR"
 }
 
 print_commands() {
   require_cidr
-  local i=0 n=1 target ip proto ports rule
+  local i=0 n=0 target ip proto ports rule
   cat <<EOF
 iptables -w -N ${CHAIN} || true
 iptables -w -I ${CHAIN} 1 -j DROP
 # Delete every older rule behind that DROP (iptables -w -D ${CHAIN} 2, repeated), then:
-iptables -w -I ${CHAIN} 1 -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN
 EOF
   while IFS= read -r rule; do
     n=$((n + 1))
     printf 'iptables -w -I %s %d %s\n' "$CHAIN" "$n" "$rule"
-  done < <(source_rules)
+  done < <(front_rules)
   printf '# Insert the target jumps at positions 1..N, then remove any older -j %s jumps above N:\n' "$CHAIN"
   for target in "${TARGETS[@]}"; do
     i=$((i + 1))
@@ -104,8 +107,7 @@ chain_rules_ok() {
   local expected actual
   expected="$(cat <<EOF
 -N ${CHAIN}
--A ${CHAIN} -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN
-$(source_rules | sed "s/^/-A ${CHAIN} /")
+$(front_rules | sed "s/^/-A ${CHAIN} /")
 -A ${CHAIN} -j DROP
 EOF
 )"
@@ -170,12 +172,11 @@ case "$mode" in
         iptables -w -D "$CHAIN" 2
         old_rules=$((old_rules - 1))
       done
-      iptables -w -I "$CHAIN" 1 -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN
-      n=1
+      n=0
       while read -r -a rule; do
         n=$((n + 1))
         iptables -w -I "$CHAIN" "$n" "${rule[@]}"
-      done < <(source_rules)
+      done < <(front_rules)
     fi
     if ! docker_user_jump_ok; then
       i=0

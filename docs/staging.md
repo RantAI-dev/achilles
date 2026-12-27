@@ -438,8 +438,8 @@ and 443 stay free for another project's staging, and SSH never matches the jump.
 with `sudo /opt/achilles-staging/bin/firewall.sh --check`.
 
 A router that forwards a port may put its own LAN address on the packets, and they would then pass as
-the office. Set `ACHILLES_LAN_ROUTER=192.168.18.1` in `staging.env` to drop new connections from that
-one address, before the LAN is let in. Leave it out when people come in through a VPN on the router,
+the office. Set `ACHILLES_LAN_ROUTER=192.168.18.1` in `staging.env` to drop everything from that one
+address, open connections too, before the LAN is let in. Leave it out when people come in through a VPN on the router,
 because they carry the same address. Apply a change with
 `sudo systemctl reload-or-restart achilles-staging-firewall.service`. To take the rule out, remove the
 line and run the same command.
