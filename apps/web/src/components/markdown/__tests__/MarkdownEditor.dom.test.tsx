@@ -402,4 +402,121 @@ describe('MarkdownEditor', () => {
     expect(previewImg.getAttribute('src')).toMatch(/^(?:blob:|data:image\/svg\+xml)/);
     expectAbsent(container.querySelector('[data-mermaid-editor-preview] svg'));
   });
+
+  test('external value change cancels old uploads, blocks late insertion, and ignores stale echoed emissions', async () => {
+    const emitted: string[] = [];
+    const onBusyChange = mock((_busy: boolean) => {});
+    const uploadDeferred = createDeferred<{ src: string; width: number; height: number }>();
+    let signalAborted = false;
+    const blobSrc = '/v1/blobs/44444444-4444-4444-8444-444444444444';
+    const images: MarkdownImages = {
+      upload: async (_file, opts) => {
+        opts.signal.addEventListener('abort', () => {
+          signalAborted = true;
+        });
+        return uploadDeferred.promise;
+      },
+      resolve: async () => ({ url: 'blob:late' }),
+    };
+
+    const { rerender } = render(
+      <MarkdownEditor
+        value="Old task"
+        onChange={(v) => emitted.push(v)}
+        images={images}
+        onBusyChange={onBusyChange}
+        ariaLabel="Sync editor"
+      />,
+    );
+    const textbox = screen.getByRole('textbox', { name: 'Sync editor' });
+
+    // Start an upload on the old text.
+    dispatchPaste(textbox, { files: [new File(['x'], 'old.png', { type: 'image/png' })] });
+    expect(onBusyChange).toHaveBeenCalledWith(true);
+
+    // Switch to a completely different external value -> cancels old upload.
+    rerender(
+      <MarkdownEditor
+        value="New task"
+        onChange={(v) => emitted.push(v)}
+        images={images}
+        onBusyChange={onBusyChange}
+        ariaLabel="Sync editor"
+      />,
+    );
+    expect(signalAborted).toBe(true);
+    expect(onBusyChange).toHaveBeenLastCalledWith(false);
+    expect(textbox.textContent).toBe('New task');
+
+    // Even if the old upload ignores AbortSignal and resolves late, it must NEVER insert into New task.
+    await act(async () => {
+      uploadDeferred.resolve({ src: blobSrc, width: 100, height: 100 });
+      await Promise.resolve();
+    });
+    expect(textbox.textContent).toBe('New task');
+    expect(emitted.some((v) => v.includes(blobSrc))).toBe(false);
+
+    // Emit two edits ("First" then "Second"), then parent echoes the older "First" -> newer text survives.
+    dispatchPaste(textbox, { text: ' one' });
+    const firstEmission = emitted[emitted.length - 1];
+    dispatchPaste(textbox, { text: ' two' });
+    const secondEmission = emitted[emitted.length - 1];
+    expect(secondEmission).toContain('two');
+
+    rerender(
+      <MarkdownEditor
+        value={firstEmission}
+        onChange={(v) => emitted.push(v)}
+        images={images}
+        onBusyChange={onBusyChange}
+        ariaLabel="Sync editor"
+      />,
+    );
+    expect(textbox.textContent).toContain('two');
+  });
+
+  test('turning disabled on closes open link popover and disables task checkboxes', async () => {
+    const onChange = mock(() => {});
+    const { container, rerender } = render(
+      <MarkdownEditor value={'- [ ] First task'} onChange={onChange} ariaLabel="Disable test" />,
+    );
+
+    // Open link popover while enabled.
+    fireEvent.click(screen.getByRole('button', { name: 'Link' }));
+    await screen.findByRole('textbox', { name: 'Link address' });
+
+    // Switch to disabled -> popover closes and task checkbox becomes disabled.
+    rerender(<MarkdownEditor value={'- [ ] First task'} onChange={onChange} disabled ariaLabel="Disable test" />);
+    await waitFor(() => {
+      expectAbsent(screen.queryByRole('textbox', { name: 'Link address' }));
+    });
+
+    const checkbox = container.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    expect(checkbox).toBeTruthy();
+    expect(checkbox.disabled).toBe(true);
+    fireEvent.click(checkbox);
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  test('Tab in the last table cell does not add rows, and visible Add row button adds a row', () => {
+    const emitted: string[] = [];
+    const { container } = render(
+      <MarkdownEditor value="" onChange={(v) => emitted.push(v)} ariaLabel="Table editor" />,
+    );
+    const textbox = screen.getByRole('textbox', { name: 'Table editor' });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Table' }));
+    expect(container.querySelectorAll('tr')).toHaveLength(3);
+    expect(screen.getByRole('button', { name: 'Add row' })).toBeTruthy();
+
+    // Move across all 9 cells with Tab, plus extra Tabs past the last cell -> row count must stay 3.
+    for (let i = 0; i < 12; i += 1) {
+      fireEvent.keyDown(textbox, { key: 'Tab' });
+    }
+    expect(container.querySelectorAll('tr')).toHaveLength(3);
+
+    // Clicking the visible Add row button adds a 4th row.
+    fireEvent.click(screen.getByRole('button', { name: 'Add row' }));
+    expect(container.querySelectorAll('tr')).toHaveLength(4);
+  });
 });
