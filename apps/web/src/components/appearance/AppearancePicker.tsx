@@ -47,6 +47,7 @@ const PickerPanel: React.FC<{ value: Appearance; onChange: (next: Required<Appea
   const [tab, setTab] = useState<Tab>(icon && isEmoji(icon) ? 'emoji' : 'icon');
   const [query, setQuery] = useState('');
   const options = useMemo(() => optionsFor(tab, query), [tab, query]);
+  const automatic = !icon && !color;
 
   return (
     <div className="space-y-2.5">
@@ -61,7 +62,16 @@ const PickerPanel: React.FC<{ value: Appearance; onChange: (next: Required<Appea
             setQuery('');
           }}
         />
-        <Button type="button" variant="ghost" size="sm" disabled={!icon && !color} onClick={() => onChange({ icon: null, color: null })}>
+        {/* aria-disabled, not disabled: the browser would drop the focus of the button that was just used. */}
+        <Button
+          variant="ghost"
+          size="sm"
+          aria-disabled={automatic}
+          className="aria-disabled:pointer-events-none aria-disabled:opacity-50"
+          onClick={() => {
+            if (!automatic) onChange({ icon: null, color: null });
+          }}
+        >
           Reset
         </Button>
       </div>

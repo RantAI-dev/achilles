@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Users } from 'lucide-react';
 import { useState } from 'react';
@@ -58,17 +58,27 @@ describe('AppearancePicker', () => {
     expect(panel.getByRole('button', { name: 'Rocket' }).getAttribute('aria-pressed')).toBe('true');
     await userEvent.click(panel.getByRole('button', { name: 'Reset' }));
     expect(seen.at(-1)).toEqual({ icon: null, color: null });
+    // Nothing is left to reset, and the keyboard stays where it was.
+    const reset = panel.getByRole('button', { name: 'Reset' });
+    expect(reset.getAttribute('aria-disabled')).toBe('true');
+    expect(document.activeElement).toBe(reset);
+    const before = seen.length;
+    await userEvent.keyboard('{Enter}');
+    expect(seen.length).toBe(before);
   });
 
   it('takes any pasted emoji, and Enter picks the first match without sending the form', async () => {
     const { seen, submits } = mount();
     const panel = await open();
     await userEvent.click(panel.getByText('Emoji'));
-    await userEvent.click(panel.getByPlaceholderText('Search, or paste any emoji'));
+    const search = panel.getByPlaceholderText('Search, or paste any emoji');
+    await userEvent.click(search);
     await userEvent.paste('🦖');
     await userEvent.keyboard('{Enter}');
     expect(seen.at(-1)).toEqual({ icon: '🦖', color: null });
     expect(submits()).toBe(0);
+    // The test DOM never submits a form through a portal, so the refused default is checked itself.
+    expect(fireEvent.keyDown(search, { key: 'Enter' })).toBe(false);
   });
 
   it('moves through the grid with the arrow keys', async () => {

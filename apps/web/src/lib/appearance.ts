@@ -15,7 +15,8 @@ export type AppearanceColor = (typeof APPEARANCE_COLORS)[number];
 const ICON_NAME = /^[a-z][a-z0-9-]{0,39}$/;
 const PICTOGRAPH =
   '\\u{a9}\\u{ae}\\u{203c}\\u{2049}\\u{2122}\\u{2139}\\u{2190}-\\u{21ff}\\u{2300}-\\u{23ff}\\u{25a0}-\\u{27bf}\\u{2900}-\\u{297f}\\u{2b00}-\\u{2bff}\\u{3030}\\u{303d}\\u{3297}\\u{3299}\\u{1f000}-\\u{1faff}';
-const EMOJI = new RegExp(`^(?=.*[${PICTOGRAPH}])[${PICTOGRAPH}\\u{200d}\\u{fe0f}\\u{e0020}-\\u{e007f}]{1,16}$`, 'u');
+const KEYCAP = '[0-9#*]\\u{fe0f}?\\u{20e3}';
+const EMOJI = new RegExp(`^(?:${KEYCAP}|(?=.*[${PICTOGRAPH}])[${PICTOGRAPH}\\u{200d}\\u{fe0f}\\u{e0020}-\\u{e007f}]{1,16})$`, 'u');
 
 export const isIconName = (value: string): boolean => ICON_NAME.test(value);
 export const isEmoji = (value: string): boolean => EMOJI.test(value);
