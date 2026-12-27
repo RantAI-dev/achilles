@@ -236,6 +236,15 @@ describe('MarkdownEditor', () => {
     expect(htmlMd).toContain('Architecture chart');
     expect(htmlMd).toContain('bad');
     expect(htmlMd).not.toContain('evil.example');
+
+    // 5. Line breaks inside pasted HTML text become spaces, never collapsed to nothing.
+    const wrapEmitted: string[] = [];
+    render(<MarkdownEditor value="" onChange={(v) => wrapEmitted.push(v)} ariaLabel="HTML wrap" />);
+    dispatchPaste(screen.getByRole('textbox', { name: 'HTML wrap' }), {
+      html: '<p>hello\nworld <strong>foo\nbar</strong></p>',
+      text: 'hello\nworld foo\nbar',
+    });
+    expect(wrapEmitted[wrapEmitted.length - 1]).toBe('hello world **foo bar**');
   });
 
   test('maxLength counts Markdown characters, shows overage and still calls onChange', () => {

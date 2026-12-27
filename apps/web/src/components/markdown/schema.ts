@@ -1,4 +1,4 @@
-import { Extension, getSchema, type Extensions } from '@tiptap/core';
+import { Extension, getSchema, Node, type Extensions } from '@tiptap/core';
 import { Image } from '@tiptap/extension-image';
 import { TaskItem, TaskList } from '@tiptap/extension-list';
 import { Table, TableCell, TableHeader, TableRow } from '@tiptap/extension-table';
@@ -263,6 +263,82 @@ const MarkdownImage = Image.extend({
   },
 }).configure({ inline: false, allowBase64: false, resize: false });
 
+const RawBlock = Node.create({
+  name: 'rawBlock',
+  group: 'block',
+  atom: true,
+  selectable: true,
+  isolating: true,
+  addAttributes() {
+    return {
+      raw: { default: '' },
+    };
+  },
+  parseHTML() {
+    return [
+      {
+        tag: 'div[data-md-raw-block]',
+        getAttrs: (element) => {
+          const raw = (element as HTMLElement).getAttribute('data-raw');
+          return raw ? { raw } : false;
+        },
+      },
+    ];
+  },
+  renderHTML({ node }) {
+    const raw = String(node.attrs.raw ?? '');
+    return [
+      'div',
+      {
+        'data-md-raw-block': '',
+        'data-raw': raw,
+        contenteditable: 'false',
+        class:
+          'rounded-md border border-dashed border-border bg-muted/40 px-2.5 py-1.5 font-mono text-xs text-fg-2 whitespace-pre-wrap select-all',
+      },
+      raw,
+    ];
+  },
+});
+
+const RawInline = Node.create({
+  name: 'rawInline',
+  group: 'inline',
+  inline: true,
+  atom: true,
+  selectable: true,
+  addAttributes() {
+    return {
+      raw: { default: '' },
+    };
+  },
+  parseHTML() {
+    return [
+      {
+        tag: 'span[data-md-raw-inline]',
+        getAttrs: (element) => {
+          const raw = (element as HTMLElement).getAttribute('data-raw');
+          return raw ? { raw } : false;
+        },
+      },
+    ];
+  },
+  renderHTML({ node }) {
+    const raw = String(node.attrs.raw ?? '');
+    return [
+      'span',
+      {
+        'data-md-raw-inline': '',
+        'data-raw': raw,
+        contenteditable: 'false',
+        class:
+          'inline-block rounded border border-dashed border-border bg-muted/50 px-1 font-mono text-xs text-fg-2 select-all',
+      },
+      raw,
+    ];
+  },
+});
+
 export function createMarkdownExtensions(extra: Extensions = []): Extensions {
   return [
     MarkdownKit.configure({
@@ -290,6 +366,8 @@ export function createMarkdownExtensions(extra: Extensions = []): Extensions {
     MarkdownTableHeader,
     MarkdownTableCell,
     MarkdownImage,
+    RawBlock,
+    RawInline,
     SchemaPolicyGuard,
     ...extra,
   ];

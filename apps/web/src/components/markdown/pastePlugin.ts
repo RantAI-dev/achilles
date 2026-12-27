@@ -99,7 +99,7 @@ export function createMarkdownPastePlugin(uploads: MarkdownUploadManager): Plugi
         if (html && html.trim().length > 0 && htmlHasRichStructure(html)) {
           event.preventDefault();
           const sanitized = sanitizePastedHtml(html);
-          const doc = parseHtmlToDoc(sanitized, view.state.schema);
+          const doc = parseHtmlToDoc(sanitized, view.state.schema, { pasted: true });
           insertDocAsSlice(view, doc);
           return true;
         }
@@ -147,7 +147,7 @@ export function createMarkdownPastePlugin(uploads: MarkdownUploadManager): Plugi
         if (html && html.trim().length > 0) {
           event.preventDefault();
           const sanitized = sanitizePastedHtml(html);
-          const doc = parseHtmlToDoc(sanitized, view.state.schema);
+          const doc = parseHtmlToDoc(sanitized, view.state.schema, { pasted: true });
           insertDocAsSlice(view, doc);
           return true;
         }
