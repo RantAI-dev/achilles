@@ -203,6 +203,10 @@ const SchemaPolicyGuard = Extension.create({
 const MarkdownKit = StarterKit.extend({
   addExtensions() {
     return (this.parent?.() ?? []).map((ext) => {
+      if (ext.name === 'listItem') {
+        // Allow list items to start with any block (code block, blockquote, raw HTML) as Markdown permits.
+        return ext.extend({ content: 'block+' });
+      }
       if (ext.name === 'code') {
         return ext.extend({ excludes: '' });
       }

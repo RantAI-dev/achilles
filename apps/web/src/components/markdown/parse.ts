@@ -5,7 +5,13 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { DOMParser as PmDOMParser, type Node as PmNode, type Schema } from '@tiptap/pm/model';
-import { remarkPreserveUnsupported, remarkSoftBreaks, remarkUnwrapEscapedAutolinks } from './remarkPlugins';
+import { recordBlockSource, type BlockSourceSpan } from './blockSource';
+import {
+  remarkPreserveUnsupported,
+  remarkSoftBreaks,
+  remarkUnwrapEscapedAutolinks,
+  type MdastNode,
+} from './remarkPlugins';
 import { getMarkdownSchema } from './schema';
 import { isSoleNbsp, unpackTaskListItem } from './taskListItem';
 import { isAllowedLinkUrl, isBlobImageSrc } from './urlPolicy';
@@ -113,20 +119,46 @@ const EDITOR_REMARK_PLUGINS = [
   remarkSoftBreaks,
 ];
 
-/** Renders Markdown to TipTap-compatible static HTML via react-markdown + remark-gfm. */
-export function markdownToEditorHtml(markdown: string): string {
-  if (!markdown) return '<p></p>';
-  return renderToStaticMarkup(
+function renderMarkdownToHtmlWithSpans(markdown: string): { html: string; spans: Array<BlockSourceSpan | null> } {
+  const spans: Array<BlockSourceSpan | null> = [];
+  const captureTopLevel = () => (tree: MdastNode) => {
+    const children = tree.children ?? [];
+    for (let i = 0; i < children.length; i += 1) {
+      const child = children[i];
+      const start = child.position?.start?.offset;
+      const end = child.position?.end?.offset;
+      if (
+        typeof start === 'number' &&
+        typeof end === 'number' &&
+        start >= 0 &&
+        end >= start &&
+        end <= markdown.length
+      ) {
+        spans.push({ source: markdown, start, end, index: i });
+      } else {
+        spans.push(null);
+      }
+    }
+  };
+
+  const html = renderToStaticMarkup(
     React.createElement(
       ReactMarkdown,
       {
-        remarkPlugins: EDITOR_REMARK_PLUGINS,
+        remarkPlugins: [...EDITOR_REMARK_PLUGINS, captureTopLevel],
         components: EDITOR_COMPONENTS,
         urlTransform: (url) => url,
       },
       markdown,
     ),
   );
+  return { html, spans };
+}
+
+/** Renders Markdown to TipTap-compatible static HTML via react-markdown + remark-gfm. */
+export function markdownToEditorHtml(markdown: string): string {
+  if (!markdown) return '<p></p>';
+  return renderMarkdownToHtmlWithSpans(markdown).html;
 }
 
 const BLOCK_TAGS = new Set([
@@ -154,6 +186,32 @@ const BLOCK_TAGS = new Set([
   'hr',
 ]);
 
+function normalizeDomNewlines(root: globalThis.Node, pasted: boolean): void {
+  if (root.nodeType === 1 && (root as Element).localName === 'pre') return;
+  for (const child of Array.from(root.childNodes)) {
+    if (child.nodeType === 3) {
+      const val = child.nodeValue ?? '';
+      if (val.includes('\n') || val.includes('\r')) {
+        if (pasted) {
+          const parentTag = root.nodeType === 1 ? (root as Element).localName : '';
+          const isBlockContainer = BLOCK_TAGS.has(parentTag) && parentTag !== 'p' && !/^h[1-6]$/.test(parentTag);
+          if (isBlockContainer && /^[\s\r\n]+$/.test(val)) {
+            root.removeChild(child);
+          } else {
+            child.nodeValue = val.replace(/\r?\n+/g, ' ');
+          }
+        } else {
+          const cleaned = val.replace(/\r?\n+/g, '');
+          if (cleaned.length === 0) root.removeChild(child);
+          else child.nodeValue = cleaned;
+        }
+      }
+    } else if (child.nodeType === 1) {
+      normalizeDomNewlines(child, pasted);
+    }
+  }
+}
+
 /**
  * Parses HTML into a ProseMirror document without running scripts or fetching external resources.
  * When `pasted` is true, line breaks inside pasted HTML text become spaces (per HTML whitespace rules);
@@ -168,42 +226,51 @@ export function parseHtmlToDoc(
   const parser = new window.DOMParser();
   const parsed = parser.parseFromString(`<body>${html}</body>`, 'text/html');
   const pasted = options.pasted === true;
-
-  const normalizeNewlines = (node: globalThis.Node) => {
-    if (node.nodeType === 1 && (node as Element).localName === 'pre') return;
-    for (const child of Array.from(node.childNodes)) {
-      if (child.nodeType === 3) {
-        const val = child.nodeValue ?? '';
-        if (val.includes('\n') || val.includes('\r')) {
-          if (pasted) {
-            const parentTag = node.nodeType === 1 ? (node as Element).localName : '';
-            const isBlockContainer = BLOCK_TAGS.has(parentTag) && parentTag !== 'p' && !/^h[1-6]$/.test(parentTag);
-            if (isBlockContainer && /^[\s\r\n]+$/.test(val)) {
-              node.removeChild(child);
-            } else {
-              child.nodeValue = val.replace(/\r?\n+/g, ' ');
-            }
-          } else {
-            const cleaned = val.replace(/\r?\n+/g, '');
-            if (cleaned.length === 0) node.removeChild(child);
-            else child.nodeValue = cleaned;
-          }
-        }
-      } else if (child.nodeType === 1) {
-        normalizeNewlines(child);
-      }
-    }
-  };
-  normalizeNewlines(parsed.body);
+  normalizeDomNewlines(parsed.body, pasted);
   return PmDOMParser.fromSchema(schema).parse(parsed.body, { preserveWhitespace: !pasted });
 }
 
-/** Parses Markdown into a ProseMirror document using react-markdown + remark-gfm -> TipTap schema. */
+/**
+ * Parses Markdown into a ProseMirror document using react-markdown + remark-gfm -> TipTap schema.
+ * Records the exact original source slice on each 1-to-1 top-level ProseMirror block node in a
+ * WeakMap so untouched blocks serialize back verbatim with their original inter-block blank lines.
+ */
 export function parseMarkdownToDoc(markdown: string, schema: Schema = getMarkdownSchema()): PmNode {
   if (!markdown) {
     return schema.nodes.doc.create(null, [schema.nodes.paragraph.create()]);
   }
-  return parseHtmlToDoc(markdownToEditorHtml(markdown), schema);
+  const { html, spans } = renderMarkdownToHtmlWithSpans(markdown);
+  const parser = new window.DOMParser();
+  const parsed = parser.parseFromString(`<body>${html}</body>`, 'text/html');
+  normalizeDomNewlines(parsed.body, false);
+
+  const pmParser = PmDOMParser.fromSchema(schema);
+  const topNodes = Array.from(parsed.body.childNodes).filter(
+    (node) => node.nodeType === 1 || (node.nodeType === 3 && (node.nodeValue ?? '').length > 0),
+  );
+
+  // Match top-level blocks strictly 1-to-1; never guess if counts diverge or a block splits.
+  if (topNodes.length === spans.length && spans.length > 0) {
+    const blocks: PmNode[] = [];
+    for (let i = 0; i < topNodes.length; i += 1) {
+      const wrapper = parsed.createElement('div');
+      wrapper.appendChild(topNodes[i].cloneNode(true));
+      const subDoc = pmParser.parse(wrapper, { preserveWhitespace: true });
+      const span = spans[i];
+      if (subDoc.childCount === 1 && span) {
+        const block = subDoc.firstChild!;
+        recordBlockSource(block, span);
+        blocks.push(block);
+      } else {
+        subDoc.forEach((child) => blocks.push(child));
+      }
+    }
+    if (blocks.length > 0) {
+      return schema.nodes.doc.create(null, blocks);
+    }
+  }
+
+  return pmParser.parse(parsed.body, { preserveWhitespace: true });
 }
 
 const MERMAID_START_RE =
