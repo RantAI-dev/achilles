@@ -361,4 +361,37 @@ describe('Work permissions and focus filtering', () => {
     const expected = visibleWorkItems(guest, app.tasks, app.projects, app.teams).length;
     await waitFor(() => expect(document.querySelector('[data-work-count]')?.textContent).toBe(`${expected} items`));
   }, 20000);
+
+  it('syncs project and product focus with activeProjectScope, truthful titles, and Edit project in demo mode', async () => {
+    mount('/tasks?view=all');
+    await ready();
+    const trigger = screen.getByRole('button', { name: 'All products & projects' });
+    expect(trigger.getAttribute('title')).toContain('Workspace, Copilot & Search by project');
+
+    // Focus a project: activeProjectScope updates and Edit project calls openEditProjectDialog.
+    fireEvent.click(trigger);
+    expect(await screen.findByRole('button', { name: `Edit ${Q4L.name}` })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: `Focus on ${Q4L.name}` }));
+    await waitFor(() => expect(app.activeProjectScope).toBe(Q4L.id));
+    expect(screen.getByRole('button', { name: Q4L.name }).getAttribute('title')).toContain('Workspace');
+
+    // Create and focus a product: activeProjectScope clears and title does not claim Workspace/Copilot/Search.
+    fireEvent.click(screen.getByRole('button', { name: Q4L.name }));
+    fireEvent.click(await screen.findByRole('button', { name: 'New product' }));
+    const productDialog = await screen.findByRole('dialog');
+    fireEvent.change(within(productDialog).getByLabelText('Product name'), { target: { value: 'Suite One' } });
+    fireEvent.click(within(productDialog).getByRole('button', { name: 'Create product' }));
+    await waitFor(() => expect(app.activeProjectScope).toBeNull());
+    const productTrigger = await screen.findByRole('button', { name: 'Suite One' });
+    expect(productTrigger.getAttribute('title')).not.toMatch(/Workspace|Copilot|Search/);
+
+    // Edit project action opens the edit project dialog state.
+    fireEvent.click(productTrigger);
+    fireEvent.click(await screen.findByRole('button', { name: `Edit ${Q4L.name}` }));
+    await waitFor(() => {
+      expect(app.projectDialogState.open).toBe(true);
+      expect(app.projectDialogState.mode).toBe('edit');
+      expect(app.projectDialogState.projectId).toBe(Q4L.id);
+    });
+  }, 30000);
 });

@@ -146,15 +146,16 @@ export function canManageProjectCandidate(
   teams: readonly Team[],
 ) {
   if (user.orgRole === 'guest' || project.state === 'archived') return false;
+  const memberIds = Array.isArray(project.memberIds) ? project.memberIds : [];
   const canRead =
     project.visibility === 'company'
       ? true
       : project.visibility === 'team'
         ? isOrgAdmin(user) ||
           project.leadId === user.id ||
-          project.memberIds.includes(user.id) ||
+          memberIds.includes(user.id) ||
           teams.find((team) => team.id === project.ownerTeamId)?.leadId === user.id
-        : project.leadId === user.id || project.memberIds.includes(user.id);
+        : project.leadId === user.id || memberIds.includes(user.id);
   if (!canRead) return false;
   if (isOrgAdmin(user) || project.leadId === user.id) return true;
   if (project.visibility === 'private' || !project.ownerTeamId) return false;

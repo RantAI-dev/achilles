@@ -64,13 +64,29 @@ export function useWorkSurface(open: WorkSurface['open']): WorkSurface {
     () => visibleWorkProjects(app.currentUser, app.projects, app.teams),
     [app.currentUser, app.projects, app.teams],
   );
+  const surfaceTeams = useMemo(() => {
+    if (teams.enabled) return teams;
+    const scoped =
+      app.activeProjectScope &&
+      projects.some((project) => project.id === app.activeProjectScope && project.status !== 'archived')
+        ? (`project:${app.activeProjectScope}` as ContextKey)
+        : null;
+    return {
+      ...teams,
+      focus: scoped,
+      setFocus(key: ContextKey | null) {
+        const nextProjectId = key?.startsWith('project:') ? key.slice('project:'.length) : null;
+        app.setActiveProjectScope(nextProjectId);
+      },
+    };
+  }, [teams, app.activeProjectScope, app.setActiveProjectScope, projects]);
   const items = useMemo(
     () => visibleWorkItems(app.currentUser, app.tasks, app.projects, app.teams),
     [app.currentUser, app.tasks, app.projects, app.teams],
   );
   const productContexts = useMemo(
-    () => teams.contexts.filter((context) => context.key.startsWith('product:')),
-    [teams.contexts],
+    () => surfaceTeams.contexts.filter((context) => context.key.startsWith('product:')),
+    [surfaceTeams.contexts],
   );
 
   const inContext = useCallback(
@@ -86,7 +102,7 @@ export function useWorkSurface(open: WorkSurface['open']): WorkSurface {
   );
 
   return useMemo(
-    () => ({ teams, items, projects, open, inContext }),
-    [teams, items, projects, open, inContext],
+    () => ({ teams: surfaceTeams, items, projects, open, inContext }),
+    [surfaceTeams, items, projects, open, inContext],
   );
 }
