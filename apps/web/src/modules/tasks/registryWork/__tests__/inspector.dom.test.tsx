@@ -224,4 +224,57 @@ describe('Work inspector', () => {
     expect(screen.queryByLabelText('Add step')).toBeTruthy();
     expect((screen.getByLabelText('Add step') as HTMLInputElement).disabled).toBe(true);
   }, 20000);
+
+  it('keeps raw commas and spaces while typing labels, parses on Enter/blur, deduplicates, and flushes on item switch', async () => {
+    const { app, control } = mountInspector();
+    await ready(app);
+    let firstId = '';
+    let secondId = '';
+    act(() => {
+      firstId = app().addTask({
+        title: 'First labelled work',
+        projectId: undefined,
+        assigneeId: app().currentUser.id,
+      });
+      secondId = app().addTask({
+        title: 'Second labelled work',
+        projectId: undefined,
+        assigneeId: app().currentUser.id,
+        labels: ['existing'],
+      });
+    });
+    await waitFor(() => expect(app().tasks.some((task) => task.id === secondId)).toBe(true));
+
+    act(() => control.select?.(firstId));
+    const labelsInput = (await screen.findByLabelText('Labels')) as HTMLInputElement;
+    // Raw text with trailing comma and spaces is preserved while typing.
+    fireEvent.change(labelsInput, { target: { value: 'release prep,  , beta , release prep, ' } });
+    expect(labelsInput.value).toBe('release prep,  , beta , release prep, ');
+    expect(app().tasks.find((task) => task.id === firstId)?.labels).toBeUndefined();
+
+    // Pressing Enter parses, removes empties and duplicates, and saves.
+    fireEvent.keyDown(labelsInput, { key: 'Enter' });
+    await waitFor(() =>
+      expect(app().tasks.find((task) => task.id === firstId)?.labels).toEqual(['release prep', 'beta']),
+    );
+    expect(labelsInput.value).toBe('release prep, beta');
+
+    // Blur also parses and saves.
+    fireEvent.change(labelsInput, { target: { value: 'ops,  ops, security ' } });
+    expect(labelsInput.value).toBe('ops,  ops, security ');
+    fireEvent.blur(labelsInput);
+    await waitFor(() =>
+      expect(app().tasks.find((task) => task.id === firstId)?.labels).toEqual(['ops', 'security']),
+    );
+
+    // Switching items without blurring flushes the typed label to the first item without carrying text to the second.
+    fireEvent.change(labelsInput, { target: { value: 'ops, launch ready ' } });
+    act(() => control.select?.(secondId));
+    await waitFor(() =>
+      expect(app().tasks.find((task) => task.id === firstId)?.labels).toEqual(['ops', 'launch ready']),
+    );
+    const secondLabels = (await screen.findByLabelText('Labels')) as HTMLInputElement;
+    expect(secondLabels.value).toBe('existing');
+    expect(app().tasks.find((task) => task.id === secondId)?.labels).toEqual(['existing']);
+  }, 20000);
 });

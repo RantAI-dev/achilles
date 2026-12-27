@@ -2,12 +2,14 @@
 // is anchored on the calendar zone's day, not the computer's.
 import { afterEach, beforeEach, describe, expect, it, setSystemTime } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, cleanup, render, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { useEffect } from 'react';
 import { AccessProvider } from '../../../api/AccessProvider';
 import { createAppRuntime } from '../../../api/runtime';
+import { demoRuntime as builtInDemoRuntime } from '../../../api/demoRuntime';
 import { RuntimeProvider } from '../../../api/RuntimeProvider';
 import { API_ONLY, tick } from '../../../auth/__tests__/fakeServer';
+import type { ApiConfig } from '../../../api/config';
 import { seedWorkspaceDataSource } from '../../../demo/seedDataSource';
 import { AchillesProvider, useAchilles } from '../../../store/AchillesContext';
 import { resetAllStores } from '../../../store/resetRegistry';
@@ -127,5 +129,106 @@ describe('the command palette calendar window', () => {
     } finally {
       window.setInterval = realSetInterval;
     }
+  });
+
+  it('formats task due dates on the calendar zone day in server mode and keeps the demo day in demo mode', async () => {
+    setSystemTime(new Date('2027-03-15T01:30:00.000Z'));
+    const customDataSource = {
+      ...seedWorkspaceDataSource,
+      loadInitialSnapshot: () => {
+        const snap = seedWorkspaceDataSource.loadInitialSnapshot();
+        const owner = snap.users[0]!;
+        return {
+          ...snap,
+          tasks: [
+            {
+              ...snap.tasks[0]!,
+              id: 'tsk-zone-today',
+              key: 'Q4L-901',
+              title: 'Zone Today Palette Task',
+              projectId: undefined,
+              status: 'in_progress' as const,
+              completed: false,
+              assigneeId: owner.id,
+              reporterId: owner.id,
+              sourceLabel: 'Tasks',
+              dueDate: '2027-03-14',
+            },
+            {
+              ...snap.tasks[0]!,
+              id: 'tsk-demo-today',
+              key: 'Q4L-902',
+              title: 'Demo Today Palette Task',
+              projectId: undefined,
+              status: 'in_progress' as const,
+              completed: false,
+              assigneeId: owner.id,
+              reporterId: owner.id,
+              sourceLabel: 'Tasks',
+              dueDate: '2026-12-01',
+            },
+          ],
+        };
+      },
+    };
+
+    const apiMigrated = ['search', 'tasks', 'calendar', 'calendar.settings'];
+    const apiRuntime = createAppRuntime(API_ONLY, null, {
+      fetch: async (input: string) => {
+        const pathOnly = input.split('?')[0];
+        if (pathOnly === '/v1/calendar/settings') {
+          return Response.json({
+            defaultTimeZone: 'UTC',
+            weekStartsOn: 'monday',
+            workingHours: { days: [1, 2, 3, 4, 5], start: '09:00', end: '18:00' },
+            updatedAt: '2026-12-01T00:00:00.000Z',
+          });
+        }
+        return Response.json({ data: [], nextCursor: null });
+      },
+      migrated: apiMigrated,
+    });
+    apiRuntime.setCapabilities(apiMigrated);
+    const apiView = render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <RuntimeProvider runtime={apiRuntime}>
+          <AccessProvider config={API_ONLY} capabilities={apiMigrated} migrated={apiMigrated}>
+            <AchillesProvider dataSource={customDataSource}>
+              <TooltipProvider>
+                <OpenSearch />
+              </TooltipProvider>
+            </AchillesProvider>
+          </AccessProvider>
+        </RuntimeProvider>
+      </QueryClientProvider>
+    );
+    await act(async () => {
+      await tick(50);
+    });
+    act(() => useCalendarUiStore.setState({ primaryTimezone: 'PST (GMT-8)' }));
+    expect(await screen.findByText('Tasks · Today')).toBeTruthy();
+    expect(await screen.findByText('Tasks · Overdue · 103d')).toBeTruthy();
+    apiView.unmount();
+    resetAllStores();
+
+    const demoConfig: ApiConfig = { mode: 'demo', hybrid: false, apiBaseUrl: '', wsBaseUrl: 'ws://localhost:5173' };
+    const demoRuntime = createAppRuntime(demoConfig, builtInDemoRuntime, {
+      migrated: [],
+    });
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <RuntimeProvider runtime={demoRuntime}>
+          <AccessProvider config={demoConfig} capabilities={[]} migrated={[]}>
+            <AchillesProvider dataSource={customDataSource}>
+              <TooltipProvider>
+                <OpenSearch />
+              </TooltipProvider>
+            </AchillesProvider>
+          </AccessProvider>
+        </RuntimeProvider>
+      </QueryClientProvider>
+    );
+    expect(await screen.findByText('Tasks · Today')).toBeTruthy();
+    expect(await screen.findByText('Tasks · Mar 14, 2027')).toBeTruthy();
   });
 });

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { Button } from '../../../../components/ui/button';
+import { LoadMoreFooter } from '../../../../components/ui/LoadMoreFooter';
 import { formatMutationError, isRefused } from '../../../../api/errors';
 import type {
   ReplaceWorkLinks,
@@ -112,7 +113,11 @@ export const WorkRelationsRelated: React.FC<WorkRelationsRelatedProps> = ({
   };
 
   const searchDenied = search.isError && isRefused(search.error);
-  const searchError = search.isError && !searchDenied ? search.error : null;
+  const nextPageError =
+    search.isFetchNextPageError && !searchDenied && (search.data?.pages.length ?? 0) > 0
+      ? search.error
+      : null;
+  const searchError = search.isError && !searchDenied && !nextPageError ? search.error : null;
 
   return (
     <div>
@@ -246,28 +251,18 @@ export const WorkRelationsRelated: React.FC<WorkRelationsRelatedProps> = ({
             </ul>
           )}
 
-          {searching && search.hasNextPage && (
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={search.isFetchingNextPage || mutation.isPending}
-                onClick={() => void search.fetchNextPage()}
-                className="max-md:h-11"
-              >
-                {search.isFetchingNextPage ? 'Loading more work…' : 'Load more work results'}
-              </Button>
-              {search.isFetchNextPageError && !isRefused(search.error) && (
-                <button
-                  type="button"
-                  onClick={() => void search.fetchNextPage()}
-                  className="text-xs font-medium text-link hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 max-md:min-h-11 cursor-pointer"
-                >
-                  Retry loading more work
-                </button>
-              )}
-            </div>
+          {searching && (
+            <LoadMoreFooter
+              hasNextPage={Boolean(search.hasNextPage)}
+              loadingMore={search.isFetchingNextPage}
+              disabled={mutation.isPending}
+              error={nextPageError}
+              errorMessage={nextPageError ? formatMutationError(nextPageError) : undefined}
+              loadMoreLabel="Load more work results"
+              loadingLabel="Loading more work…"
+              onLoadMore={() => void search.fetchNextPage()}
+              className="pt-0"
+            />
           )}
           {searching && (searchError || searchDenied) && results.length > 0 && (
             <p className="text-xs text-fg-3">Showing loaded candidates only.</p>

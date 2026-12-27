@@ -559,4 +559,43 @@ describe('Home API work', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Focus product' }));
     expect((await screen.findAllByText('No open tasks in Payments.')).length).toBeGreaterThan(0);
   });
+
+  it('keeps loaded rows on Load more failure and retries with Try again', async () => {
+    let failSecond = true;
+    const { runtime } = apiRuntime((url) => {
+      if (url.pathname !== '/v1/work-items') return envelope(404, 'not_found');
+      if (url.searchParams.get('cursor') === 'page-2') {
+        if (failSecond) return envelope(500, 'internal', { message: 'Temporary error.' });
+        return Response.json({
+          data: [summaryResponse({ id: 'api-task-2', title: 'Loaded second task' })],
+          nextCursor: null,
+        });
+      }
+      return Response.json({
+        data: [summaryResponse({ id: 'api-task-1', title: 'Loaded first task' })],
+        nextCursor: 'page-2',
+      });
+    });
+    apiProviders(
+      runtime,
+      ['tasks', 'home'],
+      seedWorkspaceDataSource,
+      <HomeModule />,
+      new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+    );
+    const due = await screen.findByRole('region', { name: 'My tasks' });
+    expect(await within(due).findByText('Loaded first task')).toBeTruthy();
+
+    const user = userEvent.setup();
+    await user.click(within(due).getByRole('button', { name: 'Load more' }));
+    const retry = await within(due).findByRole('button', { name: 'Try again' });
+    expect(within(due).getByText('Loaded first task')).toBeTruthy();
+    expect(within(due).getByRole('alert')).toBeTruthy();
+
+    failSecond = false;
+    await user.click(retry);
+    expect(await within(due).findByText('Loaded second task')).toBeTruthy();
+    expect(within(due).getByText('Loaded first task')).toBeTruthy();
+    expectAbsent(within(due).queryByRole('button', { name: 'Try again' }));
+  });
 });
