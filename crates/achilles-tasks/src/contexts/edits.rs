@@ -1,7 +1,7 @@
 //! Strict PATCH operations for products and projects.
 use super::{
     WorkProduct, WorkProject, parse_member_ids, parse_owner, product_after_write,
-    project_after_write, replace_members, validate_team_for_owner,
+    project_after_write, replace_members,
 };
 use crate::delivery::validate_text;
 use crate::{Caller, Result, access, begin, conflict, db, denied, invalid, missing, parse_id};
@@ -257,6 +257,31 @@ pub async fn patch_project(
 ) -> Result<WorkProject> {
     let mut tx = begin(pool, caller, true).await?;
     access::project(&mut tx, caller, id, true).await?;
+    let changes = input.changes;
+    if changes.is_empty() {
+        return Err(invalid("/changes"));
+    }
+    let owner_team_change = match changes.owner_team_id {
+        None => None,
+        Some(None) => Some(None),
+        Some(Some(raw)) => Some(Some(parse_id(&raw, "/changes/ownerTeamId")?)),
+    };
+    // Acquire FOR KEY SHARE on the target team before locking task_projects FOR UPDATE so
+    // concurrent team deletion (which locks teams then task_projects) cannot deadlock.
+    let target_team_lead = if let Some(Some(team_id)) = owner_team_change {
+        let lead: Uuid = sqlx::query_scalar(
+            "SELECT lead_id FROM teams WHERE org_id = $1 AND id = $2 FOR KEY SHARE",
+        )
+        .bind(caller.org_id)
+        .bind(team_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(db)?
+        .ok_or_else(missing)?;
+        Some(lead)
+    } else {
+        None
+    };
     let current: Option<(i64, Uuid, Option<Uuid>)> = sqlx::query_as(
         "SELECT version, lead_id, owner_team_id
          FROM task_projects WHERE org_id = $1 AND id = $2 FOR UPDATE",
@@ -269,10 +294,6 @@ pub async fn patch_project(
     let (version, _current_lead, current_owner_team) = current.ok_or_else(missing)?;
     if version != input.expected_version {
         return Err(conflict());
-    }
-    let changes = input.changes;
-    if changes.is_empty() {
-        return Err(invalid("/changes"));
     }
 
     let name = match required_change(changes.name, "/changes/name")? {
@@ -298,15 +319,12 @@ pub async fn patch_project(
         Some(raw) => Some(parse_owner(&mut tx, caller.org_id, &raw, "/changes/leadId").await?),
         None => None,
     };
-    let owner_team_change = match changes.owner_team_id {
-        None => None,
-        Some(None) => Some(None),
-        Some(Some(raw)) => Some(Some(parse_id(&raw, "/changes/ownerTeamId")?)),
-    };
     if let Some(Some(team_id)) = owner_team_change
         && Some(team_id) != current_owner_team
+        && target_team_lead != Some(caller.user_id)
+        && !caller.is_org_admin()
     {
-        validate_team_for_owner(&mut tx, caller, team_id).await?;
+        return Err(denied());
     }
     let member_ids = match required_change(changes.member_ids, "/changes/memberIds")? {
         Some(raw) => {
