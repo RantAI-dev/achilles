@@ -8,7 +8,8 @@ export const MAX_MERMAID_SOURCE_CHARS = 20_000;
 export const MAX_MERMAID_EDGES = 500;
 export const MAX_MERMAID_SVG_BYTES = 1_000_000;
 const DEFAULT_RENDER_TIMEOUT_MS = 5_000;
-const DEFAULT_READY_TIMEOUT_MS = 5_000;
+// Covers the 3 MB script download on a slow connection, not just start-up.
+const DEFAULT_READY_TIMEOUT_MS = 30_000;
 
 const SYSTEM_FONT_STACK =
   "system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif";
