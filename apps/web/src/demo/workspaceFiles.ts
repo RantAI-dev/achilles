@@ -174,10 +174,30 @@ export class WorkspaceFilesStore {
     return { activeBytes, trashBytes, reservedBytes };
   }
 
-  /** The bytes the storage ledger counts for one org: the three partitions summed, with no CRDT contributors because the demo registers none (the server adds each registered contributor's bytes). */
+  /** Distinct work item image blobs not already counted by Drive versions or live reservations. */
+  workImageBytes(store: DemoStore, orgId: string): number {
+    const work = store.work.get(orgId);
+    if (!work || work.images.size === 0) return 0;
+    const counted = new Set<string>();
+    const now = Date.now();
+    let total = 0;
+    for (const byItem of work.images.values()) {
+      for (const blobId of byItem.keys()) {
+        if (counted.has(blobId)) continue;
+        counted.add(blobId);
+        if (this.holds(orgId, blobId)) continue;
+        const reservation = this.reservations.get(blobId);
+        if (reservation && reservation.orgId === orgId && reservation.expiresAtMs > now) continue;
+        total += store.chat.blobs.get(blobId)?.sizeBytes ?? 0;
+      }
+    }
+    return total;
+  }
+
+  /** The bytes the storage ledger counts for one org, plus work item image contributors. */
   usedBytes(store: DemoStore, orgId: string): number {
     const figures = this.storageFigures(store, orgId);
-    return figures.activeBytes + figures.trashBytes + figures.reservedBytes;
+    return figures.activeBytes + figures.trashBytes + figures.reservedBytes + this.workImageBytes(store, orgId);
   }
 
   /** Whether `sizeBytes` more fits inside the org quota beside what already counts. */

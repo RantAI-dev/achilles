@@ -1,6 +1,7 @@
 import { jsonResponse, parseUuid, trimWhitespace } from '../../http';
 import type { RequestContext } from '../../handlers/auth';
 import { randomUuid } from '../../../lib/randomUuid';
+import { notifyWorkCommented } from '../../workNotifications';
 import type { Schema } from '../state';
 import {
   conflict,
@@ -32,6 +33,7 @@ import {
   storeReceipt,
 } from './extras';
 import { charCount } from './validation';
+import { validateCommentMentions } from './mentions';
 import { requestReadable } from '../delivery/requestState';
 
 const APPROVAL_HISTORY_EVENTS = new Set([
@@ -119,6 +121,9 @@ export async function handleCreateComment(ctx: RequestContext): Promise<Response
     if (!blob || blob.status !== 'ready') return missing(ctx.requestId);
   }
 
+  const mentionRes = validateCommentMentions(work, row, input.mentionIds);
+  if (!mentionRes.ok) return mentionRes.response;
+
   const now = ctx.store.nowIso();
   const comment: Schema['WorkComment'] = {
     id: randomUuid(),
@@ -127,11 +132,12 @@ export async function handleCreateComment(ctx: RequestContext): Promise<Response
     replyToId,
     body: trimmedBody,
     attachmentIds: attachments,
-    mentionIds: [],
+    mentionIds: mentionRes.ids,
     createdAt: now,
     updatedAt: now,
   };
   appendComment(work.extras, comment);
+  const commentSeq = commentsOf(work.extras, itemId.id).length;
   appendHistory(
     work.extras,
     itemId.id,
@@ -145,6 +151,7 @@ export async function handleCreateComment(ctx: RequestContext): Promise<Response
     now,
   );
   ctx.store.audit(work.caller.orgId, 'work.item_commented', 'work_item', itemId.id, { commentId: comment.id });
+  notifyWorkCommented(ctx.store, work.caller.orgId, work.caller.userId, row, comment, commentSeq);
   if (key.key !== null) {
     storeReceipt(work.extras, work.caller.userId, 'POST', route, key.key, input, 201, comment);
   }

@@ -7,6 +7,7 @@ import {
 } from '../../http';
 import type { RequestContext } from '../../handlers/auth';
 import { randomUuid } from '../../../lib/randomUuid';
+import { notifyWorkAssigned } from '../../workNotifications';
 import {
   conflict,
   denied,
@@ -361,8 +362,11 @@ export async function handleCreateCapture(ctx: RequestContext): Promise<Response
     parentId = parseUuid(draft.parentId);
     if (!parentId) return invalidField(ctx.requestId, '/draft/parentId');
   }
-  const assigneeId = parseUuid(draft.assigneeId ?? work.caller.userId);
-  if (!assigneeId) return invalidField(ctx.requestId, '/draft/assigneeId');
+  let assigneeId: string | null = null;
+  if (draft.assigneeId !== null) {
+    assigneeId = parseUuid(draft.assigneeId);
+    if (!assigneeId) return invalidField(ctx.requestId, '/draft/assigneeId');
+  }
   const productIds = dedupIds(draft.productIds);
   if (!productIds) return invalidField(ctx.requestId, '/draft/productIds');
   const featureIds = dedupIds(draft.featureIds);
@@ -377,8 +381,10 @@ export async function handleCreateCapture(ctx: RequestContext): Promise<Response
     const team = ctx.store.teams.get(teamId);
     if (!team || team.orgId !== work.caller.orgId) return missing(ctx.requestId);
   }
-  const assigneeError = validateAssignee(work, assigneeId, projectId, '/draft/assigneeId');
-  if (assigneeError) return assigneeError;
+  if (assigneeId !== null) {
+    const assigneeError = validateAssignee(work, assigneeId, projectId, '/draft/assigneeId');
+    if (assigneeError) return assigneeError;
+  }
   if (parentId !== null) {
     if (typeKey.value === 'epic') return conflict(ctx.requestId);
     const parentRes = requireItemEdit(work, parentId);
@@ -475,6 +481,9 @@ export async function handleCreateCapture(ctx: RequestContext): Promise<Response
     resourceType: source.resourceType,
     resourceId: source.resourceId,
   });
+  if (row.assigneeId !== null) {
+    notifyWorkAssigned(ctx.store, work.caller.orgId, work.caller.userId, row);
+  }
   const result: Schema['CaptureResult'] = {
     targetKind: 'work_item',
     targetId: row.id,

@@ -1,6 +1,7 @@
 import { replayItem } from './replay';
 import { jsonResponse, parseUuid, trimWhitespace } from '../../http';
 import type { RequestContext } from '../../handlers/auth';
+import { notifyWorkTransitioned } from '../../workNotifications';
 import {
   conflict,
   denied,
@@ -268,6 +269,7 @@ export async function handleTransitionWorkItem(ctx: RequestContext): Promise<Res
     fromCategory: oldCategory,
     toCategory: category.value,
   });
+  notifyWorkTransitioned(ctx.store, work.caller.orgId, work.caller.userId, row, category.value);
   const detail = toDetail(work, row);
   if (key.key !== null) {
     storeReceipt(work.extras, work.caller.userId, 'POST', route, key.key, parsed.value, 200, detail);
