@@ -7,6 +7,9 @@ pub mod items;
 pub mod receipt;
 pub mod resources;
 pub mod rosters;
+pub mod team_delete;
+
+pub use team_delete::PgTeamWorkDetach;
 
 pub use achilles_contacts::Caller;
 pub use achilles_core::error::ApiError;
