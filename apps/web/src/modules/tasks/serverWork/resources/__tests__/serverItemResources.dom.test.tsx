@@ -171,6 +171,12 @@ const RESTRICTED_ORIGIN = {
   createdAt: T0,
 };
 
+/** The answer to whether a person on the item can open it. */
+const canOpen = (name: string, id: string | null): Record<string, Route> => ({
+  [`GET /v1/work-items/${ITEM_ID}/mention-candidates?q=${encodeURIComponent(name).replaceAll('%20', '+')}&limit=100`]: () =>
+    ok({ data: id ? [{ id, displayName: name, isGuest: false }] : [], nextCursor: null }),
+});
+
 const LIST_PATH = `GET /v1/work-items/${ITEM_ID}/resource-links`;
 const DELETE_PATH = `DELETE /v1/work-items/${ITEM_ID}/resource-links/l-1?expectedVersion=3`;
 
@@ -382,6 +388,7 @@ describe('Server Work item resources', () => {
     const FILE_SHAREABLE = '0193b2c4-aaaa-7aaa-8aaa-aaaaaaaaaaa1';
     const FILE_READONLY = '0193b2c4-aaaa-7aaa-8aaa-aaaaaaaaaaa2';
     const ALICE_ID = '0193b2c4-bbbb-7bbb-8bbb-bbbbbbbbbbb1';
+    const DAN_ID = '0193b2c4-bbbb-7bbb-8bbb-bbbbbbbbbbb4';
     const BOB_ID = '0193b2c4-bbbb-7bbb-8bbb-bbbbbbbbbbb2';
     const CAROL_ID = '0193b2c4-bbbb-7bbb-8bbb-bbbbbbbbbbb3';
 
@@ -420,15 +427,21 @@ describe('Server Work item resources', () => {
       { id: ALICE_ID, name: 'Alice Chen', email: 'alice@example.com', orgRole: 'member', jobTitle: 'Eng', teamIds: [] },
       { id: BOB_ID, name: 'Bob Kim', email: 'bob@example.com', orgRole: 'member', jobTitle: 'PM', teamIds: [] },
       { id: CAROL_ID, name: 'Carol Diaz', email: 'carol@example.com', orgRole: 'member', jobTitle: 'QA', teamIds: [] },
+      { id: DAN_ID, name: 'Dan Roe', email: 'dan@example.com', orgRole: 'member', jobTitle: 'QA', teamIds: [] },
     ];
     const item = detailOf(ITEM_ID, 'WRK-2', {
       version: 3,
       assigneeId: ALICE_ID,
       reporterId: BOB_ID,
-      watcherIds: [CAROL_ID],
+      watcherIds: [CAROL_ID, DAN_ID],
     });
 
     const routes: Record<string, Route> = {
+      ...canOpen('Alice Chen', ALICE_ID),
+      ...canOpen('Bob Kim', BOB_ID),
+      ...canOpen('Carol Diaz', CAROL_ID),
+      // Dan still watches the item but lost access to it.
+      ...canOpen('Dan Roe', null),
       [LIST_PATH]: () => ok({ data: rows, nextCursor: null }),
       'GET /v1/workspace/spaces?limit=100': () => ok({ data: [], nextCursor: null }),
       'GET /v1/workspace/assets?view=my_drive&limit=10&sort=-updatedAt': () =>
@@ -504,7 +517,7 @@ describe('Server Work item resources', () => {
     await user.click(screen.getByRole('radio', { name: /demo-clip\.mp4/ }));
     const checkbox = screen.getByRole('checkbox', { name: 'Let people on this work open the file' });
     expect(checkbox.getAttribute('aria-checked')).toBe('false');
-    expect(screen.getByText(/Alice Chen, Bob Kim and Carol Diaz/)).toBeTruthy();
+    expect(await screen.findByText(/Alice Chen, Bob Kim and Carol Diaz/)).toBeTruthy();
 
     await user.click(checkbox);
     await user.click(attachButton);
@@ -744,6 +757,7 @@ describe('Server Work item resources', () => {
     const item = detailOf(ITEM_ID, 'WRK-2', { version: 3, assigneeId: CAROL_ID });
 
     const routes: Record<string, Route> = {
+      ...canOpen('Carol Diaz', CAROL_ID),
       [LIST_PATH]: () => ok({ data: [], nextCursor: null }),
       'POST /v1/workspace/uploads': () => {
         blobSeq += 1;

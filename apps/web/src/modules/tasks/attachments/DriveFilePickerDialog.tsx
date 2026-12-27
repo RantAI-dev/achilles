@@ -10,8 +10,6 @@ import { AssetKindIcon, fileSummaryLabel, placeLabel } from '../../workspace/dri
 import { useDebouncedSearch } from '../../workspace/drive/useDebouncedSearch';
 import {
   describeShareRecipients,
-  resolveWorkRecipients,
-  type WorkPeopleTarget,
   type WorkPerson,
 } from './workPeople';
 
@@ -28,8 +26,8 @@ export interface DriveFilePickerDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   itemLabel: string;
-  itemPeopleTarget: WorkPeopleTarget;
   people: readonly WorkPerson[];
+  peopleNote?: string;
   currentUserId: string;
   isGuest: boolean;
   alreadyLinkedAssetIds: ReadonlySet<string>;
@@ -40,8 +38,8 @@ export const DriveFilePickerDialog: React.FC<DriveFilePickerDialogProps> = ({
   open,
   onOpenChange,
   itemLabel,
-  itemPeopleTarget,
   people,
+  peopleNote,
   currentUserId,
   isGuest,
   alreadyLinkedAssetIds,
@@ -103,8 +101,8 @@ export const DriveFilePickerDialog: React.FC<DriveFilePickerDialogProps> = ({
   const canShareSelected = Boolean(selectedAsset && selectedAsset.access.canShare && !isGuest);
   const recipients = useMemo(() => {
     if (!selectedAsset) return [];
-    return resolveWorkRecipients(itemPeopleTarget, people, [currentUserId, selectedAsset.owner.id]);
-  }, [selectedAsset, itemPeopleTarget, people, currentUserId]);
+    return people.filter((person) => person.id !== selectedAsset.owner.id);
+  }, [selectedAsset, people]);
 
   const submit = async () => {
     if (!selectedAsset || submitting) return;
@@ -223,7 +221,7 @@ export const DriveFilePickerDialog: React.FC<DriveFilePickerDialogProps> = ({
                 <span>Let people on this work open the file</span>
               </label>
               <p className="pl-6 text-xs text-muted-foreground">
-                {describeShareRecipients(recipients)}
+                {peopleNote ?? describeShareRecipients(recipients)}
               </p>
             </div>
           )}

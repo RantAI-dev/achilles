@@ -46,6 +46,7 @@ import {
   workItemResourceRef,
   type WorkPerson,
 } from '../attachments/workPeople';
+import { visibleWorkItems } from '../workShell/workVisibility';
 import type { ItemSurfaceProps } from '../workSurface';
 import { ItemScheduleDialog } from './ItemScheduleDialog';
 import {
@@ -85,6 +86,7 @@ export const ItemResources: React.FC<ItemSurfaceProps> = (props) => {
 
   const [drivePickerOpen, setDrivePickerOpen] = useState(false);
   const [uploadOpen, setUploadOpen] = useState(false);
+  const [droppedFiles, setDroppedFiles] = useState<readonly File[]>([]);
   const [scheduleOpen, setScheduleOpen] = useState(false);
   const [previewAsset, setPreviewAsset] = useState<AssetResponse | null>(null);
   const [dragOver, setDragOver] = useState(false);
@@ -114,6 +116,19 @@ export const ItemResources: React.FC<ItemSurfaceProps> = (props) => {
     }),
     [props.item.assigneeId, props.item.reporterId, props.item.watcherIds],
   );
+  // Somebody stays the reporter or a watcher after losing access to the item; no file goes to them.
+  const readers = useRef<() => WorkPerson[]>(() => []);
+  readers.current = () => {
+    const item = app.tasks.find((row) => row.id === props.item.id) ?? props.item;
+    const canRead = new Set(
+      app.users
+        .filter((user) => visibleWorkItems(user, [item], app.projects, app.teams).length > 0)
+        .map((user) => user.id),
+    );
+    return resolveWorkRecipients(itemPeopleTarget, workPeople, [app.currentUser.id]).filter((person) =>
+      canRead.has(person.id),
+    );
+  };
 
   const itemLinks = useMemo(
     () => state.itemLinks.filter((link) => link.itemId === props.item.id),
@@ -204,8 +219,6 @@ export const ItemResources: React.FC<ItemSurfaceProps> = (props) => {
     const actorName = app.currentUser.name;
     const connectedScope = JSON.stringify([epoch, app.organization.id, actorId]);
     const connectedStore = connectedWorkSessionStore(app.resetDemoData, connectedScope);
-    const capturedTarget = itemPeopleTarget;
-    const capturedPeople = workPeople;
     return async (assetId: string, share: boolean): Promise<LinkShareResult> => {
       let ownerId: string = actorId;
       let kind = 'file';
@@ -228,7 +241,7 @@ export const ItemResources: React.FC<ItemSurfaceProps> = (props) => {
       connectedStore.patch(outcome.state);
       void invalidateAssetReads(workspaceQueryClient, epoch);
       if (!share) return { error: null };
-      const recipients = resolveWorkRecipients(capturedTarget, capturedPeople, [actorId, ownerId]);
+      const recipients = readers.current().filter((person) => person.id !== ownerId);
       const shareResult = await shareAssetWithWorkPeople(
         workspaceTransport,
         assetId,
@@ -249,8 +262,6 @@ export const ItemResources: React.FC<ItemSurfaceProps> = (props) => {
     app.organization.id,
     app.resetDemoData,
     epoch,
-    itemPeopleTarget,
-    workPeople,
     workspaceTransport,
     workspaceQueryClient,
   ]);
@@ -273,10 +284,7 @@ export const ItemResources: React.FC<ItemSurfaceProps> = (props) => {
       const error = actions.addItemLink(props.item.id, ref);
       if (error) return error;
       if (share) {
-        const recipients = resolveWorkRecipients(itemPeopleTarget, workPeople, [
-          app.currentUser.id,
-          asset.owner.id,
-        ]);
+        const recipients = readers.current().filter((person) => person.id !== asset.owner.id);
         const outcome = await shareAssetWithWorkPeople(
           workspaceTransport,
           asset.id,
@@ -292,9 +300,6 @@ export const ItemResources: React.FC<ItemSurfaceProps> = (props) => {
     [
       actions,
       props.item.id,
-      itemPeopleTarget,
-      workPeople,
-      app.currentUser.id,
       workspaceTransport,
       uploads,
     ],
@@ -349,7 +354,9 @@ export const ItemResources: React.FC<ItemSurfaceProps> = (props) => {
         event.preventDefault();
         setDragOver(false);
         const files = Array.from(event.dataTransfer?.files ?? []);
-        if (files.length > 0) uploads.startUpload(files, !isGuest);
+        if (files.length === 0) return;
+        setDroppedFiles(files);
+        setUploadOpen(true);
       }}
     >
       <div className="mb-2 flex min-h-8 items-center justify-between gap-2">
@@ -530,8 +537,7 @@ export const ItemResources: React.FC<ItemSurfaceProps> = (props) => {
 
       <ItemAttachmentModals
         itemLabel={props.item.key ?? props.item.title}
-        itemPeopleTarget={itemPeopleTarget}
-        people={workPeople}
+        people={drivePickerOpen || uploadOpen ? readers.current() : []}
         currentUserId={app.currentUser.id}
         isGuest={isGuest}
         alreadyLinkedAssetIds={alreadyLinkedAssetIds}
@@ -539,7 +545,11 @@ export const ItemResources: React.FC<ItemSurfaceProps> = (props) => {
         onDrivePickerOpenChange={setDrivePickerOpen}
         onAttachFromDrive={attachFromDrive}
         uploadOpen={uploadOpen}
-        onUploadOpenChange={setUploadOpen}
+        onUploadOpenChange={(open) => {
+          setUploadOpen(open);
+          if (!open) setDroppedFiles([]);
+        }}
+        droppedFiles={droppedFiles}
         onStartUpload={(files, share) => uploads.startUpload(files, share)}
         previewAsset={previewAsset}
         onClosePreview={() => setPreviewAsset(null)}

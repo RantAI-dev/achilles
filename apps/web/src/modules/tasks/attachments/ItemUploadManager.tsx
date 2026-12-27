@@ -18,12 +18,7 @@ import {
   type ShareWarningItem,
   type TrackedItemUpload,
 } from './itemUploadStore';
-import {
-  describeShareRecipients,
-  resolveWorkRecipients,
-  type WorkPeopleTarget,
-  type WorkPerson,
-} from './workPeople';
+import { describeShareRecipients, formatNameList, type WorkPerson } from './workPeople';
 
 export type { LinkPhase, LinkShareResult, ShareWarningItem, TrackedItemUpload } from './itemUploadStore';
 
@@ -176,9 +171,10 @@ export interface ItemUploadDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   itemLabel: string;
-  itemPeopleTarget: WorkPeopleTarget;
+  /** Files dropped on the item: they wait here until the person says who may open them. */
+  droppedFiles: readonly File[];
   people: readonly WorkPerson[];
-  currentUserId: string;
+  peopleNote?: string;
   isGuest: boolean;
   onStartUpload: (files: readonly File[], shareWithWorkPeople: boolean) => void;
 }
@@ -187,9 +183,9 @@ export const ItemUploadDialog: React.FC<ItemUploadDialogProps> = ({
   open,
   onOpenChange,
   itemLabel,
-  itemPeopleTarget,
+  droppedFiles,
   people,
-  currentUserId,
+  peopleNote,
   isGuest,
   onStartUpload,
 }) => {
@@ -202,11 +198,6 @@ export const ItemUploadDialog: React.FC<ItemUploadDialogProps> = ({
     setShareChecked(!isGuest);
     setDragging(false);
   }, [open, isGuest]);
-
-  const recipients = useMemo(
-    () => resolveWorkRecipients(itemPeopleTarget, people, [currentUserId]),
-    [itemPeopleTarget, people, currentUserId],
-  );
 
   const pickFiles = (fileList: FileList | readonly File[] | null) => {
     if (!fileList || fileList.length === 0) return;
@@ -222,46 +213,52 @@ export const ItemUploadDialog: React.FC<ItemUploadDialogProps> = ({
         description="Files are saved to your Drive and linked to this work item."
       >
         <div className="space-y-3 p-4">
-          <div
-            onDragOver={(event) => {
-              event.preventDefault();
-              setDragging(true);
-            }}
-            onDragLeave={() => setDragging(false)}
-            onDrop={(event) => {
-              event.preventDefault();
-              setDragging(false);
-              pickFiles(event.dataTransfer?.files ?? null);
-            }}
-            className={`flex flex-col items-center justify-center gap-2 rounded-md border border-dashed px-4 py-6 text-center transition-colors ${
-              dragging ? 'border-primary bg-primary/10' : 'border-border bg-muted/30'
-            }`}
-          >
-            <Upload className="h-5 w-5 text-muted-foreground" aria-hidden="true" />
-            <p className="text-xs text-muted-foreground">
-              Drop one or more files here, or choose from your device. Any Drive file type is supported.
+          {droppedFiles.length > 0 ? (
+            <p className="text-[13px] text-foreground [overflow-wrap:anywhere]">
+              {formatNameList(droppedFiles.map((file) => file.name))}
             </p>
-            <input
-              ref={inputRef}
-              type="file"
-              multiple
-              aria-label="Choose files to upload"
-              className="sr-only"
-              onChange={(event) => {
-                pickFiles(event.target.files);
-                event.target.value = '';
+          ) : (
+            <div
+              onDragOver={(event) => {
+                event.preventDefault();
+                setDragging(true);
               }}
-            />
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="h-8 max-md:h-11"
-              onClick={() => inputRef.current?.click()}
+              onDragLeave={() => setDragging(false)}
+              onDrop={(event) => {
+                event.preventDefault();
+                setDragging(false);
+                pickFiles(event.dataTransfer?.files ?? null);
+              }}
+              className={`flex flex-col items-center justify-center gap-2 rounded-md border border-dashed px-4 py-6 text-center transition-colors ${
+                dragging ? 'border-primary bg-primary/10' : 'border-border bg-muted/30'
+              }`}
             >
-              Choose files
-            </Button>
-          </div>
+              <Upload className="h-5 w-5 text-muted-foreground" aria-hidden="true" />
+              <p className="text-xs text-muted-foreground">
+                Drop one or more files here, or choose from your device. Any Drive file type is supported.
+              </p>
+              <input
+                ref={inputRef}
+                type="file"
+                multiple
+                aria-label="Choose files to upload"
+                className="sr-only"
+                onChange={(event) => {
+                  pickFiles(event.target.files);
+                  event.target.value = '';
+                }}
+              />
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-8 max-md:h-11"
+                onClick={() => inputRef.current?.click()}
+              >
+                Choose files
+              </Button>
+            </div>
+          )}
 
           {!isGuest && (
             <div className="space-y-1">
@@ -274,12 +271,12 @@ export const ItemUploadDialog: React.FC<ItemUploadDialogProps> = ({
                 <span>Let people on this work open the file</span>
               </label>
               <p className="pl-6 text-xs text-muted-foreground">
-                {describeShareRecipients(recipients)}
+                {peopleNote ?? describeShareRecipients(people)}
               </p>
             </div>
           )}
 
-          <div className="flex justify-end">
+          <div className="flex justify-end gap-2">
             <Button
               type="button"
               variant="outline"
@@ -289,6 +286,11 @@ export const ItemUploadDialog: React.FC<ItemUploadDialogProps> = ({
             >
               Cancel
             </Button>
+            {droppedFiles.length > 0 && (
+              <Button type="button" size="sm" className="h-8 max-md:h-11" onClick={() => pickFiles(droppedFiles)}>
+                Upload
+              </Button>
+            )}
           </div>
         </div>
       </DialogContent>
