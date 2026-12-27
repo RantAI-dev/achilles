@@ -103,6 +103,31 @@ describe('MarkdownView', () => {
     expect(screen.getByText('Bad Tel')).toBeTruthy();
   });
 
+  test('renders in-app root-relative and fragment links in the same tab and rejects protocol-relative or backslash paths', () => {
+    const source = [
+      '[Open task](/tasks?item=42)',
+      '[Jump](#details)',
+      '[ProtoRel](//evil.example/a)',
+      '[Backslash](/\\evil.example/a)',
+      '[WithSpace](/tasks?item=1 2)',
+    ].join('\n\n');
+
+    render(<MarkdownView source={source} />);
+
+    const taskLink = screen.getByRole('link', { name: 'Open task' });
+    expect(taskLink.getAttribute('href')).toBe('/tasks?item=42');
+    expect(taskLink.getAttribute('target')).toBeNull();
+    expect(taskLink.getAttribute('rel')).toBeNull();
+
+    const fragLink = screen.getByRole('link', { name: 'Jump' });
+    expect(fragLink.getAttribute('href')).toBe('#details');
+    expect(fragLink.getAttribute('target')).toBeNull();
+
+    expectAbsent(screen.queryByRole('link', { name: 'ProtoRel' }));
+    expectAbsent(screen.queryByRole('link', { name: 'Backslash' }));
+    expectAbsent(screen.queryByRole('link', { name: 'WithSpace' }));
+  });
+
   test('never fetches remote images and shows them as links instead', () => {
     const resolve = mock(async () => ({ url: 'blob:never-called' }));
     const images: MarkdownImages = {

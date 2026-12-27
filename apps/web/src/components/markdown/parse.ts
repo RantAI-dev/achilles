@@ -14,7 +14,7 @@ import {
 } from './remarkPlugins';
 import { getMarkdownSchema } from './schema';
 import { isSoleNbsp, unpackTaskListItem } from './taskListItem';
-import { isAllowedLinkUrl, isBlobImageSrc } from './urlPolicy';
+import { isAllowedLinkUrl, isBlobImageSrc, isInAppLinkUrl } from './urlPolicy';
 
 function isElementOfType(node: React.ReactNode, tag: string, component: unknown): node is React.ReactElement<Record<string, unknown>> {
   return React.isValidElement(node) && (node.type === tag || node.type === component);
@@ -82,9 +82,12 @@ const EDITOR_COMPONENTS: Components = {
     if (!href || !isAllowedLinkUrl(href)) {
       return React.createElement(React.Fragment, null, children);
     }
+    const inApp = isInAppLinkUrl(href);
     return React.createElement(
       'a',
-      { href, title: title || undefined, target: '_blank', rel: 'noopener noreferrer' },
+      inApp
+        ? { href, title: title || undefined }
+        : { href, title: title || undefined, target: '_blank', rel: 'noopener noreferrer' },
       children,
     );
   },
