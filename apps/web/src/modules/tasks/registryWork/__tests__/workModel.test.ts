@@ -321,16 +321,36 @@ describe('demo work mention candidates and notifications', () => {
     // Private project item: member/other/guest cannot see it, so owner gets no candidates.
     expect(demoWorkMentionCandidates(privateItem, owner, allUsers, allProjects, [], '')).toEqual([]);
 
-    // Guest caller on a shared item only sees assignee, reporter, watchers and commenters (never Sam Other).
-    const sharedProj = project('p-shared', { visibility: 'company', leadId: owner.id, memberIds: [owner.id, guest.id] });
-    const sharedItem = item('w-3', {
-      projectId: sharedProj.id,
+    // Callers who cannot see an item receive no candidates (e.g. guest on a company project or outsider on private).
+    const companySharedProj = project('p-co-guest', {
+      visibility: 'company',
+      leadId: owner.id,
+      memberIds: [owner.id, guest.id],
+    });
+    const companySharedItem = item('w-3', {
+      projectId: companySharedProj.id,
       assigneeId: member.id,
       reporterId: owner.id,
       watcherIds: [],
       comments: [],
     });
-    const forGuest = demoWorkMentionCandidates(sharedItem, guest, allUsers, [sharedProj], [], '');
+    expect(demoWorkMentionCandidates(companySharedItem, guest, allUsers, [companySharedProj], [], '')).toEqual([]);
+    expect(demoWorkMentionCandidates(privateItem, member, allUsers, allProjects, [], '')).toEqual([]);
+
+    // Guest caller who CAN see a team project only sees assignee, reporter, watchers and commenters (never Sam Other).
+    const teamProj = project('p-team', {
+      visibility: 'team',
+      leadId: owner.id,
+      memberIds: [owner.id, member.id, other.id, guest.id],
+    });
+    const teamItem = item('w-4', {
+      projectId: teamProj.id,
+      assigneeId: member.id,
+      reporterId: owner.id,
+      watcherIds: [],
+      comments: [],
+    });
+    const forGuest = demoWorkMentionCandidates(teamItem, guest, allUsers, [teamProj], [], '');
     expect(forGuest.map((p) => p.id).sort()).toEqual([owner.id, member.id].sort());
   });
 

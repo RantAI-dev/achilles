@@ -3,7 +3,7 @@ import { useMutation } from '@tanstack/react-query';
 import { ArrowUp } from 'lucide-react';
 import { MarkdownView } from '../../../../components/markdown/MarkdownView';
 import type { MarkdownMention } from '../../../../components/markdown/types';
-import { activeMentionIds, type MentionPerson } from '../../../../components/mentions/mentionAt';
+import { activeMentionIds } from '../../../../components/mentions/mentionAt';
 import { SharedMentionTextarea } from '../../../../components/mentions/MentionTextarea';
 import { PersonAvatar } from '../../../../components/profile/PersonAvatar';
 import { Button } from '../../../../components/ui/button';
@@ -11,6 +11,7 @@ import { LoadMoreFooter } from '../../../../components/ui/LoadMoreFooter';
 import { formatMutationError } from '../../../../api/errors';
 import type { NewWorkComment, WorkItemDetail } from '../../../../api/clients/work/items';
 import { Section } from '../../taskDetailParts';
+import { useCommentDraft } from '../../taskDrafts';
 import { useWorkApi, useIdempotencyKey, isWorkConflict, isWorkRefused } from './api';
 import { useWorkComments, useWorkMentionCandidates } from './queries';
 import { personById, type PersonOption } from './people';
@@ -27,21 +28,24 @@ export const WorkComments: React.FC<WorkCommentsProps> = ({ detail, people }) =>
   const keys = useIdempotencyKey();
   const unknown = useUnknownName();
   const commentsQuery = useWorkComments(detail.id, true);
-  const [comment, setComment] = useState('');
-  const [pickedMentions, setPickedMentions] = useState<MentionPerson[]>([]);
+  const [draft, setDraft, clearDraft] = useCommentDraft(detail.id);
+  const { text: comment, mentions: pickedMentions } = draft;
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const submittingRef = useRef(false);
   // Remember candidate names we saw so newly posted mentions highlight even if absent from `people`.
   const seenNamesRef = useRef(new Map<string, string>());
+  for (const picked of pickedMentions) {
+    seenNamesRef.current.set(picked.id, picked.displayName);
+  }
 
   const resetKey = keys.reset;
   useEffect(() => {
-    setComment('');
-    setPickedMentions([]);
     setMentionQuery(null);
     setError('');
     setNotice('');
+    submittingRef.current = false;
     resetKey();
   }, [detail.id, resetKey]);
 
@@ -67,7 +71,7 @@ export const WorkComments: React.FC<WorkCommentsProps> = ({ detail, people }) =>
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (mutation.isPending) return;
+    if (submittingRef.current || mutation.isPending) return;
     if (!canComment) {
       setError('Comments are read-only for this work.');
       return;
@@ -83,13 +87,13 @@ export const WorkComments: React.FC<WorkCommentsProps> = ({ detail, people }) =>
     }
     const mentionIds = activeMentionIds(trimmed, pickedMentions);
     const payload: NewWorkComment = mentionIds.length > 0 ? { body: trimmed, mentionIds } : { body: trimmed };
+    submittingRef.current = true;
     setError('');
     setNotice('');
     try {
       await mutation.mutateAsync({ body: payload, key: keys.keyFor(payload) });
       keys.reset();
-      setComment('');
-      setPickedMentions([]);
+      clearDraft();
       setMentionQuery(null);
       await api.invalidate();
       setNotice('Comment posted.');
@@ -103,6 +107,8 @@ export const WorkComments: React.FC<WorkCommentsProps> = ({ detail, people }) =>
       } else {
         setError(formatMutationError(caught));
       }
+    } finally {
+      submittingRef.current = false;
     }
   };
 
@@ -217,15 +223,17 @@ export const WorkComments: React.FC<WorkCommentsProps> = ({ detail, people }) =>
             loading={candidatesLoading}
             onQueryChange={setMentionQuery}
             onText={(next, picked) => {
-              setComment(next);
+              if (picked) seenNamesRef.current.set(picked.id, picked.displayName);
+              setDraft((prev) => ({
+                text: next,
+                mentions: picked
+                  ? [...prev.mentions.filter((p) => p.id !== picked.id), picked]
+                  : prev.mentions,
+              }));
               setError('');
-              if (picked) {
-                seenNamesRef.current.set(picked.id, picked.displayName);
-                setPickedMentions((prev) => [...prev.filter((p) => p.id !== picked.id), picked]);
-              }
             }}
             onKeyDown={(event) => {
-              if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+              if (event.repeat || event.nativeEvent.isComposing || event.keyCode === 229) return;
               if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
                 event.preventDefault();
                 event.currentTarget.form?.requestSubmit();
@@ -235,7 +243,7 @@ export const WorkComments: React.FC<WorkCommentsProps> = ({ detail, people }) =>
             placeholder="Write a comment… Use @ to mention"
             aria-label="Comment"
             listClassName="absolute bottom-full left-0 z-30 mb-1"
-            className="min-h-8 min-w-0 flex-1 resize-none bg-transparent px-1 py-1 text-sm text-foreground placeholder:text-fg-3 focus:outline-none disabled:opacity-50"
+            className="my-auto max-h-48 min-w-0 flex-1 resize-none bg-transparent px-1 py-1 text-base leading-6 text-foreground placeholder:text-fg-3 focus:outline-none disabled:opacity-50 md:py-1.5 md:text-sm md:leading-5"
           />
           <button
             type="submit"
