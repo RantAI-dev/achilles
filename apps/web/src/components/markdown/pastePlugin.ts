@@ -43,9 +43,9 @@ function extractFiles(data: DataTransfer | null): File[] {
   return files;
 }
 
-/** True if pasted HTML contains actual rich structure beyond plain wrapper tags. */
+/** True if pasted HTML contains actual rich structure or internal image/raw markers. */
 function htmlHasRichStructure(html: string): boolean {
-  return /<(?:h[1-6]|strong|b|em|i|s|del|strike|ul|ol|li|blockquote|table|tr|th|td|a|img|hr|code|pre)\b/i.test(
+  return /<(?:h[1-6]|strong|b|em|i|s|del|strike|ul|ol|li|blockquote|table|tr|th|td|a|img|hr|code|pre)\b|data-md-(?:img|raw-block|raw-inline)/i.test(
     html,
   );
 }
@@ -99,7 +99,7 @@ export function createMarkdownPastePlugin(uploads: MarkdownUploadManager): Plugi
         if (html && html.trim().length > 0 && htmlHasRichStructure(html)) {
           event.preventDefault();
           const sanitized = sanitizePastedHtml(html);
-          const doc = parseHtmlToDoc(sanitized, view.state.schema);
+          const doc = parseHtmlToDoc(sanitized, view.state.schema, { pasted: true });
           insertDocAsSlice(view, doc);
           return true;
         }
@@ -139,6 +139,15 @@ export function createMarkdownPastePlugin(uploads: MarkdownUploadManager): Plugi
         if (looksLikeMarkdown(plain)) {
           event.preventDefault();
           const doc = parseMarkdownToDoc(plain.replace(/\r\n/g, '\n'), view.state.schema);
+          insertDocAsSlice(view, doc);
+          return true;
+        }
+
+        // 7. Never fall through to TipTap's default HTML paste handler when raw HTML is on the clipboard.
+        if (html && html.trim().length > 0) {
+          event.preventDefault();
+          const sanitized = sanitizePastedHtml(html);
+          const doc = parseHtmlToDoc(sanitized, view.state.schema, { pasted: true });
           insertDocAsSlice(view, doc);
           return true;
         }

@@ -119,6 +119,7 @@ interface InternalItem {
   entry: UploadEntry;
   file: File;
   abort: AbortController;
+  generation: number;
 }
 
 export interface UploadManagerDeps {
@@ -133,6 +134,7 @@ export class MarkdownUploadManager {
   private list: readonly UploadEntry[] = [];
   private listeners = new Set<() => void>();
   private wasBusy = false;
+  private generation = 0;
 
   constructor(private readonly deps: UploadManagerDeps) {}
 
@@ -178,6 +180,7 @@ export class MarkdownUploadManager {
       this.deps.onNotice(`At most ${MAX_UPLOAD_FILES} images can be uploaded at once.`);
     }
 
+    const currentGen = this.generation;
     const batch = accepted.slice(0, MAX_UPLOAD_FILES).map((file): InternalItem => ({
       entry: {
         id: randomUuid(),
@@ -188,6 +191,7 @@ export class MarkdownUploadManager {
       },
       file,
       abort: new AbortController(),
+      generation: currentGen,
     }));
     if (batch.length === 0) return;
 
@@ -225,6 +229,9 @@ export class MarkdownUploadManager {
   }
 
   cancelAll(): void {
+    // Advance generation even if no items are queued so any late-resolving promise from the old
+    // document can never insert into the new document.
+    this.generation += 1;
     const ids = [...this.items.keys()];
     if (ids.length === 0) return;
     for (const item of this.items.values()) {
@@ -253,15 +260,15 @@ export class MarkdownUploadManager {
       const result = await images.upload(item.file, {
         signal,
         onProgress: (fraction) => {
-          if (signal.aborted) return;
+          if (signal.aborted || item.generation !== this.generation) return;
           item.entry.progress = Math.max(0, Math.min(1, fraction));
           this.emit();
         },
       });
-      if (signal.aborted) return;
+      if (signal.aborted || item.generation !== this.generation) return;
       this.completeInsert(item, result);
     } catch (err) {
-      if (signal.aborted) return;
+      if (signal.aborted || item.generation !== this.generation) return;
       const message = err instanceof Error && err.message.trim() ? err.message.trim() : 'Upload failed.';
       item.entry.failed = true;
       item.entry.error = message;
@@ -272,6 +279,7 @@ export class MarkdownUploadManager {
   private completeInsert(item: InternalItem, result: { src: string; width: number; height: number }): void {
     const editor = this.deps.getEditor();
     const id = item.entry.id;
+    if (item.generation !== this.generation) return;
     if (!editor || editor.isDestroyed || !editor.isEditable) {
       this.removeIds([id]);
       return;

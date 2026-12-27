@@ -3,32 +3,20 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import React from 'react';
 import { expectAbsent } from '../../../test/expectAbsent';
 import { MarkdownEditor } from '../MarkdownEditor';
-import { resetMermaidLoaderForTest } from '../mermaidLoader';
 import type { MarkdownImages } from '../types';
-
-const mermaidInitCalls: Array<Record<string, unknown>> = [];
-
-mock.module('mermaid', () => ({
-  default: {
-    initialize(config: Record<string, unknown>) {
-      mermaidInitCalls.push(config);
-    },
-    async render(id: string, source: string) {
-      return { svg: `<svg data-testid="editor-mermaid" data-id="${id}"><text>${source}</text></svg>` };
-    },
-  },
-}));
+import { setupFakeMermaidSandbox, type FakeMermaidSandbox } from './fakeMermaidSandbox';
 
 const realIntersectionObserver = globalThis.IntersectionObserver;
+let sandbox: FakeMermaidSandbox;
 
 beforeEach(() => {
   (globalThis as { IntersectionObserver?: unknown }).IntersectionObserver = undefined;
+  sandbox = setupFakeMermaidSandbox();
 });
 
 afterEach(() => {
   globalThis.IntersectionObserver = realIntersectionObserver;
-  mermaidInitCalls.length = 0;
-  resetMermaidLoaderForTest();
+  sandbox.cleanup();
 });
 
 function createDeferred<T>() {
@@ -76,21 +64,35 @@ describe('MarkdownEditor', () => {
     // Closing without editing never rewrites the description.
     unmount();
     expect(onChange).not.toHaveBeenCalled();
+
+    // Mounting again and making a real edit emits serialized Markdown.
+    const emitted: string[] = [];
+    render(<MarkdownEditor value="Plain line" onChange={(v) => emitted.push(v)} ariaLabel="Editable description" />);
+    expect(emitted).toHaveLength(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Heading' }));
+    expect(emitted).toHaveLength(1);
+    expect(emitted[0]).toBe('## Plain line');
   });
 
   test('toolbar exposes buttons, arrow-key roving focus, and omits Image when images prop is absent', () => {
     const onChange = mock(() => {});
     const { rerender } = render(<MarkdownEditor value="" onChange={onChange} />);
 
+    const toolbar = screen.getByRole('toolbar', { name: 'Formatting' });
     const boldBtn = screen.getByRole('button', { name: 'Bold' });
     const italicBtn = screen.getByRole('button', { name: 'Italic' });
+
+    // Toolbar wraps into rows with group spacing instead of clipping sideways or leaving orphan dividers.
+    expect(toolbar.className).toContain('flex-wrap');
+    expect(toolbar.className).not.toContain('overflow-x-auto');
+    expectAbsent(toolbar.querySelector('[role="separator"]'));
 
     expect(boldBtn.getAttribute('aria-pressed')).toBe('false');
     expect(boldBtn.tabIndex).toBe(0);
     expect(italicBtn.tabIndex).toBe(-1);
     expectAbsent(screen.queryByRole('button', { name: 'Image' }));
 
-    // ArrowRight moves the single tab stop to the next button.
+    // ArrowRight moves the single tab stop to the next button across groups.
     act(() => {
       boldBtn.focus();
       fireEvent.keyDown(boldBtn, { key: 'ArrowRight' });
@@ -98,6 +100,13 @@ describe('MarkdownEditor', () => {
     expect(document.activeElement === italicBtn).toBe(true);
     expect(italicBtn.tabIndex).toBe(0);
     expect(boldBtn.tabIndex).toBe(-1);
+
+    // End jumps to the last button across all groups.
+    const tableBtn = screen.getByRole('button', { name: 'Table' });
+    act(() => {
+      fireEvent.keyDown(italicBtn, { key: 'End' });
+    });
+    expect(document.activeElement === tableBtn).toBe(true);
 
     const images: MarkdownImages = {
       upload: async () => ({ src: '/v1/blobs/11111111-1111-4111-8111-111111111111', width: 100, height: 100 }),
@@ -248,6 +257,15 @@ describe('MarkdownEditor', () => {
     expect(htmlMd).toContain('Architecture chart');
     expect(htmlMd).toContain('bad');
     expect(htmlMd).not.toContain('evil.example');
+
+    // 5. Line breaks inside pasted HTML text become spaces, never collapsed to nothing.
+    const wrapEmitted: string[] = [];
+    render(<MarkdownEditor value="" onChange={(v) => wrapEmitted.push(v)} ariaLabel="HTML wrap" />);
+    dispatchPaste(screen.getByRole('textbox', { name: 'HTML wrap' }), {
+      html: '<p>hello\nworld <strong>foo\nbar</strong></p>',
+      text: 'hello\nworld foo\nbar',
+    });
+    expect(wrapEmitted[wrapEmitted.length - 1]).toBe('hello world **foo bar**');
   });
 
   test('maxLength counts Markdown characters, shows overage and still calls onChange', () => {
@@ -272,18 +290,39 @@ describe('MarkdownEditor', () => {
   test('external value updates only replace content when different and preserve caret when equal', () => {
     const emitted: string[] = [];
     const { rerender } = render(
-      <MarkdownEditor value="Initial" onChange={(v) => emitted.push(v)} ariaLabel="Controlled" />,
+      <MarkdownEditor value="Initial text" onChange={(v) => emitted.push(v)} ariaLabel="Controlled" />,
     );
     const textbox = screen.getByRole('textbox', { name: 'Controlled' });
 
-    // Simulate user edit via paste.
+    // Focus and place a real caret at offset 4 inside "Initial text".
+    const textNode = textbox.querySelector('p')?.firstChild;
+    expect(textNode?.nodeType).toBe(3);
+    textbox.focus();
+    const sel = window.getSelection()!;
+    const range = document.createRange();
+    range.setStart(textNode!, 4);
+    range.collapse(true);
+    sel.removeAllRanges();
+    sel.addRange(range);
+    expect(sel.anchorOffset).toBe(4);
+
+    // Parent re-renders with the exact same value -> must preserve both focus and exact caret offset.
+    rerender(<MarkdownEditor value="Initial text" onChange={(v) => emitted.push(v)} ariaLabel="Controlled" />);
+    expect(document.activeElement === textbox).toBe(true);
+    expect(window.getSelection()?.anchorOffset).toBe(4);
+    expect(emitted).toHaveLength(0);
+
+    // Edit via paste, then echo back the exact value we emitted -> must NOT reset or emit again.
     dispatchPaste(textbox, { text: ' **more**' });
     const latest = emitted[emitted.length - 1];
     const countAfterEdit = emitted.length;
+    const anchorBeforeEcho = window.getSelection()?.anchorNode;
+    const offsetBeforeEcho = window.getSelection()?.anchorOffset;
 
-    // Parent echoes back the exact value we just emitted -> must NOT reset or emit again.
     rerender(<MarkdownEditor value={latest} onChange={(v) => emitted.push(v)} ariaLabel="Controlled" />);
     expect(emitted.length).toBe(countAfterEdit);
+    expect(window.getSelection()?.anchorNode === anchorBeforeEcho).toBe(true);
+    expect(window.getSelection()?.anchorOffset).toBe(offsetBeforeEcho);
     expect(textbox.textContent).toContain('more');
 
     // Parent passes a brand-new external value -> replaces content without calling onChange.
@@ -359,19 +398,202 @@ describe('MarkdownEditor', () => {
     // Pasting a URL into an empty editor inserts the address as a link.
     const pastedEmitted: string[] = [];
     render(<MarkdownEditor value="" onChange={(v) => pastedEmitted.push(v)} ariaLabel="URL paste" />);
-    dispatchPaste(screen.getByRole('textbox', { name: 'URL paste' }), { text: 'https://linear.app/issue' });
+    const urlBox = screen.getByRole('textbox', { name: 'URL paste' });
+    dispatchPaste(urlBox, { text: 'https://linear.app/issue' });
     expect(pastedEmitted[pastedEmitted.length - 1]).toBe('[https://linear.app/issue](https://linear.app/issue)');
+
+    // Pasting ftp:, tel:, or javascript: onto selected text or empty caret never creates a link.
+    const unsafeEmitted: string[] = [];
+    const { container: unsafeContainer } = render(
+      <MarkdownEditor value="" onChange={(v) => unsafeEmitted.push(v)} ariaLabel="Unsafe links" />,
+    );
+    const unsafeBox = screen.getByRole('textbox', { name: 'Unsafe links' });
+    dispatchPaste(unsafeBox, { text: 'ftp://files.example.com/archive.zip' });
+    dispatchPaste(unsafeBox, { text: ' tel:+1234567890' });
+    dispatchPaste(unsafeBox, { text: ' javascript:alert(1)' });
+    expectAbsent(unsafeContainer.querySelector('a'));
+    const unsafeMd = unsafeEmitted[unsafeEmitted.length - 1] ?? '';
+    expect(unsafeMd).not.toContain('](ftp:');
+    expect(unsafeMd).not.toContain('](tel:');
+    expect(unsafeMd).not.toContain('](javascript:');
   });
 
-  test('mermaid block in editor renders live preview beneath source', async () => {
+  test('pasted <div data-md-img> with a remote URL is rejected at the schema level', () => {
+    const emitted: string[] = [];
+    const { container } = render(
+      <MarkdownEditor value="" onChange={(v) => emitted.push(v)} ariaLabel="Img guard" />,
+    );
+    const box = screen.getByRole('textbox', { name: 'Img guard' });
+    dispatchPaste(box, {
+      html: '<div data-md-img="" data-src="https://evil.example/track.png" data-alt="Remote label"></div>',
+      text: '',
+    });
+    expectAbsent(container.querySelector('[data-editor-image]'));
+    expectAbsent(container.querySelector('img'));
+    expect(emitted[emitted.length - 1] ?? '').not.toContain('evil.example');
+    expect(emitted[emitted.length - 1] ?? '').toContain('Remote label');
+  });
+
+  test('mermaid block in editor renders live preview as <img> beneath source', async () => {
     const { container } = render(
       <MarkdownEditor value={'```mermaid\ngraph TD\n  A --> B\n```'} onChange={() => {}} ariaLabel="Mermaid editor" />,
     );
 
     expect(container.querySelector('pre code')?.textContent).toContain('graph TD');
-    await waitFor(() => {
-      expect(container.querySelector('[data-testid="editor-mermaid"]')).toBeTruthy();
+    const previewImg = await screen.findByRole('img', { name: 'Mermaid diagram preview' });
+    expect(previewImg.getAttribute('src')).toMatch(/^(?:blob:|data:image\/svg\+xml)/);
+    expectAbsent(container.querySelector('[data-mermaid-editor-preview] svg'));
+  });
+
+  test('external value change cancels old uploads, blocks late insertion, and ignores stale echoed emissions', async () => {
+    const emitted: string[] = [];
+    const onBusyChange = mock((_busy: boolean) => {});
+    const uploadDeferred = createDeferred<{ src: string; width: number; height: number }>();
+    let signalAborted = false;
+    const blobSrc = '/v1/blobs/44444444-4444-4444-8444-444444444444';
+    const images: MarkdownImages = {
+      upload: async (_file, opts) => {
+        opts.signal.addEventListener('abort', () => {
+          signalAborted = true;
+        });
+        return uploadDeferred.promise;
+      },
+      resolve: async () => ({ url: 'blob:late' }),
+    };
+
+    const { rerender } = render(
+      <MarkdownEditor
+        value="Old task"
+        onChange={(v) => emitted.push(v)}
+        images={images}
+        onBusyChange={onBusyChange}
+        ariaLabel="Sync editor"
+      />,
+    );
+    const textbox = screen.getByRole('textbox', { name: 'Sync editor' });
+
+    // Start an upload on the old text.
+    dispatchPaste(textbox, { files: [new File(['x'], 'old.png', { type: 'image/png' })] });
+    expect(onBusyChange).toHaveBeenCalledWith(true);
+
+    // Switch to a completely different external value -> cancels old upload.
+    rerender(
+      <MarkdownEditor
+        value="New task"
+        onChange={(v) => emitted.push(v)}
+        images={images}
+        onBusyChange={onBusyChange}
+        ariaLabel="Sync editor"
+      />,
+    );
+    expect(signalAborted).toBe(true);
+    expect(onBusyChange).toHaveBeenLastCalledWith(false);
+    expect(textbox.textContent).toBe('New task');
+
+    // Even if the old upload ignores AbortSignal and resolves late, it must NEVER insert into New task.
+    await act(async () => {
+      uploadDeferred.resolve({ src: blobSrc, width: 100, height: 100 });
+      await Promise.resolve();
     });
-    expect(mermaidInitCalls.some((cfg) => cfg.securityLevel === 'strict')).toBe(true);
+    expect(textbox.textContent).toBe('New task');
+    expect(emitted.some((v) => v.includes(blobSrc))).toBe(false);
+
+    // Emit two edits ("First" then "Second"), then parent echoes the older "First" -> newer text survives.
+    dispatchPaste(textbox, { text: ' one' });
+    const firstEmission = emitted[emitted.length - 1];
+    dispatchPaste(textbox, { text: ' two' });
+    const secondEmission = emitted[emitted.length - 1];
+    expect(secondEmission).toContain('two');
+
+    rerender(
+      <MarkdownEditor
+        value={firstEmission}
+        onChange={(v) => emitted.push(v)}
+        images={images}
+        onBusyChange={onBusyChange}
+        ariaLabel="Sync editor"
+      />,
+    );
+    expect(textbox.textContent).toContain('two');
+  });
+
+  test('turning disabled on closes open link popover and disables task checkboxes', async () => {
+    const onChange = mock(() => {});
+    const { container, rerender } = render(
+      <MarkdownEditor value={'- [ ] First task'} onChange={onChange} ariaLabel="Disable test" />,
+    );
+
+    // Open link popover while enabled.
+    fireEvent.click(screen.getByRole('button', { name: 'Link' }));
+    await screen.findByRole('textbox', { name: 'Link address' });
+
+    // Switch to disabled -> popover closes and task checkbox becomes disabled.
+    rerender(<MarkdownEditor value={'- [ ] First task'} onChange={onChange} disabled ariaLabel="Disable test" />);
+    await waitFor(() => {
+      expectAbsent(screen.queryByRole('textbox', { name: 'Link address' }));
+    });
+
+    const checkbox = container.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    expect(checkbox).toBeTruthy();
+    expect(checkbox.disabled).toBe(true);
+    fireEvent.click(checkbox);
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  test('Tab in the last table cell does not add rows, and visible Add row button adds a row', () => {
+    const emitted: string[] = [];
+    const { container } = render(
+      <MarkdownEditor value="" onChange={(v) => emitted.push(v)} ariaLabel="Table editor" />,
+    );
+    const textbox = screen.getByRole('textbox', { name: 'Table editor' });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Table' }));
+    expect(container.querySelectorAll('tr')).toHaveLength(3);
+    expect(screen.getByRole('button', { name: 'Add row' })).toBeTruthy();
+
+    // Move across all 9 cells with Tab, plus extra Tabs past the last cell -> row count must stay 3.
+    for (let i = 0; i < 12; i += 1) {
+      fireEvent.keyDown(textbox, { key: 'Tab' });
+    }
+    expect(container.querySelectorAll('tr')).toHaveLength(3);
+
+    // Clicking the visible Add row button adds a 4th row.
+    fireEvent.click(screen.getByRole('button', { name: 'Add row' }));
+    expect(container.querySelectorAll('tr')).toHaveLength(4);
+  });
+
+  test('public index exports a lazy MarkdownEditor that loads cleanly', async () => {
+    const { MarkdownEditor: LazyEditor } = await import('../index');
+    render(<LazyEditor value="Lazy loaded" onChange={() => {}} ariaLabel="Lazy box" minRows={5} />);
+    const textbox = await screen.findByRole('textbox', { name: 'Lazy box' });
+    expect(textbox.textContent).toContain('Lazy loaded');
+  });
+
+  test('schema commands refuse disallowed link schemes and non-blob image sources', async () => {
+    const { Editor } = await import('@tiptap/core');
+    const { createMarkdownExtensions } = await import('../schema');
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const editor = new Editor({
+      element: host,
+      extensions: createMarkdownExtensions(),
+      content: '<p>hello</p>',
+    });
+    try {
+      editor.commands.selectAll();
+      expect(editor.commands.setLink({ href: 'ftp://files.example.com/a' })).toBe(false);
+      expect(editor.commands.setLink({ href: 'javascript:alert(1)' })).toBe(false);
+      expect(editor.commands.setLink({ href: 'tel:+12345' })).toBe(false);
+      expect(editor.isActive('link')).toBe(false);
+
+      expect(editor.commands.setLink({ href: 'https://example.com' })).toBe(true);
+      expect(editor.isActive('link')).toBe(true);
+
+      expect(editor.commands.setImage({ src: 'https://evil.example/pixel.png' })).toBe(false);
+      expect(editor.commands.setImage({ src: '/v1/blobs/11111111-1111-4111-8111-111111111111' })).toBe(true);
+    } finally {
+      editor.destroy();
+      host.remove();
+    }
   });
 });
