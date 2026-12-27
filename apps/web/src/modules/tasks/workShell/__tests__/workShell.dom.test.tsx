@@ -394,4 +394,31 @@ describe('Work permissions and focus filtering', () => {
       expect(app.projectDialogState.projectId).toBe(Q4L.id);
     });
   }, 30000);
+
+  it('keeps unsent comments isolated per item and preserves the active tab when switching items', async () => {
+    mount(`/tasks?project=${Q4L.id}&tab=work`);
+    await ready();
+    const projectTasks = app.tasks.filter((t) => t.projectId === Q4L.id && t.issueType !== 'epic');
+    expect(projectTasks.length).toBeGreaterThanOrEqual(2);
+    const [first, second] = projectTasks;
+
+    fireEvent.click(await screen.findByRole('button', { name: first.title }));
+    const firstAside = await screen.findByRole('complementary', { name: `${first.key} details` });
+    const firstComment = within(firstAside).getByLabelText('Comment') as HTMLTextAreaElement;
+    fireEvent.change(firstComment, { target: { value: 'Draft only for first item' } });
+    expect(firstComment.value).toBe('Draft only for first item');
+
+    // Switch to second item: unsent comment must not carry over, and the Work tab stays open.
+    fireEvent.click(screen.getByRole('button', { name: second.title }));
+    const secondAside = await screen.findByRole('complementary', { name: `${second.key} details` });
+    expect((within(secondAside).getByLabelText('Comment') as HTMLTextAreaElement).value).toBe('');
+    expect(screen.getByRole('tab', { name: 'Work' }).getAttribute('aria-selected')).toBe('true');
+
+    // Return to first item: its own unsent draft is still intact.
+    fireEvent.click(screen.getByRole('button', { name: first.title }));
+    const returnedAside = await screen.findByRole('complementary', { name: `${first.key} details` });
+    expect((within(returnedAside).getByLabelText('Comment') as HTMLTextAreaElement).value).toBe(
+      'Draft only for first item',
+    );
+  }, 30000);
 });
