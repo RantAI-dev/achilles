@@ -473,6 +473,15 @@ pub async fn capture(
         }),
     )
     .await?;
+    crate::items::events::emit_item_assigned(
+        &mut tx,
+        caller.org_id,
+        item_id,
+        caller.user_id,
+        assignee_id,
+        1,
+    )
+    .await?;
 
     let outcome = CaptureOutcome {
         result: CaptureResult {

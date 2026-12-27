@@ -83,6 +83,7 @@ fn query_fingerprint(caller: &Caller, filter: &WorkItemsFilter) -> Result<String
         due_from_on: &'a Option<String>,
         due_to_on: &'a Option<String>,
         is_blocked: Option<bool>,
+        is_unassigned: Option<bool>,
         is_unassigned_to_project: Option<bool>,
         is_unassigned_to_team: Option<bool>,
         archive: ArchiveFilter,
@@ -107,6 +108,7 @@ fn query_fingerprint(caller: &Caller, filter: &WorkItemsFilter) -> Result<String
         due_from_on: &filter.due_from_on,
         due_to_on: &filter.due_to_on,
         is_blocked: filter.is_blocked,
+        is_unassigned: filter.is_unassigned,
         is_unassigned_to_project: filter.is_unassigned_to_project,
         is_unassigned_to_team: filter.is_unassigned_to_team,
         archive: filter.archive,
@@ -134,6 +136,7 @@ fn encode_cursor(fingerprint: &str, row: &SummaryRow, sort: WorkItemSort) -> Opt
         SortField::Priority => Some(row.priority_rank.to_string()),
         SortField::Title => Some(row.title.to_lowercase()),
         SortField::Key => Some(row.key.clone()),
+        SortField::Rank => Some(row.rank_text.clone()),
         SortField::Id => None,
     };
     let cursor = ListCursor {
@@ -159,7 +162,7 @@ struct SummaryRow {
     project_id: Option<String>,
     team_id: Option<String>,
     parent_id: Option<String>,
-    assignee_id: String,
+    assignee_id: Option<String>,
     reporter_id: String,
     start_on: Option<String>,
     due_on: Option<String>,
@@ -177,6 +180,7 @@ struct SummaryRow {
     created_at_micros: i64,
     updated_at_micros: i64,
     priority_rank: i32,
+    rank_text: String,
 }
 
 impl From<SummaryRow> for WorkItemSummary {
@@ -331,6 +335,9 @@ async fn list_candidates(
     fingerprint: &str,
     limit: usize,
 ) -> Result<Vec<SummaryRow>> {
+    if filter.is_unassigned == Some(true) && !filter.assignee_ids.is_empty() {
+        return Err(invalid("isUnassigned"));
+    }
     if filter.is_unassigned_to_project == Some(true) && !filter.project_ids.is_empty() {
         return Err(invalid("isUnassignedToProject"));
     }
@@ -398,7 +405,8 @@ async fn list_candidates(
             to_char(w.updated_at AT TIME ZONE 'UTC', '{TS_FMT}') AS updated_at,
             (EXTRACT(EPOCH FROM w.created_at) * 1000000)::bigint AS created_at_micros,
             (EXTRACT(EPOCH FROM w.updated_at) * 1000000)::bigint AS updated_at_micros,
-            ({prio_expr})::int AS priority_rank
+            ({prio_expr})::int AS priority_rank,
+            w.rank::text AS rank_text
          FROM tasks w
          WHERE w.org_id = $1 AND ($3::boolean IS NOT NULL) AND {item_read}"
     ));
@@ -529,6 +537,11 @@ async fn list_candidates(
         let p = qb.bind(filter.assignee_ids)?;
         qb.push(&format!(" AND w.assignee_id = ANY({p})"));
     }
+    if filter.is_unassigned == Some(true) {
+        qb.push(" AND w.assignee_id IS NULL");
+    } else if filter.is_unassigned == Some(false) {
+        qb.push(" AND w.assignee_id IS NOT NULL");
+    }
 
     if !filter.type_keys.is_empty() {
         let p = qb.bind(filter.type_keys)?;
@@ -649,6 +662,14 @@ fn append_cursor_predicate(
                 " AND ((w.key {op} {k_p}) OR (w.key = {k_p} AND w.id {op} {id_p}))"
             ));
         }
+        SortField::Rank => {
+            let rank = cursor_key.ok_or_else(|| invalid("cursor"))?;
+            validate_numeric_cursor(&rank)?;
+            let r_p = qb.bind(rank)?;
+            qb.push(&format!(
+                " AND ((w.rank {op} {r_p}::text::numeric) OR (w.rank = {r_p}::text::numeric AND w.id {op} {id_p}))"
+            ));
+        }
         SortField::Id => {
             qb.push(&format!(" AND w.id {op} {id_p}"));
         }
@@ -666,8 +687,29 @@ fn append_order_by(qb: &mut DynamicSql, sort: WorkItemSort) {
         SortField::Priority => qb.push(&format!(" ORDER BY ({prio}) {dir}, w.id {dir}")),
         SortField::Title => qb.push(&format!(" ORDER BY lower(w.title) {dir}, w.id {dir}")),
         SortField::Key => qb.push(&format!(" ORDER BY w.key {dir}, w.id {dir}")),
+        SortField::Rank => qb.push(&format!(" ORDER BY w.rank {dir}, w.id {dir}")),
         SortField::Id => qb.push(&format!(" ORDER BY w.id {dir}")),
     }
+}
+
+fn validate_numeric_cursor(raw: &str) -> Result<()> {
+    let body = raw.strip_prefix('-').unwrap_or(raw);
+    let mut parts = body.split('.');
+    let Some(int_part) = parts.next() else {
+        return Err(invalid("cursor"));
+    };
+    if int_part.is_empty() || !int_part.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(invalid("cursor"));
+    }
+    if let Some(frac_part) = parts.next()
+        && (frac_part.is_empty() || !frac_part.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return Err(invalid("cursor"));
+    }
+    if parts.next().is_some() {
+        return Err(invalid("cursor"));
+    }
+    Ok(())
 }
 
 /// Loads summary rows for a set of authorized item IDs inside an existing transaction.
@@ -710,7 +752,8 @@ pub async fn load_summaries_by_ids(
             to_char(w.updated_at AT TIME ZONE 'UTC', '{TS_FMT}') AS updated_at,
             (EXTRACT(EPOCH FROM w.created_at) * 1000000)::bigint AS created_at_micros,
             (EXTRACT(EPOCH FROM w.updated_at) * 1000000)::bigint AS updated_at_micros,
-            ({prio_expr})::int AS priority_rank
+            ({prio_expr})::int AS priority_rank,
+            w.rank::text AS rank_text
          FROM tasks w
          WHERE w.org_id = $1 AND w.id = ANY($5) AND ($3::boolean IS NOT NULL) AND {item_read}
          ORDER BY w.id"
