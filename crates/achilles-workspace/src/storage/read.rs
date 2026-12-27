@@ -34,9 +34,10 @@ impl WorkspaceService {
         caller.require_not_guest()?;
         let contributors = self.hooks.quota_contributors();
         let limit_bytes = self.hooks.storage_quota_bytes().unwrap_or(u64::MAX);
-        let mut conn = self.pool.acquire().await?;
-        let storage = read_row(&mut conn, caller.org_id).await?;
-        let used_bytes = used_bytes(&mut conn, caller.org_id, &storage, contributors).await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
+        let storage = read_row(&mut tx, caller.org_id).await?;
+        let used_bytes = used_bytes(&mut tx, caller.org_id, &storage, contributors).await?;
+        tx.commit().await?;
         Ok(WorkspaceStorage {
             used_bytes,
             active_bytes: ledger_part(storage.active_blob_bytes)?,
