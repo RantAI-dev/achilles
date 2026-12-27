@@ -78,7 +78,6 @@ export function prepareMarkdownMentions(
 
   const prefix = chooseSentinelPrefix(source);
   const tokens = new Map<string, MarkdownMention>();
-  let seq = 0;
   let out = '';
   let i = 0;
   let fence: { char: string; len: number; quoteDepth: number } | null = null;
@@ -192,7 +191,8 @@ export function prepareMarkdownMentions(
           break;
         }
         if (matched) {
-          const token = `${prefix}${seq++}\uE001`;
+          // One token per person, so a label written twice (`[^@Alex]`) still matches itself.
+          const token = `${prefix}${sorted.indexOf(matched)}\uE001`;
           tokens.set(token, matched);
           out += token;
           i += 1 + matched.name.length;

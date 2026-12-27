@@ -36,6 +36,12 @@ export function useLiveSessionWriter(
   useLayoutEffect(() => {
     live = { epoch, userId, activeModule };
   }, [epoch, userId, activeModule]);
+  useLayoutEffect(
+    () => () => {
+      live = { epoch: -1, userId: '', activeModule: null };
+    },
+    []
+  );
   useLayoutEffect(() => {
     if (!workRef.current) return;
     setDemoWorkVisibilityChecker((itemId, targetUserId) => {
@@ -46,9 +52,6 @@ export function useLiveSessionWriter(
       if (!user || !item) return false;
       return visibleWorkItems(user, [item], snap.projects, snap.teams).length > 0;
     });
-    return () => {
-      live = { epoch: -1, userId: '', activeModule: null };
-      setDemoWorkVisibilityChecker(null);
-    };
+    return () => setDemoWorkVisibilityChecker(null);
   }, []);
 }

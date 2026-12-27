@@ -16,6 +16,9 @@ import type { MarkdownViewProps } from './types';
 import { isAllowedLinkUrl, isInAppLinkUrl } from './urlPolicy';
 import { ViewerImage } from './ViewerImage';
 
+// The editor keeps the empty line below a pasted image as `&nbsp;`; a reader would only see a gap.
+const TRAILING_BLANK_LINES_RE = /(?:\n\n&nbsp;)+\s*$/;
+
 const InsideLinkContext = React.createContext(false);
 
 function extractPlainText(node: React.ReactNode): string {
@@ -35,7 +38,7 @@ export const MarkdownView: React.FC<MarkdownViewProps> = ({
   className,
 }) => {
   const prepared = useMemo(
-    () => prepareMarkdownMentions(source, mentions),
+    () => prepareMarkdownMentions(source.replace(TRAILING_BLANK_LINES_RE, ''), mentions),
     [source, mentions],
   );
 

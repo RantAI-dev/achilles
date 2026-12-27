@@ -363,6 +363,31 @@ describe('MarkdownView', () => {
     ]);
   });
 
+  test('leaves out the empty lines the editor keeps at the end, but not those between paragraphs', () => {
+    const { container } = render(<MarkdownView source={'Above\n\n&nbsp;\n\nBelow\n\n&nbsp;\n\n&nbsp;'} />);
+    expect(Array.from(container.querySelectorAll('p')).map((el) => el.textContent)).toEqual(['Above', '\u00a0', 'Below']);
+  });
+
+  test('puts a mentioned name back in link titles, image alt text, HTML and footnote labels', () => {
+    const { container } = render(
+      <MarkdownView
+        source={[
+          'Hello @Alex, see [docs](https://ok.example "for @Alex") and ![photo of @Alex](https://ok.example/a.png).',
+          '',
+          '<b title="@Alex">bold</b> note[^@Alex]',
+          '',
+          '[^@Alex]: Written twice.',
+        ].join('\n')}
+        mentions={[{ id: 'u-alex', name: 'Alex' }]}
+      />,
+    );
+
+    expect(container.querySelectorAll('[data-mention="u-alex"]')).toHaveLength(1);
+    expect(container.innerHTML).not.toMatch(/[\uE000\uE001]|MDM/);
+    expect(container.innerHTML).toContain('photo of @Alex');
+    expect(container.textContent).toContain('Written twice.');
+  });
+
   test('MarkdownView and its viewer dependencies do not import TipTap or Mermaid JS', async () => {
     const viewerFiles = [
       '../MarkdownView.tsx',
