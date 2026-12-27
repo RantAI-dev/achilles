@@ -319,6 +319,7 @@ export interface AchillesContextValue {
     projectId?: string;
     assigneeId?: string | null;
     notes?: string;
+    subtasks?: TaskItem['subtasks'];
     sourceType?: TaskSourceType;
     sourceLabel?: string;
     sourceModule?: ModuleId;
