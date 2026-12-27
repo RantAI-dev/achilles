@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { act, cleanup, screen } from '@testing-library/react';
 import { useCalendarUiStore } from '../../../store/calendarUiStore';
 import { tick } from '../../../auth/__tests__/fakeServer';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { AT, eventRow, mountCalendar, ready, resetCalendarStore } from './calendarFocus.harness';
 
 const ROOM = '0193b2c4-0000-7000-8000-0000000000d1';
@@ -16,7 +17,7 @@ afterEach(async () => {
 
 // The DOM test has no layout, so these pin the classes the 390 px browser check relies on.
 describe('month chips below 6rem', () => {
-  it('give the space of the repeat mark, the room icon and the holiday padding to the title', async () => {
+  it('give the space of the repeat mark and the holiday padding to the title', async () => {
     mountCalendar({
       events: [
         eventRow({
@@ -65,8 +66,8 @@ describe('month chips below 6rem', () => {
     // Without `flex` the button sits on a text line and moves 3 px down at desktop width.
     expect(chip.classList.contains('flex')).toBe(true);
     expect(screen.getByLabelText('Repeats').parentElement?.className).toBe('@max-[6rem]:sr-only');
-    const roomIcon = chip.querySelector('.lucide-building-2');
-    expect(roomIcon?.classList.contains('@max-[6rem]:hidden')).toBe(true);
+    // Month rows carry no room icon at any width; the room is in the event popover.
+    expectAbsent(chip.querySelector('.lucide-building-2'));
 
     // A two-day event has a chip on each day.
     expect(screen.getAllByRole('button', { name: 'All day Stock count' })).toHaveLength(2);
