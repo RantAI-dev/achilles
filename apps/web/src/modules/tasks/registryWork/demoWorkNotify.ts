@@ -9,6 +9,7 @@ import { useRuntime } from '../../../api/RuntimeProvider';
 import { useAchilles } from '../../../store/AchillesContext';
 import type { TaskItem, TaskProject, TaskStatus, Team, UserProfile } from '../../../types/achilles';
 import { visibleWorkItems } from '../workShell/useWorkSurface';
+import { isTaskArchived } from './workRules';
 
 const MAX_PREVIEW_CHARS = 140;
 
@@ -72,6 +73,7 @@ export function notifyDemoWorkAssigned(
 ): void {
   if (!canNotify(ctx) || !newAssigneeId) return;
   const nextItem: TaskItem = { ...item, assigneeId: newAssigneeId };
+  if (isTaskArchived(nextItem, [...ctx.projects])) return;
   const recipients = eligibleRecipients(ctx, nextItem, [newAssigneeId]);
   if (recipients.length === 0) return;
   const preview = trimPreview(`${keyPrefix(nextItem)}${nextItem.title}`);
@@ -81,6 +83,44 @@ export function notifyDemoWorkAssigned(
       kind: 'work_assigned',
       actorId: ctx.actorId,
       target: { type: 'work_item', id: nextItem.id, parentId: null },
+      preview,
+    });
+  }
+}
+
+/**
+ * Bulk edit rule (mirrors demo/workNotifications.ts): one notification per recipient for all
+ * non-archived items newly assigned to them, targeting the first item with "{KEY} {title} and N more".
+ */
+export function notifyDemoWorkBulkAssigned(
+  ctx: DemoWorkNotifyContext,
+  assignedItemsInOrder: readonly TaskItem[],
+): void {
+  if (!canNotify(ctx) || assignedItemsInOrder.length === 0) return;
+  const projects = [...ctx.projects];
+  const byRecipient = new Map<string, TaskItem[]>();
+  for (const item of assignedItemsInOrder) {
+    if (!item.assigneeId || isTaskArchived(item, projects)) continue;
+    const recipients = eligibleRecipients(ctx, item, [item.assigneeId]);
+    for (const recipientId of recipients) {
+      const list = byRecipient.get(recipientId) ?? [];
+      list.push(item);
+      byRecipient.set(recipientId, list);
+    }
+  }
+  for (const [recipientId, items] of byRecipient) {
+    const first = items[0];
+    if (!first) continue;
+    const preview = trimPreview(
+      items.length === 1
+        ? `${keyPrefix(first)}${first.title}`
+        : `${keyPrefix(first)}${first.title} and ${items.length - 1} more`,
+    );
+    ctx.notifyDemo({
+      recipientId,
+      kind: 'work_assigned',
+      actorId: ctx.actorId,
+      target: { type: 'work_item', id: first.id, parentId: null },
       preview,
     });
   }
@@ -178,6 +218,11 @@ export function useDemoWorkNotifier() {
     [ctx],
   );
 
+  const notifyBulkAssigned = useCallback(
+    (items: readonly TaskItem[]) => notifyDemoWorkBulkAssigned(ctx(), items),
+    [ctx],
+  );
+
   const notifyCommented = useCallback(
     (item: TaskItem, body: string, mentionIds: readonly string[]) =>
       notifyDemoWorkCommented(ctx(), item, body, mentionIds),
@@ -190,5 +235,5 @@ export function useDemoWorkNotifier() {
     [ctx],
   );
 
-  return { notifyAssigned, notifyCommented, notifyStatusChanged };
+  return { notifyAssigned, notifyBulkAssigned, notifyCommented, notifyStatusChanged };
 }

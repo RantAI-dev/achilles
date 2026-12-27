@@ -1,18 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  CalendarRange,
-  Columns3,
-  Filter,
-  Layers,
-  List,
-  ListChecks,
-  Pin,
-  Plus,
-  RotateCcw,
-  Search,
-  Shapes,
-  SlidersHorizontal,
-  X,
+  CalendarRange, Columns3, Filter, Layers, List, ListChecks, Pin, Plus,
+  RotateCcw, Search, Shapes, SlidersHorizontal, X,
 } from 'lucide-react';
 import { Button } from '../../../components/ui/button';
 import { SegmentedControl } from '../../../components/ui/SegmentedControl';
@@ -223,12 +212,18 @@ export const AllWork: React.FC<WorkSurface> = (surface) => {
     const ids = [...visibleSelected];
     const problem = precheckBulk(ids, patch, baseItems, surface.projects, canEdit);
     if (problem) return problem;
+    const newlyAssigned: TaskItem[] = [];
     for (const id of ids) {
       const target = baseItems.find((item) => item.id === id);
-      const ok = app.updateTask(id, patch);
-      if (!ok) return 'Could not apply some changes. Selection kept for retry.';
-      if (target && patch.assigneeId && patch.assigneeId !== target.assigneeId) notifier.notifyAssigned(target, patch.assigneeId);
+      if (!app.updateTask(id, patch)) {
+        notifier.notifyBulkAssigned(newlyAssigned);
+        return 'Could not apply some changes. Selection kept for retry.';
+      }
+      if (target && patch.assigneeId && patch.assigneeId !== target.assigneeId) {
+        newlyAssigned.push({ ...target, ...patch, assigneeId: patch.assigneeId });
+      }
     }
+    notifier.notifyBulkAssigned(newlyAssigned);
     setSelected(new Set());
     const message = `Updated ${ids.length} item${ids.length === 1 ? '' : 's'}.`;
     setLiveMessage(message);

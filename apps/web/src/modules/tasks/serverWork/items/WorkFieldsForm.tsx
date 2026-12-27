@@ -288,10 +288,10 @@ export const WorkFieldsForm: React.FC<WorkFieldsFormProps> = ({
       const updated = await patchMutation.mutateAsync({ expectedVersion, changes: nextChanges });
       const shown = accept(sent, updated);
       api.putDetail(updated);
-      await api.invalidate();
       // The reading view shows what is saved, so an unsaved text or a running upload keeps its editor.
       if (shown.description === baselineRef.current.description && !uploadingRef.current) setEditingDescription(false);
       setNotice('Changes saved.');
+      await api.invalidate();
     } catch (caught) {
       if (isWorkConflict(caught)) {
         await api.invalidate();

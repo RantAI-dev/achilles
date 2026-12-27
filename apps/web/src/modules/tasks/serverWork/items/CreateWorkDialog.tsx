@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { Button } from '../../../../components/ui/button';
 import { Checkbox } from '../../../../components/ui/checkbox';
@@ -15,6 +15,7 @@ import type { TeamResponse } from '../../../../api/clients/teams';
 import { useAchilles } from '../../../../store/AchillesContext';
 import { inputClass, labelClass, textareaClass } from '../../registryWork/formStyles';
 import { MAX_DESCRIPTION_LENGTH } from '../../workDetail/WorkDescriptionField';
+import { isContentEditableElement } from '../../workDetail/editableFocus';
 import { DescriptionCharNotice, WorkMarkdownEditor } from '../../workDetail/WorkMarkdownEditor';
 import { MissingTeamOption } from './MissingTeamOption';
 import { useWorkApi, useIdempotencyKey } from './api';
@@ -82,6 +83,8 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
   const [descriptionUploading, setDescriptionUploading] = useState(false);
   const [editorSession, setEditorSession] = useState(0);
   const [error, setError] = useState('');
+  const createdRef = useRef(false);
+  const wasOpenRef = useRef(open);
 
   const createMutation = useMutation({
     mutationFn: ({ body, key }: { body: NewWorkItem; key: string }) =>
@@ -89,13 +92,20 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
   });
 
   useEffect(() => {
+    const prevOpen = wasOpenRef.current;
+    wasOpenRef.current = open;
+    if (prevOpen && !open) {
+      if (!createdRef.current) createImages.cancelAll();
+      createdRef.current = false;
+      return;
+    }
     if (!open) return;
+    createdRef.current = false;
     setDraft(initialCreateDraft(context, defaults, app.currentUser.id));
     setDescriptionUploading(false);
     setEditorSession((n) => n + 1);
     setError('');
     keys.reset();
-    createImages.reset();
     // Reset only when the dialog opens; the caller keeps defaults stable for that open.
   }, [open]); // Reset only when the dialog opens.
 
@@ -163,7 +173,8 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
       setError('Wait for image uploads to finish before creating.');
       return;
     }
-    const built = buildCreateWorkBody(draft, createImages.blobIdsIn(draft.description));
+    const usedBlobIds = createImages.blobIdsIn(draft.description);
+    const built = buildCreateWorkBody(draft, usedBlobIds);
     if (!built.ok) {
       setError(built.error);
       return;
@@ -173,7 +184,8 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
       const key = keys.keyFor(built.body);
       const created = await createMutation.mutateAsync({ body: built.body, key });
       keys.reset();
-      createImages.reset();
+      createImages.onCreateSuccess(usedBlobIds);
+      createdRef.current = true;
       await api.putDetail(created);
       await api.invalidate();
       onOpenChange(false);
@@ -184,7 +196,15 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog
+      open={open}
+      onOpenChange={(next, details) => {
+        if (!next && details?.reason === 'escape-key' && isContentEditableElement(document.activeElement)) {
+          return;
+        }
+        onOpenChange(next);
+      }}
+    >
       <DialogContent
         title="New work"
         description="Only a title is required; add context and execution details as needed."
