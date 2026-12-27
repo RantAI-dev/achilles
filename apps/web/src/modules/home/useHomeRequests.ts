@@ -26,6 +26,7 @@ export interface HomeRequestsView {
   apiRequests: HomeRequestItem[];
   count: number;
   error: unknown;
+  nextPageError: unknown;
   hasNextPage: boolean;
   isFetchingNextPage: boolean;
   decideRequest: (id: string, decision: 'approved' | 'rejected') => void;
@@ -122,6 +123,7 @@ export function useHomeRequests(): HomeRequestsView {
     apiRequests,
     count: route === 'api' ? apiRequests.length : approvals.length,
     error: route === 'api' ? list.error : null,
+    nextPageError: route === 'api' ? list.nextPageError : null,
     hasNextPage: route === 'api' && status === 'ready' && Boolean(list.hasNextPage),
     isFetchingNextPage: list.isFetchingNextPage,
     decideRequest,
