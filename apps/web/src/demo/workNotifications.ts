@@ -1,6 +1,7 @@
 // Demo Work notification source (`source: "work"`): assignments, comment mentions, comments,
 // status transitions, bulk-edit assignment batching, and `item_read` visibility checks
 // (docs/notifications.md, crates/achilles-server/src/notifications/work_source.rs).
+import { checkLocalDemoWorkVisibility } from '../lib/demoWorkVisibility';
 import type { NotificationDraft, NotificationRecord } from './notificationsStore';
 import type { DemoStore } from './store';
 import { canUserReadItem } from './work/items/access';
@@ -24,8 +25,10 @@ function canRecipientReadItem(store: DemoStore, orgId: string, itemId: string, u
   }
   const state = store.work.get(orgId);
   const item = state?.items.get(itemId);
-  if (!state || !item) return false;
-  return canUserReadItem(store, state, orgId, item, userId, membership.role);
+  if (state && item) {
+    return canUserReadItem(store, state, orgId, item, userId, membership.role);
+  }
+  return checkLocalDemoWorkVisibility(itemId, userId) ?? false;
 }
 
 /** Evaluates `work` target visibility for list rendering and unread counts. */

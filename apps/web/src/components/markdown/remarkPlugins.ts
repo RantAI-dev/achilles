@@ -238,17 +238,94 @@ export function remarkSoftBreaks() {
   };
 }
 
+export { prepareMarkdownMentions, type PreparedMarkdownMentions } from './mentionShield';
+
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 const WORD_CHAR_RE = /[\p{L}\p{N}_]/u;
 
+function makeMentionNode(person: MarkdownMention): MdastNode {
+  return {
+    type: 'markdownMention',
+    data: {
+      hName: 'span',
+      hProperties: {
+        'data-mention': person.id,
+        className: 'rounded bg-mention px-1 py-0.5 font-medium text-foreground',
+      },
+    },
+    children: [{ type: 'text', value: `@${person.name}` }],
+  };
+}
+
 /**
  * Highlights `@Name` for listed mentions, matching longest names first, outside code and links.
- * Produces `span[data-mention]` nodes via mdast `data.hName` / `data.hProperties`.
+ * Produces `span[data-mention]` nodes via mdast `data.hName` / `data.hProperties` with plain text
+ * children (never raw HTML). When `tokens` from `prepareMarkdownMentions` are supplied, shielded
+ * names containing Markdown characters render literally inside the highlight and restore cleanly
+ * inside links/images/code.
  */
-export function createRemarkMentions(mentions: readonly MarkdownMention[]) {
+export function createRemarkMentions(
+  mentions: readonly MarkdownMention[],
+  tokens?: ReadonlyMap<string, MarkdownMention>,
+) {
+  if (tokens && tokens.size > 0) {
+    const tokenPattern = new RegExp(
+      [...tokens.keys()].map(escapeRegExp).join('|'),
+      'g',
+    );
+    const restoreText = (value: string) =>
+      value.replace(tokenPattern, (tok) => {
+        const person = tokens.get(tok);
+        return person ? `@${person.name}` : tok;
+      });
+    const restoreSkipped = (node: MdastNode) => {
+      if (typeof node.value === 'string') node.value = restoreText(node.value);
+      if (typeof node.url === 'string') node.url = restoreText(node.url);
+      if (!node.children) return;
+      for (const child of node.children) restoreSkipped(child);
+    };
+    return () => (tree: MdastNode) => {
+      const walk = (node: MdastNode) => {
+        if (SKIP_MENTIONS.has(node.type)) {
+          restoreSkipped(node);
+          return;
+        }
+        if (!node.children) return;
+        const next: MdastNode[] = [];
+        for (const child of node.children) {
+          if (child.type === 'text' && child.value) {
+            const text = child.value;
+            tokenPattern.lastIndex = 0;
+            let cursor = 0;
+            let match: RegExpExecArray | null;
+            while ((match = tokenPattern.exec(text)) !== null) {
+              const person = tokens.get(match[0]);
+              if (!person) continue;
+              if (match.index > cursor) {
+                next.push({ type: 'text', value: text.slice(cursor, match.index) });
+              }
+              next.push(makeMentionNode(person));
+              cursor = match.index + match[0].length;
+            }
+            if (cursor === 0) {
+              next.push(child);
+            } else if (cursor < text.length) {
+              next.push({ type: 'text', value: text.slice(cursor) });
+            }
+            continue;
+          }
+          walk(child);
+          next.push(child);
+        }
+        node.children = next;
+      };
+      walk(tree);
+    };
+  }
+
   const sorted = [...mentions]
     .filter((person) => person.name.trim().length > 0)
     .sort((a, b) => b.name.length - a.name.length);
@@ -291,17 +368,7 @@ export function createRemarkMentions(mentions: readonly MarkdownMention[]) {
               next.push({ type: 'text', value: text.slice(cursor, at) });
             }
             const person = byName.get(name);
-            next.push({
-              type: 'markdownMention',
-              data: {
-                hName: 'span',
-                hProperties: {
-                  'data-mention': person?.id ?? '',
-                  className: 'rounded bg-mention px-1 py-0.5 font-medium text-foreground',
-                },
-              },
-              children: [{ type: 'text', value: full }],
-            });
+            next.push(makeMentionNode(person ?? { id: '', name }));
             cursor = end;
           }
           if (cursor === 0) {

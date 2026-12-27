@@ -1,22 +1,7 @@
-// Demo-mode mention candidate filtering (matching crates/achilles-tasks/src/items/mentions.rs)
-// and per-comment mentionId memory (avoids growing AchillesContext.tsx / types/achilles.ts).
+// Demo-mode mention candidate filtering (matching crates/achilles-tasks/src/items/mentions.rs).
 import type { MentionPerson } from '../../../components/mentions/mentionAt';
-import { registerStoreReset } from '../../../store/resetRegistry';
 import type { TaskItem, TaskProject, Team, UserProfile } from '../../../types/achilles';
 import { visibleWorkItems } from '../workShell/useWorkSurface';
-
-const commentMentions = new Map<string, string[]>();
-registerStoreReset(() => commentMentions.clear());
-
-export function recordDemoCommentMentions(commentId: string, mentionIds: readonly string[]): void {
-  if (mentionIds.length > 0) {
-    commentMentions.set(commentId, [...mentionIds]);
-  }
-}
-
-export function getDemoCommentMentions(commentId: string): readonly string[] {
-  return commentMentions.get(commentId) ?? [];
-}
 
 /**
  * Active users who can read `item`, excluding `caller`, ordered by `lower(name)` then `id`.

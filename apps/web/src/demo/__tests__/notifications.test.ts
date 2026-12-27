@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import usersFixture from '../fixtures/users.json';
+import { setDemoWorkVisibilityChecker } from '../../lib/demoWorkVisibility';
+import { toWireNotification } from '../notificationsStore';
 import { demoNotify, setDemoNotifyStore } from '../notifyBridge';
 import { onDemoMessageCreated } from '../chatNotificationSource';
 import type { AttachmentResponse, MessageRecord } from '../chatStore';
@@ -262,6 +264,64 @@ describe('demo notifications routes and chat source', () => {
       expect(store.notifications.rows).toHaveLength(1);
     } finally {
       setDemoNotifyStore(null);
+    }
+  });
+
+  it('demoNotify groups work notifications by groupKey/groupSeq and restricts them when local access is revoked', () => {
+    const store = new DemoStore();
+    const orgId = store.orgs.keys().next().value!;
+    const actorId = usersFixture[0].id;
+    const recipientId = usersFixture[1].id;
+    let canRead = true;
+    setDemoWorkVisibilityChecker((itemId, userId) => itemId === 'tsk-demo-1' && userId === recipientId && canRead);
+    try {
+      demoNotify(
+        {
+          recipientId,
+          kind: 'work_comment',
+          source: 'work',
+          actorId,
+          target: { type: 'work_item', id: 'tsk-demo-1', parentId: null },
+          preview: 'WRK-1: First comment',
+          groupKey: 'comment:tsk-demo-1',
+          groupSeq: 1,
+          once: false,
+        },
+        { store },
+      );
+      demoNotify(
+        {
+          recipientId,
+          kind: 'work_comment',
+          source: 'work',
+          actorId,
+          target: { type: 'work_item', id: 'tsk-demo-1', parentId: null },
+          preview: 'WRK-1: Second comment',
+          groupKey: 'comment:tsk-demo-1',
+          groupSeq: 2,
+          once: false,
+        },
+        { store },
+      );
+
+      expect(store.notifications.rows).toHaveLength(1);
+      expect(store.notifications.rows[0]!.count).toBe(2);
+      expect(store.notifications.rows[0]!.preview).toBe('WRK-1: Second comment');
+      expect(store.notifications.unreadCount(store, orgId, recipientId)).toBe(1);
+      const visibleWire = toWireNotification(store, store.notifications.rows[0]!, orgId, recipientId);
+      expect(visibleWire.isRestricted).toBe(false);
+      expect(visibleWire.preview).toBe('WRK-1: Second comment');
+
+      // Once the recipient loses access to the item, it becomes restricted and drops from unreadCount.
+      canRead = false;
+      expect(store.notifications.unreadCount(store, orgId, recipientId)).toBe(0);
+      const restrictedWire = toWireNotification(store, store.notifications.rows[0]!, orgId, recipientId);
+      expect(restrictedWire.isRestricted).toBe(true);
+      expect(restrictedWire.preview).toBeNull();
+      expect(restrictedWire.target).toBeNull();
+      expect(restrictedWire.actorId).toBeNull();
+    } finally {
+      setDemoWorkVisibilityChecker(null);
     }
   });
 
