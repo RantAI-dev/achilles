@@ -1094,7 +1094,7 @@ export const AchillesProvider: React.FC<{
         sourceEntityId: input.sourceEntityId,
         assigneeId: input.assigneeId === undefined ? currentUserId : input.assigneeId,
         projectId: resolvedProjectId,
-        notes: input.notes,
+        notes: input.notes, subtasks: input.subtasks,
       };
       const error = workChangeError(tasks, item, { parentId: item.parentId, title: item.title });
       if (input.teamId && !teams.some((team) => team.id === input.teamId)) return '';

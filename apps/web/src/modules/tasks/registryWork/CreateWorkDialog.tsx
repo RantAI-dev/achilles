@@ -5,7 +5,14 @@ import { isTeamMember } from '../../../lib/permissions';
 import { WORKSPACE_TODAY_ISO } from '../../../lib/taskDates';
 import { nextWorkKey } from '../../../lib/workHierarchy';
 import { useAchilles } from '../../../store/AchillesContext';
+import { createUniqueId } from '../../../store/helpers';
 import type { TaskPriority, TaskStatus } from '../../../types/achilles';
+import {
+  validateAcceptance,
+  validateChecklistRows,
+  type ChecklistRow,
+} from '../ChecklistEditor';
+import { CreateOptionalDetails } from '../CreateOptionalDetails';
 import { useGuestCollaboratorIds } from '../../chat/useGuestCollaboratorIds';
 import { canCreateInProjects } from '../connectedWork/itemRules';
 import { MAX_DESCRIPTION_LENGTH } from '../workDetail/WorkDescriptionField';
@@ -132,6 +139,7 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
   );
   const [descriptionUploading, setDescriptionUploading] = useState(false);
   const [editorSession, setEditorSession] = useState(0);
+  const [checklist, setChecklist] = useState<ChecklistRow[]>([]);
   const [error, setError] = useState('');
   const titleInputRef = useRef<HTMLInputElement>(null);
   const createdRef = useRef(false);
@@ -152,6 +160,7 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
     setDraft(blankDraft(surface, defaultsRef.current, currentUser.id, customTypes, allowed));
     setDescriptionUploading(false);
     setEditorSession((n) => n + 1);
+    setChecklist([]);
     setError('');
   }, [open, surface, currentUser.id, customTypes, allowed, demoImages.cancelPending]);
 
@@ -207,6 +216,16 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
       setError(problem);
       return;
     }
+    const acceptanceError = validateAcceptance(draft.acceptance);
+    if (acceptanceError) {
+      setError(acceptanceError);
+      return;
+    }
+    const checklistResult = validateChecklistRows(checklist);
+    if (!checklistResult.ok) {
+      setError(checklistResult.error);
+      return;
+    }
     const customFields: Record<string, string> = {};
     if (isBug(kindShape)) {
       customFields.severity = draft.severity.trim();
@@ -239,6 +258,13 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
       dueDate: draft.dueDate || '',
       notes: draft.notes.trim() ? draft.notes : undefined,
       acceptance: draft.acceptance.trim() || undefined,
+      subtasks: checklistResult.steps.length
+        ? checklistResult.steps.map((step) => ({
+            id: createUniqueId('sub'),
+            title: step,
+            done: false,
+          }))
+        : undefined,
       publishDate: draft.publishDate || undefined,
       repeat: draft.repeat || undefined,
       labels: draft.labels
@@ -496,6 +522,16 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
               <span>Labels</span>
               <input value={draft.labels} onChange={(event) => set('labels', event.target.value)} placeholder="Comma separated, e.g. release, design" className={inputClass} />
             </label>
+            <CreateOptionalDetails
+              open={open}
+              acceptance={draft.acceptance}
+              onAcceptanceChange={(value) => set('acceptance', value)}
+              checklist={checklist}
+              onChecklistChange={(rows) => {
+                setChecklist(rows);
+                setError('');
+              }}
+            />
             {error && (
               <p role="alert" className="cal-tone-red rounded-md bg-[var(--ce-bg)] px-2.5 py-2 text-xs text-[var(--ce-text)]">
                 {error}

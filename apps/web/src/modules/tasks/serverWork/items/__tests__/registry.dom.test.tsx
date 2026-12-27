@@ -412,4 +412,95 @@ describe('API-mode Work registry', () => {
     await user.click(screen.getByRole('button', { name: 'Order actions for WRK-3' }));
     expect(await screen.findByText(/Switch to Manual order to reorder work/)).toBeTruthy();
   });
+
+  it('offers closed-by-default Acceptance criteria and row-based Checklist for every work type, enforces limits, and resets between items', async () => {
+    const server = createMockServer();
+    const user = userEvent.setup();
+    renderServerItems(server);
+    await screen.findByText('Review onboarding copy');
+
+    fireEvent.click(screen.getByRole('button', { name: 'New work' }));
+    const dialog = await screen.findByRole('dialog');
+
+    // Closed at first.
+    const acceptanceToggle = within(dialog).getByRole('button', { name: /Acceptance criteria/ });
+    const checklistToggle = within(dialog).getByRole('button', { name: /Checklist/ });
+    expect(acceptanceToggle.getAttribute('aria-expanded')).toBe('false');
+    expect(checklistToggle.getAttribute('aria-expanded')).toBe('false');
+    expectAbsent(within(dialog).queryByLabelText('Acceptance criteria'));
+    expectAbsent(within(dialog).queryByLabelText('Checklist step 1'));
+
+    // Available for every work type (e.g. Epic).
+    fireEvent.change(within(dialog).getByLabelText('Type'), { target: { value: 'epic' } });
+    expect(within(dialog).getByRole('button', { name: /Acceptance criteria/ })).toBeTruthy();
+    expect(within(dialog).getByRole('button', { name: /Checklist/ })).toBeTruthy();
+
+    // Open both and exercise Enter, Backspace, multi-line paste, keyboard move, and length limit.
+    await user.click(acceptanceToggle);
+    fireEvent.change(within(dialog).getByLabelText('Acceptance criteria'), {
+      target: { value: 'All smoke checks green.' },
+    });
+
+    await user.click(checklistToggle);
+    const step1 = within(dialog).getByLabelText('Checklist step 1');
+    await user.type(step1, 'First{Enter}');
+    const step2 = await within(dialog).findByLabelText('Checklist step 2');
+    expect(document.activeElement).toBe(step2);
+
+    // Backspace in empty row removes it and focuses row 1.
+    fireEvent.keyDown(step2, { key: 'Backspace' });
+    await waitFor(() => expectAbsent(within(dialog).queryByLabelText('Checklist step 2')));
+    expect(document.activeElement).toBe(within(dialog).getByLabelText('Checklist step 1'));
+
+    // Clear row 1 and paste multi-line text -> creates 3 rows.
+    fireEvent.change(within(dialog).getByLabelText('Checklist step 1'), { target: { value: '' } });
+    fireEvent.paste(within(dialog).getByLabelText('Checklist step 1'), {
+      clipboardData: { getData: () => 'Draft spec\nReview with QA\nShip release' },
+    });
+    expect((within(dialog).getByLabelText('Checklist step 1') as HTMLInputElement).value).toBe('Draft spec');
+    expect((within(dialog).getByLabelText('Checklist step 2') as HTMLInputElement).value).toBe('Review with QA');
+    expect((within(dialog).getByLabelText('Checklist step 3') as HTMLInputElement).value).toBe('Ship release');
+
+    // Keyboard reorder: Alt+ArrowUp moves step 3 up to position 2.
+    fireEvent.keyDown(within(dialog).getByLabelText('Checklist step 3'), {
+      key: 'ArrowUp',
+      altKey: true,
+    });
+    expect((within(dialog).getByLabelText('Checklist step 2') as HTMLInputElement).value).toBe('Ship release');
+    expect((within(dialog).getByLabelText('Checklist step 3') as HTMLInputElement).value).toBe('Review with QA');
+
+    // Enforce 160-character limit with a clear message.
+    fireEvent.change(within(dialog).getByLabelText('Title'), { target: { value: 'Epic with steps' } });
+    fireEvent.change(within(dialog).getByLabelText('Checklist step 1'), {
+      target: { value: 'x'.repeat(165) },
+    });
+    expect(within(dialog).getByText(/160 characters or fewer/)).toBeTruthy();
+    await user.click(within(dialog).getByRole('button', { name: 'Create work' }));
+    expect(calls(server, 'POST', '/v1/work-items')).toHaveLength(0);
+
+    // Fix length and submit.
+    fireEvent.change(within(dialog).getByLabelText('Checklist step 1'), {
+      target: { value: 'Draft spec' },
+    });
+    await user.click(within(dialog).getByRole('button', { name: 'Create work' }));
+
+    await waitFor(() => expect(calls(server, 'POST', '/v1/work-items')).toHaveLength(1));
+    const posted = calls(server, 'POST', '/v1/work-items')[0]!.body as Record<string, unknown>;
+    expect(posted.typeKey).toBe('epic');
+    expect(posted.acceptance).toBe('All smoke checks green.');
+    expect(posted.checklist).toEqual(['Draft spec', 'Ship release', 'Review with QA']);
+
+    // Reopen dialog: optional sections start closed and remember nothing.
+    fireEvent.click(screen.getByRole('button', { name: 'New work' }));
+    const secondDialog = await screen.findByRole('dialog');
+    expect(
+      within(secondDialog).getByRole('button', { name: /Acceptance criteria/ }).getAttribute('aria-expanded'),
+    ).toBe('false');
+    expect(
+      within(secondDialog).getByRole('button', { name: /Checklist/ }).getAttribute('aria-expanded'),
+    ).toBe('false');
+    expectAbsent(within(secondDialog).queryByLabelText('Acceptance criteria'));
+    await user.click(within(secondDialog).getByRole('button', { name: /Checklist/ }));
+    expect((within(secondDialog).getByLabelText('Checklist step 1') as HTMLInputElement).value).toBe('');
+  });
 });

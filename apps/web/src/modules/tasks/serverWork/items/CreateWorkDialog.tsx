@@ -13,7 +13,8 @@ import type {
 import type { WorkProduct, WorkProject } from '../../../../api/clients/work/contexts';
 import type { TeamResponse } from '../../../../api/clients/teams';
 import { useAchilles } from '../../../../store/AchillesContext';
-import { inputClass, labelClass, textareaClass } from '../../registryWork/formStyles';
+import { inputClass, labelClass } from '../../registryWork/formStyles';
+import { CreateOptionalDetails } from '../../CreateOptionalDetails';
 import { MAX_DESCRIPTION_LENGTH } from '../../workDetail/WorkDescriptionField';
 import { isContentEditableElement } from '../../workDetail/editableFocus';
 import { DescriptionCharNotice, WorkMarkdownEditor } from '../../workDetail/WorkMarkdownEditor';
@@ -450,26 +451,14 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
                 </span>
               )}
             </div>
-            <label className={labelClass}>
-              <span>Acceptance criteria</span>
-              <textarea
-                value={draft.acceptance}
-                onChange={(event) => set('acceptance', event.target.value)}
-                placeholder="What must be true before completion?"
-                rows={2}
-                className={textareaClass}
-              />
-            </label>
-            <label className={labelClass}>
-              <span>Checklist</span>
-              <textarea
-                value={draft.checklist}
-                onChange={(event) => set('checklist', event.target.value)}
-                placeholder="One step per line"
-                rows={2}
-                className={textareaClass}
-              />
-            </label>
+            <CreateOptionalDetails
+              open={open}
+              acceptance={draft.acceptance}
+              onAcceptanceChange={(value) => set('acceptance', value)}
+              checklist={draft.checklist}
+              onChecklistChange={(rows) => set('checklist', rows)}
+              disabled={createMutation.isPending}
+            />
             {error && (
               <p
                 role="alert"

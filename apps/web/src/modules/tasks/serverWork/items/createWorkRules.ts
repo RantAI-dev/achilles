@@ -1,5 +1,10 @@
 // Draft state, parent filtering, and validation for the server CreateWorkDialog.
 import type { NewWorkItem, WorkItemSummary } from '../../../../api/clients/work/items';
+import {
+  validateAcceptance,
+  validateChecklistRows,
+  type ChecklistRow,
+} from '../../ChecklistEditor';
 import { MAX_DESCRIPTION_LENGTH } from '../../workDetail/WorkDescriptionField';
 import {
   emptyCustomFieldsDraft,
@@ -22,7 +27,7 @@ export interface CreateWorkDraft {
   description: string;
   acceptance: string;
   labels: string;
-  checklist: string;
+  checklist: ChecklistRow[];
   productIds: string[];
   custom: CustomFieldsDraft;
 }
@@ -46,7 +51,7 @@ export function initialCreateDraft(
     description: '',
     acceptance: '',
     labels: '',
-    checklist: '',
+    checklist: [],
     productIds:
       defaults?.productIds !== undefined
         ? [...new Set(defaults.productIds)]
@@ -109,13 +114,15 @@ export function buildCreateWorkBody(
   if (labels.length > 50) {
     return { ok: false, error: 'Use at most 50 labels.' };
   }
-  const checklist = draft.checklist
-    .split('\n')
-    .map((line) => line.trim())
-    .filter(Boolean);
-  if (checklist.length > 100) {
-    return { ok: false, error: 'Use at most 100 checklist steps.' };
+  const acceptanceError = validateAcceptance(draft.acceptance);
+  if (acceptanceError) {
+    return { ok: false, error: acceptanceError };
   }
+  const checklistResult = validateChecklistRows(draft.checklist);
+  if (!checklistResult.ok) {
+    return { ok: false, error: checklistResult.error };
+  }
+  const checklist = checklistResult.steps;
   const customResult = validateCustomFields({}, draft.custom, draft.typeKey);
   if (!customResult.ok) {
     return { ok: false, error: customResult.error ?? 'Check the custom fields.' };
