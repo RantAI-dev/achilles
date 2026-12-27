@@ -499,6 +499,12 @@ pub async fn reverse_lookup(
     let mut tx = begin(pool, caller, false).await?;
     let item_read = access::item_read();
     let has_part = source.part_type.is_some();
+    let chat_conversation_id =
+        if source.source_module == "chat" && source.resource_type != "message" {
+            Uuid::parse_str(&source.resource_id).ok()
+        } else {
+            None
+        };
     let sql = format!(
         "SELECT l.id::text AS link_id, l.item_id::text AS item_id, w.key AS item_key,
                 w.title, w.category, l.relation, l.part_type, l.part_id, w.is_archived,
@@ -508,6 +514,24 @@ pub async fn reverse_lookup(
          WHERE l.org_id = $1 AND l.removed_at IS NULL
            AND l.source_module = $5 AND l.resource_type = $6 AND l.resource_id = $7
            AND (NOT $8::boolean OR (l.part_type = $9 AND l.part_id = $10))
+           AND (
+               NOT (l.source_module = 'chat' AND l.part_type IS NOT NULL)
+               OR (
+                   $11::uuid IS NOT NULL
+                   AND EXISTS (
+                       SELECT 1
+                       FROM conversation_members cm
+                       JOIN messages m
+                         ON m.conversation_id = cm.conversation_id
+                        AND m.id::text = l.part_id
+                       WHERE cm.conversation_id = $11
+                         AND cm.org_id = $1
+                         AND cm.user_id = $2
+                         AND m.seq > cm.hidden_through_seq
+                         AND m.thread_seq > cm.hidden_through_seq
+                   )
+               )
+           )
            AND ($3::boolean IS NOT NULL) AND {item_read}
          ORDER BY l.item_id ASC, (l.relation = 'origin') DESC, l.id ASC"
     );
@@ -522,6 +546,7 @@ pub async fn reverse_lookup(
         .bind(has_part)
         .bind(source.part_type.as_deref())
         .bind(source.part_id.as_deref())
+        .bind(chat_conversation_id)
         .fetch_all(&mut *tx)
         .await
         .map_err(db)?;
