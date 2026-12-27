@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useContext, useMemo } from 'react';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { cn } from '../../lib/cn';
@@ -10,6 +10,8 @@ import { unpackTaskListItem } from './taskListItem';
 import type { MarkdownViewProps } from './types';
 import { isAllowedLinkUrl } from './urlPolicy';
 import { ViewerImage } from './ViewerImage';
+
+const InsideLinkContext = React.createContext(false);
 
 function extractPlainText(node: React.ReactNode): string {
   if (typeof node === 'string' || typeof node === 'number') return String(node);
@@ -37,8 +39,9 @@ export const MarkdownView: React.FC<MarkdownViewProps> = ({
 
   const components = useMemo<Components>(() => {
     const ImgRenderer: NonNullable<Components['img']> = ({ src, alt, title }) => {
+      const insideLink = useContext(InsideLinkContext);
       if (!src) return null;
-      return <ViewerImage src={src} alt={alt} title={title} images={images} />;
+      return <ViewerImage src={src} alt={alt} title={title} images={images} lightbox={!insideLink} />;
     };
 
     const ParagraphRenderer: NonNullable<Components['p']> = ({ children }) => {
@@ -71,7 +74,7 @@ export const MarkdownView: React.FC<MarkdownViewProps> = ({
             rel="noopener noreferrer"
             className="text-link underline underline-offset-2"
           >
-            {children}
+            <InsideLinkContext.Provider value={true}>{children}</InsideLinkContext.Provider>
           </a>
         );
       },

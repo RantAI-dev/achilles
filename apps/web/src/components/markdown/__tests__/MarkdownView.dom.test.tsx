@@ -162,6 +162,24 @@ describe('MarkdownView', () => {
     expect(release).toHaveBeenCalledTimes(1);
   });
 
+  test('renders a linked blob image without nesting a lightbox button inside the link', async () => {
+    const blobSrc = '/v1/blobs/11111111-1111-4111-8111-111111111111';
+    const images: MarkdownImages = {
+      upload: async () => ({ src: blobSrc, width: 100, height: 100 }),
+      resolve: async () => ({ url: 'blob:linked-logo' }),
+    };
+
+    const { container } = render(
+      <MarkdownView source={`[![logo](${blobSrc})](https://example.com)`} images={images} />,
+    );
+
+    const img = await screen.findByAltText('logo');
+    const anchor = container.querySelector('a');
+    expect(anchor?.getAttribute('href')).toBe('https://example.com');
+    expect(anchor?.contains(img)).toBe(true);
+    expectAbsent(anchor?.querySelector('button') ?? null);
+  });
+
   test('does not fetch blob image when images prop is omitted', () => {
     const blobSrc = '/v1/blobs/11111111-1111-4111-8111-111111111111';
     const { container } = render(<MarkdownView source={`![Missing](${blobSrc})`} />);
