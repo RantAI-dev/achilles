@@ -225,7 +225,7 @@ function projectionRow(work: WorkScope, item: WorkItem, fields: string[]): Recor
         break;
       case 'assigneeId':
       case 'assignee':
-        value = item.assigneeId;
+        value = item.assigneeId ?? null;
         break;
       case 'teamId':
         value = item.teamId ?? null;
@@ -271,7 +271,7 @@ function projectionRow(work: WorkScope, item: WorkItem, fields: string[]): Recor
   return map;
 }
 
-function groupKeyOf(work: WorkScope, item: WorkItem, groupBy: string): string {
+function groupKeyOf(work: WorkScope, item: WorkItem, groupBy: string): string | null {
   switch (groupBy) {
     case 'team': {
       const team = item.teamId ? work.ctx.store.teams.get(item.teamId) : undefined;
@@ -288,10 +288,17 @@ function groupKeyOf(work: WorkScope, item: WorkItem, groupBy: string): string {
     case 'priority':
       return item.priority;
     case 'assignee':
-      return item.assigneeId ?? 'Unassigned';
+      return item.assigneeId ?? null;
     default:
       return 'No group';
   }
+}
+
+function compareNullableText(a: string | null, b: string | null): number {
+  if (a === b) return 0;
+  if (a === null) return -1;
+  if (b === null) return 1;
+  return compareText(a, b);
 }
 
 function groupFieldOf(groupBy: string): string {
@@ -340,19 +347,20 @@ export function handleBaseWorkItemsSource(ctx: RequestContext): Response {
 
   if (groupRes.groupBy !== null) {
     const groupBy = groupRes.groupBy;
-    const counts = new Map<string, number>();
+    const counts = new Map<string | null, number>();
     for (const row of rows) {
       const key = groupKeyOf(work, row, groupBy);
       counts.set(key, (counts.get(key) ?? 0) + 1);
     }
     const groups = [...counts.entries()].sort(
-      (a, b) => b[1] - a[1] || compareText(a[0], b[0]),
+      (a, b) => b[1] - a[1] || compareNullableText(a[0], b[0]),
     );
     let start = 0;
     if (page.cursor !== null) {
-      const decoded = decodeHexText(page.cursor);
+      const decoded = page.cursor === '' ? '' : decodeHexText(page.cursor);
       if (decoded === null) return invalidField(ctx.requestId, '/cursor');
-      const index = groups.findIndex(([key]) => key === decoded);
+      const target = decoded === '' || decoded === '\0' ? null : decoded;
+      const index = groups.findIndex(([key]) => key === target);
       if (index === -1) return invalidField(ctx.requestId, '/cursor');
       start = index + 1;
     }
@@ -360,7 +368,9 @@ export function handleBaseWorkItemsSource(ctx: RequestContext): Response {
     const pageItems = remaining.slice(0, page.limit);
     const hasMore = remaining.length > page.limit;
     const nextCursor =
-      hasMore && pageItems.length > 0 ? encodeHexText(pageItems[pageItems.length - 1]![0]) : null;
+      hasMore && pageItems.length > 0
+        ? encodeHexText(pageItems[pageItems.length - 1]![0] ?? '\0')
+        : null;
     const field = groupFieldOf(groupBy);
     const data = pageItems.map(([key, count]) => ({ [field]: key, count }));
     return jsonResponse({ data, nextCursor }, 200, ctx.requestId);

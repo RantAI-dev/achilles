@@ -8,12 +8,19 @@ export type WorkItem = Omit<Schema['WorkItemDetail'], 'fieldValues'> & { fieldVa
 type Handler = (ctx: RequestContext) => Response | Promise<Response>;
 export type WorkRoutes = [string, boolean, Record<string, Handler | [Handler, 'json']>][];
 
+export interface WorkItemImageRecord {
+  width: number;
+  height: number;
+}
+
 // Shared by all people in this organization. Never store a caller's projected ACL in these rows.
 export class WorkState {
   projects = new Map<string, Schema['WorkProject']>();
   products = new Map<string, Schema['WorkProduct']>();
   projectLinks = new Map<string, Schema['ProjectProductLink'][]>();
   items = new Map<string, WorkItem>();
+  ranks = new Map<string, string>();
+  images = new Map<string, Map<string, WorkItemImageRecord>>();
   features = new Map<string, Schema['FeatureDetail']>();
   releases = new Map<string, Schema['ReleaseDetail']>();
   sprints = new Map<string, Schema['WorkSprint']>();
@@ -23,6 +30,7 @@ export class WorkState {
   teamDetachedItems = new Set<string>();
   teamDetachedRequests = new Set<string>();
   private counters = new Map<string, number>();
+  private rankTail = 0n;
 
   nextKey(prefix: string): string {
     const next = (this.counters.get(prefix) ?? 0) + 1;
@@ -30,7 +38,36 @@ export class WorkState {
     return prefix + '-' + next;
   }
 
-  createItem(title: string, assigneeId: string, reporterId: string, projectId: string | null,
+  /** Assigns a strictly-last integer rank so new items always appear after existing ones. */
+  assignLastRank(itemId: string): string {
+    let tail = this.rankTail;
+    for (const raw of this.ranks.values()) {
+      const intPart = raw.split('.')[0] ?? '0';
+      const parsed = BigInt(intPart);
+      const upper = raw.startsWith('-') ? parsed : parsed + (raw.includes('.') ? 1n : 0n);
+      if (upper > tail) tail = upper;
+    }
+    const next = tail + 1n;
+    this.rankTail = next;
+    const formatted = next.toString();
+    this.ranks.set(itemId, formatted);
+    return formatted;
+  }
+
+  addImage(itemId: string, blobId: string, image: WorkItemImageRecord): void {
+    const existing = this.images.get(itemId) ?? new Map<string, WorkItemImageRecord>();
+    existing.set(blobId, image);
+    this.images.set(itemId, existing);
+  }
+
+  hasImageBlob(blobId: string): boolean {
+    for (const byItem of this.images.values()) {
+      if (byItem.has(blobId)) return true;
+    }
+    return false;
+  }
+
+  createItem(title: string, assigneeId: string | null, reporterId: string, projectId: string | null,
     teamId: string | null, patch: Partial<WorkItem> = {}): WorkItem {
     const now = new Date().toISOString();
     const row: WorkItem = {
@@ -46,6 +83,7 @@ export class WorkState {
       key: this.nextKey(this.projects.get(projectId ?? '')?.key ?? 'WRK'),
     };
     this.items.set(row.id, row);
+    this.assignLastRank(row.id);
     return row;
   }
 }

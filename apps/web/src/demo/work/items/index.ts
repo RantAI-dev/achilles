@@ -3,9 +3,12 @@ import { handleMoveWorkItem, handleReparentWorkItem, handleTransitionWorkItem } 
 import { handleAddChecklistEntry, handleDeleteChecklistEntry, handlePatchChecklistEntry, handlePromoteChecklistEntry } from './checklist';
 import { handleCreateComment, handleListComments, handleListHistory, handleReplaceWatchers } from './collab';
 import { handleGetWorkItem } from './get';
+import { handleDownloadWorkItemImage, handleRegisterWorkItemImage } from './images';
 import { handleReplaceWorkItemLinks } from './links';
 import { handleListWorkItems } from './list';
+import { handleListMentionCandidates } from './mentions';
 import { handleBulkEditWorkItems, handleCreateWorkItem, handlePatchWorkItem } from './mutations';
+import { handleRankWorkItem } from './rank';
 import { handleCreateWorkView, handleDeleteWorkView, handleGetWorkView, handleListWorkViews, handlePatchWorkView } from './views';
 
 export const ITEM_ROUTES: WorkRoutes = [
@@ -16,6 +19,10 @@ export const ITEM_ROUTES: WorkRoutes = [
   ['/v1/work-items/:itemId/reparent', true, { POST: [handleReparentWorkItem, 'json'] }],
   ['/v1/work-items/:itemId/transition', true, { POST: [handleTransitionWorkItem, 'json'] }],
   ['/v1/work-items/:itemId/links', true, { PUT: [handleReplaceWorkItemLinks, 'json'] }],
+  ['/v1/work-items/:itemId/rank', true, { POST: [handleRankWorkItem, 'json'] }],
+  ['/v1/work-items/:itemId/mention-candidates', true, { GET: handleListMentionCandidates }],
+  ['/v1/work-items/:itemId/images', true, { POST: [handleRegisterWorkItemImage, 'json'] }],
+  ['/v1/work-items/:itemId/images/:blobId/download', true, { GET: handleDownloadWorkItemImage }],
   [
     '/v1/work-items/:itemId/comments',
     true,
