@@ -13,6 +13,8 @@ interface ViewerImageProps {
   images?: MarkdownImages;
   /** When false (e.g., inside the editor), clicking the image does not open the lightbox dialog. */
   lightbox?: boolean;
+  /** The image stands in a Markdown link, so it must not add a link of its own. */
+  insideLink?: boolean;
   width?: number | null;
   height?: number | null;
   className?: string;
@@ -35,6 +37,7 @@ export const ViewerImage: React.FC<ViewerImageProps> = ({
   title,
   images,
   lightbox = true,
+  insideLink = false,
   width,
   height,
   className,
@@ -44,7 +47,8 @@ export const ViewerImage: React.FC<ViewerImageProps> = ({
   // Any non-blob image address is shown as a link (or plain text if disallowed scheme) and never fetched.
   if (!isBlob) {
     const label = alt?.trim() || src;
-    if (isAllowedLinkUrl(src)) {
+    // Inside a link the outer address wins; a link cannot hold another link.
+    if (!insideLink && isAllowedLinkUrl(src)) {
       const inApp = isInAppLinkUrl(src);
       return (
         <a
