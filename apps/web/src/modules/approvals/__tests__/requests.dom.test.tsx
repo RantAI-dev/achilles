@@ -472,4 +472,17 @@ describe('TeamIntake scope', () => {
       )
     ).toBeTruthy();
   }, LONG);
+
+  it('refuses guests in demo Requests without showing New request or workflow tabs', async () => {
+    mount();
+    const guest = shell.users.find((u) => u.orgRole === 'guest')!;
+    act(() => shell.switchCurrentUser(guest.id));
+    expect(
+      await screen.findByText(
+        'External guest accounts do not have access to internal request workflows.'
+      )
+    ).toBeTruthy();
+    expectAbsent(screen.queryByRole('button', { name: /New request/i }));
+    expectAbsent(screen.queryByRole('tablist', { name: 'Requests views' }));
+  }, LONG);
 });

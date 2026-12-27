@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import { act, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { AccessProvider } from '../../../../api/AccessProvider';
 import { seedWorkspaceDataSource } from '../../../../demo/seedDataSource';
+import { getCollaboratorIdsForGuest } from '../../../../lib/permissions';
 import { AchillesProvider, useAchilles } from '../../../../store/AchillesContext';
 import type { WorkDestination, WorkSurface } from '../../workSurface';
 import { useWorkTeams } from '../../workTeams/useWorkTeams';
@@ -281,5 +282,40 @@ describe('All Work registry', () => {
     drag(readyCard, done);
     await waitFor(() => expect(app().tasks.find((task) => task.id === readyId)?.status).toBe('done'));
     await waitFor(() => expect(within(screen.getByRole('region', { name: 'Done' })).getByRole('button', { name: /Ready to finish/ })).toBeTruthy());
+  }, 20000);
+
+  it('restricts a guest in New work to visible collaborators, hides internal teams, and hides Request type and New work type', async () => {
+    const { app } = mount();
+    await ready(app);
+    const guest = app().users.find((user) => user.orgRole === 'guest')!;
+    const allowedCollaborators = getCollaboratorIdsForGuest(
+      guest,
+      [],
+      app().projects,
+      app().spaces,
+      app().teams,
+    );
+    const hiddenMember = app().users.find(
+      (user) => user.id !== guest.id && !allowedCollaborators.has(user.id),
+    );
+    expect(hiddenMember).toBeTruthy();
+
+    act(() => app().switchCurrentUser(guest.id));
+    await waitFor(() => expect(app().currentUser.id).toBe(guest.id));
+
+    expectAbsent(screen.queryByRole('button', { name: 'New work type' }));
+    fireEvent.click(screen.getByRole('button', { name: 'New work' }));
+    const dialog = await screen.findByRole('dialog', { name: 'New work' });
+
+    const assigneeSelect = within(dialog).getByLabelText('Assignee') as HTMLSelectElement;
+    const assigneeValues = [...assigneeSelect.options].map((option) => option.value);
+    expect(assigneeValues).toContain(guest.id);
+    expect(assigneeValues).not.toContain(hiddenMember!.id);
+
+    const teamSelect = within(dialog).getByLabelText('Team') as HTMLSelectElement;
+    expect([...teamSelect.options].map((option) => option.textContent)).toEqual(['No team']);
+
+    const typeSelect = within(dialog).getByLabelText('Type') as HTMLSelectElement;
+    expect([...typeSelect.options].map((option) => option.value)).not.toContain('Request');
   }, 20000);
 });
