@@ -5,7 +5,9 @@ import { AccessProvider } from '../../../../api/AccessProvider';
 import { RuntimeProvider } from '../../../../api/RuntimeProvider';
 import { API_ONLY, scriptedRuntime } from '../../../../auth/__tests__/fakeServer';
 import { ProjectScopeMenu } from '../../../../components/layout/ProjectScopeMenu';
+import { CommandPalette } from '../../../../components/overlays/CommandPalette';
 import { TooltipProvider } from '../../../../components/ui/tooltip';
+import { WorkspaceModule } from '../../../workspace/WorkspaceModule';
 import { seedWorkspaceDataSource } from '../../../../demo/seedDataSource';
 import { AchillesProvider, useAchilles } from '../../../../store/AchillesContext';
 import { resetAllStores } from '../../../../store/resetRegistry';
@@ -170,3 +172,88 @@ it('syncs activeProjectScope, keeps menu titles truthful and opens server projec
   await waitFor(() => expect(window.location.search).toContain(`project=${matched.id}`));
   expect(window.location.search).toContain('tab=settings');
 }, 20000);
+
+it('clears both server focus and activeProjectScope on switchCurrentUser and keeps CommandPalette and WorkspaceModule in step', async () => {
+  window.history.replaceState(null, '', '/tasks?view=all');
+  const snap = seedWorkspaceDataSource.loadInitialSnapshot();
+  const matched = snap.projects.find((p) => p.status !== 'archived' && p.visibility === 'company')!;
+  const otherUser = snap.users.find((u) => u.id !== snap.defaultUserId && u.orgRole === 'member')!;
+  const empty = () => Response.json({ data: [], nextCursor: null });
+  const { runtime } = scriptedRuntime({
+    'GET /v1/products': empty,
+    'GET /v1/projects': () => Response.json({
+      data: [{
+        id: matched.id,
+        name: matched.name,
+        key: matched.key,
+        color: matched.color,
+        visibility: 'company',
+        state: 'active',
+        leadId: snap.defaultUserId,
+        memberIds: [snap.defaultUserId],
+      }],
+      nextCursor: null,
+    }),
+    'GET /v1/workspace/spaces?limit=100': empty,
+    'GET /v1/workspace/assets?view=starred&limit=50&sort=-updatedAt': empty,
+  }, { migrated: ['tasks', 'workspace'] });
+  runtime.setCapabilities(['tasks', 'workspace']);
+
+  let app!: ReturnType<typeof useAchilles>;
+  function Controls() {
+    app = useAchilles();
+    return null;
+  }
+
+  render(<RuntimeProvider runtime={runtime}>
+    <AccessProvider
+      config={{ mode: 'api', hybrid: true }}
+      capabilities={['tasks', 'workspace']}
+      migrated={['tasks', 'workspace']}
+    >
+      <AchillesProvider dataSource={seedWorkspaceDataSource}>
+        <TooltipProvider>
+          <Controls />
+          <ProjectScopeMenu />
+          <CommandPalette />
+          <WorkspaceModule />
+          <Focus />
+        </TooltipProvider>
+      </AchillesProvider>
+    </AccessProvider>
+  </RuntimeProvider>);
+
+  // A3: CommandPalette sets project scope -> updates BOTH server focus and activeProjectScope.
+  act(() => {
+    app.setDriveSection('starred');
+    app.setSearchOpen(true);
+  });
+  const projectOption = await screen.findByText(matched.name, { selector: 'p' });
+  fireEvent.click(projectOption);
+  await waitFor(() => expect(screen.getByTestId('focus').textContent).toBe(`project:${matched.id}`));
+  expect(screen.getByTestId('scope').textContent).toBe(matched.id);
+
+  // A3: WorkspaceModule "Clear project filter" clears BOTH server focus and activeProjectScope.
+  const clearFilter = await screen.findByRole('button', { name: 'Clear project filter' });
+  fireEvent.click(clearFilter);
+  await waitFor(() => expect(screen.getByTestId('focus').textContent).toBe('all'));
+  expect(screen.getByTestId('scope').textContent).toBe('none');
+
+  // A3: CommandPalette "Clear project scope" clears BOTH server focus and activeProjectScope.
+  act(() => app.setSearchOpen(true));
+  fireEvent.click(await screen.findByText(matched.name, { selector: 'p' }));
+  await waitFor(() => expect(screen.getByTestId('focus').textContent).toBe(`project:${matched.id}`));
+  act(() => app.setSearchOpen(true));
+  fireEvent.click(await screen.findByText('Clear project scope (All Projects)'));
+  await waitFor(() => expect(screen.getByTestId('focus').textContent).toBe('all'));
+  expect(screen.getByTestId('scope').textContent).toBe('none');
+
+  // A1: switchCurrentUser clears BOTH server focus and activeProjectScope even if next user can view the project.
+  act(() => app.setSearchOpen(true));
+  fireEvent.click(await screen.findByText(matched.name, { selector: 'p' }));
+  await waitFor(() => expect(screen.getByTestId('focus').textContent).toBe(`project:${matched.id}`));
+  expect(screen.getByTestId('scope').textContent).toBe(matched.id);
+  act(() => app.switchCurrentUser(otherUser.id));
+  await waitFor(() => expect(screen.getByTestId('focus').textContent).toBe('all'));
+  expect(screen.getByTestId('scope').textContent).toBe('none');
+}, 25000);

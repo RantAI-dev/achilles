@@ -43,6 +43,7 @@ import { formatTaskDueDate } from '../../lib/taskDates';
 import { PeopleCommandItems, type PersonItem } from '../profile/PeopleCommandItems';
 import { buildQuickActions } from './buildQuickActions';
 import { useCreatableKinds } from '../../modules/workspace/createKinds';
+import { useWorkFocusSetter } from '../../modules/tasks/useWorkFocus';
 import { CommandPaletteFiles, paletteValueFilter } from './CommandPaletteFiles';
 import { useCreateFile } from '../../modules/workspace/useCreateFile';
 
@@ -55,7 +56,6 @@ export const CommandPalette: React.FC = () => {
     projects,
     agents,
     activeProjectScope,
-    setActiveProjectScope,
     tasks,
     approvals,
     users,
@@ -74,6 +74,7 @@ export const CommandPalette: React.FC = () => {
     openBaseTemplateModal,
   } = useAchilles();
   const { createFile } = useCreateFile();
+  const { setProjectScope } = useWorkFocusSetter();
   const creatableKinds = useCreatableKinds();
   const setCalendarSelectedDate = useCalendarUiStore((s) => s.setSelectedDate);
   const setCreateEventModalOpen = useCalendarUiStore((s) => s.setCreateEventModalOpen);
@@ -335,7 +336,7 @@ export const CommandPalette: React.FC = () => {
                 {scopedProject && (
                   <Command.Item
                     value="clear project scope all projects"
-                    onSelect={() => closeAnd(() => setActiveProjectScope(null))}
+                    onSelect={() => closeAnd(() => setProjectScope(null))}
                     className="flex items-center justify-between gap-3 rounded-md px-2.5 py-2 cursor-pointer transition-colors data-[selected=true]:bg-accent data-[selected=true]:text-accent-foreground"
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
@@ -353,7 +354,7 @@ export const CommandPalette: React.FC = () => {
                     <Command.Item
                       key={p.id}
                       value={`scope project ${p.key} ${p.name}`}
-                      onSelect={() => closeAnd(() => setActiveProjectScope(p.id))}
+                      onSelect={() => closeAnd(() => setProjectScope(p.id))}
                       className="flex items-center justify-between gap-3 rounded-md px-2.5 py-2 cursor-pointer transition-colors data-[selected=true]:bg-accent data-[selected=true]:text-accent-foreground"
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
