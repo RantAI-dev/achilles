@@ -12,6 +12,9 @@ export interface MdastNode {
   type: string;
   value?: string;
   url?: string;
+  alt?: string | null;
+  title?: string | null;
+  label?: string | null;
   position?: MdastPosition;
   children?: MdastNode[];
   data?: Record<string, unknown>;
@@ -281,11 +284,15 @@ export function createRemarkMentions(
         const person = tokens.get(tok);
         return person ? `@${person.name}` : tok;
       });
+    const restoreFields = (node: MdastNode) => {
+      for (const field of ['value', 'url', 'alt', 'title', 'label'] as const) {
+        const text = node[field];
+        if (typeof text === 'string') node[field] = restoreText(text);
+      }
+    };
     const restoreSkipped = (node: MdastNode) => {
-      if (typeof node.value === 'string') node.value = restoreText(node.value);
-      if (typeof node.url === 'string') node.url = restoreText(node.url);
-      if (!node.children) return;
-      for (const child of node.children) restoreSkipped(child);
+      restoreFields(node);
+      for (const child of node.children ?? []) restoreSkipped(child);
     };
     return () => (tree: MdastNode) => {
       const walk = (node: MdastNode) => {
@@ -293,6 +300,7 @@ export function createRemarkMentions(
           restoreSkipped(node);
           return;
         }
+        restoreFields(node);
         if (!node.children) return;
         const next: MdastNode[] = [];
         for (const child of node.children) {
