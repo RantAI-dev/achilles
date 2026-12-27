@@ -141,8 +141,8 @@ export const WorkInspector: React.FC<WorkInspectorProps> = (props) => {
   };
 
   const postComment = (content: string, mentionIds: string[]): boolean => {
-    if (readOnly) {
-      setError(readOnlyReason ?? 'This work is read-only.');
+    if (!canComment) {
+      setError(readOnlyReason ?? 'Comments are read-only for this work.');
       return false;
     }
     const commentId = `cmt-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;

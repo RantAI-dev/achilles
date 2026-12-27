@@ -29,7 +29,6 @@ export const ClassicProjectWork: React.FC<ClassicProjectWorkProps> = ({ projectI
     sprints,
     tasks,
     updateTask,
-    toggleTask,
     startSprint,
     completeSprint,
     createSprint,
@@ -153,16 +152,26 @@ export const ClassicProjectWork: React.FC<ClassicProjectWorkProps> = ({ projectI
   const moveToSprint = (task: TaskItem, value: string) => {
     if (archived) return;
     if (value === '__backlog__') {
-      updateTask(task.id, { sprintId: undefined, status: 'backlog' });
+      if (!updateTask(task.id, { sprintId: undefined, status: 'backlog' })) return;
+      if (task.status !== 'backlog') notifier.notifyStatusChanged(task, 'backlog');
       showToast('Moved to Backlog', `${task.key ?? task.title} moved to Backlog.`, 'info');
       return;
     }
     const target = projectSprints.find((sprint) => sprint.id === value);
-    updateTask(task.id, {
-      sprintId: value,
-      status: task.status === 'backlog' ? 'todo' : task.status,
-    });
+    const nextStatus = task.status === 'backlog' ? 'todo' : task.status;
+    if (!updateTask(task.id, { sprintId: value, status: nextStatus })) return;
+    if (nextStatus !== task.status) notifier.notifyStatusChanged(task, nextStatus);
     showToast('Sprint updated', `${task.key ?? task.title} moved to ${target?.name ?? 'Sprint'}.`, 'success');
+  };
+
+  const toggleItem = (id: string) => {
+    if (archived) return;
+    const target = filteredTasks.find((item) => item.id === id);
+    if (!target) return;
+    const nextStatus = target.completed ? 'todo' : 'done';
+    if (updateTask(id, { status: nextStatus }) && nextStatus !== target.status) {
+      notifier.notifyStatusChanged(target, nextStatus);
+    }
   };
 
   return (
@@ -265,7 +274,7 @@ export const ClassicProjectWork: React.FC<ClassicProjectWorkProps> = ({ projectI
             getUser={getUserById}
             selectedId={selectedTaskId}
             onOpen={openItem}
-            onToggle={(id) => !archived && toggleTask(id)}
+            onToggle={toggleItem}
             sprintOptions={sprintOptions}
             onMoveToSprint={moveToSprint}
             onStartSprint={(id) => !archived && startSprint(id)}
@@ -284,7 +293,7 @@ export const ClassicProjectWork: React.FC<ClassicProjectWorkProps> = ({ projectI
             getUser={getUserById}
             selectedId={selectedTaskId}
             onOpen={openItem}
-            onToggle={(id) => !archived && toggleTask(id)}
+            onToggle={toggleItem}
             showProject={false}
             empty="No tasks match this view."
           />

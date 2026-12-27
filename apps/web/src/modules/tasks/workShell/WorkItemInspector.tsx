@@ -57,6 +57,7 @@ export const WorkItemInspector: React.FC<WorkItemInspectorProps> = ({
 
   return (
     <PhoneTaskPage
+      key={item?.id ?? itemId ?? 'missing'}
       label={item ? `${item.key ?? item.title} details` : 'Work item details'}
       back={backLabel}
       onClose={onClose}
