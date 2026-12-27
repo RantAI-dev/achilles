@@ -288,7 +288,7 @@ function groupKeyOf(work: WorkScope, item: WorkItem, groupBy: string): string {
     case 'priority':
       return item.priority;
     case 'assignee':
-      return item.assigneeId;
+      return item.assigneeId ?? 'Unassigned';
     default:
       return 'No group';
   }

@@ -455,7 +455,7 @@ function matchesFilters(work: WorkScope, row: WorkItem, filter: ItemsFilter): bo
   if (filter.teamIds.length > 0 && ((row.teamId ?? null) === null || !filter.teamIds.includes(row.teamId!))) return false;
   if (filter.isUnassignedToTeam === true && (row.teamId ?? null) !== null) return false;
   if (filter.isUnassignedToTeam === false && (row.teamId ?? null) === null) return false;
-  if (filter.assigneeIds.length > 0 && !filter.assigneeIds.includes(row.assigneeId)) return false;
+  if (filter.assigneeIds.length > 0 && (!row.assigneeId || !filter.assigneeIds.includes(row.assigneeId))) return false;
   if (filter.typeKeys.length > 0 && !filter.typeKeys.includes(row.typeKey)) return false;
   if (filter.categories.length > 0 && !filter.categories.includes(row.category)) return false;
   if (filter.priorities.length > 0 && !filter.priorities.includes(row.priority)) return false;

@@ -200,7 +200,7 @@ function assignTarget(
     title: detail.title,
     projectId: detail.projectId ?? null,
     projectName: projectName(ctx.refs.projects, detail.projectId),
-    currentAssigneeId: detail.assigneeId,
+    currentAssigneeId: detail.assigneeId ?? null,
     currentAssigneeName: personName(ctx.refs.directory, ctx.actor, detail.assigneeId),
   };
 }
