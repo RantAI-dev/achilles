@@ -363,6 +363,33 @@ describe('MarkdownView', () => {
     ]);
   });
 
+  test('a linked image never puts a box in a paragraph or a link in a link', () => {
+    const { container } = render(
+      <MarkdownView
+        source={
+          '[![logo](/v1/blobs/0193b2c4-aaaa-7aaa-8aaa-aaaaaaaaaaa1)](https://ok.example)\n\n[![far](https://img.example/a.png)](https://ok.example/far)'
+        }
+      />,
+    );
+    expectAbsent(container.querySelector('p div'));
+    expectAbsent(container.querySelector('a a'));
+    expect(Array.from(container.querySelectorAll('a')).map((a) => a.getAttribute('href'))).toEqual([
+      'https://ok.example',
+      'https://ok.example/far',
+    ]);
+  });
+
+  test('shields a mention after a blockquote that leaves its code fence open', () => {
+    const { container } = render(
+      <MarkdownView
+        source={'> ```\n> code\n\nHi @[Admin](https://evil.example)'}
+        mentions={[{ id: 'u-x', name: '[Admin](https://evil.example)' }]}
+      />,
+    );
+    expect(container.querySelector('[data-mention="u-x"]')?.textContent).toBe('@[Admin](https://evil.example)');
+    expectAbsent(container.querySelector('a'));
+  });
+
   test('leaves out the empty lines the editor keeps at the end, but not those between paragraphs', () => {
     const { container } = render(<MarkdownView source={'Above\n\n&nbsp;\n\nBelow\n\n&nbsp;\n\n&nbsp;'} />);
     expect(Array.from(container.querySelectorAll('p')).map((el) => el.textContent)).toEqual(['Above', '\u00a0', 'Below']);

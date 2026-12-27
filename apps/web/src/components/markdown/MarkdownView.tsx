@@ -54,13 +54,19 @@ export const MarkdownView: React.FC<MarkdownViewProps> = ({
     const ImgRenderer: NonNullable<Components['img']> = ({ src, alt, title }) => {
       const insideLink = useContext(InsideLinkContext);
       if (!src) return null;
-      return <ViewerImage src={src} alt={alt} title={title} images={images} lightbox={!insideLink} />;
+      return <ViewerImage src={src} alt={alt} title={title} images={images} lightbox={!insideLink} insideLink={insideLink} />;
     };
 
+    // Also finds an image inside a link: its box is a block, which a paragraph cannot hold.
+    const hasImage = (children: React.ReactNode): boolean =>
+      React.Children.toArray(children).some(
+        (child) =>
+          React.isValidElement<{ children?: React.ReactNode }>(child) &&
+          (child.type === ImgRenderer || hasImage(child.props.children)),
+      );
+
     const ParagraphRenderer: NonNullable<Components['p']> = ({ children }) => {
-      const items = React.Children.toArray(children);
-      const hasImage = items.some((child) => React.isValidElement(child) && child.type === ImgRenderer);
-      if (hasImage) {
+      if (hasImage(children)) {
         return <div className="space-y-2">{children}</div>;
       }
       return <p>{children}</p>;
