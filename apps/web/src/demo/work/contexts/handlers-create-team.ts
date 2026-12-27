@@ -238,6 +238,7 @@ function createTeamRecord(
       version: item.version + 1,
     };
     state.items.set(itemId.value, updated);
+    state.teamDetachedItems.delete(itemId.value);
     store.audit(caller.orgId, 'work.item_team_assigned', 'task', itemId.value, {
       itemId: itemId.value,
       teamId,

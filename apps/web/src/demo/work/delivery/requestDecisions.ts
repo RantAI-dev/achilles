@@ -232,6 +232,7 @@ export function handleDecideWorkRequest(ctx: RequestContext): Promise<Response> 
         return invalidField(ctx, '/decision');
     }
     d.state.requests.set(row.id, updated);
+    if (updated.destinationTeamId !== null) d.state.teamDetachedRequests.delete(row.id);
     const result = hydrateRequest(d, updated);
     saveReceipt(d, 'POST', route, keyResult.key, input, 200, result);
     return jsonResponse(result, 200, ctx.requestId);
