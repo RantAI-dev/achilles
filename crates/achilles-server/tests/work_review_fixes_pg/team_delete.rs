@@ -367,8 +367,7 @@ async fn r2_p1_team_detached_hides_triage_and_finished_requests_from_other_team_
                 "description": "",
                 "projectId": null,
                 "destinationTeamId": team_a_id,
-                "priority": "medium",
-                "answers": {}
+                "priority": "medium"
             }),
         )
         .await;
@@ -547,7 +546,14 @@ async fn r2_p3_approved_step_on_open_request_blocks_team_delete_and_orphaned_ste
         .await;
     assert_eq!(st, StatusCode::CREATED);
     let req_id = req["id"].as_str().unwrap();
-    let step1_id = req["steps"][0]["id"].as_str().unwrap();
+    let step1_id = req["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["teamId"].as_str() == Some(team_a_id))
+        .unwrap()["id"]
+        .as_str()
+        .unwrap();
 
     // lead_a approves step 1; request remains pending waiting on step 2.
     assert_eq!(
@@ -586,8 +592,7 @@ async fn r2_p3_approved_step_on_open_request_blocks_team_delete_and_orphaned_ste
                 "projectId": null,
                 "destinationTeamId": null,
                 "priority": "medium",
-                "answers": {},
-                "approvers": []
+                "answers": {}
             }),
         )
         .await;
