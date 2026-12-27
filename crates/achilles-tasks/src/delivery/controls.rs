@@ -671,7 +671,30 @@ pub(super) async fn deliverables(
     project_id: Uuid,
 ) -> Result<(i64, i64)> {
     sqlx::query_as(
-        "SELECT count(*), count(*) FILTER (WHERE w.category='done')
+        "SELECT count(*),
+                count(*) FILTER (
+                    WHERE w.category = 'done'
+                      AND NOT EXISTS (
+                          WITH RECURSIVE sub(id, depth, path) AS (
+                              SELECT c.id, 1, ARRAY[c.id]
+                              FROM tasks c
+                              WHERE c.org_id = w.org_id
+                                AND c.parent_id = w.id
+                                AND NOT c.is_archived
+                              UNION ALL
+                              SELECT c.id, s.depth + 1, s.path || c.id
+                              FROM tasks c
+                              JOIN sub s ON c.org_id = w.org_id AND c.parent_id = s.id
+                              WHERE NOT c.is_archived
+                                AND NOT (c.id = ANY(s.path))
+                                AND s.depth < 16
+                          )
+                          SELECT 1 FROM sub s
+                          JOIN tasks d ON d.org_id = w.org_id AND d.id = s.id
+                          WHERE NOT d.is_archived
+                            AND d.category NOT IN ('done', 'declined')
+                      )
+                )
         FROM tasks w WHERE w.org_id=$1 AND w.project_id=$2 AND NOT w.is_archived
         AND w.type_key <> 'epic' AND w.category <> 'declined'
         AND (w.parent_id IS NULL OR EXISTS (SELECT 1 FROM tasks parent

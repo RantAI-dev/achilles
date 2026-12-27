@@ -185,4 +185,91 @@ describe('DirectorySyncBridge and AchillesProvider integration', () => {
     expect(events).toEqual([`acting:${secondUser.id}`, `acting:${base.users[0].id}`, 'reset']);
     expect(epoch).toBe(2);
   });
+
+  it('derives activeProjectScope as null when applyDirectory removes the user from the owning team', () => {
+    const base = seedWorkspaceDataSource.loadInitialSnapshot();
+    const member = base.users.find((u) => u.orgRole === 'member')!;
+    const team = base.teams.find((t) => t.memberIds.includes(member.id) && t.leadId !== member.id)!;
+    const teamProject = {
+      ...base.projects[0],
+      id: 'proj-team-only',
+      key: 'TMO',
+      name: 'Team Only Project',
+      visibility: 'team' as const,
+      status: 'active' as const,
+      ownerTeamId: team.id,
+      leadId: team.leadId,
+      memberIds: [team.leadId],
+    };
+    const dataSource = {
+      id: 'team-scope-test',
+      mode: 'demo' as const,
+      loadInitialSnapshot: () => ({
+        ...base,
+        defaultUserId: member.id,
+        projects: [...base.projects, teamProject],
+      }),
+    };
+
+    let ctx!: ReturnType<typeof useAchilles>;
+    function Probe() {
+      ctx = useAchilles();
+      return null;
+    }
+
+    render(
+      <AchillesProvider dataSource={dataSource}>
+        <Probe />
+      </AchillesProvider>
+    );
+
+    act(() => ctx.setActiveProjectScope(teamProject.id));
+    expect(ctx.activeProjectScope).toBe(teamProject.id);
+
+    // Directory update removes the member from the owning team -> activeProjectScope becomes null.
+    act(() =>
+      ctx.applyDirectory(
+        [
+          {
+            id: member.id,
+            displayName: member.name,
+            email: member.email,
+            role: member.orgRole,
+            teamIds: [],
+            departmentId: null,
+            managerId: null,
+            jobTitle: member.role,
+            timeZone: null,
+            workingHours: null,
+          },
+          {
+            id: team.leadId,
+            displayName: base.users.find((u) => u.id === team.leadId)!.name,
+            email: base.users.find((u) => u.id === team.leadId)!.email,
+            role: base.users.find((u) => u.id === team.leadId)!.orgRole,
+            teamIds: [team.id],
+            departmentId: null,
+            managerId: null,
+            jobTitle: '',
+            timeZone: null,
+            workingHours: null,
+          },
+        ],
+        [
+          {
+            id: team.id,
+            name: team.name,
+            handle: team.handle,
+            description: team.description,
+            leadId: team.leadId,
+            defaultSpaceId: team.defaultSpaceId ?? null,
+            memberCount: 1,
+            createdAt: '2026-12-01T00:00:00.000Z',
+            updatedAt: '2026-12-01T00:00:00.000Z',
+          },
+        ]
+      )
+    );
+    expect(ctx.activeProjectScope).toBeNull();
+  });
 });

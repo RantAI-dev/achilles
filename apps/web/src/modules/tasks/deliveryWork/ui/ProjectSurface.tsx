@@ -169,10 +169,12 @@ export const ProjectSurface: React.FC<ProjectSurfaceProps> = (props) => {
             </div>
           </div>
           <ButtonRow>
-            <SecondaryButton onClick={() => props.open({ kind: 'requests' })}>
-              <MessageSquarePlus className="h-3.5 w-3.5" aria-hidden="true" />
-              Request work
-            </SecondaryButton>
+            {currentUser.orgRole !== 'guest' && (
+              <SecondaryButton onClick={() => props.open({ kind: 'requests' })}>
+                <MessageSquarePlus className="h-3.5 w-3.5" aria-hidden="true" />
+                Request work
+              </SecondaryButton>
+            )}
             {delivery.status === 'active' && !archived && currentUser.orgRole !== 'guest' && (activeTab === 'overview' || activeTab === 'work') && (
               <PrimaryButton
                 onClick={() => {

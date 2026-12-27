@@ -105,6 +105,7 @@ export async function handleMoveWorkItem(ctx: RequestContext): Promise<Response>
   }
   row.projectId = destProject;
   row.teamId = destTeam;
+  if (destTeam !== null) work.state.teamDetachedItems.delete(row.id);
   row.version = parsed.value.expectedVersion + 1;
   row.updatedAt = now;
   appendHistory(

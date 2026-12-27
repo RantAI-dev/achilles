@@ -5,6 +5,7 @@ import type { RequestListQueue } from '../../../api/clients/work/delivery';
 import type { WorkRequest } from '../../../api/clients/work/delivery';
 import { cn } from '../../../lib/cn';
 import { Button } from '../../../components/ui/button';
+import { LoadMoreFooter } from '../../../components/ui/LoadMoreFooter';
 import { Select } from '../../../components/ui/select';
 import type { ServerRequestsProps } from '../../tasks/serverWork/contract';
 import { useServerNavigation } from '../../tasks/serverWork/navigation';
@@ -212,18 +213,15 @@ export const ServerRequests: React.FC<ServerRequestsProps> = ({ open, teamId }) 
                 teams={contexts.teams}
                 projects={contexts.projects}
               />
-              {list.hasNextPage && (
+              {(list.hasNextPage || Boolean(list.nextPageError)) && (
                 <div className="px-4 pb-5">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={list.fetchNextPage}
-                    disabled={list.isFetchingNextPage}
-                    className="max-sm:min-h-11"
-                  >
-                    {list.isFetchingNextPage ? 'Loading…' : 'Load more'}
-                  </Button>
+                  <LoadMoreFooter
+                    hasNextPage={list.hasNextPage}
+                    loadingMore={list.isFetchingNextPage}
+                    error={list.nextPageError}
+                    errorMessage="Couldn’t load more requests."
+                    onLoadMore={list.fetchNextPage}
+                  />
                 </div>
               )}
             </>

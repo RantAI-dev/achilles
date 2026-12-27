@@ -20,6 +20,7 @@ import { effectiveRights } from '../modules/workspace/drive/editorAsset';
 import { getOpenedShareLink } from '../modules/workspace/shareLinkOpened';
 import { isRefused } from '../api/errors';
 import { useLiveSessionWriter } from './liveSession';
+import { resolveVisibleProjectScope } from './resolveProjectScope';
 import { resolveApprovalRoute, type WorkspaceDataSource, type WorkspaceSnapshot } from '../data/dataSource';
 import { chatNav } from '../modules/chat/state/chatNav';
 import { historyStateFor } from '../modules/chat/state/chatRouteHistory';
@@ -336,7 +337,7 @@ export const AchillesProvider: React.FC<{
       ''
     );
   });
-  const [activeProjectScope, setActiveProjectScopeState] = useState<string | null>(null);
+  const [rawProjectScope, setActiveProjectScopeState] = useState<string | null>(null);
   const [projectDialogState, setProjectDialogState] = useState<ProjectDialogState>({
     open: false,
     mode: 'create',
@@ -433,6 +434,10 @@ export const AchillesProvider: React.FC<{
   const currentUser = useMemo(
     () => users.find((u) => u.id === currentUserId) ?? users[0],
     [users, currentUserId]
+  );
+  const activeProjectScope = useMemo(
+    () => resolveVisibleProjectScope(rawProjectScope, projects, currentUser, teams),
+    [rawProjectScope, projects, currentUser, teams]
   );
   // The server forbids guests the room endpoints and audits each attempt. Before the directory
   // loads, currentUser is a fallback row, so the session's role decides first.
@@ -575,18 +580,7 @@ export const AchillesProvider: React.FC<{
 
   const setActiveProjectScope = useCallback(
     (nextScope: string | null) => {
-      let resolvedScope: string | null = nextScope;
-      if (resolvedScope) {
-        const targetProj = projects.find((p) => p.id === resolvedScope);
-        if (
-          !targetProj ||
-          targetProj.status === 'archived' ||
-          !canViewProject(currentUser, targetProj, teams)
-        ) {
-          resolvedScope = null;
-        }
-      }
-
+      const resolvedScope = resolveVisibleProjectScope(nextScope, projects, currentUser, teams);
       setActiveProjectScopeState(resolvedScope);
 
       const matchingSessions = copilotSessions.filter(
@@ -724,15 +718,12 @@ export const AchillesProvider: React.FC<{
 
       const safeAssetId = target.activeAssetId;
 
-      const targetScopeProj = target.activeProjectScope
-        ? projects.find((p) => p.id === target.activeProjectScope)
-        : undefined;
-      const safeProjectScope =
-        targetScopeProj &&
-        targetScopeProj.status !== 'archived' &&
-        canViewProject(currentUser, targetScopeProj, teams)
-          ? targetScopeProj.id
-          : null;
+      const safeProjectScope = resolveVisibleProjectScope(
+        target.activeProjectScope,
+        projects,
+        currentUser,
+        teams
+      );
 
       const targetActiveProj = projects.find((p) => p.id === target.activeProjectId);
       const fallbackActiveProj =
@@ -867,27 +858,14 @@ export const AchillesProvider: React.FC<{
       setActingUser(nextUser.id);
       resetAllStores();
       setCurrentUserId(nextUser.id);
+      setActiveProjectScopeState(null);
 
       // Selected Space and open file ids stay for the server screens to answer for the new
-      // persona; the reset above already dropped the previous persona's cached rows.
-
-      let nextScope = activeProjectScope;
-      if (activeProjectScope) {
-        const scopedProj = projects.find((p) => p.id === activeProjectScope);
-        if (
-          !scopedProj ||
-          scopedProj.status === 'archived' ||
-          !canViewProject(nextUser, scopedProj, teams)
-        ) {
-          nextScope = null;
-          setActiveProjectScopeState(null);
-        }
-      }
-
+      // persona; the reset above already dropped the previous persona's cached rows and Work focus.
       const nextUserSessions = copilotSessions.filter(
         (s) =>
           canViewCopilotSession(nextUser, s) &&
-          (s.projectId ?? null) === nextScope
+          (s.projectId ?? null) === null
       );
       if (nextUserSessions.length > 0) {
         setActiveCopilotSessionId(nextUserSessions[0].id);
@@ -906,7 +884,7 @@ export const AchillesProvider: React.FC<{
               title: 'New chat',
               updatedAt: 'Just now',
               messages: [],
-              projectId: nextScope ?? undefined,
+              projectId: undefined,
             },
             ...prev,
           ]);
@@ -1574,21 +1552,23 @@ export const AchillesProvider: React.FC<{
         return;
       }
 
+      const cleanedKey = patch.key
+        ? patch.key.replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 5) || existing.key
+        : existing.key;
+      const updatedProject: TaskProject = {
+        ...existing,
+        ...patch,
+        key: cleanedKey,
+      };
+
       setProjects((prev) =>
-        prev.map((p) => {
-          if (p.id !== projectId) return p;
-          const cleanedKey = patch.key
-            ? patch.key.replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 5) || p.key
-            : p.key;
-          return {
-            ...p,
-            ...patch,
-            key: cleanedKey,
-          };
-        })
+        prev.map((p) => (p.id === projectId ? updatedProject : p))
       );
 
-      if (patch.status === 'archived' && activeProjectScope === projectId) {
+      if (
+        rawProjectScope === projectId &&
+        !resolveVisibleProjectScope(projectId, [updatedProject], currentUser, teams)
+      ) {
         setActiveProjectScope(null);
       }
 
@@ -1606,7 +1586,7 @@ export const AchillesProvider: React.FC<{
         }
       }
     },
-    [activeProjectScope, setActiveProjectScope, activeProjectId, projects, currentUser, teams, appendAudit, showToast]
+    [rawProjectScope, setActiveProjectScope, activeProjectId, projects, currentUser, teams, appendAudit, showToast]
   );
 
   const startSprint = useCallback(

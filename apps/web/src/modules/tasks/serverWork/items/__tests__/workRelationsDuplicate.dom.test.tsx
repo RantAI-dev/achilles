@@ -147,4 +147,42 @@ describe('duplicate link editor mounted in the inspector', () => {
     expect(puts(server)[1]!.body).toMatchObject({ expectedVersion: 2, duplicateOfId: DONE_ID });
     expect(server.state.details.get(TASK_ID)?.duplicateOfId).toBe(DONE_ID);
   });
+
+  it('keeps loaded duplicate candidates and retries inline when loading more fails', async () => {
+    const server = createRelationsServer({ pageSize: 1 });
+    let failNextPage = true;
+    server.setIntercept((req) => {
+      if (
+        failNextPage &&
+        req.method === 'GET' &&
+        req.pathname === '/v1/work-items' &&
+        req.search.get('sort') === 'title' &&
+        req.search.get('cursor') === '1'
+      ) {
+        return server.apiError(500, 'internal', 'Something went wrong on our side.');
+      }
+      return null;
+    });
+    renderServerItems(server, { props: { itemId: TASK_ID } });
+    const aside = await screen.findByRole('complementary', { name: 'WRK-2 details' });
+
+    fireEvent.change(await within(aside).findByLabelText('Search duplicate work'), {
+      target: { value: 'WRK' },
+    });
+    expect(
+      await within(aside).findByRole('button', { name: 'Choose WRK-1 Launch campaign as duplicate' }),
+    ).toBeTruthy();
+
+    fireEvent.click(within(aside).getByRole('button', { name: 'Load more duplicate results' }));
+    const retry = await within(aside).findByRole('button', { name: 'Try again' });
+    expect(
+      within(aside).getByRole('button', { name: 'Choose WRK-1 Launch campaign as duplicate' }),
+    ).toBeTruthy();
+
+    failNextPage = false;
+    fireEvent.click(retry);
+    expect(
+      await within(aside).findByRole('button', { name: 'Choose WRK-4 Personal follow-up as duplicate' }),
+    ).toBeTruthy();
+  });
 });

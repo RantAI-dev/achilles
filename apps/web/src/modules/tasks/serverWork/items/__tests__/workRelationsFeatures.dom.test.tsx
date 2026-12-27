@@ -202,4 +202,64 @@ describe('feature links editor mounted in the inspector', () => {
       blockedByIds: [STANDALONE_ID],
     });
   });
+
+  it('keeps loaded features and products on next-page failure and retries inline', async () => {
+    const server = createRelationsServer({ featurePageSize: 1 });
+    seedTask(server, { productIds: [PRODUCT_1], featureIds: [] });
+    const PRODUCT_2 = '0193b2c4-4444-7444-8444-444444444442';
+    let failFeatureNext = true;
+    let failProductNext = true;
+    server.setIntercept((req) => {
+      if (
+        failFeatureNext &&
+        req.method === 'GET' &&
+        req.pathname === `/v1/products/${PRODUCT_1}/features` &&
+        req.search.get('cursor') === '1'
+      ) {
+        return server.apiError(500, 'internal', 'Something went wrong on our side.');
+      }
+      if (req.method === 'GET' && req.pathname === '/v1/products') {
+        if (!req.search.get('cursor')) {
+          return server.json({
+            data: [{ id: PRODUCT_1, name: 'Achilles', status: 'active' }],
+            nextCursor: '1',
+          });
+        }
+        if (failProductNext) {
+          return server.apiError(500, 'internal', 'Something went wrong on our side.');
+        }
+        return server.json({
+          data: [{ id: PRODUCT_2, name: 'Helios', status: 'active' }],
+          nextCursor: null,
+        });
+      }
+      return null;
+    });
+
+    renderServerItems(server, { props: { itemId: TASK_ID } });
+    const aside = await screen.findByRole('complementary', { name: 'WRK-2 details' });
+    expect(
+      await within(aside).findByRole('button', { name: 'Add feature Unified SSO' }),
+    ).toBeTruthy();
+
+    fireEvent.click(within(aside).getByRole('button', { name: 'Load more feature results' }));
+    const retryFeatures = await within(aside).findByRole('button', { name: 'Try again' });
+    expect(within(aside).getByRole('button', { name: 'Add feature Unified SSO' })).toBeTruthy();
+
+    failFeatureNext = false;
+    fireEvent.click(retryFeatures);
+    expect(
+      await within(aside).findByRole('button', { name: 'Add feature Audit log' }),
+    ).toBeTruthy();
+
+    fireEvent.click(within(aside).getByRole('button', { name: 'Load more feature products' }));
+    const retryButtons = await within(aside).findAllByRole('button', { name: 'Try again' });
+    expect(retryButtons.length).toBeGreaterThan(0);
+    expect(within(aside).getByRole('option', { name: 'Achilles' })).toBeTruthy();
+
+    failProductNext = false;
+    fireEvent.click(retryButtons[0]!);
+    expect(await within(aside).findByRole('option', { name: 'Helios' })).toBeTruthy();
+    expect(within(aside).getByRole('checkbox', { name: 'Helios' })).toBeTruthy();
+  });
 });

@@ -232,6 +232,7 @@ export function handleFulfillRequest(ctx: RequestContext): Promise<Response> {
       updatedAt: now,
     };
     d.state.requests.set(row.id, updated);
+    if (updated.destinationTeamId !== null) d.state.teamDetachedRequests.delete(row.id);
     audit(d, 'work.request_fulfilled', 'work_request', row.id, {
       fulfillmentStepId: stepParsed.value,
       resultItemId: item.id,

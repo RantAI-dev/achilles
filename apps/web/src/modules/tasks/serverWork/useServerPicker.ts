@@ -40,6 +40,7 @@ export function useServerPicker() {
       void projects.refetch();
     },
     productRecords: products.data ?? [],
+    projectRecords: projects.isError ? [] : projects.data ?? [],
     products: (products.isError ? [] : products.data ?? []).filter(row => !row.isArchived).map(row => ({
       kind: 'product' as const, id: row.id, name: row.name, key: '', private: row.visibility === 'private',
     })),

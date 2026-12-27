@@ -186,12 +186,21 @@ export function getTaskDateBucket(
   return 'upcoming';
 }
 
-function formatUtcShortDate(date: Date, includeYearIfDifferent = true): string {
-  const workspaceYear = Number.parseInt(WORKSPACE_TODAY_ISO.slice(0, 4), 10);
+function referenceYearOf(referenceIso: string = WORKSPACE_TODAY_ISO): number {
+  const ref = parseTaskDate(referenceIso) ?? parseTaskDate(WORKSPACE_TODAY_ISO)!;
+  return ref.getUTCFullYear();
+}
+
+function formatUtcShortDate(
+  date: Date,
+  includeYearIfDifferent = true,
+  referenceIso: string = WORKSPACE_TODAY_ISO
+): string {
+  const referenceYear = referenceYearOf(referenceIso);
   const month = MONTHS_SHORT[date.getUTCMonth()];
   const day = date.getUTCDate();
   const year = date.getUTCFullYear();
-  if (includeYearIfDifferent && year !== workspaceYear) {
+  if (includeYearIfDifferent && year !== referenceYear) {
     return `${month} ${day}, ${year}`;
   }
   return `${month} ${day}`;
@@ -220,35 +229,39 @@ export function formatTaskDueDate(
     }
     return options?.includeOverduePrefix
       ? `Overdue · ${Math.abs(diff)}d`
-      : formatUtcShortDate(parsed);
+      : formatUtcShortDate(parsed, true, options?.todayIso);
   }
 
   if (diff === 0) return 'Today';
   if (diff === 1) return 'Tomorrow';
   if (diff === -1) return 'Yesterday';
 
-  return formatUtcShortDate(parsed);
+  return formatUtcShortDate(parsed, true, options?.todayIso);
 }
 
-export function formatDateRange(startDate?: string, endDate?: string): string {
+export function formatDateRange(
+  startDate?: string,
+  endDate?: string,
+  todayIso: string = WORKSPACE_TODAY_ISO
+): string {
   const s = parseTaskDate(startDate);
   const e = parseTaskDate(endDate);
   if (!s && !e) return 'Unscheduled';
-  if (s && !e) return `Starts ${formatUtcShortDate(s)}`;
-  if (!s && e) return `Due ${formatUtcShortDate(e)}`;
+  if (s && !e) return `Starts ${formatUtcShortDate(s, true, todayIso)}`;
+  if (!s && e) return `Due ${formatUtcShortDate(e, true, todayIso)}`;
   if (!s || !e) return 'Unscheduled';
 
-  const workspaceYear = Number.parseInt(WORKSPACE_TODAY_ISO.slice(0, 4), 10);
+  const referenceYear = referenceYearOf(todayIso);
   const sYear = s.getUTCFullYear();
   const eYear = e.getUTCFullYear();
 
   if (sYear !== eYear) {
-    return `${formatUtcShortDate(s, false)}, ${sYear} – ${formatUtcShortDate(e, false)}, ${eYear}`;
+    return `${formatUtcShortDate(s, false, todayIso)}, ${sYear} – ${formatUtcShortDate(e, false, todayIso)}, ${eYear}`;
   }
-  if (sYear !== workspaceYear) {
-    return `${formatUtcShortDate(s, false)} – ${formatUtcShortDate(e, false)}, ${eYear}`;
+  if (sYear !== referenceYear) {
+    return `${formatUtcShortDate(s, false, todayIso)} – ${formatUtcShortDate(e, false, todayIso)}, ${eYear}`;
   }
-  return `${formatUtcShortDate(s, false)} – ${formatUtcShortDate(e, false)}`;
+  return `${formatUtcShortDate(s, false, todayIso)} – ${formatUtcShortDate(e, false, todayIso)}`;
 }
 
 export function compareByDueDate(
