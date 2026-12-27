@@ -311,127 +311,134 @@ export const ItemUploadProgressList: React.FC<ItemUploadProgressListProps> = ({
   onRetryLink,
   onDismiss,
 }) => {
+  // A linked file is a row of the resource list already; here it is only announced.
+  const open = rows.filter(({ entry }) => entry.linkPhase !== 'linked');
+  const linked = rows.filter(({ entry }) => entry.linkPhase === 'linked');
   if (rows.length === 0) return null;
 
   return (
-    <ul aria-label="File uploads" className="space-y-1.5">
-      {rows.map(({ entry, upload }) => {
-        const settled = isSettled(upload.status);
-        const percent = Math.round(upload.progress * 100);
-        const isLinkFailed = entry.linkPhase === 'link_failed';
-        const isLinking = entry.linkPhase === 'linking';
-        const isLinked = entry.linkPhase === 'linked';
-        const statusText = isLinkFailed
-          ? `Uploaded to Drive, but linking failed: ${entry.linkError ?? 'Could not link file.'}`
-          : isLinking
-            ? 'Linking to this work…'
-            : isLinked
-              ? 'Uploaded and linked'
-              : upload.status === 'failed'
-                ? uploadErrorText(upload)
-                : upload.status === 'cancelled'
-                  ? 'Upload cancelled'
-                  : upload.cancelPending
-                    ? 'Cancelling…'
-                    : upload.message ?? STEP_LABELS[upload.status] ?? 'Uploading…';
-        const isError = upload.status === 'failed' || isLinkFailed;
+    <>
+      <p role="status" className="sr-only">
+        {linked.length > 0 && `${linked.map(({ upload }) => upload.name).join(', ')} uploaded and linked`}
+      </p>
+      {open.length > 0 && (
+        <ul aria-label="File uploads" className="space-y-1.5">
+          {open.map(({ entry, upload }) => {
+            const settled = isSettled(upload.status);
+            const percent = Math.round(upload.progress * 100);
+            const isLinkFailed = entry.linkPhase === 'link_failed';
+            const isLinking = entry.linkPhase === 'linking';
+            const statusText = isLinkFailed
+              ? `Uploaded to Drive, but linking failed: ${entry.linkError ?? 'Could not link file.'}`
+              : isLinking
+                ? 'Linking to this work…'
+                : upload.status === 'failed'
+                  ? uploadErrorText(upload)
+                  : upload.status === 'cancelled'
+                    ? 'Upload cancelled'
+                    : upload.cancelPending
+                      ? 'Cancelling…'
+                      : upload.message ?? STEP_LABELS[upload.status] ?? 'Uploading…';
+            const isError = upload.status === 'failed' || isLinkFailed;
 
-        return (
-          <li
-            key={upload.id}
-            className="rounded-md border border-border bg-muted/20 px-2.5 py-2 text-xs"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="min-w-0 flex-1 truncate font-medium text-foreground">
-                {upload.name}
-              </span>
-              <div className="flex shrink-0 items-center gap-1.5">
-                {!upload.noCancel &&
-                  ((!settled && upload.assetId === null && !upload.cancelPending) ||
-                    upload.status === 'failed') && (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      className="h-8 max-md:h-11"
-                      aria-label={`Cancel upload of ${upload.name}`}
-                      onClick={() => onCancel(upload.id)}
-                    >
-                      Cancel
-                    </Button>
-                  )}
-                {upload.status === 'failed' && upload.retryable && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="h-8 max-md:h-11"
-                    aria-label={`Retry upload of ${upload.name}`}
-                    onClick={() => onRetryUpload(upload.id)}
-                  >
-                    Retry
-                  </Button>
-                )}
-                {isLinkFailed && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="h-8 max-md:h-11"
-                    aria-label={`Link again ${upload.name}`}
-                    onClick={() => onRetryLink(upload.id)}
-                  >
-                    Link again
-                  </Button>
-                )}
-                {(settled || isLinked) && !isLinking && (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    className="h-8 max-md:h-11"
-                    aria-label={`Dismiss upload of ${upload.name}`}
-                    onClick={() => onDismiss(upload.id)}
-                  >
-                    Dismiss
-                  </Button>
-                )}
-              </div>
-            </div>
-
-            {upload.status === 'uploading' && (
-              <div
-                role="progressbar"
-                aria-label={`Uploading ${upload.name}`}
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-valuenow={percent}
-                className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-muted"
+            return (
+              <li
+                key={upload.id}
+                className="rounded-md border border-border bg-muted/20 px-2.5 py-2 text-xs"
               >
-                <div
-                  className="h-full rounded-full bg-primary transition-[width] duration-150"
-                  style={{ width: `${percent}%` }}
-                />
-              </div>
-            )}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="min-w-0 flex-1 truncate font-medium text-foreground">
+                    {upload.name}
+                  </span>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {!upload.noCancel &&
+                      ((!settled && upload.assetId === null && !upload.cancelPending) ||
+                        upload.status === 'failed') && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="h-8 max-md:h-11"
+                          aria-label={`Cancel upload of ${upload.name}`}
+                          onClick={() => onCancel(upload.id)}
+                        >
+                          Cancel
+                        </Button>
+                      )}
+                    {upload.status === 'failed' && upload.retryable && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-8 max-md:h-11"
+                        aria-label={`Retry upload of ${upload.name}`}
+                        onClick={() => onRetryUpload(upload.id)}
+                      >
+                        Retry
+                      </Button>
+                    )}
+                    {isLinkFailed && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-8 max-md:h-11"
+                        aria-label={`Link again ${upload.name}`}
+                        onClick={() => onRetryLink(upload.id)}
+                      >
+                        Link again
+                      </Button>
+                    )}
+                    {settled && !isLinking && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="h-8 max-md:h-11"
+                        aria-label={`Dismiss upload of ${upload.name}`}
+                        onClick={() => onDismiss(upload.id)}
+                      >
+                        Dismiss
+                      </Button>
+                    )}
+                  </div>
+                </div>
 
-            <p
-              role={isError ? 'alert' : 'status'}
-              aria-live="polite"
-              className={`mt-1 flex flex-wrap justify-between gap-2 ${
-                isError ? 'text-destructive' : 'text-muted-foreground'
-              }`}
-            >
-              <span>{statusText}</span>
-              {upload.large && upload.status === 'uploading' && (
-                <span className="tabular-nums">
-                  {formatBytes(upload.sentBytes, Math.floor)} of {formatBytes(upload.sizeBytes)}
-                </span>
-              )}
-            </p>
-          </li>
-        );
-      })}
-    </ul>
+                {upload.status === 'uploading' && (
+                  <div
+                    role="progressbar"
+                    aria-label={`Uploading ${upload.name}`}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={percent}
+                    className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-muted"
+                  >
+                    <div
+                      className="h-full rounded-full bg-primary transition-[width] duration-150"
+                      style={{ width: `${percent}%` }}
+                    />
+                  </div>
+                )}
+
+                <p
+                  role={isError ? 'alert' : 'status'}
+                  aria-live="polite"
+                  className={`mt-1 flex flex-wrap justify-between gap-2 ${
+                    isError ? 'text-destructive' : 'text-muted-foreground'
+                  }`}
+                >
+                  <span>{statusText}</span>
+                  {upload.large && upload.status === 'uploading' && (
+                    <span className="tabular-nums">
+                      {formatBytes(upload.sentBytes, Math.floor)} of {formatBytes(upload.sizeBytes)}
+                    </span>
+                  )}
+                </p>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </>
   );
 };

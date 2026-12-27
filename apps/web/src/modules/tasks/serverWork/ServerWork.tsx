@@ -88,8 +88,8 @@ function WorkRoutes() {
   }, [pendingItem, open]);
 
   const items = <ServerItems renderResources={(item, people) => <>
-    <CalendarSource kind="item" id={item.id} />
     <ServerItemResources item={item} people={people} />
+    <CalendarSource kind="item" id={item.id} />
     {access.route('calendar') === 'api' && <ServerScheduleTime item={item} />}
   </>} itemId={itemId ?? undefined}
     projectId={view.kind === 'project' ? view.id : projectId}
