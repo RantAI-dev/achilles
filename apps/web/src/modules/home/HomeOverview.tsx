@@ -140,6 +140,7 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
             hasNextPage={work.hasNextPage}
             onLoadMore={work.fetchNextPage}
             loadingMore={work.isFetchingNextPage}
+            nextPageError={work.nextPageError}
             focusActive={work.focusActive}
             focusName={work.focusName}
             onClearFocus={work.clearFocus}
