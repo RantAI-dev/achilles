@@ -13,35 +13,21 @@ import type { WorkProduct, WorkProject } from '../../../../api/clients/work/cont
 import type { TeamResponse } from '../../../../api/clients/teams';
 import { useAchilles } from '../../../../store/AchillesContext';
 import { inputClass, labelClass, textareaClass } from '../../registryWork/formStyles';
+import { MAX_DESCRIPTION_LENGTH } from '../../workDetail/WorkDescriptionField';
+import { DescriptionCharNotice, WorkMarkdownEditor } from '../../workDetail/WorkMarkdownEditor';
 import { useWorkApi, useIdempotencyKey } from './api';
 import { BUILTIN_TYPE_KEYS, typeLabel } from './labels';
 import type { PersonOption } from './people';
 import type { CreateDefaults, WorkListContext } from './types';
+import type { CustomFieldsDraft } from './customFields';
 import {
-  emptyCustomFieldsDraft,
-  validateCustomFields,
-  type CustomFieldsDraft,
-} from './customFields';
+  buildCreateWorkBody,
+  initialCreateDraft,
+  parentOptions,
+  type CreateWorkDraft,
+} from './createWorkRules';
+import { useServerCreateImages } from './useServerWorkImages';
 import { WorkCustomFields } from './WorkCustomFields';
-
-interface Draft {
-  title: string;
-  typeKey: string;
-  projectId: string;
-  parentId: string;
-  teamId: string;
-  assigneeId: string;
-  priority: string;
-  startOn: string;
-  dueOn: string;
-  publishOn: string;
-  description: string;
-  acceptance: string;
-  labels: string;
-  checklist: string;
-  productIds: string[];
-  custom: CustomFieldsDraft;
-}
 
 export interface CreateWorkDialogProps {
   open: boolean;
@@ -60,64 +46,6 @@ export interface CreateWorkDialogProps {
   loadingMoreProducts: boolean;
   onLoadMoreProducts: () => void;
   onCreated: (detail: WorkItemDetail) => void;
-}
-
-function initialDraft(
-  context: WorkListContext,
-  defaults: CreateDefaults | undefined,
-  currentUserId: string,
-): Draft {
-  return {
-    title: '',
-    typeKey: defaults?.typeKey ?? 'task',
-    projectId: defaults?.projectId !== undefined ? defaults.projectId : context.projectId ?? '',
-    parentId: defaults?.parentId ?? '',
-    teamId: defaults?.teamId !== undefined ? defaults.teamId : context.teamId ?? '',
-    assigneeId: defaults?.assigneeId ?? currentUserId,
-    priority: 'medium',
-    startOn: '',
-    dueOn: defaults?.dueOn ?? '',
-    publishOn: '',
-    description: '',
-    acceptance: '',
-    labels: '',
-    checklist: '',
-    productIds:
-      defaults?.productIds !== undefined
-        ? [...new Set(defaults.productIds)]
-        : context.productId
-          ? [context.productId]
-          : [],
-    custom: emptyCustomFieldsDraft(),
-  };
-}
-
-function parentOptions(items: readonly WorkItemSummary[], draft: Draft): WorkItemSummary[] {
-  if (draft.typeKey === 'epic') return [];
-  const byId = new Map(items.map((item) => [item.id, item]));
-  const depthOf = (id: string): number => {
-    let depth = 0;
-    let current = byId.get(id)?.parentId ?? null;
-    const seen = new Set<string>([id]);
-    while (current && !seen.has(current) && depth < 10) {
-      seen.add(current);
-      depth += 1;
-      current = byId.get(current)?.parentId ?? null;
-    }
-    return depth;
-  };
-  return items.filter((candidate) => {
-    if ((candidate.projectId ?? '') !== draft.projectId) return false;
-    if (candidate.typeKey === 'approval') return false;
-    if (depthOf(candidate.id) >= 2) return false;
-    if (
-      (candidate.category === 'done' || candidate.category === 'declined') &&
-      candidate.typeKey !== 'epic'
-    ) {
-      return false;
-    }
-    return true;
-  });
 }
 
 export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
@@ -141,9 +69,12 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
   const api = useWorkApi();
   const app = useAchilles();
   const keys = useIdempotencyKey();
-  const [draft, setDraft] = useState<Draft>(() =>
-    initialDraft(context, defaults, app.currentUser.id),
+  const createImages = useServerCreateImages();
+  const [draft, setDraft] = useState<CreateWorkDraft>(() =>
+    initialCreateDraft(context, defaults, app.currentUser.id),
   );
+  const [descriptionUploading, setDescriptionUploading] = useState(false);
+  const [editorSession, setEditorSession] = useState(0);
   const [error, setError] = useState('');
 
   const createMutation = useMutation({
@@ -153,13 +84,16 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
 
   useEffect(() => {
     if (!open) return;
-    setDraft(initialDraft(context, defaults, app.currentUser.id));
+    setDraft(initialCreateDraft(context, defaults, app.currentUser.id));
+    setDescriptionUploading(false);
+    setEditorSession((n) => n + 1);
     setError('');
     keys.reset();
+    createImages.reset();
     // Reset only when the dialog opens; the caller keeps defaults stable for that open.
   }, [open]); // Reset only when the dialog opens.
 
-  const set = <K extends keyof Draft>(field: K, value: Draft[K]) => {
+  const set = <K extends keyof CreateWorkDraft>(field: K, value: CreateWorkDraft[K]) => {
     setDraft((previous) => ({ ...previous, [field]: value }));
     setError('');
   };
@@ -219,76 +153,27 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
     if (createMutation.isPending) return;
-    const title = draft.title.trim();
-    if (title.length < 1 || title.length > 160) {
-      setError('Use a title of 1 to 160 characters.');
+    if (descriptionUploading) {
+      setError('Wait for image uploads to finish before creating.');
       return;
     }
-    if (draft.typeKey === 'epic' && draft.parentId) {
-      setError('An epic must stay at the top level.');
+    const built = buildCreateWorkBody(draft, createImages.blobIdsIn(draft.description));
+    if (!built.ok) {
+      setError(built.error);
       return;
     }
-    if (draft.startOn && draft.dueOn && draft.startOn > draft.dueOn) {
-      setError('Start date must be on or before the due date.');
-      return;
-    }
-    const labels = draft.labels
-      .split(',')
-      .map((label) => label.trim())
-      .filter(Boolean);
-    if (labels.length > 50) {
-      setError('Use at most 50 labels.');
-      return;
-    }
-    const checklist = draft.checklist
-      .split('\n')
-      .map((line) => line.trim())
-      .filter(Boolean);
-    if (checklist.length > 100) {
-      setError('Use at most 100 checklist steps.');
-      return;
-    }
-    if (!draft.assigneeId) {
-      setError('Choose an assignee.');
-      return;
-    }
-    const customResult = validateCustomFields({}, draft.custom, draft.typeKey);
-    if (!customResult.ok) {
-      setError(customResult.error ?? 'Check the custom fields.');
-      return;
-    }
-    if (draft.assigneeId) {
-      const body: NewWorkItem = {
-        title,
-        typeKey: draft.typeKey,
-        projectId: draft.projectId || null,
-        parentId: draft.parentId || null,
-        teamId: draft.teamId || null,
-        assigneeId: draft.assigneeId,
-        priority: draft.priority,
-        startOn: draft.startOn || null,
-        dueOn: draft.dueOn || null,
-        publishOn: draft.publishOn || null,
-        description: draft.description,
-        acceptance: draft.acceptance,
-        labels,
-        checklist,
-        productIds: draft.productIds,
-        featureIds: [],
-        fieldValues: customResult.fieldValues,
-      };
-      setError('');
-      try {
-        const key = keys.keyFor(body);
-        const created = await createMutation.mutateAsync({ body, key });
-        keys.reset();
-        await api.putDetail(created);
-        await api.invalidate();
-        onOpenChange(false);
-        onCreated(created);
-      } catch (caught) {
-        setError(formatMutationError(caught));
-      }
+    setError('');
+    try {
+      const key = keys.keyFor(built.body);
+      const created = await createMutation.mutateAsync({ body: built.body, key });
+      keys.reset();
+      createImages.reset();
+      await api.putDetail(created);
+      await api.invalidate();
+      onOpenChange(false);
+      onCreated(created);
+    } catch (caught) {
+      setError(formatMutationError(caught));
     }
   };
 
@@ -513,16 +398,29 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
               showLegend
               onChange={setCustomFields}
             />
-            <label className={labelClass}>
+            <div className={labelClass}>
               <span>Description</span>
-              <textarea
-                value={draft.description}
-                onChange={(event) => set('description', event.target.value)}
-                placeholder="Add a description…"
-                rows={3}
-                className={textareaClass}
-              />
-            </label>
+              {open && (
+                <WorkMarkdownEditor
+                  key={`create-work-${editorSession}`}
+                  value={draft.description}
+                  onChange={(value) => set('description', value)}
+                  ariaLabel="Description"
+                  placeholder="Add a description…"
+                  disabled={createMutation.isPending}
+                  images={createImages.images}
+                  maxLength={MAX_DESCRIPTION_LENGTH}
+                  minRows={4}
+                  onBusyChange={setDescriptionUploading}
+                />
+              )}
+              <DescriptionCharNotice length={draft.description.length} maxLength={MAX_DESCRIPTION_LENGTH} />
+              {descriptionUploading && (
+                <span role="status" className="text-[11px] font-normal text-fg-2">
+                  Uploading image… Creating is available once uploads finish.
+                </span>
+              )}
+            </div>
             <label className={labelClass}>
               <span>Acceptance criteria</span>
               <textarea
@@ -562,7 +460,15 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
             >
               Cancel
             </Button>
-            <Button type="submit" disabled={createMutation.isPending} className="max-md:h-11">
+            <Button
+              type="submit"
+              disabled={
+                createMutation.isPending ||
+                descriptionUploading ||
+                draft.description.length > MAX_DESCRIPTION_LENGTH
+              }
+              className="max-md:h-11"
+            >
               {createMutation.isPending ? 'Creating…' : 'Create work'}
             </Button>
           </div>

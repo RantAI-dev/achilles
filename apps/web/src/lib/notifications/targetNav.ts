@@ -3,6 +3,7 @@ import { useCalendarUiStore } from '../../store/calendarUiStore';
 import { chatNav } from '../../modules/chat/state/chatNav';
 import { setActiveMeetingId } from '../../modules/meetings/state/meetingsNav';
 import { askForComment } from '../../modules/workspace/docs/comments/openPlace';
+import { requestOpenWorkItem } from '../../modules/tasks/workShell/workNavStore';
 import type { ModuleId } from '../../types/achilles';
 
 const DIRECT_TARGET_MODULES: Readonly<Record<string, ModuleId>> = {
@@ -86,6 +87,11 @@ export function openNotificationTarget(
     // The Calendar reads the focus on mount, so the store is set before the module opens.
     useCalendarUiStore.getState().focusCalendarEvent(n.target.id, n.target.parentId);
     navigateToEntity('calendar');
+    return true;
+  }
+  if (n.target.type === 'work_item') {
+    requestOpenWorkItem(n.target.id);
+    navigateToEntity('tasks');
     return true;
   }
   const mod = DIRECT_TARGET_MODULES[n.target.type];

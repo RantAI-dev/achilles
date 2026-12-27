@@ -1,10 +1,10 @@
 import React from 'react';
-import { Bell, Lock, Sparkles } from 'lucide-react';
+import { Lock, Sparkles } from 'lucide-react';
 import type { NotificationResponse } from '../../api/clients/notifications';
 import { Tooltip } from '../../components/ui/tooltip';
 import { UserAvatar } from '../../components/ui/UserAvatar';
 import { cn } from '../../lib/cn';
-import { describeNotification } from '../../lib/notifications/describe';
+import { describeNotification, notificationIcon } from '../../lib/notifications/describe';
 import { formatRelative } from '../../lib/notifications/relativeTime';
 import type { UserProfile } from '../../types/achilles';
 
@@ -31,6 +31,7 @@ export const HomeNotificationRow: React.FC<HomeNotificationRowProps> = ({
   );
   const unread = !notif.isRead;
   const timestamp = formatRelative(notif.occurredAt, new Date());
+  const FallbackIcon = notificationIcon(notif.kind);
 
   return (
     <div
@@ -56,7 +57,7 @@ export const HomeNotificationRow: React.FC<HomeNotificationRowProps> = ({
               {notif.isRestricted ? (
                 <Lock className="h-3.5 w-3.5" />
               ) : (
-                <Bell className="h-3.5 w-3.5" />
+                <FallbackIcon className="h-3.5 w-3.5" />
               )}
             </span>
           )}

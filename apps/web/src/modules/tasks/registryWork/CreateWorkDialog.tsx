@@ -4,9 +4,13 @@ import { Dialog, DialogContent } from '../../../components/ui/dialog';
 import { WORKSPACE_TODAY_ISO } from '../../../lib/taskDates';
 import { useAchilles } from '../../../store/AchillesContext';
 import type { TaskPriority, TaskStatus } from '../../../types/achilles';
+import { MAX_DESCRIPTION_LENGTH } from '../workDetail/WorkDescriptionField';
+import { DescriptionCharNotice, WorkMarkdownEditor } from '../workDetail/WorkMarkdownEditor';
 import type { WorkSurface } from '../workSurface';
-import { inputClass, labelClass, textareaClass } from './formStyles';
+import { inputClass, labelClass } from './formStyles';
 import type { CreateDraft, CustomWorkType } from './types';
+import { useDemoWorkNotifier } from './demoWorkNotify';
+import { useDemoWorkImages } from './useDemoWorkImages';
 import { useWorkPrefs } from './useWorkPrefs';
 import { customFieldValue, isBug, isContent, isProposal, typeOptions, typeInfo } from './workflow';
 import { parentCandidates, validateCreateDraft, draftToTempTask } from './workRules';
@@ -73,10 +77,14 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
 }) => {
   const { currentUser, users, teams, addTask, showToast } = useAchilles();
   const { state: prefs } = useWorkPrefs();
+  const demoImages = useDemoWorkImages();
+  const notifier = useDemoWorkNotifier();
   const customTypes = prefs.customTypes;
   const defaultsRef = useRef(defaults ?? {});
   defaultsRef.current = defaults ?? {};
   const [draft, setDraft] = useState<CreateDraft>(() => blankDraft(surface, defaultsRef.current, currentUser.id, customTypes));
+  const [descriptionUploading, setDescriptionUploading] = useState(false);
+  const [editorSession, setEditorSession] = useState(0);
   const [error, setError] = useState('');
 
   const wasOpen = useRef(open);
@@ -85,6 +93,8 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
     wasOpen.current = open;
     if (!opening) return;
     setDraft(blankDraft(surface, defaultsRef.current, currentUser.id, customTypes));
+    setDescriptionUploading(false);
+    setEditorSession((n) => n + 1);
     setError('');
   }, [open, surface, currentUser.id, customTypes]);
 
@@ -131,6 +141,10 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
 
   const submit = (event: React.FormEvent) => {
     event.preventDefault();
+    if (descriptionUploading) {
+      setError('Wait for image uploads to finish before creating.');
+      return;
+    }
     const problem = validateCreateDraft(draft, surface.items, surface.projects, customTypes);
     if (problem) {
       setError(problem);
@@ -165,7 +179,7 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
       status: draft.status,
       startDate: draft.startDate || '',
       dueDate: draft.dueDate || '',
-      notes: draft.notes.trim() || undefined,
+      notes: draft.notes.trim() ? draft.notes : undefined,
       acceptance: draft.acceptance.trim() || undefined,
       publishDate: draft.publishDate || undefined,
       repeat: draft.repeat || undefined,
@@ -180,6 +194,17 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
     if (!id) {
       setError('Could not create work. Check the project and parent.');
       return;
+    }
+    if (draft.assigneeId) {
+      notifier.notifyAssigned(
+        {
+          ...draftToTempTask({ ...draft, title }, customTypes),
+          id,
+          key: undefined,
+          reporterId: currentUser.id,
+        },
+        draft.assigneeId,
+      );
     }
     onOpenChange(false);
     onCreated?.(id);
@@ -368,10 +393,28 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
                 </select>
               </label>
             )}
-            <label className={labelClass}>
+            <div className={labelClass}>
               <span>Description</span>
-              <textarea value={draft.notes} onChange={(event) => set('notes', event.target.value)} rows={3} className={textareaClass} />
-            </label>
+              {open && (
+                <WorkMarkdownEditor
+                  key={`demo-create-work-${editorSession}`}
+                  value={draft.notes}
+                  onChange={(value) => set('notes', value)}
+                  ariaLabel="Description"
+                  placeholder="Add a description…"
+                  images={demoImages}
+                  maxLength={MAX_DESCRIPTION_LENGTH}
+                  minRows={4}
+                  onBusyChange={setDescriptionUploading}
+                />
+              )}
+              <DescriptionCharNotice length={draft.notes.length} maxLength={MAX_DESCRIPTION_LENGTH} />
+              {descriptionUploading && (
+                <span role="status" className="text-[11px] font-normal text-fg-2">
+                  Uploading image… Creating is available once uploads finish.
+                </span>
+              )}
+            </div>
             <label className={labelClass}>
               <span>Labels</span>
               <input value={draft.labels} onChange={(event) => set('labels', event.target.value)} placeholder="Comma separated, e.g. release, design" className={inputClass} />
@@ -383,10 +426,16 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
             )}
           </div>
           <div className="flex shrink-0 items-center justify-end gap-2 border-t border-border px-5 py-3">
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+            <Button type="button" variant="outline" onClick={() => onOpenChange(false)} className="max-md:h-11">
               Cancel
             </Button>
-            <Button type="submit">Create work</Button>
+            <Button
+              type="submit"
+              disabled={descriptionUploading || draft.notes.length > MAX_DESCRIPTION_LENGTH}
+              className="max-md:h-11"
+            >
+              Create work
+            </Button>
           </div>
         </form>
       </DialogContent>

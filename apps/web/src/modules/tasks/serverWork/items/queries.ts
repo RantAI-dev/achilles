@@ -1,8 +1,9 @@
-import { useCallback, useMemo } from 'react';
+import { useCallback, useEffect, useMemo } from 'react';
 import { useInfiniteQuery, useQueries, useQuery } from '@tanstack/react-query';
 import { isWorkRefused } from './api';
 import type { WorkItemApprovalLink } from '../../../../api/clients/work/delivery';
 import type {
+  MentionCandidatePage,
   WorkCommentPage,
   WorkHistoryPage,
   WorkItemDetail,
@@ -139,6 +140,42 @@ export function useWorkComments(itemId: string, enabled: boolean) {
     },
     queryClient,
   );
+}
+
+export function useWorkMentionCandidates(itemId: string, q: string | null) {
+  const { items } = useWorkClients();
+  const scope = useWorkScope();
+  const queryClient = useWorkQueryClient();
+  const query = useInfiniteQuery(
+    {
+      queryKey: workKeys.mentionCandidates(scope, itemId, q ?? ''),
+      initialPageParam: null as string | null,
+      queryFn: ({ pageParam, signal }) =>
+        items.listWorkItemMentionCandidates(
+          itemId,
+          { q: q ?? '', limit: PAGE_LIMIT, cursor: pageParam ?? undefined },
+          signal,
+        ) as Promise<MentionCandidatePage>,
+      getNextPageParam: (last) => last.nextCursor ?? undefined,
+      enabled: q !== null,
+      retry: workReadRetry(queryClient),
+      networkMode: 'always',
+      refetchOnWindowFocus: false,
+      gcTime: 30_000,
+    },
+    queryClient,
+  );
+  const people = useMemo(() => query.data?.pages.flatMap((page) => page.data) ?? [], [query.data]);
+  const { hasNextPage, isFetching, isError, fetchNextPage } = query;
+  useEffect(() => {
+    if (q !== null && hasNextPage && !isFetching && !isError && people.length < PAGE_LIMIT) {
+      void fetchNextPage();
+    }
+  }, [q, hasNextPage, isFetching, isError, people.length, fetchNextPage]);
+  return {
+    people: q === null ? [] : people,
+    loading: q !== null && !isError && (query.isPending || (people.length === 0 && Boolean(hasNextPage))),
+  };
 }
 
 export function useWorkHistory(itemId: string, enabled: boolean) {
