@@ -3,6 +3,10 @@ import type { NotificationView } from '../../../components/notifications/types';
 import { chatNav } from '../../../modules/chat/state/chatNav';
 import { getMeetingsNavSnapshot, setActiveMeetingId } from '../../../modules/meetings/state/meetingsNav';
 import { takeCommentRequest } from '../../../modules/workspace/docs/comments/openPlace';
+import {
+  clearPendingWorkItem,
+  snapshotPendingWorkItem,
+} from '../../../modules/tasks/workShell/workNavStore';
 import { openNotificationTarget, shouldToastNotification } from '../targetNav';
 
 function makeNotification(overrides: Partial<NotificationView> = {}): NotificationView {
@@ -218,5 +222,27 @@ describe('a comment on a document', () => {
     expect(takeCommentRequest('doc-2')).toBe('comment-4');
     // Once opened, it does not open again.
     expect(takeCommentRequest('doc-2')).toBeNull();
+  });
+});
+
+describe('openNotificationTarget for a work_item', () => {
+  it('queues the work item and opens Work, while ignoring restricted rows', () => {
+    clearPendingWorkItem();
+    const navigate = mock(() => {});
+    const item = makeNotification({
+      kind: 'work_assigned',
+      source: 'work',
+      target: { type: 'work_item', id: 'wrk-42', parentId: null },
+    });
+
+    expect(openNotificationTarget(item, navigate)).toBe(true);
+    expect(navigate).toHaveBeenCalledWith('tasks');
+    expect(snapshotPendingWorkItem()?.id).toBe('wrk-42');
+
+    clearPendingWorkItem();
+    navigate.mockClear();
+    expect(openNotificationTarget({ ...item, isRestricted: true, target: null }, navigate)).toBe(false);
+    expect(navigate).not.toHaveBeenCalled();
+    expect(snapshotPendingWorkItem()).toBeNull();
   });
 });
