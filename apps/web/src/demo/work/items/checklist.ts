@@ -262,7 +262,7 @@ export async function handlePromoteChecklistEntry(ctx: RequestContext): Promise<
   });
   const child = work.state.createItem(
     found.entry.text,
-    row.assigneeId ?? work.caller.userId,
+    row.assigneeId ?? null,
     work.caller.userId,
     row.projectId ?? null,
     row.teamId ?? null,

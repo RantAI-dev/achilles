@@ -41,11 +41,12 @@ export const ALLOWED_FILTER_KEYS = new Set([
   'dueFromOn',
   'dueToOn',
   'isBlocked',
+  'isUnassigned',
   'isUnassignedToProject',
   'isUnassignedToTeam',
   'archive',
 ]);
-export const ALLOWED_SORTS = ['dueOn', 'createdAt', 'updatedAt', 'priority', 'title', 'key', 'id'];
+export const ALLOWED_SORTS = ['dueOn', 'createdAt', 'updatedAt', 'priority', 'title', 'key', 'rank', 'id'];
 
 export type Checked<T> = { ok: true; value: T } | { ok: false; error: FieldError };
 
@@ -144,6 +145,7 @@ const SORT_FIELD_NAMES: Record<string, string> = {
   priority: 'Priority',
   title: 'Title',
   key: 'Key',
+  rank: 'Rank',
   id: 'Id',
 };
 

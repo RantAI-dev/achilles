@@ -2,6 +2,7 @@ import { replayItem } from './replay';
 import { jsonResponse, parseUuid, type FieldError, fieldError } from '../../http';
 import type { RequestContext } from '../../handlers/auth';
 import { randomUuid } from '../../../lib/randomUuid';
+import { notifyWorkAssigned, notifyWorkBulkAssigned } from '../../workNotifications';
 import type { Schema, WorkItem } from '../state';
 import {
   conflict,
@@ -35,6 +36,7 @@ import {
   storeReceipt,
 } from './extras';
 import { itemDepth, recomputeEpicCategory } from './graph';
+import { checkCreateImagesQuota, probeCreateImages, registerImagesInCreate } from './images';
 import { toDetail, toSummary } from './projection';
 import {
   charCount,
@@ -94,7 +96,7 @@ function semanticNewItem(
   if (teamId instanceof Response) return { ok: false, response: teamId };
   const parentId = input.parentId === null ? null : bodyId(ctx, input.parentId, '/parentId');
   if (parentId instanceof Response) return { ok: false, response: parentId };
-  const assigneeId = bodyId(ctx, input.assigneeId, '/assigneeId');
+  const assigneeId = input.assigneeId === null ? null : bodyId(ctx, input.assigneeId, '/assigneeId');
   if (assigneeId instanceof Response) return { ok: false, response: assigneeId };
   const productIds: string[] = [];
   for (const raw of input.productIds) {
@@ -145,6 +147,8 @@ export async function handleCreateWorkItem(ctx: RequestContext): Promise<Respons
   if (existing.kind === 'replay') return replayItem(work, existing.record);
 
   if (work.caller.role === 'guest') return denied(ctx.requestId);
+  const probedImages = probeCreateImages(work, parsed.value.imageBlobIds);
+  if (!probedImages.ok) return probedImages.response;
   const semantic = semanticNewItem(work, parsed.value);
   if (!semantic.ok) return semantic.response;
   const input = semantic.value;
@@ -157,8 +161,10 @@ export async function handleCreateWorkItem(ctx: RequestContext): Promise<Respons
     const teamError = requireTeamExists(work, input.teamId);
     if (teamError) return teamError;
   }
-  const assigneeError = validateAssignee(work, input.assigneeId, input.projectId, '/assigneeId');
-  if (assigneeError) return assigneeError;
+  if (input.assigneeId !== null) {
+    const assigneeError = validateAssignee(work, input.assigneeId, input.projectId, '/assigneeId');
+    if (assigneeError) return assigneeError;
+  }
 
   if (input.parentId !== null) {
     if (input.typeKey === 'epic') return conflict(ctx.requestId);
@@ -183,6 +189,8 @@ export async function handleCreateWorkItem(ctx: RequestContext): Promise<Respons
     const featureError = requireFeatureRead(work, featureId, false);
     if (featureError) return featureError;
   }
+  const quotaError = checkCreateImagesQuota(work, probedImages.images);
+  if (quotaError) return quotaError;
 
   const now = ctx.store.nowIso();
   const row = work.state.createItem(
@@ -227,6 +235,10 @@ export async function handleCreateWorkItem(ctx: RequestContext): Promise<Respons
   }));
   row.checklist = entries;
   if (input.parentId !== null) recomputeEpicCategory(work.state, input.parentId, now);
+  registerImagesInCreate(work, row.id, probedImages.images);
+  if (row.assigneeId !== null) {
+    notifyWorkAssigned(ctx.store, work.caller.orgId, work.caller.userId, row);
+  }
   appendHistory(
     work.extras,
     row.id,
@@ -258,8 +270,12 @@ export async function handlePatchWorkItem(ctx: RequestContext): Promise<Response
   if (!changes.ok) return changes.response;
   const nextRes = computeNext(work, itemRes.item, changes.value, parsed.value.expectedVersion, '/changes');
   if (!nextRes.ok) return nextRes.response;
+  const prevAssigneeId = itemRes.item.assigneeId ?? null;
   const now = ctx.store.nowIso();
   applyNext(work, itemRes.item, nextRes.next, now);
+  if (!nextRes.next.isArchived && nextRes.next.assigneeId !== null && nextRes.next.assigneeId !== prevAssigneeId) {
+    notifyWorkAssigned(ctx.store, work.caller.orgId, work.caller.userId, itemRes.item);
+  }
   ctx.store.audit(work.caller.orgId, 'work.item_updated', 'work_item', itemRes.item.id);
   return jsonResponse(toDetail(work, itemRes.item), 200, ctx.requestId);
 }
@@ -322,13 +338,16 @@ export async function handleBulkEditWorkItems(ctx: RequestContext): Promise<Resp
   const changes = validateChangesDomain(work, input.changes, '/changes');
   if (!changes.ok) return changes.response;
 
-  const plans: Array<{ row: WorkItem; next: NextItemState }> = [];
+  const plans: Array<{ row: WorkItem; prevAssigneeId: string | null; next: NextItemState }> = [];
+  const planById = new Map<string, { row: WorkItem; prevAssigneeId: string | null; next: NextItemState }>();
   for (const pair of pairs) {
     const itemRes = requireItemEdit(work, pair.id);
     if (!itemRes.ok) return itemRes.response;
     const nextRes = computeNext(work, itemRes.item, changes.value, pair.expectedVersion, '/changes');
     if (!nextRes.ok) return nextRes.response;
-    plans.push({ row: itemRes.item, next: nextRes.next });
+    const plan = { row: itemRes.item, prevAssigneeId: itemRes.item.assigneeId ?? null, next: nextRes.next };
+    plans.push(plan);
+    planById.set(pair.id, plan);
   }
 
   const now = ctx.store.nowIso();
@@ -336,6 +355,17 @@ export async function handleBulkEditWorkItems(ctx: RequestContext): Promise<Resp
   for (const plan of plans) {
     applyNext(work, plan.row, plan.next, now);
     ids.push(plan.row.id);
+  }
+  const newlyAssigned: WorkItem[] = [];
+  for (const target of input.targets) {
+    const targetId = parseUuid(target.id);
+    const plan = targetId ? planById.get(targetId) : undefined;
+    if (plan && !plan.next.isArchived && plan.next.assigneeId !== null && plan.next.assigneeId !== plan.prevAssigneeId) {
+      newlyAssigned.push(plan.row);
+    }
+  }
+  if (newlyAssigned.length > 0) {
+    notifyWorkBulkAssigned(ctx.store, work.caller.orgId, work.caller.userId, newlyAssigned);
   }
   ctx.store.audit(
     work.caller.orgId,

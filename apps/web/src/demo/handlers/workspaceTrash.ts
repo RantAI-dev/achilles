@@ -192,7 +192,7 @@ export function handleGetWorkspaceStorage(ctx: RequestContext): Response {
   const figures = ctx.store.workspaceFiles.storageFigures(ctx.store, caller.orgId);
   return jsonResponse(
     {
-      usedBytes: figures.activeBytes + figures.trashBytes + figures.reservedBytes,
+      usedBytes: ctx.store.workspaceFiles.usedBytes(ctx.store, caller.orgId),
       activeBytes: figures.activeBytes,
       trashBytes: figures.trashBytes,
       limitBytes: Math.min(ctx.store.workspaceFiles.quotaFor(caller.orgId), MAX_EXACT_JSON_INTEGER),
