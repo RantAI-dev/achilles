@@ -134,7 +134,7 @@ export const CreateWorkAttachmentsField: React.FC<CreateWorkAttachmentsFieldProp
         multiple
         disabled={disabled}
         aria-label="Choose files to attach"
-        className="sr-only"
+        className="hidden"
         onChange={(event) => {
           addFiles(event.target.files);
           event.target.value = '';
