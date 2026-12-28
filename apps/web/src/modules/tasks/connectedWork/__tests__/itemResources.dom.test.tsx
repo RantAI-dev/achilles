@@ -1,6 +1,6 @@
 import { expectAbsent } from '../../../../test/expectAbsent';
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { demoRuntime } from '../../../../api/demoRuntime';
 import { resetAllStores } from '../../../../store/resetRegistry';
@@ -8,6 +8,7 @@ import { useAchilles } from '../../../../store/AchillesContext';
 import { useCalendarUiStore } from '../../../../store/calendarUiStore';
 import type { TaskItem, TaskProject } from '../../../../types/achilles';
 import { ItemResources } from '../ItemResources';
+import { WorkItemInspector } from '../../workShell/WorkItemInspector';
 import { useWorkTeams } from '../../workTeams/useWorkTeams';
 import { Providers, type RecordedCall } from './harness';
 
@@ -295,9 +296,19 @@ describe('ItemResources', () => {
     );
     const grants = () => recorded.filter((call) => call.method === 'POST' && call.path.endsWith('/grants'));
 
-    const section = await screen.findByRole('region', { name: 'Linked resources' });
+    const linkedSection = await screen.findByRole('region', { name: 'Linked resources' });
+    const attachmentsSection = await screen.findByRole('region', { name: 'Attachments' });
     const video = new File(['fake-mp4-bytes'], 'walkthrough.mp4', { type: 'video/mp4' });
-    fireEvent.drop(section, {
+    // Dropping on Linked resources does not open the Upload dialog.
+    fireEvent.drop(linkedSection, {
+      dataTransfer: {
+        types: ['Files'],
+        files: [video],
+      },
+    });
+    expectAbsent(screen.queryByRole('dialog'));
+
+    fireEvent.drop(attachmentsSection, {
       dataTransfer: {
         types: ['Files'],
         files: [video],
@@ -316,7 +327,7 @@ describe('ItemResources', () => {
     expect(previewButton.textContent).toContain('MP4');
     expect(grants()).toHaveLength(0);
 
-    fireEvent.drop(section, {
+    fireEvent.drop(attachmentsSection, {
       dataTransfer: { types: ['Files'], files: [new File(['notes'], 'notes.txt', { type: 'text/plain' })] },
     });
     await screen.findByRole('dialog');
@@ -358,5 +369,80 @@ describe('ItemResources', () => {
     await waitFor(() => expect(latestApp!.currentUser.orgRole).toBe('guest'));
     expectAbsent(screen.queryByRole('button', { name: 'Attach' }));
     expectAbsent(screen.queryByRole('button', { name: /^Unlink / }));
+  }, 20000);
+
+  it('orders Attachments between Description and Acceptance criteria, splits files from docs, and moves focus from the top shortcut', async () => {
+    const user = userEvent.setup();
+    function InspectorHost() {
+      const app = useAchilles();
+      const teams = useWorkTeams();
+      latestApp = app;
+      const item = app.tasks.find((row) => row.id === Q4L_201);
+      return (
+        <WorkItemInspector
+          item={item}
+          itemId={Q4L_201}
+          onClose={() => {}}
+          teams={teams}
+          items={app.tasks}
+          projects={app.projects}
+          open={() => {}}
+          inContext={(task, key) => task.projectId === key.slice('project:'.length)}
+        />
+      );
+    }
+
+    render(
+      <Providers>
+        <InspectorHost />
+      </Providers>
+    );
+
+    const aside = await screen.findByRole('complementary');
+    const descriptionHeading = within(aside).getByRole('heading', { name: 'Description' });
+    const attachmentsSection = within(aside).getByRole('region', { name: 'Attachments' });
+    const acceptanceHeading = within(aside).getByRole('heading', { name: 'Acceptance criteria' });
+    const linkedSection = within(aside).getByRole('region', { name: 'Linked resources' });
+
+    // Section order: Description -> Attachments -> Acceptance criteria -> Linked resources.
+    expect(
+      Boolean(descriptionHeading.compareDocumentPosition(attachmentsSection) & Node.DOCUMENT_POSITION_FOLLOWING)
+    ).toBe(true);
+    expect(
+      Boolean(attachmentsSection.compareDocumentPosition(acceptanceHeading) & Node.DOCUMENT_POSITION_FOLLOWING)
+    ).toBe(true);
+    expect(
+      Boolean(acceptanceHeading.compareDocumentPosition(linkedSection) & Node.DOCUMENT_POSITION_FOLLOWING)
+    ).toBe(true);
+
+    // Empty state for someone who can attach.
+    expect(within(attachmentsSection).getByText('Drop files here, or use Attach')).toBeTruthy();
+
+    // Attach a Drive doc -> stays in Linked resources, NOT in Attachments.
+    await user.click(within(attachmentsSection).getByRole('button', { name: 'Attach' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'From Drive' }));
+    await user.click(await screen.findByRole('radio', { name: /Team Onboarding Guide/ }));
+    await user.click(screen.getByRole('button', { name: 'Attach file' }));
+    expect(await within(linkedSection).findByRole('button', { name: /^Team Onboarding Guide/ })).toBeTruthy();
+    expectAbsent(within(attachmentsSection).queryByText(/Team Onboarding Guide/));
+
+    // Upload a file -> appears in Attachments with count 1 on heading and top shortcut button.
+    await user.click(within(attachmentsSection).getByRole('button', { name: 'Attach' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Upload' }));
+    fireEvent.change(await screen.findByLabelText('Choose files to upload'), {
+      target: { files: [new File(['demo pdf'], 'brief.pdf', { type: 'application/pdf' })] },
+    });
+    expect(await within(attachmentsSection).findByRole('button', { name: 'Preview brief.pdf' }, { timeout: 10000 })).toBeTruthy();
+    expectAbsent(within(linkedSection).queryByText(/brief\.pdf/));
+
+    // Top shortcut button shows count and moves focus to the Attachments section.
+    const shortcut = within(aside).getByRole('button', { name: /Attachments\s*1/ });
+    let scrollBehavior: ScrollBehavior | undefined;
+    attachmentsSection.scrollIntoView = ((arg?: boolean | ScrollIntoViewOptions) => {
+      if (typeof arg === 'object' && arg) scrollBehavior = arg.behavior;
+    }) as typeof attachmentsSection.scrollIntoView;
+    await user.click(shortcut);
+    expect(document.activeElement).toBe(attachmentsSection);
+    expect(scrollBehavior === 'smooth' || scrollBehavior === 'auto').toBe(true);
   }, 20000);
 });

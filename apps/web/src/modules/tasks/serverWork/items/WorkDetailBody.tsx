@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { Button } from '../../../../components/ui/button';
 import { formatMutationError } from '../../../../api/errors';
@@ -7,7 +7,16 @@ import type { WorkProduct, WorkProject } from '../../../../api/clients/work/cont
 import type { TeamResponse } from '../../../../api/clients/teams';
 import { useAchilles } from '../../../../store/AchillesContext';
 import { useVersionAtOpen } from '../heldVersion';
+import {
+  AttachmentsShortcutButton,
+  scrollAndFocusSection,
+} from '../../attachments/AttachmentsShortcutButton';
 import { Section } from '../../taskDetailParts';
+import {
+  ServerItemAttachmentsSection,
+  ServerItemLinkedResourcesSection,
+  useOptionalServerItemResources,
+} from '../resources';
 import { useWorkApi, useIdempotencyKey, isGuestUser, isWorkConflict } from './api';
 import type { WorkRef } from './queries';
 import type { PersonOption } from './people';
@@ -35,6 +44,11 @@ export interface WorkDetailBodyProps {
   getRef: (id: string | null | undefined) => WorkRef | undefined;
   onOpen: (id: string) => void;
   renderResources?: (item: WorkItemDetail, people?: readonly PersonOption[]) => React.ReactNode;
+  renderDetailResources?: (
+    item: WorkItemDetail,
+    people: readonly PersonOption[],
+    children: React.ReactNode,
+  ) => React.ReactNode;
   hasMoreProjects: boolean;
   loadingMoreProjects: boolean;
   projectsLoadMoreError?: unknown;
@@ -59,7 +73,13 @@ function childDefaults(detail: WorkItemDetail) {
   };
 }
 
-export const WorkDetailBody: React.FC<WorkDetailBodyProps> = ({
+export const WorkDetailBody: React.FC<WorkDetailBodyProps> = (props) => {
+  const { renderDetailResources, detail, people } = props;
+  const inner = <WorkDetailBodyContent {...props} />;
+  return renderDetailResources ? <>{renderDetailResources(detail, people, inner)}</> : inner;
+};
+
+const WorkDetailBodyContent: React.FC<WorkDetailBodyProps> = ({
   detail,
   items,
   projects,
@@ -81,6 +101,8 @@ export const WorkDetailBody: React.FC<WorkDetailBodyProps> = ({
   const api = useWorkApi();
   const app = useAchilles();
   const keys = useIdempotencyKey();
+  const sharedResources = useOptionalServerItemResources();
+  const fallbackAttachmentsRef = useRef<HTMLElement>(null);
   const [moveOpen, setMoveOpen] = useState(false);
   const [moveError, setMoveError] = useState('');
   const [moveNotice, setMoveNotice] = useState('');
@@ -142,6 +164,13 @@ export const WorkDetailBody: React.FC<WorkDetailBodyProps> = ({
         <WorkType typeKey={detail.typeKey} />
         <WorkStatusBadge typeKey={detail.typeKey} category={detail.category} />
         {detail.parentId && <span className="text-xs text-fg-3">Child work</span>}
+        <AttachmentsShortcutButton
+          count={sharedResources?.state.attachmentCount ?? 0}
+          onClick={() => {
+            if (sharedResources) sharedResources.state.scrollToAttachments();
+            else scrollAndFocusSection(fallbackAttachmentsRef.current);
+          }}
+        />
       </div>
       {detail.isArchived && (
         <p className="cal-tone-orange mt-3 rounded-md bg-[var(--ce-bg)] px-3 py-2 text-xs text-[var(--ce-text)]">
@@ -159,6 +188,23 @@ export const WorkDetailBody: React.FC<WorkDetailBodyProps> = ({
         people={people}
         teams={teams}
         projects={projects}
+        attachments={
+          sharedResources ? (
+            <ServerItemAttachmentsSection state={sharedResources.state} />
+          ) : (
+            <section
+              ref={fallbackAttachmentsRef}
+              tabIndex={-1}
+              aria-label="Attachments"
+              className="mt-7 outline-none focus-visible:ring-2 focus-visible:ring-ring/40 rounded-md"
+            >
+              <div className="mb-2 flex h-6 items-center justify-between">
+                <h3 className="text-[13px] font-semibold text-foreground">Attachments</h3>
+              </div>
+              <p className="text-[13px] text-fg-3">No attachments.</p>
+            </section>
+          )
+        }
         side={
           <>
             <WorkStatusSection detail={detail} />
@@ -166,9 +212,20 @@ export const WorkDetailBody: React.FC<WorkDetailBodyProps> = ({
           </>
         }
       >
-        <Section title="Linked resources">
-          {renderResources ? renderResources(detail, people) : <p className="text-[13px] text-fg-3">No linked resources.</p>}
-        </Section>
+        {sharedResources ? (
+          <ServerItemLinkedResourcesSection
+            state={sharedResources.state}
+            extras={sharedResources.extras}
+          />
+        ) : (
+          <Section title="Linked resources">
+            {renderResources ? (
+              renderResources(detail, people)
+            ) : (
+              <p className="text-[13px] text-fg-3">No linked resources.</p>
+            )}
+          </Section>
+        )}
 
         <WorkProductLinks
           detail={detail}
@@ -266,6 +323,7 @@ export const WorkDetailBody: React.FC<WorkDetailBodyProps> = ({
         loadingMoreProducts={loadingMoreProducts}
         productsLoadMoreError={productsLoadMoreError}
         onLoadMoreProducts={onLoadMoreProducts}
+        onOpenWork={onOpen}
         onCreated={(child) => {
           setAnnouncement(`Child work ${child.key} created.`);
           onOpen(child.id);

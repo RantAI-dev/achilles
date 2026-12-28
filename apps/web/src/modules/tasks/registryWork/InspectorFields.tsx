@@ -50,6 +50,8 @@ export interface InspectorFieldsProps {
   productLinks: ProductLink[];
   reporter?: UserProfile;
   currentUserId?: string;
+  /** Shown directly under Description, above Acceptance criteria. */
+  attachments?: React.ReactNode;
   /** Shown after the properties. */
   workflow?: React.ReactNode;
   children?: React.ReactNode;
@@ -70,6 +72,7 @@ export const InspectorFields: React.FC<InspectorFieldsProps> = ({
   productLinks,
   reporter,
   currentUserId,
+  attachments,
   workflow,
   children,
 }) => {
@@ -182,6 +185,8 @@ export const InspectorFields: React.FC<InspectorFieldsProps> = ({
           }}
           onBusyChange={setDescriptionUploading}
         />
+
+        {attachments}
 
         <Section title="Acceptance criteria">
           <textarea

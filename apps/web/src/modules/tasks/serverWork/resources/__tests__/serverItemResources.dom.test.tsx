@@ -1,6 +1,6 @@
 import { expectAbsent } from '../../../../../test/expectAbsent';
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
@@ -24,8 +24,9 @@ import { useCalendarUiStore } from '../../../../../store/calendarUiStore';
 import { AchillesProvider, useAchilles } from '../../../../../store/AchillesContext';
 import { resetAllStores } from '../../../../../store/resetRegistry';
 import type { PersonOption } from '../../items/people';
+import { WorkDetailBody } from '../../items/WorkDetailBody';
 import { detailOf, T0 } from '../../items/__tests__/mockFixtures';
-import { ServerItemResources } from '..';
+import { ServerItemResources, ServerItemResourcesProvider } from '..';
 
 const ITEM_ID = '0193b2c4-6666-7666-8666-666666666662';
 const CONV_ID = '0193b2c4-4444-7444-8444-444444444401';
@@ -841,5 +842,166 @@ describe('Server Work item resources', () => {
     expect(alert.textContent).toContain('Carol Diaz');
     await user.click(screen.getByRole('button', { name: 'Dismiss sharing warning' }));
     expectAbsent(screen.queryByRole('alert'));
+  }, 20000);
+
+  it('orders Attachments between Description and Acceptance criteria, splits files from non-files on one query, moves focus from the top button, and handles drop on Attachments only', async () => {
+    const user = userEvent.setup();
+    const IMG_ID = '0193b2c4-aaaa-7aaa-8aaa-aaaaaaaaaa11';
+    const LOCKED_FILE_ID = '0193b2c4-aaaa-7aaa-8aaa-aaaaaaaaaa12';
+    const DOC_ID = '0193b2c4-aaaa-7aaa-8aaa-aaaaaaaaaa13';
+    const imgAsset = {
+      id: IMG_ID,
+      kind: 'file',
+      title: 'mockup.png',
+      owner: { id: ME.user.id, displayName: ME.user.displayName },
+      space: null,
+      spaceScope: 'my_drive',
+      isStarred: false,
+      aiExcluded: false,
+      trashedAt: null,
+      purgeAt: null,
+      createdAt: T0,
+      updatedAt: T0,
+      access: { canShare: true, canRename: true, canMove: true, canDuplicate: true, role: 'owner' },
+      fileSummary: { contentType: 'image/png', sizeBytes: 2048, currentVersionId: 'v-img', hasThumbnail: true },
+      currentVersion: { id: 'v-img', filename: 'mockup.png', contentType: 'image/png', sizeBytes: 2048, versionNumber: 1, hasThumbnail: true },
+    };
+    const rows = [
+      linkRow({
+        id: 'l-img',
+        linkId: 'l-img',
+        source: { sourceModule: 'workspace', resourceType: 'file', resourceId: IMG_ID, partType: null, partId: null, revisionId: null },
+        title: 'mockup.png',
+      }),
+      linkRow({
+        id: 'l-locked-file',
+        linkId: 'l-locked-file',
+        source: { sourceModule: 'workspace', resourceType: 'file', resourceId: LOCKED_FILE_ID, partType: null, partId: null, revisionId: null },
+        title: 'SecretBudget.xlsx',
+        hasOpenAccess: false,
+      }),
+      linkRow({
+        id: 'l-doc',
+        linkId: 'l-doc',
+        source: { sourceModule: 'workspace', resourceType: 'document', resourceId: DOC_ID, partType: null, partId: null, revisionId: null },
+        title: 'Product Spec',
+      }),
+      ORIGIN_CHAT,
+      RESTRICTED_ORIGIN,
+    ];
+
+    const routes: Record<string, Route> = {
+      [LIST_PATH]: () => ok({ data: rows, nextCursor: null }),
+      [`GET /v1/workspace/assets/${IMG_ID}`]: () => ok(imgAsset),
+      [`GET /v1/workspace/assets/${IMG_ID}/download?variant=thumbnail&disposition=inline`]: () =>
+        ok({
+          url: 'https://files.test/mockup-thumb.png',
+          expiresAt: '2099-01-01T00:00:00.000Z',
+          filename: 'mockup.png',
+          contentType: 'image/png',
+          sizeBytes: 512,
+        }),
+      [`GET /v1/work-items/${ITEM_ID}/comments?limit=50`]: () => ok({ data: [], nextCursor: null }),
+      [`GET /v1/work-items/${ITEM_ID}/history?limit=50`]: () => ok({ data: [], nextCursor: null }),
+    };
+
+    const scripted = scriptedRuntime(routes, {
+      migrated: ['tasks', 'contacts', 'chat', 'meetings', 'calendar', 'workspace', 'mail'],
+    });
+    scripted.runtime.setCapabilities(['tasks', 'contacts', 'chat', 'meetings', 'calendar', 'workspace', 'mail']);
+    const requests = instrument(scripted.runtime);
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const item = detailOf(ITEM_ID, 'WRK-2', { version: 3 });
+
+    const { container } = render(
+      <QueryClientProvider client={queryClient}>
+        <RuntimeProvider runtime={scripted.runtime}>
+          <AccessProvider
+            config={API_ONLY}
+            capabilities={['tasks', 'contacts', 'chat', 'meetings', 'calendar', 'workspace', 'mail']}
+            migrated={['tasks', 'contacts', 'chat', 'meetings', 'calendar', 'workspace', 'mail']}
+          >
+            <AchillesProvider dataSource={emptyDataSource(ME)}>
+              <TooltipProvider>
+                <WorkDetailBody
+                  detail={item}
+                  items={[]}
+                  projects={[]}
+                  products={[]}
+                  teams={[]}
+                  people={[]}
+                  getRef={() => undefined}
+                  onOpen={() => {}}
+                  renderDetailResources={(d, p, children) => (
+                    <ServerItemResourcesProvider item={d} people={p}>
+                      {children}
+                    </ServerItemResourcesProvider>
+                  )}
+                  hasMoreProjects={false}
+                  loadingMoreProjects={false}
+                  onLoadMoreProjects={() => {}}
+                  hasMoreProducts={false}
+                  loadingMoreProducts={false}
+                  onLoadMoreProducts={() => {}}
+                />
+              </TooltipProvider>
+            </AchillesProvider>
+          </AccessProvider>
+        </RuntimeProvider>
+      </QueryClientProvider>,
+    );
+
+    const attachmentsSection = await screen.findByRole('region', { name: 'Attachments' });
+    const linkedSection = screen.getByRole('region', { name: 'Linked resources' });
+    const descriptionHeading = screen.getByRole('heading', { name: 'Description' });
+    const acceptanceHeading = screen.getByRole('heading', { name: 'Acceptance criteria' });
+    const customFieldsHeading = screen.getByRole('heading', { name: 'Custom fields' });
+
+    // Order: Description -> Attachments -> Acceptance criteria -> Custom fields -> Linked resources.
+    expect(Boolean(descriptionHeading.compareDocumentPosition(attachmentsSection) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+    expect(Boolean(attachmentsSection.compareDocumentPosition(acceptanceHeading) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+    expect(Boolean(acceptanceHeading.compareDocumentPosition(customFieldsHeading) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+    expect(Boolean(customFieldsHeading.compareDocumentPosition(linkedSection) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+
+    // File + restricted file live in Attachments (count = 2); doc + origin + restricted source live in Linked resources.
+    expect(await within(attachmentsSection).findByRole('button', { name: 'Preview mockup.png' })).toBeTruthy();
+    expect(attachmentsSection.querySelector(`[data-drive-thumbnail="${IMG_ID}"]`)).toBeTruthy();
+    expect(within(attachmentsSection).getByText('Restricted file')).toBeTruthy();
+    expect(container.innerHTML).not.toContain('SecretBudget.xlsx');
+    expect(container.innerHTML).not.toContain(LOCKED_FILE_ID);
+    expectAbsent(within(attachmentsSection).queryByText('Product Spec'));
+    expectAbsent(within(attachmentsSection).queryByText('Product Team'));
+
+    expect(within(linkedSection).getByText('Product Spec')).toBeTruthy();
+    expect(within(linkedSection).getByText('Product Team')).toBeTruthy();
+    expect(within(linkedSection).getByText('Restricted source')).toBeTruthy();
+    expectAbsent(within(linkedSection).queryByText('mockup.png'));
+    expectAbsent(within(linkedSection).queryByText('Restricted file'));
+
+    // Both sections share ONE resource-links query.
+    expect(
+      requests.filter((r) => r.method === 'GET' && r.path.startsWith(`/v1/work-items/${ITEM_ID}/resource-links`)).length,
+    ).toBe(1);
+
+    // Top paperclip shortcut shows count 2 and moves focus to Attachments.
+    const shortcut = screen.getByRole('button', { name: /Attachments\s*2/ });
+    await user.click(shortcut);
+    expect(document.activeElement).toBe(attachmentsSection);
+
+    // Dropping on Linked resources does not open Upload; dropping on Attachments opens Upload with file names.
+    const dropped = [
+      new File(['a'], 'diagram.png', { type: 'image/png' }),
+      new File(['b'], 'notes.txt', { type: 'text/plain' }),
+    ];
+    fireEvent.drop(linkedSection, { dataTransfer: { types: ['Files'], files: dropped } });
+    expectAbsent(screen.queryByRole('dialog'));
+
+    fireEvent.drop(attachmentsSection, { dataTransfer: { types: ['Files'], files: dropped } });
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog.textContent).toContain('diagram.png');
+    expect(dialog.textContent).toContain('notes.txt');
+    expect(requests.some((r) => r.path === '/v1/workspace/uploads')).toBe(false);
   }, 20000);
 });

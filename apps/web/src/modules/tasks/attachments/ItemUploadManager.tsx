@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Upload } from 'lucide-react';
 import type { UploadSource } from '../../../api/clients/blobs';
-import { formatMutationError, isApiError } from '../../../api/errors';
 import { useFeatureTransport, useRuntime, useSessionEpoch } from '../../../api/RuntimeProvider';
 import { useWorkspaceQueryClient } from '../../../api/queries/workspaceKeys';
 import { Button } from '../../../components/ui/button';
@@ -14,6 +13,7 @@ import { useDriveUploads } from '../../workspace/uploads/driveUploadsHook';
 import { isSettled, type UploadItem } from '../../workspace/uploads/uploadQueueTypes';
 import {
   itemUploadSessionStore,
+  uploadFailureText,
   type LinkShareResult,
   type ShareWarningItem,
   type TrackedItemUpload,
@@ -32,18 +32,25 @@ const STEP_LABELS: Record<string, string> = {
   interrupted: 'Upload interrupted.',
 };
 
-function uploadErrorText(upload: UploadItem): string {
-  if (upload.message) return upload.message;
-  if (isApiError(upload.error, 'workspace_storage_limit_reached')) {
-    return 'Storage is full. Free space in Drive before uploading.';
-  }
-  if (isApiError(upload.error, 'payload_too_large')) {
-    return 'This file is too large to upload.';
-  }
-  if (isApiError(upload.error) && upload.error.status === 503) {
-    return 'Uploads are unavailable right now. Try again later.';
-  }
-  return formatMutationError(upload.error);
+function directLinkUploadStub(entry: TrackedItemUpload): UploadItem {
+  return {
+    id: entry.id,
+    name: entry.directFileName ?? 'Drive file',
+    sizeBytes: 0,
+    sentBytes: 0,
+    large: false,
+    status: 'done',
+    progress: 1,
+    step: null,
+    error: null,
+    message: null,
+    retryable: false,
+    noCancel: true,
+    cancelPending: false,
+    spaceId: null,
+    assetId: entry.assetId,
+    offersTrash: false,
+  };
 }
 
 export interface UseItemFileUploadsOptions {
@@ -112,7 +119,13 @@ export function useItemFileUploads({
     const byId = new Map(drive.uploads.map((u) => [u.id, u]));
     return snapshot.entries
       .filter((entry) => entry.itemId === itemId)
-      .map((entry) => ({ entry, upload: byId.get(entry.id) ?? null }))
+      .map((entry) => ({
+        entry,
+        upload:
+          entry.directFileName !== undefined
+            ? directLinkUploadStub(entry)
+            : (byId.get(entry.id) ?? null),
+      }))
       .filter((pair): pair is { entry: TrackedItemUpload; upload: UploadItem } => pair.upload !== null);
   }, [snapshot.entries, itemId, drive.uploads]);
 
@@ -330,12 +343,15 @@ export const ItemUploadProgressList: React.FC<ItemUploadProgressListProps> = ({
             const percent = Math.round(upload.progress * 100);
             const isLinkFailed = entry.linkPhase === 'link_failed';
             const isLinking = entry.linkPhase === 'linking';
+            const isDirectLink = entry.directFileName !== undefined;
             const statusText = isLinkFailed
-              ? `Uploaded to Drive, but linking failed: ${entry.linkError ?? 'Could not link file.'}`
+              ? isDirectLink
+                ? `Linking failed: ${entry.linkError ?? 'Could not link file.'}`
+                : `Uploaded to Drive, but linking failed: ${entry.linkError ?? 'Could not link file.'}`
               : isLinking
                 ? 'Linking to this work…'
                 : upload.status === 'failed'
-                  ? uploadErrorText(upload)
+                  ? uploadFailureText(upload)
                   : upload.status === 'cancelled'
                     ? 'Upload cancelled'
                     : upload.cancelPending
@@ -385,10 +401,10 @@ export const ItemUploadProgressList: React.FC<ItemUploadProgressListProps> = ({
                         variant="outline"
                         size="sm"
                         className="h-8 max-md:h-11"
-                        aria-label={`Link again ${upload.name}`}
+                        aria-label={isDirectLink ? `Retry linking ${upload.name}` : `Link again ${upload.name}`}
                         onClick={() => onRetryLink(upload.id)}
                       >
-                        Link again
+                        {isDirectLink ? 'Retry' : 'Link again'}
                       </Button>
                     )}
                     {settled && !isLinking && (

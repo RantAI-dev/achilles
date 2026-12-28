@@ -1,6 +1,7 @@
+import { formatMutationError, isApiError } from '../../../api/errors';
 import { registerStoreReset } from '../../../store/resetRegistry';
 import type { DriveUploadQueue } from '../../workspace/uploads/useDriveUploads';
-import { isSettled } from '../../workspace/uploads/uploadQueueTypes';
+import { isSettled, type UploadItem } from '../../workspace/uploads/uploadQueueTypes';
 
 export type LinkPhase = 'waiting' | 'linking' | 'linked' | 'link_failed';
 
@@ -8,6 +9,26 @@ export interface LinkShareResult {
   error: string | null;
   shareNotice?: string | null;
   shareWarning?: string | null;
+}
+
+export interface UploadFailureInfo {
+  itemId: string;
+  fileName: string;
+  reason: string;
+}
+
+export function uploadFailureText(upload: Pick<UploadItem, 'message' | 'error'>): string {
+  if (upload.message) return upload.message;
+  if (isApiError(upload.error, 'workspace_storage_limit_reached')) {
+    return 'Storage is full. Free space in Drive before uploading.';
+  }
+  if (isApiError(upload.error, 'payload_too_large')) {
+    return 'This file is too large to upload.';
+  }
+  if (isApiError(upload.error) && upload.error.status === 503) {
+    return 'Uploads are unavailable right now. Try again later.';
+  }
+  return formatMutationError(upload.error);
 }
 
 export interface TrackedItemUpload {
@@ -19,6 +40,8 @@ export interface TrackedItemUpload {
   shareNotice: string | null;
   shareWarning: string | null;
   assetId: string | null;
+  /** Set for direct Drive-file links tracked outside the Drive upload queue (e.g. Create work). */
+  directFileName?: string;
 }
 
 export interface ShareWarningItem {
@@ -28,6 +51,8 @@ export interface ShareWarningItem {
 
 interface InternalBinding extends TrackedItemUpload {
   linkFn: (assetId: string, share: boolean) => Promise<LinkShareResult>;
+  onFailure?: (info: UploadFailureInfo) => void;
+  failedNotified?: boolean;
 }
 
 interface AttachedDriveHandle {
@@ -75,7 +100,9 @@ class ItemUploadSessionStore {
 
   private emit() {
     this.snapshotCache = {
-      entries: [...this.bindings.values()].map(({ linkFn: _, ...view }) => view),
+      entries: [...this.bindings.values()].map(
+        ({ linkFn: _, onFailure: __, failedNotified: ___, ...view }) => view,
+      ),
       warningsByItem: new Map(
         [...this.warnings.entries()].map(([itemId, rows]) => [itemId, [...rows]]),
       ),
@@ -99,9 +126,14 @@ class ItemUploadSessionStore {
       const upload = uploadsById.get(binding.id);
       if (!upload) return false;
       if (!isSettled(upload.status)) return true;
+      // Keep the Drive session attached while any failed upload or failed link awaits Retry or
+      // Dismiss so opening the item later still shows the failed row.
+      if (upload.status === 'failed') return true;
       return (
         upload.status === 'done' &&
-        (binding.linkPhase === 'waiting' || binding.linkPhase === 'linking')
+        (binding.linkPhase === 'waiting' ||
+          binding.linkPhase === 'linking' ||
+          binding.linkPhase === 'link_failed')
       );
     });
     if (hasActive && !this.driveDetach) {
@@ -118,9 +150,24 @@ class ItemUploadSessionStore {
     const uploads = this.driveHandle.queue.getSnapshot();
     for (const upload of uploads) {
       const binding = this.bindings.get(upload.id);
-      if (!binding || binding.linkPhase !== 'waiting') continue;
+      if (!binding || binding.directFileName !== undefined) continue;
+      if (upload.status === 'failed') {
+        if (!binding.failedNotified) {
+          binding.failedNotified = true;
+          binding.onFailure?.({
+            itemId: binding.itemId,
+            fileName: upload.name,
+            reason: uploadFailureText(upload),
+          });
+        }
+        continue;
+      }
+      if (binding.failedNotified) {
+        binding.failedNotified = false;
+      }
+      if (binding.linkPhase !== 'waiting') continue;
       if (upload.status === 'done' && upload.assetId) {
-        void this.linkOne(upload.id, upload.assetId);
+        void this.linkOne(upload.id, upload.assetId, upload.name);
       }
     }
     this.updateHold();
@@ -132,6 +179,7 @@ class ItemUploadSessionStore {
     ids: readonly string[],
     share: boolean,
     linkFn: (assetId: string, share: boolean) => Promise<LinkShareResult>,
+    onFailure?: (info: UploadFailureInfo) => void,
   ) {
     if (ids.length === 0) return;
     this.ensureDriveSubscribed(handle);
@@ -146,6 +194,8 @@ class ItemUploadSessionStore {
         shareWarning: null,
         assetId: null,
         linkFn,
+        onFailure,
+        failedNotified: false,
       });
     }
     this.updateHold();
@@ -154,7 +204,37 @@ class ItemUploadSessionStore {
     this.onQueueChanged();
   }
 
-  private async linkOne(uploadId: string, assetId: string) {
+  /** Tracks and runs a direct Drive-file link so failures survive dialog close and offer Retry. */
+  registerDirectLink(
+    itemId: string,
+    options: {
+      assetId: string;
+      fileName: string;
+      share: boolean;
+      linkFn: (assetId: string, share: boolean) => Promise<LinkShareResult>;
+      onFailure?: (info: UploadFailureInfo) => void;
+    },
+  ): string {
+    const id = `direct:${itemId}:${options.assetId}:${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+    this.bindings.set(id, {
+      id,
+      itemId,
+      share: options.share,
+      linkPhase: 'waiting',
+      linkError: null,
+      shareNotice: null,
+      shareWarning: null,
+      assetId: options.assetId,
+      directFileName: options.fileName,
+      linkFn: options.linkFn,
+      onFailure: options.onFailure,
+    });
+    this.emit();
+    void this.linkOne(id, options.assetId, options.fileName);
+    return id;
+  }
+
+  private async linkOne(uploadId: string, assetId: string, fileName?: string) {
     const binding = this.bindings.get(uploadId);
     if (!binding || this.linkingIds.has(uploadId)) return;
     this.linkingIds.add(uploadId);
@@ -169,6 +249,16 @@ class ItemUploadSessionStore {
       if (result.error) {
         latest.linkPhase = 'link_failed';
         latest.linkError = result.error;
+        const resolvedName =
+          fileName ??
+          latest.directFileName ??
+          this.driveHandle?.queue.getSnapshot().find((u) => u.id === uploadId)?.name ??
+          'file';
+        latest.onFailure?.({
+          itemId: latest.itemId,
+          fileName: resolvedName,
+          reason: result.error,
+        });
       } else {
         latest.linkPhase = 'linked';
         latest.linkError = null;
@@ -188,7 +278,7 @@ class ItemUploadSessionStore {
   retryLink(uploadId: string) {
     const binding = this.bindings.get(uploadId);
     if (!binding?.assetId) return;
-    void this.linkOne(uploadId, binding.assetId);
+    void this.linkOne(uploadId, binding.assetId, binding.directFileName);
   }
 
   dismiss(uploadId: string) {

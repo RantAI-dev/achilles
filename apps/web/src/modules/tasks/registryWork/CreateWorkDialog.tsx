@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '../../../components/ui/button';
 import { Dialog, DialogContent } from '../../../components/ui/dialog';
 import { isTeamMember } from '../../../lib/permissions';
-import { WORKSPACE_TODAY_ISO } from '../../../lib/taskDates';
 import { nextWorkKey } from '../../../lib/workHierarchy';
 import { useAchilles } from '../../../store/AchillesContext';
 import { createUniqueId } from '../../../store/helpers';
@@ -13,27 +12,29 @@ import {
   type ChecklistRow,
 } from '../ChecklistEditor';
 import { CreateOptionalDetails } from '../CreateOptionalDetails';
+import { CreateWorkAttachmentsField } from '../attachments/CreateWorkAttachmentsField';
+import {
+  resolveCreateAttachmentPlan,
+  type DraftAttachment,
+} from '../attachments/draftAttachments';
+import { resolveWorkRecipients, type WorkPerson } from '../attachments/workPeople';
+import { useDemoCreateAttachments } from '../connectedWork/useDemoCreateAttachments';
 import { useGuestCollaboratorIds } from '../../chat/useGuestCollaboratorIds';
 import { canCreateInProjects } from '../connectedWork/itemRules';
 import { MAX_DESCRIPTION_LENGTH } from '../workDetail/WorkDescriptionField';
 import { isContentEditableElement } from '../workDetail/editableFocus';
 import { DescriptionCharNotice, WorkMarkdownEditor } from '../workDetail/WorkMarkdownEditor';
 import type { WorkSurface } from '../workSurface';
+import { blankDraft, type CreateWorkDefaults } from './blankDraft';
 import { inputClass, labelClass } from './formStyles';
-import type { CreateDraft, CustomWorkType } from './types';
+import type { CreateDraft } from './types';
 import { useDemoWorkNotifier } from './demoWorkNotify';
 import { useDemoWorkImages } from './useDemoWorkImages';
 import { useWorkPrefs } from './useWorkPrefs';
 import { customFieldValue, isBug, isContent, isProposal, typeOptions, typeInfo } from './workflow';
 import { parentCandidates, validateCreateDraft, draftToTempTask } from './workRules';
 
-export interface CreateWorkDefaults {
-  projectId?: string;
-  parentId?: string;
-  typeName?: string;
-  assigneeId?: string | null;
-  teamId?: string;
-}
+export type { CreateWorkDefaults } from './blankDraft';
 
 export interface CreateWorkDialogProps {
   open: boolean;
@@ -45,55 +46,6 @@ export interface CreateWorkDialogProps {
 
 const PRIORITIES: TaskPriority[] = ['low', 'medium', 'high', 'urgent'];
 const STATUSES: TaskStatus[] = ['todo', 'in_progress', 'in_review', 'done'];
-
-function blankDraft(
-  surface: WorkSurface,
-  defaults: CreateWorkDefaults,
-  actorId: string,
-  customTypes: CustomWorkType[],
-  allowed: { isGuest: boolean; userIds: ReadonlySet<string>; teamIds: ReadonlySet<string> },
-): CreateDraft {
-  const focus = surface.teams.focus;
-  const focusProject = focus?.startsWith('project:') ? focus.slice(8) : '';
-  const focusActive = surface.projects.some((p) => p.id === focusProject && p.status !== 'archived');
-  const typeNames = typeOptions(customTypes)
-    .filter((option) => !allowed.isGuest || option.name !== 'Request')
-    .map((option) => option.name);
-  const typeName =
-    defaults.typeName && typeNames.includes(defaults.typeName) ? defaults.typeName : 'Task';
-  const parent = defaults.parentId ? surface.items.find((item) => item.id === defaults.parentId) : undefined;
-  const teamId = defaults.teamId && allowed.teamIds.has(defaults.teamId) ? defaults.teamId : '';
-  const assigneeId =
-    defaults.assigneeId !== undefined
-      ? defaults.assigneeId && allowed.userIds.has(defaults.assigneeId)
-        ? defaults.assigneeId
-        : ''
-      : actorId;
-  return {
-    title: '',
-    typeName,
-    projectId: allowed.isGuest ? '' : defaults.projectId ?? (focusActive ? focusProject : ''),
-    parentId: parent && allowed.isGuest && parent.projectId ? '' : defaults.parentId ?? '',
-    teamId,
-    assigneeId,
-    priority: 'medium',
-    status: 'todo',
-    startDate: '',
-    dueDate: parent?.dueDate || WORKSPACE_TODAY_ISO,
-    notes: '',
-    acceptance: '',
-    labels: '',
-    publishDate: '',
-    channel: '',
-    environment: '',
-    severity: '',
-    stepsToReproduce: '',
-    account: '',
-    seats: '',
-    customValue: '',
-    repeat: '',
-  };
-}
 
 export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
   open,
@@ -118,6 +70,7 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
   );
   const { state: prefs } = useWorkPrefs();
   const demoImages = useDemoWorkImages();
+  const createAttachments = useDemoCreateAttachments();
   const notifier = useDemoWorkNotifier();
   const customTypes = prefs.customTypes;
   const visibleTypeOptions = useMemo(
@@ -138,6 +91,8 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
     blankDraft(surface, defaultsRef.current, currentUser.id, customTypes, allowed),
   );
   const [checklist, setChecklist] = useState<ChecklistRow[]>([]);
+  const [attachments, setAttachments] = useState<DraftAttachment[]>([]);
+  const [shareUploads, setShareUploads] = useState(true);
   const [descriptionUploading, setDescriptionUploading] = useState(false);
   const [editorSession, setEditorSession] = useState(0);
   const [error, setError] = useState('');
@@ -153,12 +108,16 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
     wasOpen.current = open;
     if (prevOpen && !open) {
       if (!createdRef.current) demoImages.cancelPending();
+      setAttachments([]);
+      setShareUploads(true);
       return;
     }
     if (!open || prevOpen) return;
     createdRef.current = false;
     setDraft(blankDraft(surface, defaultsRef.current, currentUser.id, customTypes, allowed));
     setChecklist([]);
+    setAttachments([]);
+    setShareUploads(true);
     setDescriptionUploading(false);
     setEditorSession((n) => n + 1);
     setError('');
@@ -204,6 +163,20 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
     }));
     setError('');
   };
+
+  const workPeople = useMemo<WorkPerson[]>(
+    () => visibleUsers.map((user) => ({ id: user.id, name: user.name, email: user.email })),
+    [visibleUsers],
+  );
+  const draftRecipients = useMemo(
+    () =>
+      resolveWorkRecipients(
+        { assigneeId: draft.assigneeId || null },
+        workPeople,
+        [currentUser.id],
+      ),
+    [draft.assigneeId, workPeople, currentUser.id],
+  );
 
   const submit = (event: React.FormEvent) => {
     event.preventDefault();
@@ -281,15 +254,28 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
     }
     demoImages.commitUsed(draft.notes);
     createdRef.current = true;
+    const stagedPlan = resolveCreateAttachmentPlan(
+      attachments,
+      shareUploads,
+      draftRecipients.length > 0,
+    );
+    setAttachments([]);
+    setShareUploads(true);
+    const createdSnapshot = {
+      ...draftToTempTask({ ...draft, title }, customTypes),
+      id,
+      key: expectedKey,
+      reporterId: currentUser.id,
+      teamId: draft.teamId && draft.teamId !== '__none__' ? draft.teamId : undefined,
+      projectId: draft.projectId || undefined,
+      assigneeId: draft.assigneeId || null,
+    };
     if (draft.assigneeId) {
-      notifier.notifyAssigned(
-        {
-          ...draftToTempTask({ ...draft, title }, customTypes),
-          id,
-          key: expectedKey,
-          reporterId: currentUser.id,
-        },
-        draft.assigneeId,
+      notifier.notifyAssigned(createdSnapshot, draft.assigneeId);
+    }
+    if (stagedPlan.length > 0) {
+      createAttachments.attachToCreatedWork(createdSnapshot, stagedPlan, (workId) =>
+        surface.open({ kind: 'item', id: workId }),
       );
     }
     onOpenChange(false);
@@ -518,6 +504,18 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
                 </span>
               )}
             </div>
+            {createAttachments.canAttach && (
+              <CreateWorkAttachmentsField
+                attachments={attachments}
+                onAttachmentsChange={setAttachments}
+                shareUploads={shareUploads}
+                onShareUploadsChange={setShareUploads}
+                recipients={draftRecipients}
+                currentUserId={currentUser.id}
+                isGuest={createAttachments.isGuest}
+                itemLabel={draft.title.trim() || 'new work'}
+              />
+            )}
             <label className={labelClass}>
               <span>Labels</span>
               <input value={draft.labels} onChange={(event) => set('labels', event.target.value)} placeholder="Comma separated, e.g. release, design" className={inputClass} />
