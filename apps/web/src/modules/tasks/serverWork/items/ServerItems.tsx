@@ -78,10 +78,11 @@ export interface ServerItemsProps {
   mine?: boolean;
   personalBucket?: TasksFilter;
   renderResources?: (item: WorkItemDetail, people?: readonly PersonOption[]) => React.ReactNode;
+  renderDetailResources?: (item: WorkItemDetail, people: readonly PersonOption[], children: React.ReactNode) => React.ReactNode;
 }
 
 function ServerItemsApi(props: ServerItemsProps) {
-  const { projectId, productId, teamId, itemId, mine = false, onOpen, renderResources } = props;
+  const { projectId, productId, teamId, itemId, mine = false, onOpen, renderResources, renderDetailResources } = props;
   const app = useAchilles();
   const directory = useDirectory();
   const teamsQuery = useTeams();
@@ -521,6 +522,7 @@ function ServerItemsApi(props: ServerItemsProps) {
           onOpen={(id) => onOpen(id)}
           onClose={() => onOpen(null)}
           renderResources={renderResources}
+          renderDetailResources={renderDetailResources}
           hasMoreProjects={Boolean(projectsQuery.hasNextPage)}
           loadingMoreProjects={projectsQuery.isFetchingNextPage}
           projectsLoadMoreError={projectsQuery.isFetchNextPageError ? projectsQuery.error : null}
@@ -553,6 +555,7 @@ function ServerItemsApi(props: ServerItemsProps) {
         loadingMoreProducts={productsQuery.isFetchingNextPage}
         productsLoadMoreError={productsQuery.isFetchNextPageError ? productsQuery.error : null}
         onLoadMoreProducts={() => void productsQuery.fetchNextPage()}
+        onOpenWork={(id) => onOpen(id)}
         onCreated={(detail) => {
           setLiveMessage(`Created ${detail.key}.`);
           onOpen(detail.id);

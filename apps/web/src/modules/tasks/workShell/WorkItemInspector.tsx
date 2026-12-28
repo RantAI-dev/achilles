@@ -3,7 +3,11 @@ import { Lock } from 'lucide-react';
 import { Button } from '../../../components/ui/button';
 import type { TaskItem } from '../../../types/achilles';
 import { PhoneTaskPage } from '../PhoneTaskPage';
-import { ItemResources } from '../connectedWork';
+import {
+  ItemAttachmentsSection,
+  ItemLinkedResourcesSection,
+  useDemoItemResources,
+} from '../connectedWork';
 import { ItemProductLinks } from '../productWork';
 import { WorkInspector } from '../registryWork';
 import type { ItemSurfaceProps, WorkSurface } from '../workSurface';
@@ -15,6 +19,25 @@ export interface WorkItemInspectorProps extends WorkSurface {
   phone?: boolean;
   backLabel?: string;
 }
+
+const ConnectedInspectorContent: React.FC<ItemSurfaceProps & { onClose: () => void }> = ({
+  onClose,
+  ...itemProps
+}) => {
+  const resources = useDemoItemResources(itemProps);
+  return (
+    <WorkInspector
+      {...itemProps}
+      onClose={onClose}
+      attachments={<ItemAttachmentsSection state={resources} />}
+      attachmentCount={resources.attachmentCount}
+      onOpenAttachments={resources.scrollToAttachments}
+    >
+      <ItemLinkedResourcesSection state={resources} />
+      <ItemProductLinks {...itemProps} />
+    </WorkInspector>
+  );
+};
 
 /** The real WorkInspector with ProductLinks and Connected resources, or a safe unavailable panel. */
 export const WorkItemInspector: React.FC<WorkItemInspectorProps> = ({
@@ -41,14 +64,7 @@ export const WorkItemInspector: React.FC<WorkItemInspectorProps> = ({
   );
 
   const content = item ? (
-    <WorkInspector
-      {...surface}
-      item={item}
-      onClose={onClose}
-    >
-      <ItemResources {...surface} item={item} />
-      <ItemProductLinks {...surface} item={item} />
-    </WorkInspector>
+    <ConnectedInspectorContent {...surface} item={item} onClose={onClose} />
   ) : (
     missing
   );

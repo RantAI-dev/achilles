@@ -13,6 +13,13 @@ import {
   type ChecklistRow,
 } from '../ChecklistEditor';
 import { CreateOptionalDetails } from '../CreateOptionalDetails';
+import { CreateWorkAttachmentsField } from '../attachments/CreateWorkAttachmentsField';
+import {
+  resolveCreateAttachmentPlan,
+  type DraftAttachment,
+} from '../attachments/draftAttachments';
+import { resolveWorkRecipients, type WorkPerson } from '../attachments/workPeople';
+import { useDemoCreateAttachments } from '../connectedWork/useDemoCreateAttachments';
 import { useGuestCollaboratorIds } from '../../chat/useGuestCollaboratorIds';
 import { MAX_DESCRIPTION_LENGTH } from '../workDetail/WorkDescriptionField';
 import { isContentEditableElement } from '../workDetail/editableFocus';
@@ -117,6 +124,7 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
   );
   const { state: prefs } = useWorkPrefs();
   const demoImages = useDemoWorkImages();
+  const createAttachments = useDemoCreateAttachments();
   const notifier = useDemoWorkNotifier();
   const customTypes = prefs.customTypes;
   const visibleTypeOptions = useMemo(
@@ -137,6 +145,8 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
     blankDraft(surface, defaultsRef.current, currentUser.id, customTypes, allowed),
   );
   const [checklist, setChecklist] = useState<ChecklistRow[]>([]);
+  const [attachments, setAttachments] = useState<DraftAttachment[]>([]);
+  const [shareUploads, setShareUploads] = useState(true);
   const [descriptionUploading, setDescriptionUploading] = useState(false);
   const [editorSession, setEditorSession] = useState(0);
   const [error, setError] = useState('');
@@ -148,6 +158,8 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
     wasOpen.current = open;
     if (prevOpen && !open) {
       if (!createdRef.current) demoImages.cancelPending();
+      setAttachments([]);
+      setShareUploads(true);
       createdRef.current = false;
       return;
     }
@@ -155,6 +167,8 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
     createdRef.current = false;
     setDraft(blankDraft(surface, defaultsRef.current, currentUser.id, customTypes, allowed));
     setChecklist([]);
+    setAttachments([]);
+    setShareUploads(true);
     setDescriptionUploading(false);
     setEditorSession((n) => n + 1);
     setError('');
@@ -200,6 +214,20 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
     }));
     setError('');
   };
+
+  const workPeople = useMemo<WorkPerson[]>(
+    () => visibleUsers.map((user) => ({ id: user.id, name: user.name, email: user.email })),
+    [visibleUsers],
+  );
+  const draftRecipients = useMemo(
+    () =>
+      resolveWorkRecipients(
+        { assigneeId: draft.assigneeId || null },
+        workPeople,
+        [currentUser.id],
+      ),
+    [draft.assigneeId, workPeople, currentUser.id],
+  );
 
   const submit = (event: React.FormEvent) => {
     event.preventDefault();
@@ -277,15 +305,28 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
     }
     demoImages.commitUsed(draft.notes);
     createdRef.current = true;
+    const stagedPlan = resolveCreateAttachmentPlan(
+      attachments,
+      shareUploads,
+      draftRecipients.length > 0,
+    );
+    setAttachments([]);
+    setShareUploads(true);
+    const createdSnapshot = {
+      ...draftToTempTask({ ...draft, title }, customTypes),
+      id,
+      key: expectedKey,
+      reporterId: currentUser.id,
+      teamId: draft.teamId && draft.teamId !== '__none__' ? draft.teamId : undefined,
+      projectId: draft.projectId || undefined,
+      assigneeId: draft.assigneeId || null,
+    };
     if (draft.assigneeId) {
-      notifier.notifyAssigned(
-        {
-          ...draftToTempTask({ ...draft, title }, customTypes),
-          id,
-          key: expectedKey,
-          reporterId: currentUser.id,
-        },
-        draft.assigneeId,
+      notifier.notifyAssigned(createdSnapshot, draft.assigneeId);
+    }
+    if (stagedPlan.length > 0) {
+      createAttachments.attachToCreatedWork(createdSnapshot, stagedPlan, (workId) =>
+        surface.open({ kind: 'item', id: workId }),
       );
     }
     onOpenChange(false);
@@ -506,6 +547,18 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
                 </span>
               )}
             </div>
+            {createAttachments.canAttach && (
+              <CreateWorkAttachmentsField
+                attachments={attachments}
+                onAttachmentsChange={setAttachments}
+                shareUploads={shareUploads}
+                onShareUploadsChange={setShareUploads}
+                recipients={draftRecipients}
+                currentUserId={currentUser.id}
+                isGuest={createAttachments.isGuest}
+                itemLabel={draft.title.trim() || 'new work'}
+              />
+            )}
             <label className={labelClass}>
               <span>Labels</span>
               <input value={draft.labels} onChange={(event) => set('labels', event.target.value)} placeholder="Comma separated, e.g. release, design" className={inputClass} />

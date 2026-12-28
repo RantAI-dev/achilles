@@ -1,10 +1,14 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Circle, CircleCheck, CircleDot } from 'lucide-react';
 import { Button } from '../../../components/ui/button';
 import { cn } from '../../../lib/cn';
 import { workChangeError, workParent } from '../../../lib/workHierarchy';
 import { useAchilles } from '../../../store/AchillesContext';
 import type { TaskItem, TaskStatus } from '../../../types/achilles';
+import {
+  AttachmentsShortcutButton,
+  scrollAndFocusSection,
+} from '../attachments/AttachmentsShortcutButton';
 import type { ItemSurfaceProps } from '../workSurface';
 import { GrowingText, Section } from '../taskDetailParts';
 import { detailGridClass, detailRestClass } from '../workDetail/detailStyles';
@@ -29,12 +33,29 @@ import { canEditTask, ensureItemIncluded, isTaskArchived, parentCycleError, pare
 import { useWorkPrefs } from './useWorkPrefs';
 
 export type WorkInspectorProps = ItemSurfaceProps & {
+  /** Shown directly under Description, above Acceptance criteria. */
+  attachments?: React.ReactNode;
+  attachmentCount?: number;
+  onOpenAttachments?: () => void;
   children?: React.ReactNode;
   onClose: () => void;
 };
 
 export const WorkInspector: React.FC<WorkInspectorProps> = (props) => {
-  const { item, projects, items, teams: workTeams, inContext, open, onClose, children } = props;
+  const {
+    item,
+    projects,
+    items,
+    teams: workTeams,
+    inContext,
+    open,
+    onClose,
+    attachments,
+    attachmentCount = 0,
+    onOpenAttachments,
+    children,
+  } = props;
+  const fallbackAttachmentsRef = useRef<HTMLElement>(null);
   const app = useAchilles();
   const notifier = useDemoWorkNotifier();
   const { state: prefs } = useWorkPrefs();
@@ -285,6 +306,13 @@ export const WorkInspector: React.FC<WorkInspectorProps> = (props) => {
           {isChild ? ' · Child' : ''}
         </span>
         <WorkStatusBadge item={item} customTypes={customTypes} />
+        <AttachmentsShortcutButton
+          count={attachmentCount}
+          onClick={() => {
+            if (onOpenAttachments) onOpenAttachments();
+            else scrollAndFocusSection(fallbackAttachmentsRef.current);
+          }}
+        />
       </div>
       {parent && (
         <button
@@ -334,6 +362,21 @@ export const WorkInspector: React.FC<WorkInspectorProps> = (props) => {
           productLinks={productLinks}
           reporter={reporter}
           currentUserId={app.currentUser.id}
+          attachments={
+            attachments ?? (
+              <section
+                ref={fallbackAttachmentsRef}
+                tabIndex={-1}
+                aria-label="Attachments"
+                className="mt-7 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+              >
+                <div className="mb-2 flex h-6 items-center justify-between">
+                  <h3 className="text-[13px] font-semibold text-foreground">Attachments</h3>
+                </div>
+                <p className="text-[13px] text-fg-3">No attachments.</p>
+              </section>
+            )
+          }
           workflow={workflow}
         >
           {children}

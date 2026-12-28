@@ -15,9 +15,16 @@ import type { TeamResponse } from '../../../../api/clients/teams';
 import { useAchilles } from '../../../../store/AchillesContext';
 import { inputClass, labelClass } from '../../registryWork/formStyles';
 import { CreateOptionalDetails } from '../../CreateOptionalDetails';
+import { CreateWorkAttachmentsField } from '../../attachments/CreateWorkAttachmentsField';
+import {
+  resolveCreateAttachmentPlan,
+  type DraftAttachment,
+} from '../../attachments/draftAttachments';
+import { resolveWorkRecipients, type WorkPerson } from '../../attachments/workPeople';
 import { MAX_DESCRIPTION_LENGTH } from '../../workDetail/WorkDescriptionField';
 import { isContentEditableElement } from '../../workDetail/editableFocus';
 import { DescriptionCharNotice, WorkMarkdownEditor } from '../../workDetail/WorkMarkdownEditor';
+import { useServerCreateAttachments } from '../resources/useServerCreateAttachments';
 import { useWorkApi, useIdempotencyKey } from './api';
 import { BUILTIN_TYPE_KEYS, typeLabel } from './labels';
 import type { PersonOption } from './people';
@@ -50,6 +57,7 @@ export interface CreateWorkDialogProps {
   loadingMoreProducts: boolean;
   productsLoadMoreError?: unknown;
   onLoadMoreProducts: () => void;
+  onOpenWork?: (id: string) => void;
   onCreated: (detail: WorkItemDetail) => void;
 }
 
@@ -71,15 +79,19 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
   loadingMoreProducts,
   productsLoadMoreError,
   onLoadMoreProducts,
+  onOpenWork,
   onCreated,
 }) => {
   const api = useWorkApi();
   const app = useAchilles();
   const keys = useIdempotencyKey();
   const createImages = useServerCreateImages();
+  const createAttachments = useServerCreateAttachments();
   const [draft, setDraft] = useState<CreateWorkDraft>(() =>
     initialCreateDraft(context, defaults, app.currentUser.id),
   );
+  const [attachments, setAttachments] = useState<DraftAttachment[]>([]);
+  const [shareUploads, setShareUploads] = useState(true);
   const [descriptionUploading, setDescriptionUploading] = useState(false);
   const [editorSession, setEditorSession] = useState(0);
   const [error, setError] = useState('');
@@ -96,12 +108,16 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
     wasOpenRef.current = open;
     if (prevOpen && !open) {
       if (!createdRef.current) createImages.cancelAll();
+      setAttachments([]);
+      setShareUploads(true);
       createdRef.current = false;
       return;
     }
     if (!open) return;
     createdRef.current = false;
     setDraft(initialCreateDraft(context, defaults, app.currentUser.id));
+    setAttachments([]);
+    setShareUploads(true);
     setDescriptionUploading(false);
     setEditorSession((n) => n + 1);
     setError('');
@@ -166,6 +182,23 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
     setError('');
   };
 
+  const workPeople = useMemo<WorkPerson[]>(
+    () =>
+      people.length > 0
+        ? people.map((person) => ({ id: person.id, name: person.name, email: person.email }))
+        : app.users.map((user) => ({ id: user.id, name: user.name, email: user.email })),
+    [people, app.users],
+  );
+  const draftRecipients = useMemo(
+    () =>
+      resolveWorkRecipients(
+        { assigneeId: draft.assigneeId || null },
+        workPeople,
+        [app.currentUser.id],
+      ),
+    [draft.assigneeId, workPeople, app.currentUser.id],
+  );
+
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
     if (createMutation.isPending) return;
@@ -179,6 +212,11 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
       setError(built.error);
       return;
     }
+    const stagedPlan = resolveCreateAttachmentPlan(
+      attachments,
+      shareUploads,
+      draftRecipients.length > 0,
+    );
     setError('');
     try {
       const key = keys.keyFor(built.body);
@@ -186,8 +224,13 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
       keys.reset();
       createImages.onCreateSuccess(usedBlobIds);
       createdRef.current = true;
+      setAttachments([]);
+      setShareUploads(true);
       await api.putDetail(created);
       await api.invalidate();
+      if (stagedPlan.length > 0) {
+        createAttachments.attachToCreatedWork(created, stagedPlan, people, onOpenWork);
+      }
       onOpenChange(false);
       onCreated(created);
     } catch (caught) {
@@ -450,6 +493,19 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
                 </span>
               )}
             </div>
+            {createAttachments.canAttach && (
+              <CreateWorkAttachmentsField
+                attachments={attachments}
+                onAttachmentsChange={setAttachments}
+                shareUploads={shareUploads}
+                onShareUploadsChange={setShareUploads}
+                recipients={draftRecipients}
+                currentUserId={app.currentUser.id}
+                isGuest={createAttachments.isGuest}
+                itemLabel={draft.title.trim() || 'new work'}
+                disabled={createMutation.isPending}
+              />
+            )}
             <CreateOptionalDetails
               open={open}
               acceptance={draft.acceptance}

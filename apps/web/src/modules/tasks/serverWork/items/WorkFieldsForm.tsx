@@ -109,6 +109,8 @@ export interface WorkFieldsFormProps {
   people: readonly PersonOption[];
   teams: readonly TeamResponse[];
   projects: readonly WorkProject[];
+  /** Shown directly under Description, above Acceptance criteria. */
+  attachments?: React.ReactNode;
   /** Blocks under the properties, such as the status. */
   side?: React.ReactNode;
   /** Everything after the fields. */
@@ -120,6 +122,7 @@ export const WorkFieldsForm: React.FC<WorkFieldsFormProps> = ({
   people,
   teams,
   projects,
+  attachments,
   side,
   children,
 }) => {
@@ -308,6 +311,8 @@ export const WorkFieldsForm: React.FC<WorkFieldsFormProps> = ({
             }}
             onBusyChange={setDescriptionUploading}
           />
+
+          {attachments}
 
           <Section title="Acceptance criteria">
             <textarea
