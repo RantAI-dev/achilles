@@ -438,9 +438,11 @@ describe('ItemResources', () => {
     // Top shortcut button shows count and moves focus to the Attachments section.
     const shortcut = within(aside).getByRole('button', { name: /Attachments\s*1/ });
     let scrollBehavior: ScrollBehavior | undefined;
-    attachmentsSection.scrollIntoView = ((arg?: boolean | ScrollIntoViewOptions) => {
-      if (typeof arg === 'object' && arg) scrollBehavior = arg.behavior;
-    }) as typeof attachmentsSection.scrollIntoView;
+    const panel = attachmentsSection.parentElement!;
+    panel.style.overflowY = 'auto';
+    panel.scrollTo = ((arg?: ScrollToOptions | number) => {
+      if (typeof arg === 'object') scrollBehavior = arg.behavior;
+    }) as typeof panel.scrollTo;
     await user.click(shortcut);
     expect(document.activeElement).toBe(attachmentsSection);
     expect(scrollBehavior === 'smooth' || scrollBehavior === 'auto').toBe(true);
