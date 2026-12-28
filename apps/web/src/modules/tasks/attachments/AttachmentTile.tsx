@@ -72,7 +72,7 @@ export const AttachmentTile: React.FC<AttachmentTileProps> = ({
   );
 
   return (
-    <li className="flex min-w-0 flex-col overflow-hidden rounded-md border border-border bg-background transition-colors hover:border-border/80">
+    <li className="relative flex min-w-0 flex-col overflow-hidden rounded-md border border-border bg-background">
       <button
         type="button"
         onClick={() => onPreview(asset)}
@@ -109,21 +109,18 @@ export const AttachmentTile: React.FC<AttachmentTileProps> = ({
         </div>
       </button>
       {canUnlink && onUnlink && (
-        <div className="flex items-center justify-end border-t border-border/50 px-1.5 py-1">
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            aria-label={`Unlink ${filename}`}
-            title="Unlink file (does not delete the file from Drive)"
-            disabled={unlinking}
-            onClick={onUnlink}
-            className="h-8 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground max-md:h-11"
-          >
-            <Unlink className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Unlink</span>
-          </Button>
-        </div>
+        <Button
+          type="button"
+          variant="outline"
+          size="icon"
+          aria-label={`Unlink ${filename}`}
+          title="Unlink file (does not delete the file from Drive)"
+          disabled={unlinking}
+          onClick={onUnlink}
+          className="absolute right-1.5 top-1.5 h-8 w-8 bg-background text-muted-foreground hover:text-foreground max-md:h-11 max-md:w-11"
+        >
+          <Unlink className="h-3.5 w-3.5" aria-hidden="true" />
+        </Button>
       )}
     </li>
   );
@@ -138,6 +135,19 @@ export const LockedAttachmentTile: React.FC = () => (
     <div className="min-w-0 space-y-0.5 px-2.5 py-2">
       <p className="truncate text-xs font-medium text-foreground">Restricted file</p>
       <p className="text-[11px] text-fg-3">You don&apos;t have access to open this file.</p>
+    </div>
+  </li>
+);
+
+/** Tile for a file the viewer may open whose details failed to load; not an access problem. */
+export const UnavailableAttachmentTile: React.FC<{ title?: string | null }> = ({ title }) => (
+  <li className="flex min-w-0 flex-col overflow-hidden rounded-md border border-border bg-background">
+    <div className="flex h-20 w-full shrink-0 items-center justify-center border-b border-border/60 bg-muted/40">
+      <File className="h-7 w-7 text-muted-foreground/70" aria-hidden="true" />
+    </div>
+    <div className="min-w-0 space-y-0.5 px-2.5 py-2">
+      <p className="truncate text-xs font-medium text-foreground">{title || 'File'}</p>
+      <p className="text-[11px] text-fg-3">Could not load this file. Reopen the work to try again.</p>
     </div>
   </li>
 );

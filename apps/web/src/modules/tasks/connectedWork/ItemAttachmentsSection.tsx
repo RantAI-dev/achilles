@@ -6,6 +6,7 @@ import {
   AttachmentTile,
   LoadingAttachmentTile,
   LockedAttachmentTile,
+  UnavailableAttachmentTile,
 } from '../attachments/AttachmentTile';
 import { hasDroppedFiles, ItemAttachmentModals } from '../attachments/ItemAttachmentModals';
 import { ItemUploadProgressList } from '../attachments/ItemUploadManager';
@@ -122,7 +123,7 @@ export const ItemAttachmentsSection: React.FC<ItemAttachmentsSectionProps> = ({ 
               return <LoadingAttachmentTile key={link.id} />;
             }
             if (!asset) {
-              return <LockedAttachmentTile key={link.id} />;
+              return <UnavailableAttachmentTile key={link.id} />;
             }
             return (
               <AttachmentTile

@@ -8,6 +8,7 @@ import {
   AttachmentTile,
   LoadingAttachmentTile,
   LockedAttachmentTile,
+  UnavailableAttachmentTile,
 } from '../../attachments/AttachmentTile';
 import { hasDroppedFiles, ItemAttachmentModals } from '../../attachments/ItemAttachmentModals';
 import { ItemUploadProgressList } from '../../attachments/ItemUploadManager';
@@ -185,8 +186,9 @@ export const ServerItemAttachmentsSection: React.FC<ServerItemAttachmentsSection
               );
             }
             return (
-              <LockedAttachmentTile
+              <UnavailableAttachmentTile
                 key={row.id ?? row.linkId ?? `unavailable-file-${index}`}
+                title={row.title}
               />
             );
           })}

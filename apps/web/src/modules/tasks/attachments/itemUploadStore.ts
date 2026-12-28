@@ -340,7 +340,8 @@ class ItemUploadSessionStore {
     const slot = this.itemQueues.get(itemId);
     if (!slot) {
       this.itemQueues.set(itemId, { chain: Promise.resolve(), version });
-    } else {
+    } else if (version > slot.version) {
+      // A read that started before the last link can arrive after it; versions never go back.
       slot.version = version;
     }
   }
