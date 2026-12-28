@@ -13,7 +13,7 @@ import { clearPendingWorkItem, usePendingWorkItem, writeWorkNav } from '../workS
 import { ServerContexts } from './contexts';
 import { TeamView } from './contexts/TeamView';
 import { ServerDelivery } from './delivery';
-import { ServerItemResources } from './resources';
+import { ServerItemResourcesProvider } from './resources';
 import { ServerItems } from './items';
 import { formatDateOnly } from './items/labels';
 import { serverLocation, useServerNavigation, useWorkQueryClient } from './navigation';
@@ -90,11 +90,22 @@ function WorkRoutes() {
     open({ kind: 'item', id: pendingItem.id });
   }, [pendingItem, open]);
 
-  const items = <ServerItems renderResources={(item, people) => <>
-    <ServerItemResources item={item} people={people} />
-    <CalendarSource kind="item" id={item.id} />
-    {access.route('calendar') === 'api' && <ServerScheduleTime item={item} />}
-  </>} itemId={itemId ?? undefined}
+  const items = <ServerItems
+    renderDetailResources={(item, people, children) => (
+      <ServerItemResourcesProvider
+        item={item}
+        people={people}
+        extras={
+          <>
+            <CalendarSource kind="item" id={item.id} />
+            {access.route('calendar') === 'api' && <ServerScheduleTime item={item} />}
+          </>
+        }
+      >
+        {children}
+      </ServerItemResourcesProvider>
+    )}
+    itemId={itemId ?? undefined}
     projectId={view.kind === 'project' ? view.id : projectId}
     productId={view.kind === 'product' ? view.id : view.kind === 'project' ? undefined : productId}
     openOnly={teamPage?.kind === 'team' && teamPage.openOnly}

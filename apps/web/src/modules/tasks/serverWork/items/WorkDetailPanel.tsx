@@ -23,6 +23,11 @@ export interface WorkDetailPanelProps {
   onOpen: (id: string) => void;
   onClose: () => void;
   renderResources?: (item: WorkItemDetail, people?: readonly PersonOption[]) => React.ReactNode;
+  renderDetailResources?: (
+    item: WorkItemDetail,
+    people: readonly PersonOption[],
+    children: React.ReactNode,
+  ) => React.ReactNode;
   hasMoreProjects: boolean;
   loadingMoreProjects: boolean;
   projectsLoadMoreError?: unknown;
@@ -43,6 +48,7 @@ export const WorkDetailPanel: React.FC<WorkDetailPanelProps> = ({
   onOpen,
   onClose,
   renderResources,
+  renderDetailResources,
   hasMoreProjects,
   loadingMoreProjects,
   projectsLoadMoreError,
@@ -162,6 +168,7 @@ export const WorkDetailPanel: React.FC<WorkDetailPanelProps> = ({
             getRef={getRef}
             onOpen={onOpen}
             renderResources={renderResources}
+            renderDetailResources={renderDetailResources}
             hasMoreProjects={hasMoreProjects}
             loadingMoreProjects={loadingMoreProjects}
             projectsLoadMoreError={projectsLoadMoreError}
