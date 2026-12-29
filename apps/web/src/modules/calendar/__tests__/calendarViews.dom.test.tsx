@@ -412,14 +412,16 @@ describe('CalendarModule views and transport wiring', () => {
     await user.click(await screen.findByRole('button', { name: /New Event/i }));
     await user.type(await screen.findByLabelText('Title'), 'Design Sync');
 
+    await user.click(screen.getByRole('button', { name: 'Add room' }));
+
     await user.click(screen.getByRole('button', { name: /Boardroom/i }));
     expect((await screen.findAllByText(/10:00–11:00 · Booked by Grace Hopper/))).toHaveLength(2);
 
     const saveBtn = screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement;
     expect(saveBtn.disabled).toBe(true);
 
-    await user.click(screen.getByRole('button', { name: /Grace Hopper/i }));
-    await user.click(screen.getByRole('button', { name: /Hidden User/i }));
+    await user.type(screen.getByRole('combobox', { name: 'Add guests' }), 'Grace{Enter}');
+    await user.type(screen.getByRole('combobox', { name: 'Add guests' }), 'Hidden{Enter}');
     expect(await screen.findByText(/Grace Hopper is busy/)).toBeTruthy();
     expect(await screen.findByText(/Hidden User: availability hidden/)).toBeTruthy();
   });
@@ -462,13 +464,14 @@ describe('CalendarModule views and transport wiring', () => {
     await pinUtcAfterProviderInit();
     await user.click(await screen.findByRole('button', { name: /New Event/i }));
     await user.type(await screen.findByLabelText('Title'), 'Q4 Review');
+    await user.click(screen.getByRole('button', { name: 'Add room' }));
     await user.click(screen.getByRole('button', { name: /Boardroom/i }));
 
     await user.click(screen.getByRole('button', { name: 'Save' }));
     expect((await screen.findAllByText(/10:00–11:00 · Booked by Grace Hopper/))).toHaveLength(2);
 
-    // Switch to None room and test 409 conflict & 400 invalid_request
-    await user.click(screen.getByRole('button', { name: /None \(No physical room\)/i }));
+    // Switch to no room and test 409 conflict & 400 invalid_request
+    await user.click(screen.getByRole('button', { name: 'Remove room' }));
     mode = '409_archived';
     await user.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findByText('This event was cancelled or its room was archived.')).toBeTruthy();
@@ -488,6 +491,7 @@ describe('CalendarModule views and transport wiring', () => {
     const user = userEvent.setup();
     await user.click(await screen.findByRole('button', { name: /New Event/i }));
     await user.type(await screen.findByLabelText('Title'), 'Sync');
+    await user.click(screen.getByRole('button', { name: 'Add room' }));
     await user.click(screen.getByRole('button', { name: /Boardroom/i }));
 
     expect(await screen.findByText('Could not check room availability.')).toBeTruthy();

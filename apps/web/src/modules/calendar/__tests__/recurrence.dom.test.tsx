@@ -254,6 +254,7 @@ describe('recurring events in the Calendar form and views', () => {
     await user.type(await screen.findByLabelText('Title'), 'Design review');
     await user.click(screen.getByRole('combobox', { name: 'Repeat' }));
     await user.click(await screen.findByRole('option', { name: 'Weekly' }));
+    await user.click(screen.getByRole('button', { name: 'Add room' }));
     await user.click(screen.getByRole('button', { name: /Boardroom/i }));
     await user.click(screen.getByRole('combobox', { name: 'Repeat ends' }));
     await user.click(await screen.findByRole('option', { name: 'Never' }));
@@ -728,6 +729,7 @@ describe('recurring events in the Calendar form and views', () => {
     await user.click(screen.getByRole('combobox', { name: 'Repeat' }));
     await user.click(await screen.findByRole('option', { name: 'Weekly' }));
     await user.click(screen.getByRole('button', { name: 'Thu' }));
+    await user.click(screen.getByRole('button', { name: 'Add room' }));
     await user.click(screen.getByRole('button', { name: /Boardroom/i }));
 
     expect((await screen.findByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true);

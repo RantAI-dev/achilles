@@ -48,7 +48,7 @@ describe('busy popover', () => {
     const { user, pop } = await open();
     await user.click(within(pop).getByRole('button', { name: /Meet after this/ }));
     const form = await screen.findByRole('dialog', { name: /New event/i });
-    expect(form.textContent).toContain('Attendees (2)');
+    expect(within(form).getByRole('button', { name: 'Remove Grace Hopper' })).toBeTruthy();
     expect(within(form).getByLabelText('Start time').textContent).toContain('09:30');
   });
 

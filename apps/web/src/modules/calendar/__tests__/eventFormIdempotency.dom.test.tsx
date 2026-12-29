@@ -247,6 +247,7 @@ describe('EventFormModal create idempotency', () => {
     await user.type(input, 'Room retry sync');
 
     holdNextAvailability();
+    await user.click(screen.getByRole('button', { name: 'Add room' }));
     await user.click(screen.getByRole('button', { name: /Boardroom/i }));
 
     (failure === 'a 503' ? failNextPostWith503 : loseNextReply)();
