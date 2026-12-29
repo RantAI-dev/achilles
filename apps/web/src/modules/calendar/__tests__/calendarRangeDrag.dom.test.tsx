@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-libra
 import userEvent from '@testing-library/user-event';
 import { expectAbsent } from '../../../test/expectAbsent';
 import { eventRow } from './calendarFocus.harness';
-import { installLayoutStubs, mountView, restoreLayoutStubs, teamBusyHandlers } from './calendarFullDay.harness';
+import { installLayoutStubs, mountView, restoreLayoutStubs, scroller, stubRect, teamBusyHandlers } from './calendarFullDay.harness';
 import { openAllHours } from './openAllHours';
 
 beforeEach(() => {
@@ -53,6 +53,18 @@ describe('drag a range', () => {
       startLocal: '2026-12-15T11:00:00',
       durationMinutes: 150,
     }));
+  });
+
+  it('keeps the dragged range when the release leaves a click on the pressed slot', async () => {
+    await mountView('day', '2026-12-15', { handlers: teamBusyHandlers([]) });
+    const press = await dragFrom(11.05, [12.4]);
+    // The browser sends the click before React renders the form the release opens.
+    act(() => {
+      window.dispatchEvent(new PointerEvent('pointerup', { clientY: yOf(12.4), bubbles: true }));
+      fireEvent.click(press);
+    });
+    await screen.findByRole('dialog', { name: 'New event' });
+    expect(draftText()).toContain('11:00–12:30');
   });
 
   it('drags upward and keeps a quarter-hour end in the form', async () => {
@@ -105,5 +117,46 @@ describe('drag a range', () => {
     await pointer('pointermove', 12);
     expectAbsent(document.querySelector('[data-quick-draft]'));
     await pointer('pointerup', 12);
+  });
+});
+
+describe('drag near an edge', () => {
+  const frames = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 80)));
+  const at = (type: string, y: number) => act(() => void window.dispatchEvent(new PointerEvent(type, { clientY: y, bubbles: true })));
+  /** The grid scrolled to 300 px, with the press 20 px from its sticky header or from its bottom. */
+  async function pressNearEdges(hour: number, edge: 'top' | 'bottom') {
+    await mountView('day', '2026-12-15', { handlers: teamBusyHandlers([]) });
+    const grid = scroller('day');
+    const y = yOf(hour);
+    const top = edge === 'top' ? y - 70 : y - 400;
+    stubRect(grid, top, edge === 'top' ? y + 400 : y + 20);
+    const header = grid.querySelector<HTMLElement>('[data-sticky-header]');
+    if (header) stubRect(header, top, edge === 'top' ? y - 20 : top + 50);
+    grid.scrollTop = 300;
+    fireEvent.pointerDown(slot(`${String(Math.floor(hour)).padStart(2, '0')}:00`), { button: 0, pointerType: 'mouse', clientY: y });
+    return { grid, y };
+  }
+
+  it('does not scroll up while the drag goes down from a press under the header', async () => {
+    const { grid, y } = await pressNearEdges(9.1, 'top');
+    await at('pointermove', y + 6);
+    await frames();
+    expect(grid.scrollTop).toBe(300);
+    expect(draftText()).toContain('09:00–09:15');
+    await at('pointermove', y - 30);
+    await frames();
+    expect(grid.scrollTop).toBeLessThan(300);
+    await at('pointerup', y - 30);
+  });
+
+  it('does not scroll down while the drag goes up from a press near the bottom', async () => {
+    const { grid, y } = await pressNearEdges(9.1, 'bottom');
+    await at('pointermove', y - 12);
+    await frames();
+    expect(grid.scrollTop).toBe(300);
+    await at('pointermove', y + 30);
+    await frames();
+    expect(grid.scrollTop).toBeGreaterThan(300);
+    await at('pointerup', y + 30);
   });
 });

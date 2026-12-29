@@ -77,14 +77,17 @@ export function useRangeDrag(scale: HourScale) {
   };
 
   // While the pointer sits near an edge of the scroll area, keep scrolling and keep the range on it.
+  // Only toward the edge the drag is heading for: a press just under the header that moves down
+  // must not scroll the grid up.
   const edgeScroll = (d: Drag) => {
     const scroller = d.column.closest<HTMLElement>('[data-calendar-scroll]');
     if (scroller) {
       const box = scroller.getBoundingClientRect();
       const top = scroller.querySelector('[data-sticky-header]')?.getBoundingClientRect().bottom ?? box.top;
+      const speed = (depth: number) => Math.ceil(Math.min(1, depth / EDGE_PX) * MAX_SCROLL_PX);
       const step =
-        d.lastY < top + EDGE_PX ? -Math.ceil(((top + EDGE_PX - d.lastY) / EDGE_PX) * MAX_SCROLL_PX)
-        : d.lastY > box.bottom - EDGE_PX ? Math.ceil(((d.lastY - box.bottom + EDGE_PX) / EDGE_PX) * MAX_SCROLL_PX)
+        d.lastY < d.y0 && d.lastY < top + EDGE_PX ? -speed(top + EDGE_PX - d.lastY)
+        : d.lastY > d.y0 && d.lastY > box.bottom - EDGE_PX ? speed(d.lastY - box.bottom + EDGE_PX)
         : 0;
       if (step !== 0) {
         scroller.scrollTop += step;
