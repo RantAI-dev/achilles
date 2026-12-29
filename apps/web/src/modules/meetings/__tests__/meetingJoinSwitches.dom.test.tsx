@@ -8,7 +8,7 @@ import userEvent from '@testing-library/user-event';
 import type { MeetingDetail } from '../../../api/clients/meetings';
 import { ApiError } from '../../../api/errors';
 import type { Transport, TransportRequest } from '../../../api/http';
-import type { MediaSession } from '../../../api/media/mediaSession';
+import type { MediaConnectOptions, MediaSession } from '../../../api/media/mediaSession';
 import { RuntimeProvider, useRuntimeActions, type RuntimeHandle } from '../../../api/RuntimeProvider';
 import { createFakeBrowserWs, tick } from '../../../api/__tests__/fakeSocket';
 import { TooltipProvider } from '../../../components/ui/tooltip';
@@ -18,7 +18,7 @@ import { expectAbsent } from '../../../test/expectAbsent';
 import { MeetingControlBar } from '../MeetingControlBar';
 import { RecordingConsentDialog } from '../RecordingConsentDialog';
 import { createDeviceChoice } from '../state/deviceChoice';
-import { resetRecordingConsent } from '../state/recordingState';
+import { recordRecordingChange, resetRecordingConsent } from '../state/recordingState';
 import { useMeetingSession } from '../state/useMeetingSession';
 import { ALEX_ID, dataSourceForUser } from './meetingPageHarness';
 import { makeActiveRec, makeMeeting, MEETING_ID, USER_ID } from './recordingConsentHarness';
@@ -37,6 +37,8 @@ let answerJoin: () => object;
 let show: (meeting: Detail) => void;
 let kick: () => void;
 let calls: MediaSession[];
+/** What the page gave the media session for the last join. */
+let asked: MediaConnectOptions;
 /** Every device that the page turned on in the open call. */
 let turnedOn: string[];
 /** Runs once: when the media session is there and the page has not taken it, or has taken it and does not show it yet. */
@@ -110,6 +112,7 @@ function open(first: Detail) {
   });
   const adapter = {
     connect: async (options: Parameters<typeof simulated.connect>[0]) => {
+      asked = options;
       const call = await simulated.connect(options);
       calls.push(call);
       beforeOpen?.();
@@ -415,6 +418,60 @@ describe('a switch pressed around the notice about a recording', () => {
     await again.release();
     await waitFor(() => showsSwitches(false, true));
     expect(screen.getByTestId('error').textContent).toBe('');
+  });
+});
+
+describe('a join under way, while the browser asks for the camera', () => {
+  /** What the media session reads each time that the page tells it to look again. */
+  async function joinAndListen() {
+    const camera = hold();
+    cameraAnswer = camera.until;
+    open(makeMeeting());
+    await press('Join meeting');
+    await waitFor(() => expect(cameraAsked).toBe(1));
+    const heard: { mayPublish: boolean; micOn: boolean; cameraOn: boolean }[] = [];
+    const { deviceChoice, isRecordingConsented } = asked;
+    deviceChoice!.subscribe(() => {
+      heard.push({ mayPublish: isRecordingConsented!(false), micOn: deviceChoice!.micOn, cameraOn: deviceChoice!.cameraOn });
+    });
+    return { heard, camera };
+  }
+
+  it('hears of a recording that the meeting names', async () => {
+    const { heard, camera } = await joinAndListen();
+    await act(async () => { show(makeMeeting(RECORDED)); await tick(); });
+    expect(heard.at(-1)).toEqual({ mayPublish: false, micOn: true, cameraOn: true });
+    await camera.release();
+    await screen.findByRole('button', { name: 'Stay' });
+    expect(cameras).toBe(0);
+  });
+
+  it('hears of a recording that an event names, and of its end', async () => {
+    const { heard, camera } = await joinAndListen();
+    const recording = { ...makeActiveRec('rec-1'), meetingId: MEETING_ID, recordingId: 'rec-1' };
+    await act(async () => { recordRecordingChange(0, { ...recording, endedAt: null, endReason: null }); await tick(); });
+    expect(heard.at(-1)?.mayPublish).toBe(false);
+    const at = new Date(Date.now() + 1000).toISOString();
+    await act(async () => { recordRecordingChange(0, { ...recording, status: 'ready', endedAt: at, updatedAt: at, endReason: null }); await tick(); });
+    expect(heard.at(-1)).toEqual({ mayPublish: true, micOn: true, cameraOn: true });
+    await camera.release();
+    await expectCall(true, true);
+  });
+
+  it('hears that the page has left it for another meeting', async () => {
+    const { heard, camera } = await joinAndListen();
+    await act(async () => { show({ ...makeMeeting(), id: 'meeting-2' }); await tick(); });
+    expect(heard.at(-1)).toMatchObject({ micOn: false, cameraOn: false });
+    await camera.release();
+    await waitFor(() => expect(cameras).toBe(0));
+  });
+
+  it('hears that the page is gone', async () => {
+    const { heard, camera } = await joinAndListen();
+    cleanup();
+    expect(heard.at(-1)).toMatchObject({ micOn: false, cameraOn: false });
+    await camera.release();
+    await waitFor(() => expect(cameras).toBe(0));
   });
 });
 

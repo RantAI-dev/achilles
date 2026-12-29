@@ -208,16 +208,17 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
         ]);
       };
 
-      const joinDevices = createJoinDevices({
+      const joinDevices = createJoinDevices(room, {
         goingOff,
         emptyTurnedOff,
         mayOpen: () => !shouldSuppress(),
-        participant: room.localParticipant,
         turnMicrophone: (on) => {
           if (!on) return disableLocalMicrophone(true);
           localMicMuted = false;
+          mutedByHost = false;
           return room.localParticipant.setMicrophoneEnabled(true);
         },
+        onMicrophoneMuted: () => { mutedByHost = true; emit(); },
       });
 
       const reconnect = createReconnectDecision({
