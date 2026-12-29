@@ -794,6 +794,35 @@ describe('a microphone that the host mutes while the call opens', () => {
     await expectMuted(session);
   });
 
+  it('stays off as well when the client made a new engine while it connected', async () => {
+    const connection = hold();
+    connecting = connection.until;
+    const camera = hold();
+    answering.camera = camera.until;
+    const { session } = join(BOTH, { suppressAutoPublishIfRecording: true, isRecordingConsented: (isRecordingNow) => !isRecordingNow });
+    await settle();
+    const joining = room as unknown as { engine: { client: object }; recreateEngine(): void };
+    const first = joining.engine;
+    joining.recreateEngine();
+    expect(joining.engine).not.toBe(first);
+    Object.defineProperty(joining.engine.client, 'currentState', { value: 1 }); // connected
+    connection.release();
+    await settle();
+    expect(live()).toEqual(['microphone']);
+    record(true);
+    mute();
+    record(false);
+    camera.release();
+    expect(await shown(session)).toEqual({ micOn: false, cameraOn: true });
+    expect(microphoneOns).toBe(1);
+    const opened = await session;
+    expect(opened.getSnapshot().mutedByHost).toBe(true);
+    await opened.setMicrophone(true);
+    expect(await shown(session)).toEqual(BOTH);
+    expect(live().sort()).toEqual(['camera', 'microphone']);
+    await opened.leave();
+  });
+
   it('goes on again when it is switched on after that', async () => {
     const { choice, session, camera } = await joinMeeting();
     mute();

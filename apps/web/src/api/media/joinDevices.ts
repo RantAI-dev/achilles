@@ -33,7 +33,7 @@ export function createJoinDevices(room: object, { goingOff, emptyTurnedOff, mayO
   /** The host muted a microphone whose switch shows on. */
   onMicrophoneMuted: () => void;
 }) {
-  const { localParticipant: participant, engine } = room as JoiningRoom;
+  const { localParticipant: participant } = room as JoiningRoom;
   let check: (() => void) | null = null;
   const lastTurnedOff = new Set<Device>();
   const following = (device: Device, turn: Turn): Turn => (on) => {
@@ -51,6 +51,8 @@ export function createJoinDevices(room: object, { goingOff, emptyTurnedOff, mayO
       if (source === 'microphone' && choice.micOn) onMicrophoneMuted();
       if (source === 'microphone' || source === 'camera') listener(source === 'camera' ? 'cameraOn' : 'micOn');
     };
+    // Read here, after the connection: the client can make a new engine while it connects.
+    const { engine } = room as JoiningRoom;
     check = () => listener();
     const stopFollowing = choice.subscribe?.(check);
     engine?.on?.('remoteMute', hearMute);
