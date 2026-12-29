@@ -112,10 +112,10 @@ export function nextChangeAt(meetings: readonly MeetingResponse[], events: reado
   return next;
 }
 
-/** The events window the list reads: two weeks back for Past, the rest of the server's limit ahead. */
+/** The events window the list reads: five weeks back, so Past keeps expired links, the rest of the server's limit ahead. */
 export function scheduleWindow(todayIso: string, timeZone: string): { fromAt: string; toAt: string } {
-  const from = startOfDayInstant(addDays(todayIso, -14), timeZone) ?? new Date();
-  const to = startOfDayInstant(addDays(todayIso, 78), timeZone) ?? new Date();
+  const from = startOfDayInstant(addDays(todayIso, -35), timeZone) ?? new Date();
+  const to = startOfDayInstant(addDays(todayIso, 57), timeZone) ?? new Date();
   return { fromAt: toWireInstant(from), toAt: toWireInstant(to) };
 }
 

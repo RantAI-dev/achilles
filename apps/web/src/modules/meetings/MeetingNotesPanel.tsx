@@ -22,6 +22,8 @@ interface MeetingNotesPanelProps {
   notes: MeetingNotes;
   isGuest: boolean;
   getUserById: (id: string) => UserProfile;
+  /** On the page of a past meeting: no strip, no inner scroll, the page scrolls instead. */
+  inline?: boolean;
 }
 
 export const MeetingNotesPanel: React.FC<MeetingNotesPanelProps> = ({
@@ -31,6 +33,7 @@ export const MeetingNotesPanel: React.FC<MeetingNotesPanelProps> = ({
   notes,
   isGuest,
   getUserById,
+  inline = false,
 }) => {
   const [tab, setTab] = useState<'minutes' | 'transcript'>('minutes');
   const pushedActions = usePushedMeetingActions();
@@ -74,11 +77,11 @@ export const MeetingNotesPanel: React.FC<MeetingNotesPanelProps> = ({
   }, [highlighted, tab, notes.actionItems]);
 
   return (
-    <div className="flex flex-col flex-1 min-h-0">
-      <div className="p-3 border-b border-border">
+    <div className={inline ? 'flex flex-col gap-4' : 'flex flex-col flex-1 min-h-0'}>
+      <div className={inline ? 'self-start' : 'p-3 border-b border-border'}>
         <SegmentedControl<'minutes' | 'transcript'>
           size="sm"
-          fullWidth
+          fullWidth={!inline}
           value={tab}
           onValueChange={setTab}
           ariaLabel="Meeting notes view"
@@ -90,7 +93,7 @@ export const MeetingNotesPanel: React.FC<MeetingNotesPanelProps> = ({
       </div>
 
       {/* Headings and lists on the panel, no boxes inside it (DESIGN: no box inside a box). */}
-      <div className="flex-1 overflow-y-auto px-4 pt-4 pb-24">
+      <div className={inline ? undefined : 'flex-1 overflow-y-auto px-4 pt-4 pb-24'}>
         {tab === 'minutes' ? (
           <>
             <h3 className={HEADING}>{isIdle ? 'Agenda' : 'Summary'}</h3>

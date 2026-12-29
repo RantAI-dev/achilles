@@ -22,6 +22,7 @@ import { MeetingControlBar } from './MeetingControlBar';
 import { MeetingHeader } from './MeetingHeader';
 import { HostMenu, showsHostMenu, type MeetingHostActions } from './HostMenu';
 import { LobbyPanelButtons, MeetingLobby } from './MeetingLobby';
+import { MeetingPastView } from './MeetingPastView';
 import { MeetingNotesPanel } from './MeetingNotesPanel';
 import { MeetingParticipantsPanel } from './MeetingParticipantsPanel';
 import { AddPeopleDialog } from './AddPeopleDialog';
@@ -42,6 +43,7 @@ import { isListedMeeting } from './state/listedMeetings';
 import { setCreateDialogOpen, useMeetingsNav } from './state/meetingsNav';
 import { detailPollMs } from './state/detailPoll';
 import { describeMeeting, graceNoticeText } from './state/meetingPresentation';
+import { formatMeetingStatusLabel } from './state/statusLabel';
 import { useMeetingRecording } from './state/useMeetingRecording';
 import { formatRecordingStartError } from './state/recordingState';
 import { useMeetingSession } from './state/useMeetingSession';
@@ -160,8 +162,14 @@ export const MeetingsModule: React.FC = () => {
   // Whether the open chat list sits at the bottom, as reported by the list itself.
   const [chatAtBottom, setChatAtBottom] = useState(true);
   const [addPeopleOpen, setAddPeopleOpen] = useState(false);
+  // A closed meeting with no call going on opens as a page of its recordings and notes.
+  const pastPage =
+    meeting !== undefined &&
+    // An instant meeting just ended for everyone lands here too; a scheduled room reopens instead.
+    (sessionState.phase === 'idle' || (sessionState.phase === 'ended' && meeting.status === 'ended')) &&
+    (meeting.status === 'ended' || describeMeeting(meeting, { joinRefused: sessionState.joinRefused ?? false }).closed !== null);
   const rawPanel =
-    panelChoice !== undefined ? panelChoice : defaultMeetingPanel(wide, Boolean(notes));
+    panelChoice !== undefined ? panelChoice : defaultMeetingPanel(wide, Boolean(notes) && !pastPage);
   // A choice made on another meeting can be invalid here and counts as no choice: chat on a
   // call, or notes on a meeting that has none. The stored choice itself is left alone.
   const panel: MeetingPanel | null = !rawPanel
@@ -172,7 +180,9 @@ export const MeetingsModule: React.FC = () => {
         ? null
         : rawPanel === 'notes' && !notes
           ? null
-          : rawPanel;
+          : pastPage && (rawPanel === 'notes' || rawPanel === 'recordings')
+            ? null
+            : rawPanel;
 
   // The unread count and read mark for the open meeting; the mark only moves while the panel is
   // open, the page is visible and the list is at the bottom.
@@ -434,7 +444,33 @@ export const MeetingsModule: React.FC = () => {
 
       <div ref={attachStageBox} data-stage-box="" className="flex-1 min-h-0 flex overflow-hidden">
         <PortalContainerContext.Provider value={stageBox}>
-          {inLobby ? (
+          {pastPage ? (
+            <div className="flex-1 min-h-0 min-w-0">
+              <MeetingPastView
+                meeting={meeting}
+                closed={lobbyPresentation.closed === 'expired' ? 'expired' : 'ended'}
+                endReasonLabel={meeting.status === 'ended' ? formatMeetingStatusLabel(meeting) : undefined}
+                toolbar={
+                  <div data-controls="" className="flex shrink-0 items-center gap-1">
+                    <LobbyPanelButtons
+                      meeting={meeting}
+                      panel={panel}
+                      onPanelChange={setPanelChoice}
+                      unreadCount={unreadCount}
+                      notesAvailable={false}
+                      recordingsAvailable={false}
+                    />
+                  </div>
+                }
+                isHost={isHost}
+                isGuest={isGuest}
+                viewerZone={viewerZone}
+                showToast={showToast}
+                notes={notes}
+                getUserById={getUserById}
+              />
+            </div>
+          ) : inLobby ? (
             <div className="flex-1 min-h-0 min-w-0">
               <MeetingLobby
                 shown={lobbyShown}
@@ -445,7 +481,14 @@ export const MeetingsModule: React.FC = () => {
                 getUserById={getUserById}
                 linkedAsset={canViewLinkedAsset ? linkedAsset : undefined}
                 onOpenAsset={openWorkspaceAsset}
-                recordingsSection={lobbyPresentation.label === 'Past' ? (recordingsCardNode ?? undefined) : undefined}
+                recordingsSection={
+                  lobbyPresentation.label === 'Past' && meeting.kind !== 'call' ? (
+                    <section className="@container flex flex-col gap-3 text-left">
+                      <h3 className="text-[13px] font-semibold text-foreground">Recordings</h3>
+                      <MeetingRecordingsPanel meetingId={meeting.id} isHost={isHost} viewerZone={viewerZone} showToast={showToast} layout="cards" />
+                    </section>
+                  ) : undefined
+                }
                 toolbar={
                   <LobbyPanelButtons
                     meeting={meeting}

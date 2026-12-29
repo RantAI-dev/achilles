@@ -185,6 +185,8 @@ interface LobbyPanelButtonsProps {
   onPanelChange: (panel: MeetingPanel | null) => void;
   unreadCount: number;
   notesAvailable: boolean;
+  /** False where the page shows the recordings itself. */
+  recordingsAvailable?: boolean;
   hostMenu?: React.ReactNode;
 }
 
@@ -195,6 +197,7 @@ export const LobbyPanelButtons: React.FC<LobbyPanelButtonsProps> = ({
   onPanelChange,
   unreadCount,
   notesAvailable,
+  recordingsAvailable = true,
   hostMenu,
 }) => {
   const toggle = (next: MeetingPanel) => onPanelChange(panel === next ? null : next);
@@ -237,7 +240,7 @@ export const LobbyPanelButtons: React.FC<LobbyPanelButtonsProps> = ({
           <NotebookText className="h-4 w-4" />
         </button>
       )}
-      {notCall && (
+      {notCall && recordingsAvailable && (
         <button type="button" aria-label="Recordings" aria-pressed={panel === 'recordings'} data-meeting-panel-button="recordings" onClick={() => toggle('recordings')} className={cn(PANEL_BUTTON, on('recordings'))}>
           <Film className="h-4 w-4" />
         </button>

@@ -1,8 +1,6 @@
 import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { Loader2 } from 'lucide-react';
 import {
   getRecordingDownload,
-  isPreparingRecording,
   triggerRecordingDownload,
   type MeetingRecordingResponse,
 } from '../../api/clients/meetingRecordings';
@@ -11,11 +9,10 @@ import { useDeleteRecording, useMeetingRecordings } from '../../api/queries/useM
 import { useFeatureTransport, useRuntime } from '../../api/RuntimeProvider';
 import { Button } from '../../components/ui/button';
 import { Dialog, DialogContent } from '../../components/ui/dialog';
-import { formatBytes } from '../../lib/formatBytes';
 import { cn } from '../../lib/cn';
+import { RecordingItem } from './RecordingItem';
 import { RecordingPlayerDialog } from './RecordingPlayerDialog';
 import {
-  formatUnexpectedRecordingEnd,
   getRecordingStateVersion,
   isRecordingRemotelyDeleted,
   subscribeRecordingState,
@@ -58,62 +55,8 @@ export interface MeetingRecordingsPanelProps {
   isHost?: boolean;
   viewerZone: string;
   showToast?: RecordingToast;
-}
-
-/** What a `processing` recording says about itself. */
-function processingText(recording: MeetingRecordingResponse): string {
-  if (!isPreparingRecording(recording)) return 'Processing...';
-  if (recording.isDelayed) return 'Preparing takes longer than usual';
-  if (!recording.expectedReadyAt) return 'Preparing...';
-  // The server names the time in steps of 5 minutes and moves it on while it works.
-  const steps = Math.round((Date.parse(recording.expectedReadyAt) - Date.now()) / (5 * 60_000));
-  return `Preparing, ready in about ${Math.max(1, steps) * 5} minutes`;
-}
-
-/** What the recorder had to leave out. It names nobody and gives no reason. */
-function missingSentences(recording: MeetingRecordingResponse): string[] {
-  if (recording.status === 'failed') return [];
-  return [
-    recording.hasMissingPeople ? 'Some people are missing from this recording.' : null,
-    recording.hasMissingPictures ? 'Some pictures are missing from this recording.' : null,
-  ].filter((sentence) => sentence !== null);
-}
-
-function stateBadge(recording: MeetingRecordingResponse) {
-  if (recording.status === 'processing') {
-    return (
-      <span className="inline-flex items-center gap-1 rounded-full border border-border px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
-        <Loader2 aria-hidden="true" className="h-3 w-3 shrink-0 animate-spin motion-reduce:animate-none" />
-        {processingText(recording)}
-      </span>
-    );
-  }
-  if (recording.status === 'ready') {
-    return (
-      <span className="inline-flex rounded-full border border-border px-2 py-0.5 text-[11px] font-medium text-foreground">
-        Ready
-      </span>
-    );
-  }
-  if (recording.status === 'failed') {
-    return (
-      <span className="inline-flex rounded-full border border-destructive/40 px-2 py-0.5 text-[11px] font-medium text-destructive">
-        Failed
-      </span>
-    );
-  }
-  if (recording.status === 'stopping') {
-    return (
-      <span className="inline-flex rounded-full border border-border px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
-        Stopping...
-      </span>
-    );
-  }
-  return (
-    <span className="inline-flex rounded-full border border-border px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
-      Recording in progress
-    </span>
-  );
+  /** `cards` shows video cards with a preview, for the page of a past meeting. */
+  layout?: 'list' | 'cards';
 }
 
 /**
@@ -126,6 +69,7 @@ export const MeetingRecordingsPanel: React.FC<MeetingRecordingsPanelProps> = ({
   isHost = false,
   viewerZone,
   showToast,
+  layout = 'list',
 }) => {
   const transport = useFeatureTransport('meetings');
   const runtime = useRuntime();
@@ -308,76 +252,23 @@ export const MeetingRecordingsPanel: React.FC<MeetingRecordingsPanelProps> = ({
       )}
 
       {recordings.length > 0 && (
-        <ul className="flex flex-col gap-2">
-          {recordings.map((recording) => {
-            const duration = formatRecordingDuration(recording.durationSeconds);
-            const size = formatBytes(recording.sizeBytes);
-            const meta = recording.status === 'ready' ? [duration, size].filter(Boolean).join(' · ') : '';
-            const failureReason =
-              recording.status === 'failed'
-                ? (formatUnexpectedRecordingEnd('failed', recording.endReason) ?? 'Recording failed.')
-                : null;
-            const showDelete = isHost && recording.isDeletable;
-            return (
-              <li
-                key={recording.id}
-                className="rounded-md border border-border bg-card p-3 text-card-foreground"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="text-sm font-medium text-foreground">
-                    {formatRecordingDate(recording.createdAt, viewerZone)}
-                  </p>
-                  {stateBadge(recording)}
-                </div>
-                {meta && <p className="mt-1 text-xs text-muted-foreground">{meta}</p>}
-                {failureReason && <p className="mt-1 text-xs text-muted-foreground">{failureReason}</p>}
-                {missingSentences(recording).map((sentence) => (
-                  <p key={sentence} className="mt-1 text-xs text-muted-foreground">
-                    {sentence}
-                  </p>
-                ))}
-                {(recording.status === 'ready' || showDelete) && (
-                  <div className="mt-2 flex flex-wrap items-center gap-2">
-                    {recording.status === 'ready' && (
-                      <>
-                        <Button
-                          type="button"
-                          size="sm"
-                          data-recording-play=""
-                          onClick={() => handlePlay(recording)}
-                        >
-                          Play
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="secondary"
-                          size="sm"
-                          disabled={downloadingId === recording.id}
-                          onClick={() => void handleDownload(recording)}
-                        >
-                          Download
-                        </Button>
-                      </>
-                    )}
-                    {showDelete && (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        className="text-destructive hover:text-destructive"
-                        onClick={(event) => {
-                          deleteTriggerRef.current = event.currentTarget;
-                          setPendingDelete(recording);
-                        }}
-                      >
-                        Delete
-                      </Button>
-                    )}
-                  </div>
-                )}
-              </li>
-            );
-          })}
+        <ul className={layout === 'cards' ? 'grid grid-cols-1 gap-4 @md:grid-cols-2 @2xl:grid-cols-3' : 'flex flex-col gap-2'}>
+          {recordings.map((recording) => (
+            <RecordingItem
+              key={recording.id}
+              recording={recording}
+              layout={layout}
+              viewerZone={viewerZone}
+              canDelete={isHost && recording.isDeletable}
+              downloading={downloadingId === recording.id}
+              onPlay={() => handlePlay(recording)}
+              onDownload={() => void handleDownload(recording)}
+              onDelete={(trigger) => {
+                deleteTriggerRef.current = trigger;
+                setPendingDelete(recording);
+              }}
+            />
+          ))}
         </ul>
       )}
 
