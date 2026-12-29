@@ -19,18 +19,35 @@ let refused = new Set<Device>();
 /** What the connection waits for, and what the browser waits for before it gives a device. */
 let connecting: Promise<void> | undefined;
 let answering: Partial<Record<Device, Promise<void>>> = {};
+/** Everything the browser was asked to put on the first sender of each device after its own track, with `null` for none. */
+let given: Record<string, (string | null)[]> = {};
+/** Every switch-on of the microphone that reached the client. */
+let microphoneOns = 0;
 /** What the client waits for before it turns the microphone off. A rejection fails that call and leaves the device on. */
 let turningOff: Promise<void>[] = [];
+
+const noteGiven = (sender: RTCRtpSender, { source }: { source: string }) => {
+  const calls: (string | null)[] = [];
+  given[source] ??= calls;
+  const put = sender.replaceTrack.bind(sender);
+  sender.replaceTrack = (track) => {
+    calls.push(track?.id ?? null);
+    return put(track);
+  };
+};
 
 const JoinedRoom = joinedRoom(realClient, (joined, standIns) => {
   room = joined;
   client = standIns;
   Object.assign(joined, { connect: () => connecting });
   const { participant } = standIns;
+  // Heard before the session hears of the sender, so this sees what the session lets through to the browser.
+  joined.localParticipant.on('localSenderCreated', noteGiven);
   const createTracks = participant.createTracks as (options: { video?: unknown }) => Promise<unknown>;
   const setMicrophone = participant.setMicrophoneEnabled.bind(participant);
   participant.setMicrophoneEnabled = async (on) => {
-    if (!on) await turningOff.shift();
+    if (on) microphoneOns += 1;
+    else await turningOff.shift();
     return setMicrophone(on);
   };
   participant.createTracks = async (options: { video?: unknown }) => {
@@ -53,11 +70,14 @@ beforeEach(() => {
   connecting = undefined;
   answering = {};
   turningOff = [];
+  microphoneOns = 0;
+  given = {};
   refused = new Set();
   resetRecordingConsent();
 });
 
 const { createLiveKitAdapter } = await import('../livekitSession');
+const { openDevices } = await import('../openDevices');
 
 function hold() {
   let release = (): void => undefined;
@@ -211,6 +231,7 @@ describe('a switch pressed while the browser is still asking', () => {
 
 describe('a microphone that is still going off when the camera is there', () => {
   /** The microphone is on, its switch-off waits, and the camera has just come on. */
+  const sent = () => client.sender('microphone').track?.id ?? null;
   async function joinWithSwitchOff(options: Partial<MediaConnectOptions> = {}) {
     const camera = hold();
     const off = hold();
@@ -221,7 +242,8 @@ describe('a microphone that is still going off when the camera is there', () => 
     void session.then(() => { isOpen = true; });
     await settle();
     choice.press({ micOn: false });
-    return { session, off, camera, isOpen: () => isOpen };
+    const givenAtPress = [...given.microphone];
+    return { choice, session, off, camera, givenAtPress, isOpen: () => isOpen };
   }
 
   it('is waited for', async () => {
@@ -232,6 +254,90 @@ describe('a microphone that is still going off when the camera is there', () => 
     off.release();
     expect(await shown(session)).toEqual({ micOn: false, cameraOn: true });
     expect(live()).toEqual(['camera']);
+    await (await session).leave();
+  });
+
+  it('leaves its sender in the step of the press, and stays off it when it could not be turned off', async () => {
+    const { session, off, camera, givenAtPress } = await joinWithSwitchOff();
+    expect(givenAtPress).toEqual([null]);
+    off.fail();
+    await settle();
+    expect(sent()).toBeNull();
+    camera.release();
+    await session;
+    expect(sent()).toBeNull();
+    expect(given.microphone).toEqual([null]);
+    expect(client.sender('camera').track).not.toBeNull();
+    expect(given.camera).toEqual([]);
+    await (await session).leave();
+  });
+
+  it('stays off its sender when sending waits and goes on again, until it is switched on', async () => {
+    const { session, off, camera } = await joinWithSwitchOff();
+    off.fail();
+    camera.release();
+    const opened = await session;
+    const recording = {};
+    await opened.pauseSending!(recording);
+    expect(await opened.resumeSending!(recording)).toBeUndefined();
+    await settle();
+    expect(sent()).toBeNull();
+    expect(given.microphone.filter((id) => id !== null)).toEqual([]);
+    expect(client.sender('camera').track).not.toBeNull();
+    await opened.setMicrophone(true);
+    await settle();
+    expect(sent()).toBe(client.captured[0].mediaStreamTrack.id);
+    await opened.leave();
+  });
+
+  for (const end of ['release', 'fail'] as const) {
+    const ending = end === 'release' ? 'ended' : 'failed';
+    it(`is heard again when it is switched on before the call opens and the switch-off has ${ending}`, async () => {
+      const { choice, session, off, camera } = await joinWithSwitchOff();
+      choice.press({ micOn: true });
+      camera.release();
+      await settle();
+      expect(sent()).toBeNull();
+      off[end]();
+      expect(await shown(session)).toEqual(BOTH);
+      await settle();
+      expect(sent()).toBe(client.captured[0].mediaStreamTrack.id);
+      expect(live()).toEqual(['microphone', 'camera']);
+      // The end of a wait names every device whose sender lacks its track.
+      const recording = {};
+      await (await session).pauseSending!(recording);
+      expect(await (await session).resumeSending!(recording)).toBeUndefined();
+      await (await session).leave();
+    });
+
+    it(`is not turned on again when the page may not open devices by the time the switch-off has ${ending}`, async () => {
+      let mayPublish = true;
+      const { choice, session, off, camera } = await joinWithSwitchOff({
+        suppressAutoPublishIfRecording: true, isRecordingConsented: () => mayPublish,
+      });
+      choice.press({ micOn: true });
+      camera.release();
+      await settle();
+      mayPublish = false;
+      off[end]();
+      expect(await shown(session)).toEqual(NONE);
+      expect(microphoneOns).toBe(1);
+      expect(live()).toEqual([]);
+      expect(given.microphone.filter((id) => id !== null)).toEqual([]);
+      await (await session).leave();
+    });
+  }
+
+  it('is not touched when only the other device is switched off', async () => {
+    const camera = hold();
+    answering.camera = camera.until;
+    const { choice, session } = join(BOTH);
+    await settle();
+    choice.press({ cameraOn: false });
+    camera.release();
+    expect(await shown(session)).toEqual({ micOn: true, cameraOn: false });
+    expect(given.microphone).toEqual([]);
+    expect(sent()).toBe(client.captured[0].mediaStreamTrack.id);
     await (await session).leave();
   });
 
@@ -293,6 +399,69 @@ describe('a microphone that is still going off when the camera is there', () => 
     expect(await shown(session)).toEqual(NONE);
     expect(Date.now() - began).toBeLessThan(2000);
     await (await session).leave();
+  });
+});
+
+describe('the order of the calls for each device', () => {
+  type Name = keyof DeviceChoice;
+  /** Runs `openDevices` alone, on devices that note each call and wait for the promises that the test gives them. */
+  function run(start: DeviceChoice, waits: Partial<Record<`${Name} ${'on' | 'off'}`, Promise<void>[]>>, mayOpen = () => true) {
+    const choice = switches(start);
+    const calls: string[] = [];
+    const turn = (name: Name) => async (on: boolean) => {
+      const call = `${name} ${on ? 'on' : 'off'}` as const;
+      calls.push(call);
+      await waits[call]?.shift();
+    };
+    const state = { isDone: false };
+    const done = openDevices(choice, mayOpen, { micOn: turn('micOn'), cameraOn: turn('cameraOn') }).then(() => { state.isDone = true; });
+    return { choice, calls, state, done };
+  }
+
+  it('asks before the second device whether it may open', async () => {
+    let mayOpen = true;
+    const microphone = hold();
+    const { calls, done } = run(BOTH, { 'micOn on': [microphone.until] }, () => mayOpen);
+    mayOpen = false;
+    microphone.release();
+    await done;
+    expect(calls).toEqual(['micOn on']);
+  });
+
+  it('turns a device on again only after its switch-off, and waits for that one when the browser refuses the device', async () => {
+    const camera = hold();
+    const off = hold();
+    const again = hold();
+    const { choice, calls, state, done } = run(BOTH, {
+      'micOn on': [Promise.resolve(), again.until], 'micOn off': [off.until], 'cameraOn on': [camera.until],
+    });
+    await settle();
+    choice.press({ micOn: false });
+    choice.press({ micOn: true });
+    camera.release();
+    await settle();
+    expect(calls).toEqual(['micOn on', 'cameraOn on', 'micOn off']);
+    expect(state.isDone).toBe(false);
+    off.release();
+    await settle();
+    again.fail();
+    await done;
+    expect(calls).toEqual(['micOn on', 'cameraOn on', 'micOn off', 'micOn on']);
+  });
+
+  it('asks again after the switch-off of a refused device, before it tries that device once more', async () => {
+    let mayOpen = true;
+    const microphone = hold();
+    const off = hold();
+    const { choice, calls, done } = run({ micOn: true, cameraOn: false }, { 'micOn on': [microphone.until], 'micOn off': [off.until] }, () => mayOpen);
+    choice.press({ micOn: false });
+    choice.press({ micOn: true });
+    microphone.fail();
+    await settle();
+    mayOpen = false;
+    off.release();
+    await done;
+    expect(calls).toEqual(['micOn on', 'micOn off', 'cameraOn off']);
   });
 });
 

@@ -57,7 +57,7 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
       const room = new lk.Room({ adaptiveStream: true, dynacast: true, disconnectOnPageLeave: false, publishDefaults });
       const kept = createKeptTracks(room, () => emit());
       const events = { published: lk.RoomEvent.LocalTrackPublished, resumed: lk.TrackEvent.UpstreamResumed };
-      const { endSending, ...sending } = createSending(room, events, () => !shouldSuppress(), kept);
+      const { endSending, emptyTurnedOff, ...sending } = createSending(room, events, () => !shouldSuppress(), kept);
       let stopPageLeave = () => {};
 
       const listeners = new Set<() => void>();
@@ -437,14 +437,19 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
         }
         emit();
       } else {
+        // Nothing of a device goes out from the press on, however long the client takes to turn it off.
+        const offAtOnce = (device: 'microphone' | 'camera', turningOff: Promise<unknown>): Promise<void> => {
+          emptyTurnedOff();
+          return goingOff.follow(device, turningOff);
+        };
         await openDevices(options.deviceChoice ?? options, () => !shouldSuppress(), {
           micOn: (on) => {
-            if (!on) return goingOff.follow('microphone', disableLocalMicrophone(true));
+            if (!on) return offAtOnce('microphone', disableLocalMicrophone(true));
             localMicMuted = false;
             return room.localParticipant.setMicrophoneEnabled(true);
           },
           cameraOn: (on) =>
-            on ? room.localParticipant.setCameraEnabled(true) : goingOff.follow('camera', room.localParticipant.setCameraEnabled(false)),
+            on ? room.localParticipant.setCameraEnabled(true) : offAtOnce('camera', room.localParticipant.setCameraEnabled(false)),
         });
         if (shouldSuppress()) await disableLocalMediaTracks();
         emit();
