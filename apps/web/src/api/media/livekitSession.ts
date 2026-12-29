@@ -32,11 +32,11 @@ import { createCameraQualityRule } from './cameraQualityRule';
 import { createConnectionQualityTracker } from './connectionQuality';
 import { createDevicesGoingOff } from './devicesGoingOff';
 import { createDisconnectGrace } from './disconnectGrace';
+import { createJoinDevices } from './joinDevices';
 import { createKeptTracks } from './keptTracks';
 import { sayLeaveGoodbye } from './leaveGoodbye';
 import { createLocalLinkMonitor } from './localLinkMonitor';
 import { disconnectOnPageHide } from './pageLeave';
-import { openDevices } from './openDevices';
 import { createReconnectDecision } from './reconnectDecision';
 import { setScreenShareWithAudio } from './screenShareConfig';
 import { askForRaisedHands, sendRaisedHand } from './raisedHand';
@@ -199,14 +199,26 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
         }
       };
 
-      const disableLocalMediaTracks = async (): Promise<void> => {
+      const disableLocalMediaTracks = async (isOff = (_device: 'microphone' | 'camera'): boolean => false): Promise<void> => {
         // Together: a device whose publication is still under way can take seconds to go off.
         await Promise.all([
-          goingOff.follow('microphone', disableLocalMicrophone(true)),
-          goingOff.follow('camera', room.localParticipant.setCameraEnabled(false)),
+          isOff('microphone') || goingOff.follow('microphone', disableLocalMicrophone(true)),
+          isOff('camera') || goingOff.follow('camera', room.localParticipant.setCameraEnabled(false)),
           goingOff.follow('screenShare', disableLocalScreenShare(lk, room.localParticipant, true)),
         ]);
       };
+
+      const joinDevices = createJoinDevices({
+        goingOff,
+        emptyTurnedOff,
+        mayOpen: () => !shouldSuppress(),
+        participant: room.localParticipant,
+        turnMicrophone: (on) => {
+          if (!on) return disableLocalMicrophone(true);
+          localMicMuted = false;
+          return room.localParticipant.setMicrophoneEnabled(true);
+        },
+      });
 
       const reconnect = createReconnectDecision({
         kept,
@@ -214,7 +226,7 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
           options.isRecordingConsented
             ? options.isRecordingConsented(isRecording, true)
             : !(isRecording && options.suppressAutoPublishIfRecording),
-        turnDevicesOff: disableLocalMediaTracks,
+        turnDevicesOff: () => disableLocalMediaTracks(),
         onBack: () => handleReconnected(),
         report: () => { reconnectEpoch += 1; emit(); },
       });
@@ -303,6 +315,7 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
       if (recordingStatusEvent) {
         room.on(recordingStatusEvent, (recording: boolean) => {
           isRecording = Boolean(recording);
+          joinDevices.recordingChanged();
           emit();
         });
       }
@@ -437,21 +450,8 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
         }
         emit();
       } else {
-        // Nothing of a device goes out from the press on, however long the client takes to turn it off.
-        const offAtOnce = (device: 'microphone' | 'camera', turningOff: Promise<unknown>): Promise<void> => {
-          emptyTurnedOff();
-          return goingOff.follow(device, turningOff);
-        };
-        await openDevices(options.deviceChoice ?? options, () => !shouldSuppress(), {
-          micOn: (on) => {
-            if (!on) return offAtOnce('microphone', disableLocalMicrophone(true));
-            localMicMuted = false;
-            return room.localParticipant.setMicrophoneEnabled(true);
-          },
-          cameraOn: (on) =>
-            on ? room.localParticipant.setCameraEnabled(true) : offAtOnce('camera', room.localParticipant.setCameraEnabled(false)),
-        });
-        if (shouldSuppress()) await disableLocalMediaTracks();
+        await joinDevices.open(options.deviceChoice ?? options);
+        if (shouldSuppress()) await disableLocalMediaTracks(joinDevices.isOff);
         emit();
       }
 
