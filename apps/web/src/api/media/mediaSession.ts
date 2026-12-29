@@ -111,6 +111,17 @@ export interface MediaSession {
   leave(): Promise<void>;
 }
 
+export interface DeviceChoice {
+  readonly micOn: boolean;
+  readonly cameraOn: boolean;
+}
+
+/** The switches before a call. Each read gives what they show then, so keep the object and not a copy of it. */
+export interface LiveDeviceChoice extends DeviceChoice {
+  /** Calls `listener` after every change. Returns the unsubscribe function. */
+  subscribe(listener: () => void): () => void;
+}
+
 export interface MediaConnectOptions {
   /** From `POST /v1/meetings/{id}/join`; used once, right away (the token lives 60 s). */
   serverUrl: string;
@@ -118,8 +129,11 @@ export interface MediaConnectOptions {
   identity: string;
   userId: string;
   meetingId: string;
+  /** The devices that the call opens with, unless `deviceChoice` says what is wanted by then. */
   micOn: boolean;
   cameraOn: boolean;
+  /** Read when a device is about to go on, and followed until the call is open. */
+  deviceChoice?: LiveDeviceChoice;
   /**
    * Roster lookup for presence hints: a sender identity seen before LiveKit connects it maps to
    * its userId, or `null` when the identity is not an invited participant. Read on every hint, so
