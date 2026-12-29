@@ -4,6 +4,7 @@ import { formatUserFacingError, isApiError } from '../../../api/errors';
 import type { MediaSession, MediaSessionSnapshot } from '../../../api/media/mediaSession';
 import { meetingKeys, useMeetingQueryClient } from '../../../api/queries/meetingKeys';
 import { useFeatureTransport, useMediaAdapter, useSessionEpoch } from '../../../api/RuntimeProvider';
+import { createDeviceChoice, type JoinDeviceChoice } from './deviceChoice';
 import {
   disconnectOutcome,
   joinNotice,
@@ -40,6 +41,8 @@ export interface MeetingSessionState {
   acceptConsent?: () => Promise<void>;
   declineConsent?: () => Promise<void>;
   consentControls?: RecordingConsentControlsState;
+  /** The microphone and camera switches before the call. */
+  deviceChoice?: JoinDeviceChoice;
   join: (opts?: { micOn?: boolean; cameraOn?: boolean }) => Promise<void>;
   leave: () => Promise<void>;
   resetPhase: () => void;
@@ -50,6 +53,7 @@ export type UseMeetingSessionResult = MeetingSessionState & {
   acceptConsent: () => Promise<void>;
   declineConsent: () => Promise<void>;
   consentControls: RecordingConsentControlsState;
+  deviceChoice: JoinDeviceChoice;
 };
 
 export function useMeetingSession(
@@ -77,7 +81,7 @@ export function useMeetingSession(
   const activeIdRef = useRef<string | undefined>(meeting?.id);
   const meetingRef = useRef(meeting);
   const epochRef = useRef(sessionEpoch);
-  const joinPrefsRef = useRef({ micOn: true, cameraOn: true });
+  const [deviceChoice] = useState(createDeviceChoice);
   // True once the detail has shown this person as rejected on the current turned-away page.
   // Guards the readmission offer below against a stale detail that still says admitted. A refused
   // join does not set it: the cached detail can be older than that answer.
@@ -113,6 +117,7 @@ export function useMeetingSession(
     unsubRef.current = null;
     const current = sessionRef.current;
     sessionRef.current = null;
+    deviceChoice.close();
     resetLiveSessionConsent(consentRef.current);
     if (mountedRef.current) {
       setSession(null);
@@ -123,7 +128,7 @@ export function useMeetingSession(
     } catch {
       // Ignore errors when tearing down a closing session.
     }
-  }, []);
+  }, [deviceChoice]);
 
   /** Every end of a visit comes through here, with or without a media session. */
   const finishVisit = useCallback(() => {
@@ -216,7 +221,7 @@ export function useMeetingSession(
   );
 
   const connectWithJoin = useCallback(
-    async (visit: MeetingVisit, opts: { micOn: boolean; cameraOn: boolean }) => {
+    async (visit: MeetingVisit) => {
       const { meetingId: targetMeetingId, isCall } = visit;
       const requestEpoch = epochRef.current;
       const isStale = () =>
@@ -268,8 +273,9 @@ export function useMeetingSession(
         identity: joined.identity,
         userId: currentUserId,
         meetingId: targetMeetingId,
-        micOn: opts.micOn,
-        cameraOn: opts.cameraOn,
+        micOn: deviceChoice.micOn,
+        cameraOn: deviceChoice.cameraOn,
+        deviceChoice,
         resolveParticipant: (identity) => participantUserIdForIdentity(meetingRef.current, identity),
         suppressAutoPublishIfRecording: !isCall,
         isRecordingConsented: answers.mayPublish,
@@ -284,7 +290,7 @@ export function useMeetingSession(
         meeting: meetingRef.current,
         meetingId: targetMeetingId,
         epoch: requestEpoch,
-        prefs: opts,
+        prefs: deviceChoice,
         consent: consentRef.current,
         detailFetched: getDetailFetched(meetingRef.current, requestEpoch),
         isStale,
@@ -296,13 +302,8 @@ export function useMeetingSession(
 
       sessionRef.current = nextSession;
       const readySnap = nextSession.getSnapshot();
-      setSession(
-        wrapSessionMediaControls(
-          nextSession,
-          consentRef.current,
-          () => sessionRef.current === nextSession && !isStale()
-        )
-      );
+      const isCurrent = () => sessionRef.current === nextSession && !isStale();
+      setSession(deviceChoice.open(wrapSessionMediaControls(nextSession, consentRef.current, isCurrent)));
       setSnapshot(readySnap);
 
       const followSession = () => {
@@ -353,10 +354,10 @@ export function useMeetingSession(
       }
 
       setPhase('connected');
-      const notice = joinNotice(opts, readySnap.participants);
+      const notice = joinNotice(deviceChoice, readySnap.participants);
       if (notice) setErrorMessage(notice);
     },
-    [transport, mediaAdapter, currentUserId, queryClient, cleanupSession, finishVisit, setPrompt, getDetailFetched]
+    [transport, mediaAdapter, currentUserId, queryClient, cleanupSession, finishVisit, setPrompt, getDetailFetched, deviceChoice]
   );
 
   const join = useCallback(
@@ -364,11 +365,7 @@ export function useMeetingSession(
       if (!meeting) return;
       const beforeExpiresAt = meeting.expiresAt ?? null;
       const requestEpoch = epochRef.current;
-      const prefs = {
-        micOn: opts?.micOn ?? joinPrefsRef.current.micOn,
-        cameraOn: opts?.cameraOn ?? joinPrefsRef.current.cameraOn,
-      };
-      joinPrefsRef.current = prefs;
+      if (opts) deviceChoice.choose(opts);
       setErrorMessage(null);
       const visit = startVisit(visitRef, meeting);
 
@@ -387,12 +384,12 @@ export function useMeetingSession(
 
       setPhase('joining');
       try {
-        await connectWithJoin(visit, prefs);
+        await connectWithJoin(visit);
       } catch (err) {
         await handleJoinFailure(err, visit, beforeExpiresAt, requestEpoch);
       }
     },
-    [meeting, connectWithJoin, handleJoinFailure, setPrompt, getDetailFetched]
+    [meeting, connectWithJoin, handleJoinFailure, setPrompt, getDetailFetched, deviceChoice]
   );
 
   const leave = useCallback(async () => {
@@ -440,7 +437,7 @@ export function useMeetingSession(
       const beforeExpiresAt = currentMeeting.expiresAt ?? null;
       setPhase('joining');
       try {
-        await connectWithJoin(visit, joinPrefsRef.current);
+        await connectWithJoin(visit);
       } catch (err) {
         await handleJoinFailure(err, visit, beforeExpiresAt, currentEpoch);
       }
@@ -454,12 +451,16 @@ export function useMeetingSession(
       activeIdRef.current === targetMeetingId &&
       epochRef.current === currentEpoch;
 
+    // A press can come after the notice was made and before the page shows it.
+    if (prompt.reason === 'connect_race' && consentRef.current.pendingConnectRestore) {
+      consentRef.current.pendingConnectRestore = { micOn: deviceChoice.micOn, cameraOn: deviceChoice.cameraOn };
+    }
     const restored = await resumeAfterStay({
       prompt, session: activeSession, consent: consentRef.current, isSessionActive: isSameActiveSession,
     });
-    const notice = restored && prompt.reason === 'connect_race' && joinNotice(restored, activeSession.getSnapshot().participants);
+    const notice = restored && prompt.reason === 'connect_race' && joinNotice(deviceChoice.withoutTurnedOff(restored), activeSession.getSnapshot().participants);
     if (notice) setErrorMessage(notice);
-  }, [connectWithJoin, handleJoinFailure, setPrompt, getDetailFetched]);
+  }, [connectWithJoin, handleJoinFailure, setPrompt, getDetailFetched, deviceChoice]);
 
   const declineConsent = useCallback(async () => {
     const prompt = consentRef.current.prompt;
@@ -544,7 +545,7 @@ export function useMeetingSession(
 
       autoJoiningRef.current = true;
       const beforeExpiresAt = meeting.expiresAt ?? null;
-      void connectWithJoin(visit, joinPrefsRef.current)
+      void connectWithJoin(visit)
         .catch((err) => handleJoinFailure(err, visit, beforeExpiresAt, requestEpoch))
         .finally(() => {
           autoJoiningRef.current = false;
@@ -588,6 +589,7 @@ export function useMeetingSession(
     acceptConsent,
     declineConsent,
     consentControls,
+    deviceChoice,
     join,
     leave,
     resetPhase,

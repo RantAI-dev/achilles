@@ -87,6 +87,7 @@ export function createSimulatedAdapter(roster: MeetingRosterSource): MediaSessio
               : !isRecording)
         );
       const suppressPublish = shouldSuppress();
+      const wanted = options.deviceChoice ?? options;
 
       const remoteInvitees = roster
         .invitees(options.meetingId)
@@ -97,8 +98,8 @@ export function createSimulatedAdapter(roster: MeetingRosterSource): MediaSessio
           identity: options.identity,
           userId: options.userId,
           isLocal: true,
-          micOn: suppressPublish ? false : options.micOn,
-          cameraOn: suppressPublish ? false : options.cameraOn,
+          micOn: suppressPublish ? false : wanted.micOn,
+          cameraOn: suppressPublish ? false : wanted.cameraOn,
           screenSharing: false,
           screenShareAudioOn: false,
           isSpeaking: false,
@@ -117,8 +118,15 @@ export function createSimulatedAdapter(roster: MeetingRosterSource): MediaSessio
           if (snapshotReady) emit();
         }) ?? (() => {});
 
-      if (options.cameraOn && !suppressPublish) {
+      if (wanted.cameraOn && !suppressPublish) {
         cameraStream = await tryGetUserVideo();
+        // The switches can have changed while the browser asked.
+        const { micOn, cameraOn } = wanted;
+        participants = participants.map((p) => (p.isLocal ? { ...p, micOn, cameraOn } : p));
+        if (!cameraOn) {
+          stopStream(cameraStream);
+          cameraStream = null;
+        }
       }
       isRecording = roster.isRecording?.(options.meetingId) ?? isRecording;
       if (shouldSuppress()) {

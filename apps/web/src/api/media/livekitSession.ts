@@ -36,6 +36,7 @@ import { createKeptTracks } from './keptTracks';
 import { sayLeaveGoodbye } from './leaveGoodbye';
 import { createLocalLinkMonitor } from './localLinkMonitor';
 import { disconnectOnPageHide } from './pageLeave';
+import { openDevices } from './openDevices';
 import { createReconnectDecision } from './reconnectDecision';
 import { setScreenShareWithAudio } from './screenShareConfig';
 import { askForRaisedHands, sendRaisedHand } from './raisedHand';
@@ -423,8 +424,7 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
         .catch(() => {});
       askForRaisedHands(room.localParticipant);
 
-      // A refused or missing device must not cost the join: the user stays in with it off, and the
-      // snapshot shows it off, which the UI turns into a notice.
+      // A device that is refused or missing stays off in the snapshot, which the UI turns into a notice.
       if (shouldSuppress()) {
         localMicMuted = true;
         if (
@@ -436,15 +436,16 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
         }
         emit();
       } else {
-        await room.localParticipant.setMicrophoneEnabled(options.micOn).catch(() => undefined);
-        if (shouldSuppress()) {
-          await disableLocalMediaTracks();
-        } else {
-          await room.localParticipant.setCameraEnabled(options.cameraOn).catch(() => undefined);
-          if (shouldSuppress()) {
-            await disableLocalMediaTracks();
-          }
-        }
+        await openDevices(options.deviceChoice ?? options, () => !shouldSuppress(), {
+          micOn: (on) => {
+            if (!on) return goingOff.follow('microphone', disableLocalMicrophone(true));
+            localMicMuted = false;
+            return room.localParticipant.setMicrophoneEnabled(true);
+          },
+          cameraOn: (on) =>
+            on ? room.localParticipant.setCameraEnabled(true) : goingOff.follow('camera', room.localParticipant.setCameraEnabled(false)),
+        });
+        if (shouldSuppress()) await disableLocalMediaTracks();
         emit();
       }
 

@@ -13,6 +13,7 @@ import { HostMenu, showsHostMenu, type MeetingHostActions } from './HostMenu';
 import { MeetingBarMore } from './MeetingBarMore';
 import { MeetingBarTitle } from './MeetingBarTitle';
 import { formatMeetingChatUnreadBadge, meetingChatButtonLabel } from './chat/meetingChatSeen';
+import { useDeviceChoice } from './state/deviceChoice';
 import { describeMeeting } from './state/meetingPresentation';
 import type { MeetingPanel } from './MeetingSidePanel';
 import type { MeetingSessionState } from './state/useMeetingSession';
@@ -96,8 +97,8 @@ export const MeetingControlBar: React.FC<MeetingControlBarProps> = ({
   const wide = bar.size.width > 0 ? bar.size.width >= 720 : wideViewport;
   // On a phone the right zone (participants, host menu) takes a second row instead of overflowing.
   const narrow = bar.size.width > 0 && bar.size.width < 480;
-  const [preMicOn, setPreMicOn] = useState(true);
-  const [preCamOn, setPreCamOn] = useState(true);
+  const { deviceChoice } = sessionState;
+  const { micOn: preMicOn, cameraOn: preCamOn } = useDeviceChoice(deviceChoice);
   const [deviceError, setDeviceError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -137,7 +138,7 @@ export const MeetingControlBar: React.FC<MeetingControlBarProps> = ({
         notifyMediaFailure('Could not update your microphone');
       }
     } else {
-      setPreMicOn((v) => !v);
+      deviceChoice?.choose({ micOn: !deviceChoice.micOn });
     }
   };
 
@@ -149,7 +150,7 @@ export const MeetingControlBar: React.FC<MeetingControlBarProps> = ({
         notifyMediaFailure('Could not update your camera');
       }
     } else {
-      setPreCamOn((v) => !v);
+      deviceChoice?.choose({ cameraOn: !deviceChoice.cameraOn });
     }
   };
 
