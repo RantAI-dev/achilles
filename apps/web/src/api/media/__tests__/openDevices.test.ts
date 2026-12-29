@@ -3,6 +3,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, mock } from 'bun:test';
 import type { DeviceChoice, MediaConnectOptions } from '../mediaSession';
 import { applyInitialConnectRecordingGate, createSessionConsentState } from '../../../modules/meetings/state/recordingConsentFlow';
+import { restoreSessionTracks } from '../../../modules/meetings/state/consentSessionTracks';
 import { resetRecordingConsent } from '../../../modules/meetings/state/recordingState';
 import type { MeetingDetail } from '../../clients/meetings';
 import { installFakeMediaClasses, joinedRoom, type standInForServer } from './publishingClient';
@@ -425,7 +426,37 @@ describe('the order of the calls for each device', () => {
     mayOpen = false;
     microphone.release();
     await done;
-    expect(calls).toEqual(['micOn on']);
+    expect(calls).toEqual(['micOn on', 'micOn off']);
+  });
+
+  it('turns off what is on before it waits for another switch-off', async () => {
+    let mayOpen = true;
+    const camera = hold();
+    const off = hold();
+    const { choice, calls, state, done } = run(BOTH, { 'cameraOn on': [camera.until], 'micOn off': [off.until] }, () => mayOpen);
+    await settle();
+    choice.press({ micOn: false });
+    mayOpen = false;
+    camera.release();
+    await settle();
+    expect(calls).toEqual(['micOn on', 'cameraOn on', 'micOn off', 'cameraOn off']);
+    expect(state.isDone).toBe(false);
+    off.release();
+    await done;
+  });
+
+  it('turns the first device off before it turns the second one off by its switch', async () => {
+    let mayOpen = true;
+    const microphone = hold();
+    const off = hold();
+    const { choice, calls, done } = run(BOTH, { 'micOn on': [microphone.until], 'cameraOn off': [off.until] }, () => mayOpen);
+    choice.press({ cameraOn: false });
+    mayOpen = false;
+    microphone.release();
+    await settle();
+    expect(calls).toEqual(['micOn on', 'micOn off', 'cameraOn off']);
+    off.release();
+    await done;
   });
 
   it('turns a device on again only after its switch-off, and waits for that one when the browser refuses the device', async () => {
@@ -462,6 +493,195 @@ describe('the order of the calls for each device', () => {
     off.release();
     await done;
     expect(calls).toEqual(['micOn on', 'micOn off', 'cameraOn off']);
+  });
+});
+
+describe('a recording that starts while the call opens', () => {
+  /** The server's word on the recording, through the client's own handling of it. */
+  const record = (activeRecording: boolean) => {
+    (room as unknown as { engine: { emit(event: string, info: object): boolean } }).engine.emit('roomUpdate', { sid: 'RM_1', metadata: '', activeRecording });
+    expect(room.isRecording).toBe(activeRecording);
+  };
+  /** The browser was asked to empty the sender, and for nothing else since. */
+  const isEmptied = (device: Device) => given[device].length > 0 && given[device].every((id) => id === null);
+  const carries = (device: Device) => client.sender(device).track?.id ?? null;
+  const captureOf = (device: Device) => client.captured.findLast((track) => track.source === device)!.mediaStreamTrack.id;
+
+  /** Joins a meeting whose recordings the person has not agreed to. */
+  function joinMeeting(start = BOTH) {
+    const consent = { isGiven: false };
+    const joined = join(start, {
+      suppressAutoPublishIfRecording: true, isRecordingConsented: (isRecordingNow) => consent.isGiven || !isRecordingNow,
+    });
+    return { ...joined, consent };
+  }
+
+  /** The microphone is on and the browser asks about the camera. */
+  async function joinWithCameraQuestion() {
+    const camera = hold();
+    answering.camera = camera.until;
+    const joined = joinMeeting();
+    await settle();
+    expect(given.microphone).toEqual([]);
+    return { ...joined, camera };
+  }
+
+  it('empties the sender of the camera at once, while the microphone is still going off', async () => {
+    const off = hold();
+    turningOff = [off.until];
+    const { choice, session, camera } = await joinWithCameraQuestion();
+    choice.press({ micOn: false });
+    camera.release();
+    await settle();
+    expect(carries('camera')).toBe(captureOf('camera'));
+    record(true);
+    expect(isEmptied('camera')).toBe(true);
+    await settle();
+    expect(live()).toEqual(['microphone']);
+    expect(carries('microphone')).toBeNull();
+    off.release();
+    expect(await shown(session)).toEqual(NONE);
+    expect(live()).toEqual([]);
+    await (await session).leave();
+  });
+
+  it('empties the sender of the microphone at once, and announces nothing of the camera when the browser has answered', async () => {
+    const { session, camera } = await joinWithCameraQuestion();
+    record(true);
+    expect(isEmptied('microphone')).toBe(true);
+    await settle();
+    expect(live()).toEqual([]);
+    const answered = Date.now();
+    camera.release();
+    expect(await shown(session)).toEqual(NONE);
+    expect(Date.now() - answered).toBeLessThan(1000);
+    expect(client.announced).toEqual(['microphone']);
+    expect(live()).toEqual([]);
+    expect((await session).getSnapshot().mutedByHost).toBe(false);
+    await (await session).leave();
+  });
+
+  it('empties a sender whose track the server has not confirmed', async () => {
+    const microphone = hold();
+    const confirmed = hold();
+    answering.microphone = microphone.until;
+    const { choice, session } = joinMeeting();
+    await settle();
+    choice.press({ cameraOn: false });
+    client.confirming.set('microphone', confirmed.until);
+    microphone.release();
+    await settle();
+    expect(given.microphone).toEqual([]);
+    record(true);
+    expect(isEmptied('microphone')).toBe(true);
+    confirmed.release();
+    expect(await shown(session)).toEqual(NONE);
+    expect(isEmptied('microphone')).toBe(true);
+    await (await session).leave();
+  });
+
+  it('empties the sender of the camera at once, and ends the wait for a microphone that the browser refused', async () => {
+    const microphone = hold();
+    answering.microphone = microphone.until;
+    refused.add('microphone');
+    const { choice, session } = joinMeeting();
+    let isOpen = false;
+    void session.then(() => { isOpen = true; });
+    await settle();
+    choice.press({ micOn: false });
+    choice.press({ micOn: true });
+    microphone.release();
+    await settle();
+    expect(carries('camera')).toBe(captureOf('camera'));
+    expect(isOpen).toBe(false);
+    record(true);
+    expect(isEmptied('camera')).toBe(true);
+    await settle();
+    expect(isOpen).toBe(true);
+    expect(await shown(session)).toEqual(NONE);
+    expect(asked).toEqual(['microphone', 'camera']);
+    await (await session).leave();
+  });
+
+  for (const end of ['release', 'fail'] as const) {
+    it(`gives back what the switches show when it ends before the call opens and the switch-off has ${end === 'release' ? 'ended' : 'failed'}`, async () => {
+      const off = hold();
+      turningOff = [off.until];
+      const { session, camera } = await joinWithCameraQuestion();
+      record(true);
+      expect(isEmptied('microphone')).toBe(true);
+      await settle();
+      record(false);
+      off[end]();
+      camera.release();
+      expect(await shown(session)).toEqual(BOTH);
+      await settle();
+      expect(live().sort()).toEqual(['camera', 'microphone']);
+      expect(carries('microphone')).toBe(captureOf('microphone'));
+      expect(carries('camera')).toBe(captureOf('camera'));
+      await (await session).leave();
+    });
+  }
+
+  it('leaves a device off that is switched off before it ends', async () => {
+    const { choice, session, camera } = await joinWithCameraQuestion();
+    record(true);
+    choice.press({ micOn: false });
+    record(false);
+    camera.release();
+    expect(await shown(session)).toEqual({ micOn: false, cameraOn: true });
+    expect(isEmptied('microphone')).toBe(true);
+    await (await session).leave();
+  });
+
+  it('does not ask the browser again for a device that it refused meanwhile', async () => {
+    refused.add('camera');
+    const { session, camera } = await joinWithCameraQuestion();
+    record(true);
+    await settle();
+    record(false);
+    camera.release();
+    expect(await shown(session)).toEqual({ micOn: true, cameraOn: false });
+    expect(asked).toEqual(['microphone', 'camera']);
+    await (await session).leave();
+  });
+
+  it('gives back the choice with Stay, and both are heard and seen again', async () => {
+    const { choice, session, camera, consent } = await joinWithCameraQuestion();
+    record(true);
+    expect(isEmptied('microphone')).toBe(true);
+    camera.release();
+    const opened = await session;
+    expect(await shown(session)).toEqual(NONE);
+    consent.isGiven = true;
+    await restoreSessionTracks(opened, { micOn: choice.micOn, cameraOn: choice.cameraOn }, () => true);
+    await settle();
+    expect(await shown(session)).toEqual(BOTH);
+    expect(carries('microphone')).toBe(captureOf('microphone'));
+    expect(carries('camera')).toBe(captureOf('camera'));
+    await opened.leave();
+  });
+
+  it('does not touch a call from chat', async () => {
+    const camera = hold();
+    answering.camera = camera.until;
+    const { session } = join(BOTH, { suppressAutoPublishIfRecording: false, isRecordingConsented: () => false });
+    await settle();
+    record(true);
+    camera.release();
+    expect(await shown(session)).toEqual(BOTH);
+    expect([given.microphone, given.camera]).toEqual([[], []]);
+    await (await session).leave();
+  });
+
+  it('is left to the page once the call is open', async () => {
+    const { session } = joinMeeting();
+    await session;
+    record(true);
+    await settle();
+    expect(await shown(session)).toEqual(BOTH);
+    expect([given.microphone, given.camera]).toEqual([[], []]);
+    await (await session).leave();
   });
 });
 
