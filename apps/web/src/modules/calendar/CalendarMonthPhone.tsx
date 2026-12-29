@@ -3,12 +3,12 @@ import { Popover } from '@base-ui/react/popover';
 import { Plus } from 'lucide-react';
 import type { RoomResponse } from '../../api/clients/calendar';
 import { cn } from '../../lib/cn';
-import { formatHour, formatShortDate, type MonthGridCell } from '../../lib/schedule';
+import { formatShortDate, getTimezoneIana, type MonthGridCell } from '../../lib/schedule';
 import { TODAY_BADGE, toneClass } from '../../lib/calendarTone';
-import type { CreateEventPrefill } from '../../store/calendarUiStore';
+import { useCalendarUiStore, type CreateEventPrefill } from '../../store/calendarUiStore';
 import type { CompanyHoliday } from '../../types/achilles';
 import { COLOR_BAR, COLOR_STYLES } from './CalendarTimelineItems';
-import { eventOccursOnDate, type CalendarViewEvent } from './calendarMappers';
+import { eventOccursOnDate, formatInstantRange, type CalendarViewEvent } from './calendarMappers';
 import { occurrenceKey } from './calendarOccurrence';
 import { CancelledEventBadge } from './CancelledEventBadge';
 import { CANCELLED_CHIP_CLASS, isCancelledEvent } from './cancelledEvent';
@@ -66,7 +66,7 @@ export const CalendarMonthPhone: React.FC<CalendarMonthPhoneProps> = ({
           <span key={label} aria-hidden="true">{label.slice(0, 1)}</span>
         ))}
       </div>
-      <div className="grid grid-cols-7 px-2" role="grid" aria-label="Month">
+      <div className="grid grid-cols-7 px-2" role="group" aria-label="Month">
         {monthGridCells.map((cell) => {
           const isToday = cell.iso === todayIso;
           const isPicked = cell.iso === selectedDate;
@@ -81,8 +81,7 @@ export const CalendarMonthPhone: React.FC<CalendarMonthPhoneProps> = ({
             <button
               key={cell.iso}
               type="button"
-              role="gridcell"
-              aria-selected={isPicked}
+              aria-pressed={isPicked}
               aria-label={`${formatShortDate(cell.iso)}${total ? `, ${total} event${total > 1 ? 's' : ''}` : ''}`}
               onClick={() => onPickDay(cell.iso)}
               className="h-[52px] flex flex-col items-center gap-1 pt-1 rounded-xl transition-colors duration-150 active:bg-muted cursor-pointer"
@@ -130,7 +129,7 @@ export const CalendarMonthPhone: React.FC<CalendarMonthPhoneProps> = ({
             <PhoneAgendaItem
               key={occurrenceKey(ev)}
               event={ev}
-              triggerKey={`month-list-${selectedDate}-${occurrenceKey(ev)}`}
+              triggerKey={`month-${selectedDate}-${occurrenceKey(ev)}`}
               roomById={roomById}
               selectedEventKey={selectedEventKey}
               onSelectEventKey={onSelectEventKey}
@@ -161,13 +160,15 @@ const PhoneAgendaItem: React.FC<{
   onSelectEventKey: (key: string | null) => void;
   onEditEvent: (ev: CalendarViewEvent) => void;
 }> = ({ event: ev, triggerKey, roomById, selectedEventKey, onSelectEventKey, onEditEvent }) => {
+  const viewerZone = getTimezoneIana(useCalendarUiStore((s) => s.primaryTimezone));
   const cancelled = isCancelledEvent(ev);
   const room = ev.roomId ? roomById.get(ev.roomId) : undefined;
-  const start = formatHour(ev.startHour);
-  const end = formatHour(ev.startHour + ev.durationHours);
+  // The real instants, as the details show them: an hour count runs past midnight and across a clock change.
+  const range = formatInstantRange(ev.startAt, ev.endAt, viewerZone);
+  const [start, end] = range.split('–');
   return (
     <div className="grid grid-cols-[46px_1fr] gap-2.5">
-      <span className="pt-1.5 text-xs leading-tight text-muted-foreground tabular-nums">
+      <span aria-hidden="true" className="pt-1.5 text-xs leading-tight text-muted-foreground tabular-nums">
         {ev.isAllDay ? 'All day' : <>{start}<br /><span className="text-muted-foreground/70">{end}</span></>}
       </span>
       <Popover.Root open={selectedEventKey === triggerKey} onOpenChange={(open) => onSelectEventKey(open ? triggerKey : null)}>
@@ -177,13 +178,16 @@ const PhoneAgendaItem: React.FC<{
             cancelled ? CANCELLED_CHIP_CLASS : `${COLOR_STYLES[ev.color]} before:absolute before:inset-y-0 before:left-0 before:w-[3px] before:rounded-l-lg before:bg-[var(--ce-bar)]`
           )}
         >
+          <span className="sr-only">{ev.isAllDay ? 'All day' : range} </span>
           <span className={cn('flex items-center gap-1.5 text-[13px] font-semibold', cancelled && 'line-through decoration-muted-foreground')}>
             <span className="truncate min-w-0"><SeriesMark row={ev} />{ev.title}</span>
             {cancelled && <CancelledEventBadge wordAlways />}
           </span>
-          <span className="block truncate text-xs opacity-80 tabular-nums">
-            {room ? room.name : ev.isAllDay ? 'All day' : `${start}–${end}`}
-          </span>
+          {room ? (
+            <span className="block truncate text-xs opacity-80">{room.name}</span>
+          ) : (
+            !ev.isAllDay && <span aria-hidden="true" className="block truncate text-xs opacity-80 tabular-nums">{range}</span>
+          )}
         </Popover.Trigger>
         <Popover.Portal>
           <Popover.Positioner side="bottom" sideOffset={6} align="start" className="z-40">
