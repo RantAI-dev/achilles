@@ -410,7 +410,8 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent showCloseButton={false} className="max-w-[560px] rounded-2xl p-0 overflow-hidden max-h-[88vh] flex flex-col">
         <form onSubmit={handleSubmit} className="flex flex-col flex-1 min-h-0 overflow-hidden">
-          <div className="px-5 pt-3.5 pb-2 overflow-y-auto flex-1 min-h-0">
+          {/* The header stays put while the fields scroll, so Close is always in view. */}
+          <div className="px-5 pt-3.5 shrink-0">
             <DialogTitle className="sr-only">{editingEvent ? 'Edit Event' : 'New Event'}</DialogTitle>
             <div className="-mr-2 flex items-center gap-1">
               {/* A guest cannot change layer: a select stuck on Personal would lie about rooms/team events. */}
@@ -425,6 +426,8 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
               <span className="flex-1" />
               <DialogClose />
             </div>
+          </div>
+          <div data-form-fields className="scroll-fade-y px-5 pb-2 overflow-y-auto flex-1 min-h-0">
             {fieldErrors.layer && <p className={ERROR_LINE}>{fieldErrors.layer}</p>}
             {fieldErrors.teamId && <p className={ERROR_LINE}>{fieldErrors.teamId}</p>}
             {formError && <p role="alert" className={ERROR_LINE}>{formError}</p>}

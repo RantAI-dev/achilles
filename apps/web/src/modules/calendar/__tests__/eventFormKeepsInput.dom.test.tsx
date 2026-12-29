@@ -185,7 +185,11 @@ describe('the event form keeps typed input while open', () => {
     await mountAndType({});
     const user = userEvent.setup();
 
-    await user.click(screen.getByRole('button', { name: 'Close dialog' }));
+    const close = screen.getByRole('button', { name: 'Close dialog' });
+    // Close sits outside the scrolling fields, so a long form never scrolls it away.
+    expect(screen.getByLabelText('Title').closest('[data-form-fields]')).toBeTruthy();
+    expectAbsent(close.closest('[data-form-fields]'));
+    await user.click(close);
     await waitFor(() => expectAbsent(screen.queryByLabelText('Title')));
     await user.click(await screen.findByRole('button', { name: /New Event/i }));
 
