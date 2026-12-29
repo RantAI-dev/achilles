@@ -9,7 +9,7 @@ import type { MeetingDetail } from '../../../api/clients/meetings';
 import { ApiError } from '../../../api/errors';
 import type { Transport, TransportRequest } from '../../../api/http';
 import type { MediaSession } from '../../../api/media/mediaSession';
-import { RuntimeProvider, type RuntimeHandle } from '../../../api/RuntimeProvider';
+import { RuntimeProvider, useRuntimeActions, type RuntimeHandle } from '../../../api/RuntimeProvider';
 import { createFakeBrowserWs, tick } from '../../../api/__tests__/fakeSocket';
 import { TooltipProvider } from '../../../components/ui/tooltip';
 import { createSimulatedAdapter } from '../../../demo/media/simulatedSession';
@@ -17,6 +17,7 @@ import { AchillesProvider } from '../../../store/AchillesContext';
 import { expectAbsent } from '../../../test/expectAbsent';
 import { MeetingControlBar } from '../MeetingControlBar';
 import { RecordingConsentDialog } from '../RecordingConsentDialog';
+import { createDeviceChoice } from '../state/deviceChoice';
 import { resetRecordingConsent } from '../state/recordingState';
 import { useMeetingSession } from '../state/useMeetingSession';
 import { ALEX_ID, dataSourceForUser } from './meetingPageHarness';
@@ -36,6 +37,12 @@ let answerJoin: () => object;
 let show: (meeting: Detail) => void;
 let kick: () => void;
 let calls: MediaSession[];
+/** Every device that the page turned on in the open call. */
+let turnedOn: string[];
+/** Runs once: when the media session is there and the page has not taken it, or has taken it and does not show it yet. */
+let beforeOpen: (() => void) | undefined;
+let beforeShown: (() => void) | undefined;
+let changePerson: () => void;
 
 const ownDevices = Object.getOwnPropertyDescriptor(navigator, 'mediaDevices');
 const joined = { serverUrl: 'demo://stage', token: 'token', identity: 'me', activeRecording: null };
@@ -50,6 +57,9 @@ beforeEach(() => {
   isRecording = false;
   answerJoin = () => joined;
   calls = [];
+  turnedOn = [];
+  beforeOpen = undefined;
+  beforeShown = undefined;
   const getUserMedia = async () => {
     cameraAsked += 1;
     await cameraAnswer;
@@ -68,6 +78,8 @@ afterEach(() => {
 function Page({ first }: { first: Detail }) {
   const [meeting, setMeeting] = useState(first);
   show = setMeeting;
+  const { setActingUser } = useRuntimeActions();
+  changePerson = () => setActingUser(ALEX_ID);
   const state = useMeetingSession(meeting, USER_ID);
   return (
     <>
@@ -100,7 +112,20 @@ function open(first: Detail) {
     connect: async (options: Parameters<typeof simulated.connect>[0]) => {
       const call = await simulated.connect(options);
       calls.push(call);
-      return call;
+      beforeOpen?.();
+      return {
+        ...call,
+        setMicrophone: (on: boolean) => { if (on) turnedOn.push('microphone'); return call.setMicrophone(on); },
+        setCamera: (on: boolean) => { if (on) turnedOn.push('camera'); return call.setCamera(on); },
+        // The page follows the session in the step in which it takes it, and shows it after that step.
+        subscribe: (listener: () => void) => {
+          queueMicrotask(() => {
+            beforeShown?.();
+            beforeShown = undefined;
+          });
+          return call.subscribe(listener);
+        },
+      };
     },
   };
   const runtime: RuntimeHandle = {
@@ -131,6 +156,11 @@ function hold() {
 
 const user = userEvent.setup();
 const press = (name: string) => user.click(screen.getByRole('button', { name }));
+/** Presses a button of the page as it was before the call. */
+const pressWhileJoining = (name: string) => () => {
+  expect(screen.getByTestId('phase').textContent).toBe('joining');
+  screen.getByRole('button', { name }).click();
+};
 const phaseIs = (phase: string) => waitFor(() => expect(screen.getByTestId('phase').textContent).toBe(phase));
 const showsSwitches = (micOn: boolean, cameraOn: boolean) => {
   expect(screen.getByRole('button', { name: micOn ? 'Turn off microphone' : 'Turn on microphone' })).toBeTruthy();
@@ -239,21 +269,26 @@ describe('a switch pressed while joining', () => {
     await expectCall(true, true);
   });
 
-  it('turns a device off that is switched off after the call has opened and before the page shows it', async () => {
-    const answer = hold();
-    cameraAnswer = answer.until;
+  it('turns a device off that is switched off before the page takes the call', async () => {
     open(makeMeeting());
+    beforeOpen = pressWhileJoining('Turn off microphone');
     await press('Join meeting');
-    await waitFor(() => expect(cameraAsked).toBe(1));
-    const micButton = screen.getByRole('button', { name: 'Turn off microphone' });
-    await act(async () => {
-      void answer.release();
-      while (calls.length === 0) await Promise.resolve();
-      for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
-      expect(screen.getByTestId('phase').textContent).toBe('joining');
-      micButton.click();
-    });
     await expectCall(false, true);
+  });
+
+  it('turns a device off that is switched off before the page shows the call', async () => {
+    open(makeMeeting());
+    beforeShown = pressWhileJoining('Turn off microphone');
+    await press('Join meeting');
+    await expectCall(false, true);
+  });
+
+  it('turns a device on that is switched on before the page shows the call', async () => {
+    open(makeMeeting());
+    await press('Turn off camera');
+    beforeShown = pressWhileJoining('Turn on camera');
+    await press('Join meeting');
+    await expectCall(true, true);
   });
 });
 
@@ -332,22 +367,41 @@ describe('a switch pressed around the notice about a recording', () => {
     expect(cameras).toBe(1);
   });
 
-  it('in the call: Stay does not bring back what is switched off before the page shows the notice', async () => {
-    const answer = await joinIntoRecording([]);
-    const cameraButton = screen.getByRole('button', { name: 'Turn off camera' });
-    await act(async () => {
-      void answer.release();
-      while (calls.length === 0) await Promise.resolve();
-      for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
-      expect(screen.getByTestId('phase').textContent).toBe('joining');
-      cameraButton.click();
+  const STAY_TURNS_ON = {
+    both: 'Choosing Stay will turn on your microphone and camera according to your settings.',
+    microphone: 'Choosing Stay will turn on your microphone according to your settings.',
+  };
+  for (const [moment, at] of [
+    ['before the page takes the call', (run: () => void) => { beforeOpen = run; }],
+    ['before the page shows the notice', (run: () => void) => { beforeShown = run; }],
+  ] as const) {
+    it(`in the call: a camera switched off ${moment} is not named and stays off after Stay`, async () => {
+      const answer = await joinIntoRecording([]);
+      at(pressWhileJoining('Turn off camera'));
+      await answer.release();
+      expect(await screen.findByText(STAY_TURNS_ON.microphone)).toBeTruthy();
+      allOff();
+      await press('Stay');
+      await waitFor(() => showsSwitches(true, false));
+      expect(cameras).toBe(0);
     });
-    await screen.findByRole('button', { name: 'Stay' });
-    allOff();
-    await press('Stay');
-    await waitFor(() => showsSwitches(true, false));
-    expect(cameras).toBe(0);
-  });
+
+    it(`in the call: a camera switched on ${moment} is named, and goes on only after Stay`, async () => {
+      isRecording = true;
+      open(makeMeeting());
+      await press('Turn off camera');
+      at(pressWhileJoining('Turn on camera'));
+      await press('Join meeting');
+      expect(await screen.findByText(STAY_TURNS_ON.both)).toBeTruthy();
+      allOff();
+      expect(turnedOn).toEqual([]);
+      expect(cameraAsked).toBe(0);
+      await press('Stay');
+      await waitFor(() => showsSwitches(true, true));
+      expect(turnedOn).toEqual(['microphone', 'camera']);
+      expect(cameras).toBe(1);
+    });
+  }
 
   it('in the call: says nothing about a microphone that is switched off while Stay turns on the camera', async () => {
     const first = await joinIntoRecording([]);
@@ -396,5 +450,39 @@ describe('let in again', () => {
     await setAdmission('admitted');
     await expectCall(false, false);
     expect(cameraAsked).toBe(1);
+  });
+});
+
+describe('what the switches belong to', () => {
+  it('starts with both on for another signed-in person', async () => {
+    open(makeMeeting());
+    await press('Turn off microphone');
+    await press('Turn off camera');
+    act(() => changePerson());
+    await waitFor(() => showsSwitches(true, true));
+  });
+
+  it('keeps the choice for another meeting', async () => {
+    open(makeMeeting());
+    await press('Turn off microphone');
+    await act(async () => { show({ ...makeMeeting(), id: 'meeting-2' }); await tick(); });
+    showsSwitches(false, true);
+  });
+
+  it('gives a copy with the two devices alone, which stays as it was', () => {
+    const choice = createDeviceChoice();
+    const copy = choice.copy();
+    choice.choose({ micOn: false });
+    expect(copy).toEqual({ micOn: true, cameraOn: true });
+    expect(choice.copy()).toEqual({ micOn: false, cameraOn: true });
+  });
+
+  it('opens nothing for a join that the page has left', () => {
+    const choice = createDeviceChoice();
+    let isCurrent = true;
+    const join = choice.whileCurrent(() => isCurrent);
+    expect([join.micOn, join.cameraOn]).toEqual([true, true]);
+    isCurrent = false;
+    expect([join.micOn, join.cameraOn]).toEqual([false, false]);
   });
 });
