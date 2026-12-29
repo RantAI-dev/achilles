@@ -224,9 +224,9 @@ describe('EventFormModal create idempotency', () => {
     expect(eventsTitled('Rooms refresh sync')).toHaveLength(1);
   });
 
-  it('a delayed availability conflict with the just-committed booking does not block the idempotent retry', async () => {
+  it.each(['a 503', 'a lost reply'])('a delayed availability conflict with the booking %s committed does not block the idempotent retry', async (failure) => {
     const user = userEvent.setup();
-    const { posts, failNextPostWith503, holdNextAvailability, releaseHeldAvailability, eventsTitled } = mount();
+    const { posts, failNextPostWith503, loseNextReply, holdNextAvailability, releaseHeldAvailability, eventsTitled } = mount();
     const room = {
       id: 'd8dea1f5-83c9-5ba0-879c-a4dbc7cf84d4',
       name: 'Boardroom',
@@ -249,13 +249,13 @@ describe('EventFormModal create idempotency', () => {
     holdNextAvailability();
     await user.click(screen.getByRole('button', { name: /Boardroom/i }));
 
-    failNextPostWith503();
+    (failure === 'a 503' ? failNextPostWith503 : loseNextReply)();
     await user.click(screen.getByRole('button', { name: 'Schedule Event' }));
     await screen.findByRole('alert');
     expect(eventsTitled('Room retry sync')).toHaveLength(1);
 
     // The availability check started before the POST now lands, reporting the booking the
-    // lost 503 reply just committed as a conflict with this very form.
+    // lost reply just committed as a conflict with this very form.
     act(() => releaseHeldAvailability());
     expect(await screen.findAllByText(/Booked by/)).not.toHaveLength(0);
 

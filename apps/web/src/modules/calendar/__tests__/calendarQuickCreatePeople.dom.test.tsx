@@ -82,13 +82,19 @@ describe('quick create rooms', () => {
     expect(useCalendarUiStore.getState().createEventPrefill?.roomId).toBe(ROOM_TWO_ID);
   });
 
-  it('keeps the retry open when its own booking shows the room as taken after an unclear failure', async () => {
+  const unclearFailures: [string, () => Response][] = [
+    ['a 503', () => new Response(null, { status: 503 })],
+    ['a dropped connection', () => {
+      throw new TypeError('Failed to fetch');
+    }],
+  ];
+  it.each(unclearFailures)('keeps the retry open when its own booking shows the room as taken after %s', async (_name, fail) => {
     let tries = 0;
     const own = bookingEntry({ roomId: ROOM_TWO_ID, startAt: '2026-12-15T11:00:00.000Z', endAt: '2026-12-15T12:00:00.000Z', bookedById: ME.user.id });
     const flaky = {
       ...booked,
       'GET /v1/calendar/rooms/timeline': () => Response.json({ data: tries > 0 ? [own] : [], nextCursor: null }),
-      'POST /v1/calendar/events': (req: { body: unknown }) => (++tries === 1 ? new Response(null, { status: 503 }) : saved(req)),
+      'POST /v1/calendar/events': (req: { body: unknown }) => (++tries === 1 ? fail() : saved(req)),
     };
     const { user, form, calls, queryClient } = await draftAt('11:00', flaky);
     await user.click(within(form).getByRole('button', { name: 'Add room' }));
