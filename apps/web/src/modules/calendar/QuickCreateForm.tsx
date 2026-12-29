@@ -19,7 +19,7 @@ import { useActingCaller } from '../../store/useActingCaller';
 import type { CalendarLayer, CompanyHoliday, OrganizationCalendarSettings } from '../../types/achilles';
 import { calendarLayerItems } from './calendarLayers';
 import { LAYER_COLOR_MAP, buildStartLocal, type CalendarRoomBooking } from './calendarMappers';
-import { spanAfterDay } from './BusyPopoverBody';
+import { spanAfterDay } from './busySpan';
 import { DEFAULT_REMINDER, reminderPatch } from './EventFormReminder';
 import { PopoverRow } from './EventPopoverParts';
 import { QuickCreateGuests } from './QuickCreateGuests';

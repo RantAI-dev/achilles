@@ -1,6 +1,6 @@
 // The time line of the busy popover: one day, the next day once, then the end date for anything longer.
 import { describe, expect, it } from 'bun:test';
-import { busyWhenLabel } from '../BusyPopoverBody';
+import { busyWhenLabel } from '../busySpan';
 
 const block = (date: string, startAt: string, endAt: string) =>
   ({ id: 'b', ownerId: 'u', ownerDisplayName: 'Grace Hopper', showAs: 'busy', date, startHour: 0, durationHours: 0, startAt, endAt });
