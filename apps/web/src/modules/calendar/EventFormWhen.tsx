@@ -31,7 +31,7 @@ interface EventFormWhenProps {
   fieldErrors: Record<string, string>;
 }
 
-/** The time row of the event form: date, start and length, the all-day switch, and a one-line notice. */
+/** The time row of the event form: date, start and length, the all-day switch, and its notices. */
 export const EventFormWhen: React.FC<EventFormWhenProps> = ({
   isAllDay,
   onToggleAllDay,
@@ -64,13 +64,15 @@ export const EventFormWhen: React.FC<EventFormWhenProps> = ({
     (startNumber < ownHours.start || startNumber + durationNumber > ownHours.end);
   const errorLine = (key: string) =>
     fieldErrors[key] ? <p className={`text-xs ${toneClass('red')} text-[var(--ce-text)]`}>{fieldErrors[key]}</p> : null;
-  const notice = selectedDateHoliday
-    ? { tone: selectedDateHoliday.kind === 'public' ? 'red' : 'yellow', text: `${selectedDateHoliday.kind === 'public' ? 'Public holiday' : 'Company off day'}: ${selectedDateHoliday.name}` } as const
-    : !selectedDateIsWorking
-      ? { tone: 'yellow', text: 'This date is outside standard company working days.' } as const
-      : outsideWorkingHours
-        ? { tone: 'yellow', text: 'This time is outside your working hours.' } as const
-        : null;
+  // The day line and the hours line are separate facts: a holiday at 07:00 shows both.
+  const notices = [
+    selectedDateHoliday
+      ? { tone: selectedDateHoliday.kind === 'public' ? 'red' : 'yellow', text: `${selectedDateHoliday.kind === 'public' ? 'Public holiday' : 'Company off day'}: ${selectedDateHoliday.name}` } as const
+      : !selectedDateIsWorking
+        ? { tone: 'yellow', text: 'This date is outside standard company working days.' } as const
+        : null,
+    outsideWorkingHours ? { tone: 'yellow', text: 'This time is outside your working hours.' } as const : null,
+  ].filter((n) => n !== null);
   const datePicker = (value: string, onValue: (d: string) => void, label: string, first = false) => (
     <DatePicker
       variant="property"
@@ -113,7 +115,7 @@ export const EventFormWhen: React.FC<EventFormWhenProps> = ({
       {errorLine('endOn')}
       {errorLine('startLocal')}
       {errorLine('durationMinutes')}
-      {notice && <p className={`text-xs ${toneClass(notice.tone)} text-[var(--ce-text)]`}>{notice.text}</p>}
+      {notices.map((n) => <p key={n.text} className={`text-xs ${toneClass(n.tone)} text-[var(--ce-text)]`}>{n.text}</p>)}
     </PopoverRow>
   );
 };

@@ -224,6 +224,15 @@ describe('clicking an empty slot and form defaults', () => {
     expect(screen.getByRole('combobox', { name: 'Start time' }).textContent).toContain('20:00');
   });
 
+  it('shows the hours notice next to the holiday line', async () => {
+    const holiday = { id: 'h', name: 'Founders Day', occursOn: '2026-12-15', kind: 'public', createdAt: '', updatedAt: '' };
+    await mountView('day', '2026-12-15', { handlers: { 'GET /v1/calendar/holidays': () => Response.json({ data: [holiday], nextCursor: null }) } });
+    await screen.findByRole('button', { name: 'Schedule on Tue, Dec 15 at 07:00' });
+    act(() => useCalendarUiStore.getState().openCreateEventModal({ date: '2026-12-15', startHour: 7 }));
+    expect(await screen.findByText('Public holiday: Founders Day')).toBeTruthy();
+    expect(screen.getByText('This time is outside your working hours.')).toBeTruthy();
+  });
+
   it('does not clamp a prefilled slot start to working hours', () => {
     const { result } = renderHook(() =>
       useEventFormTimes({ open: true, editingEvent: null, prefill: { startHour: 20 }, workStartHour: 9, workEndHour: 18 })
