@@ -30,8 +30,8 @@ const SLOTS: Slot[] = [
   { meetingId: 'da760e44-1990-5faa-9cd7-f07bd333563e', dayOffset: 1, at: '09:30', minutes: 60, color: 'emerald' },
   // A weekly series that started three weeks ago, so its next occurrence is ahead.
   { meetingId: 'a7ea9f50-e6c1-59e6-8e0c-838577f3c4bb', dayOffset: -21, weekday: 1, at: '10:00', minutes: 30, color: 'amber', rrule: 'FREQ=WEEKLY' },
-  // Last week's sync, long past its grace, holding the seeded recording.
-  { meetingId: '0193b2c4-7a1e-7c3f-9d2a-5e8f1b6c4d01', dayOffset: -6, at: '10:00', minutes: 30, color: 'amber' },
+  // A sync from last month, past its 30-day grace, holding the seeded recording.
+  { meetingId: '0193b2c4-7a1e-7c3f-9d2a-5e8f1b6c4d01', dayOffset: -33, at: '10:00', minutes: 30, color: 'amber' },
 ];
 
 function startLocalOf(slot: Slot, nowMs: number): string {
@@ -102,5 +102,15 @@ export function seedMeetingSchedule(store: DemoStore): void {
     };
     store.calendar.events.set(id, record);
     meeting.calendarEventId = id;
+    // A recording made in that meeting carries the meeting's own time, not the seed's.
+    const startAt = record.startAt;
+    if (!startAt) continue;
+    for (const recording of store.meetings.recordingsByMeeting.get(meeting.id) ?? []) {
+      recording.startedAt = startAt;
+      recording.createdAt = startAt;
+      if (recording.durationSeconds !== null) {
+        recording.endedAt = new Date(Date.parse(startAt) + recording.durationSeconds * 1000).toISOString();
+      }
+    }
   }
 }
