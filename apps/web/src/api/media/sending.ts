@@ -6,12 +6,12 @@
  */
 import type { KeptTracks } from './keptTracks';
 import { publishTracksInOrder } from './publishOrder';
-import { createSenderGate } from './senderGate';
+import { createSenderGate, type SenderGate } from './senderGate';
 import { createSendingPause } from './sendingPause';
 
 export function createSending(
   room: object, events: Parameters<typeof createSendingPause>[1], mayPublish: () => boolean, kept: KeptTracks
-): ReturnType<typeof createSendingPause> {
+): ReturnType<typeof createSendingPause> & Pick<SenderGate, 'emptyTurnedOff'> {
   // The gate comes first, so that it knows a sender before anyone else empties it.
   const gate = createSenderGate(room, (source) => tracks.isOff(source));
   const pause = createSendingPause(room, events, {
@@ -21,5 +21,5 @@ export function createSending(
     isSwitching: (source) => tracks.isSwitching(source),
   });
   const tracks = publishTracksInOrder(room, mayPublish, kept, gate);
-  return pause;
+  return { ...pause, emptyTurnedOff: gate.emptyTurnedOff };
 }

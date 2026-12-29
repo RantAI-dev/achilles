@@ -135,6 +135,10 @@ export function createSenderGate(room: object, isOff: (source: string | undefine
       isClosed = false;
       applyAll();
     },
+    /** Empties the senders of the devices that are off by now. The client itself only mutes a track, when it gets to it. */
+    emptyTurnedOff(): void {
+      for (const gated of inUse) if (isOff(gated.owner.source) && gated.owner.sender === gated.sender) apply(gated);
+    },
     /** These devices are on again: their senders get what they were kept from meanwhile. */
     turnedOn(sources: string[]): void {
       for (const gated of inUse) {
