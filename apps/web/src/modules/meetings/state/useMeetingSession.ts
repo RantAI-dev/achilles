@@ -550,6 +550,8 @@ export function useMeetingSession(
     }
   }, [phase, meeting, currentUserId, connectWithJoin, handleJoinFailure, setPrompt, getDetailFetched]);
 
+  useEffect(() => deviceChoice.recheck(), [meeting, recordingStateVersion, deviceChoice]);
+
   const { roomCheck } = consentRef.current;
   useEffect(() => {
     if (phase !== 'connected' || !meeting || meeting.kind === 'call') return;

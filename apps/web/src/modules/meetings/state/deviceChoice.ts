@@ -23,7 +23,10 @@ export interface JoinDeviceChoice extends LiveDeviceChoice {
    * open no device goes on: the press is kept for its Stay.
    */
   open(session: MediaSession, notice: JoinNotice): MediaSession;
+  /** The page has left the join or the call. */
   close(): void;
+  /** What the page knows about a recording has changed: a join under way asks again whether it may have the devices. */
+  recheck(): void;
   /** Both switches start as on again for another signed-in person. */
   startFor(sessionEpoch: number): void;
   /** `devices` without those that the person has turned off in the open call. */
@@ -39,9 +42,10 @@ export function createDeviceChoice(): JoinDeviceChoice {
   let call: MediaSession | null = null;
   let epoch: number | null = null;
   const listeners = new Set<() => void>();
+  const tell = (): void => { for (const listener of [...listeners]) listener(); };
   const change = (next: DeviceChoice): void => {
     now = next;
-    for (const listener of [...listeners]) listener();
+    tell();
   };
   const subscribe = (listener: () => void) => {
     listeners.add(listener);
@@ -86,7 +90,11 @@ export function createDeviceChoice(): JoinDeviceChoice {
       if (local?.cameraOn && !now.cameraOn) void opened.setCamera(false).catch(() => undefined);
       return opened;
     },
-    close() { call = null; },
+    close() {
+      call = null;
+      tell();
+    },
+    recheck: tell,
     startFor(next) {
       if (epoch !== null && epoch !== next) change(BOTH_ON);
       epoch = next;
