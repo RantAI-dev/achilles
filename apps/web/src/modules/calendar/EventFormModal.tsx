@@ -38,9 +38,9 @@ import {
   buildEventRequestPayload, guestEditRoomRelease,
   handleEventMutationError,
   useEventFormChecks,
+  outcomeUnclear,
 } from './useEventFormChecks';
 import { useActingCaller } from '../../store/useActingCaller';
-import { isApiError } from '../../api/errors';
 import { useFormIdempotencyKey } from '../../lib/useFormIdempotencyKey';
 
 interface EventFormModalProps {
@@ -349,7 +349,7 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
       }
     } catch (err) {
       if (!editingEvent) {
-        setAmbiguousSlot(!isApiError(err) || err.status >= 500 ? slotKey : null);
+        setAmbiguousSlot(outcomeUnclear(err) ? slotKey : null);
       }
       await onSaveError(err, resolvedRoomId);
     }

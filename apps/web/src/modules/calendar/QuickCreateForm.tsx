@@ -3,7 +3,7 @@ import { Popover } from '@base-ui/react/popover';
 import { Check, ChevronDown, Clock, Maximize2, X } from 'lucide-react';
 import type { RoomResponse } from '../../api/clients/calendar';
 import type { TeamResponse } from '../../api/clients/teams';
-import { formatMutationError, isApiError } from '../../api/errors';
+import { formatMutationError } from '../../api/errors';
 import { useCreateEvent, useFreeBusy } from '../../api/queries/useCalendar';
 import { Button } from '../../components/ui/button';
 import { MenuContent, MenuRadioGroup, MenuRadioItem, MenuRoot, MenuTrigger } from '../../components/ui/menu';
@@ -25,7 +25,7 @@ import { PopoverRow } from './EventPopoverParts';
 import { QuickCreateGuests } from './QuickCreateGuests';
 import { QuickCreateRoom, type RoomsState } from './QuickCreateRoom';
 import { freeRooms, guestClashes, nextFreeStart } from './quickCreateSlots';
-import { buildEventRequestPayload, handleEventMutationError } from './useEventFormChecks';
+import { buildEventRequestPayload, handleEventMutationError, outcomeUnclear } from './useEventFormChecks';
 import { useOwnHours } from './useOwnHours';
 import { useRsvpEnabled } from './useRsvpEnabled';
 
@@ -162,7 +162,7 @@ export const QuickCreateForm: React.FC<QuickCreateFormProps> = (props) => {
         showToast(`Could not create “${trimmed}”`, formatMutationError(err), 'info');
         return;
       }
-      setAmbiguousSlot(!isApiError(err) || err.status >= 500 ? slotKey : null);
+      setAmbiguousSlot(outcomeUnclear(err) ? slotKey : null);
       await handleEventMutationError(err, {
         resolvedRoomId: roomId || null,
         isAllDay: false,

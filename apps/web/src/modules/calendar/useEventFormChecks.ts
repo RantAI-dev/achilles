@@ -228,6 +228,9 @@ const DEFAULT_RENDERED_FIELDS: ReadonlySet<string> = new Set([
   'roomId',
 ]);
 
+/** A failure that may still have saved the event: no answer (status 0, or no ApiError at all) or a server error. */
+export const outcomeUnclear = (err: unknown) => !isApiError(err) || err.status === 0 || err.status >= 500;
+
 export async function handleEventMutationError(
   err: unknown,
   opts: {
