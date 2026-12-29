@@ -16,6 +16,7 @@ export const QuickCreateGuests: React.FC<{
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
   const listId = React.useId();
+  const input = React.useRef<HTMLInputElement>(null);
   const chosen = ids.map((id) => people.find((p) => p.id === id)).filter((p): p is UserProfile => p !== undefined);
   const needle = query.trim().toLowerCase();
   const matches = needle
@@ -58,7 +59,11 @@ export const QuickCreateGuests: React.FC<{
             {p.name.split(' ')[0]}
             <button
               type="button"
-              onClick={() => onChange(ids.filter((id) => id !== p.id))}
+              onClick={() => {
+                onChange(ids.filter((id) => id !== p.id));
+                // The pressed chip goes away; the field keeps the keyboard where the guests are.
+                input.current?.focus();
+              }}
               className="-my-0.5 inline-flex h-5 w-5 items-center justify-center rounded-full text-muted-foreground transition-colors duration-150 hover:bg-border hover:text-foreground cursor-pointer"
             >
               <X className="h-3 w-3" />
@@ -67,6 +72,7 @@ export const QuickCreateGuests: React.FC<{
           </span>
         ))}
         <input
+          ref={input}
           value={query}
           onChange={(e) => {
             setQuery(e.target.value);
