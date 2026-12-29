@@ -62,7 +62,7 @@ describe('quick create', () => {
     const full = await screen.findByRole('dialog', { name: /New Event/ });
     expect((within(full).getByLabelText(/^Title/) as HTMLInputElement).value).toBe('Retro');
     expect(within(full).getByRole('combobox', { name: 'Start time' }).textContent).toContain('16:00');
-    expect(full.textContent).toContain('Attendees (2)');
+    expect(within(full).getByRole('button', { name: 'Remove Grace Hopper' })).toBeTruthy();
   });
 
   it('drops the draft on Escape', async () => {

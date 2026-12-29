@@ -270,7 +270,6 @@ describe('a guest editing an event they organize', () => {
     await user.click(await screen.findByText('Design review'));
     await user.click(await screen.findByRole('button', { name: 'Edit' }));
     const dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByText('Attendees (1)')).toBeTruthy();
     const list = within(dialog).getByRole('list', { name: 'Attendees' });
     const items = within(list).getAllByRole('listitem');
     expect(items).toHaveLength(1);

@@ -21,7 +21,7 @@ import { calendarNowInZone } from './calendarNow';
 import { LAYER_COLOR_MAP, buildStartLocal, type CalendarViewEvent } from './calendarMappers';
 import { EventFormRecurrence } from './EventFormRecurrence';
 import { EventFormReminder, DEFAULT_REMINDER, reminderPatch, reminderValueOf } from './EventFormReminder';
-import { EventFormRoomAndAttendees } from './EventFormRoomAndAttendees';
+import { EventFormPeople } from './EventFormPeople';
 import { PopoverRow } from './EventPopoverParts';
 import { EventFormWhen } from './EventFormWhen';
 import { RecurrenceScopeDialog } from './RecurrenceScopeDialog';
@@ -76,7 +76,7 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
   isGuest,
   onSaved,
 }) => {
-  const { currentUser, users } = useAchilles();
+  const { users } = useAchilles();
   const { canAccess } = useAccess();
   const callerId = useActingCaller().id;
   const createEventMutation = useCreateEvent();
@@ -119,6 +119,7 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
   // makes the keys differ and the conflict disables Save again.
   const [ambiguousSlot, setAmbiguousSlot] = useState<string | null>(null);
   const submittingRef = useRef(false);
+  const formRef = useRef<HTMLFormElement>(null);
   const openingRef = useRef<string | null>(null);
   useEffect(() => {
     if (!open) { openingRef.current = null; setAmbiguousSlot(null); return; }
@@ -276,12 +277,6 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
     [isGuest, users, callerId]
   );
 
-  const toggleAttendee = (uid: string) => {
-    setAttendeeIds((prev) =>
-      prev.includes(uid) ? prev.filter((id) => id !== uid) : [...prev, uid]
-    );
-  };
-
   const selectedDateHoliday = holidayByDate.get(eventDate);
   const selectedDateIsWorking = calSettings.workingDays.includes(getWeekday(eventDate));
   const isSaving = createEventMutation.isPending || patchEventMutation.isPending;
@@ -409,7 +404,7 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
     <>
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent showCloseButton={false} className="max-w-[560px] rounded-2xl p-0 overflow-hidden max-h-[88vh] flex flex-col">
-        <form onSubmit={handleSubmit} className="flex flex-col flex-1 min-h-0 overflow-hidden">
+        <form ref={formRef} onSubmit={handleSubmit} className="flex flex-col flex-1 min-h-0 overflow-hidden">
           {/* The header stays put while the fields scroll, so Close is always in view. */}
           <div className="px-5 pt-3.5 shrink-0">
             <DialogTitle className="sr-only">{editingEvent ? 'Edit Event' : 'New Event'}</DialogTitle>
@@ -482,7 +477,7 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
               />
             )}
 
-            <EventFormRoomAndAttendees
+            <EventFormPeople
               isGuest={isGuest}
               isAllDay={isAllDay}
               layer={layer}
@@ -492,18 +487,16 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
               roomError={fieldErrors.roomId}
               roomConflicts={roomConflicts}
               roomCheckFailed={roomCheckFailed}
-              eventDate={eventDate}
-              slotStartHour={formSlot.startHour}
-              slotDurationHours={formSlot.durationHours}
               ianaTimeZone={ianaTimeZone}
               showMeetingSwitch={showMeetingSwitch}
               addVideoRoom={addVideoRoom}
               onAddVideoRoomChange={setAddVideoRoom}
-              currentUser={currentUser}
-              permittedAttendees={permittedAttendees}
+              callerId={callerId}
+              people={permittedAttendees}
               attendeeIds={attendeeIds}
-              onToggleAttendee={toggleAttendee}
+              onAttendeesChange={setAttendeeIds}
               attendeeWarnings={attendeeWarnings}
+              onSubmit={() => formRef.current?.requestSubmit()}
               existingAttendees={isGuest && editingEvent ? editingEvent.attendees : undefined}
             />
 
