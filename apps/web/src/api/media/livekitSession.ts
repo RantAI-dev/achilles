@@ -192,6 +192,7 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
         try {
           await room.localParticipant.setMicrophoneEnabled(false);
         } catch (err) {
+          localMicMuted = !room.localParticipant.isMicrophoneEnabled;
           if (!bestEffort) throw err;
         } finally {
           localMicToggleDepth -= 1;
