@@ -23,6 +23,7 @@ const BUSY_DAY = [
   timed(4, 'Hiring sync', 14),
   timed(5, 'Release cutover', 16),
 ];
+const allDay = (n: number, title: string, startOn: string, endOn: string) => eventRow({ id: id(n), title, isAllDay: true, startOn, endOn });
 const OFFSITE = eventRow({ id: id(9), title: 'Planning offsite', isAllDay: true, startOn: '2026-12-09', endOn: '2026-12-11' });
 
 async function openMonth(events: Record<string, unknown>[]) {
@@ -64,11 +65,12 @@ describe('month view, desktop', () => {
     expect(middle.firstElementChild?.className).toContain('text-transparent');
   });
 
-  it('keeps a full day to three rows and lists the whole day from "+2 more"', async () => {
+  it('keeps a full day to three rows, lists the whole day from "+2 more" and opens an event there', async () => {
     await openMonth(BUSY_DAY);
     await screen.findByRole('button', { name: '09:00 Design crit' });
     expectAbsent(screen.queryByRole('button', { name: '14:00 Hiring sync' }));
-    await userEvent.setup().click(screen.getByRole('button', { name: '+2 more' }));
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: '+2 more' }));
     const list = await screen.findByRole('dialog', { name: 'Events on Wed, Dec 16' });
     expect(within(list).getAllByRole('button', { name: /^\d\d:\d\d / }).map((b) => b.textContent)).toEqual([
       '09:00Design crit',
@@ -79,5 +81,26 @@ describe('month view, desktop', () => {
     ]);
     // The month stays open: "+N more" no longer jumps to Day.
     expect(useCalendarUiStore.getState().viewMode).toBe('month');
+    await user.click(within(list).getByRole('button', { name: '14:00 Hiring sync' }));
+    expect((await screen.findByRole('button', { name: 'Close event details' })).closest('[role="dialog"]')?.textContent).toContain('Hiring sync');
+  });
+
+  it('keeps a bar on its line for the whole week when another bar ends', async () => {
+    await openMonth([allDay(20, 'Audit', '2026-12-07', '2026-12-09'), allDay(21, 'Roadshow', '2026-12-08', '2026-12-11')]);
+    const bars = await screen.findAllByRole('button', { name: 'All day Roadshow' });
+    expect(bars).toHaveLength(4);
+    // Dec 8 and 9 share the days with Audit above; on Dec 10 and 11 the line above stays empty.
+    for (const bar of bars.slice(2)) expect(bar.previousElementSibling?.getAttribute('aria-hidden')).toBe('true');
+    expect(bars[2].className).toContain('rounded-l-none');
+  });
+
+  it('starts a titled piece after a day where the bar hides behind "+N more"', async () => {
+    const earlier = [allDay(22, 'Stocktake', '2026-12-14', '2026-12-16'), allDay(23, 'Board visit', '2026-12-14', '2026-12-16')];
+    await openMonth([...earlier, allDay(24, 'Freeze', '2026-12-15', '2026-12-16'), allDay(25, 'Team trip', '2026-12-16', '2026-12-17'), BUSY_DAY[0]]);
+    const trip = await screen.findAllByRole('button', { name: 'All day Team trip' });
+    // Dec 16 has no room for it, so only Dec 17 shows the bar, with its title and a rounded start.
+    expect(trip).toHaveLength(1);
+    expect(trip[0].className).not.toContain('rounded-l-none');
+    expect(trip[0].firstElementChild?.className).not.toContain('text-transparent');
   });
 });

@@ -28,13 +28,12 @@ interface MonthEventItemProps {
   onEditEvent: (ev: CalendarViewEvent) => void;
   /** All-day bars only: joined sides reach into the next cell and hide the title, so a span reads as one bar. */
   join?: BarJoin;
-  side?: 'right' | 'bottom';
 }
 
 /**
  * One event in the month grid, Notion Calendar style: a timed event is a plain row (colour dot,
- * title, time at the end); an all-day event is a filled bar. Below a 6rem cell the dot and time
- * give their width to the title; the time stays first in the accessible name.
+ * title, time at the end); an all-day event is a filled bar. Below a 6rem cell the time gives its
+ * width to the title and the dot narrows to a bar; the time stays first in the accessible name.
  */
 export const MonthEventItem: React.FC<MonthEventItemProps> = ({
   event: ev,
@@ -44,7 +43,6 @@ export const MonthEventItem: React.FC<MonthEventItemProps> = ({
   roomById,
   onEditEvent,
   join,
-  side = 'right',
 }) => {
   const cancelled = isCancelledEvent(ev);
   const joinLeft = !!join?.left;
@@ -66,7 +64,7 @@ export const MonthEventItem: React.FC<MonthEventItemProps> = ({
     </span>
   ) : (
     <span className="flex items-center gap-1.5 px-1 min-w-0 w-full @max-[6rem]:px-0.5 @max-[6rem]:gap-0.5">
-      <span className={cn('h-1.5 w-1.5 rounded-full shrink-0 @max-[6rem]:hidden', cancelled ? 'bg-muted-foreground/50' : COLOR_BAR[ev.color])} />
+      <span data-event-colour className={cn('h-1.5 w-1.5 rounded-full shrink-0 @max-[6rem]:h-3 @max-[6rem]:w-[3px]', cancelled ? 'bg-muted-foreground/50' : COLOR_BAR[ev.color])} />
       <span className="order-last text-[11px] text-muted-foreground tabular-nums shrink-0 @max-[6rem]:sr-only">
         {formatHour(ev.startHour)}
       </span>
@@ -101,7 +99,7 @@ export const MonthEventItem: React.FC<MonthEventItemProps> = ({
         {body}
       </Popover.Trigger>
       <Popover.Portal>
-        <Popover.Positioner side={side} sideOffset={8} align="start" className="z-40">
+        <Popover.Positioner side="right" sideOffset={8} align="start" className="z-40">
           <Popover.Popup onClick={(e) => e.stopPropagation()} className={EVENT_POPOVER_SURFACE}>
             <EventPopoverBody
               event={ev}
@@ -116,7 +114,7 @@ export const MonthEventItem: React.FC<MonthEventItemProps> = ({
   );
 };
 
-/** Events of one day in month order: all-day first (longest span first, so bars line up across cells), then by start. */
+/** Events of one day in month order: all-day first (earliest start, then longest span), then timed by start. */
 export function sortDayEvents(events: readonly CalendarViewEvent[]): CalendarViewEvent[] {
   const spanStart = (e: CalendarViewEvent) => e.startOn ?? e.date;
   const spanEnd = (e: CalendarViewEvent) => e.endOn ?? spanStart(e);

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { Plus } from 'lucide-react';
 import { occurrenceKey } from './calendarOccurrence';
 import type { RoomResponse } from '../../api/clients/calendar';
@@ -6,12 +6,10 @@ import { formatShortDate, type MonthGridCell } from '../../lib/schedule';
 import type { CreateEventPrefill } from '../../store/calendarUiStore';
 import type { CompanyHoliday } from '../../types/achilles';
 import { TODAY_BADGE } from '../../lib/calendarTone';
-import { eventOccursOnDate, type CalendarViewEvent } from './calendarMappers';
-import { MonthEventItem, sortDayEvents } from './MonthEventItem';
+import type { CalendarViewEvent } from './calendarMappers';
+import { MonthEventItem } from './MonthEventItem';
+import { layoutMonth } from './monthLanes';
 import { MonthDayMore } from './MonthDayMore';
-
-/** Lines a cell shows before "+N more": the holiday, all-day bars and timed rows share them. */
-const CELL_LINES = 4;
 
 const WEEKDAYS_MON_FIRST = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const;
 const WEEKDAYS_SUN_FIRST = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
@@ -48,6 +46,10 @@ export const CalendarMonthView: React.FC<CalendarMonthViewProps> = ({
   onEditEvent,
 }) => {
   const monthWeekdayLabels = weekStartsOn === 1 ? WEEKDAYS_MON_FIRST : WEEKDAYS_SUN_FIRST;
+  const layouts = useMemo(
+    () => layoutMonth(monthGridCells.map((c) => c.iso), events, (iso) => holidayByDate.has(iso)),
+    [monthGridCells, events, holidayByDate]
+  );
 
   return (
     <div className="flex-1 flex flex-col min-h-0 overflow-auto bg-background">
@@ -77,12 +79,7 @@ export const CalendarMonthView: React.FC<CalendarMonthViewProps> = ({
           const isWorkingDay = workingDays.includes(cell.weekday);
           const holiday = holidayByDate.get(cell.iso);
 
-          const dayEvents = sortDayEvents(events.filter((ev) => eventOccursOnDate(ev, cell.iso)));
-
-          const lines = CELL_LINES - (holiday ? 1 : 0);
-          // The "+N more" row takes the last line, so a full cell shows one event less.
-          const shownEvents = dayEvents.length > lines ? dayEvents.slice(0, lines - 1) : dayEvents;
-          const overflowCount = dayEvents.length - shownEvents.length;
+          const { dayEvents, lines, hidden } = layouts[index];
 
           return (
             <div
@@ -128,56 +125,43 @@ export const CalendarMonthView: React.FC<CalendarMonthViewProps> = ({
               </div>
 
               <div className="space-y-px min-w-0">
-                {shownEvents.filter((ev) => ev.isAllDay).map((ev) => (
-                  <MonthEventItem
-                    key={occurrenceKey(ev)}
-                    event={ev}
-                    triggerKey={`month-${cell.iso}-${occurrenceKey(ev)}`}
-                    selectedEventKey={selectedEventKey}
-                    onSelectEventKey={onSelectEventKey}
-                    roomById={roomById}
-                    onEditEvent={onEditEvent}
-                    join={ev.isAllDay ? {
-                      left: index % 7 !== 0 && eventOccursOnDate(ev, monthGridCells[index - 1].iso),
-                      right: index % 7 !== 6 && index + 1 < monthGridCells.length && eventOccursOnDate(ev, monthGridCells[index + 1].iso),
-                    } : undefined}
-                  />
-                ))}
-                {/* After the all-day bars, so a bar spanning into a holiday stays on the same line. */}
-                {holiday && (
-                  <div
-                    title={`${holiday.kind === 'public' ? 'Public Holiday' : 'Company Off'}: ${holiday.name}`}
-                    className={`@container h-5 flex items-center rounded-[5px] border text-xs font-medium ${
-                      holiday.kind === 'public'
-                        ? 'cal-tone-red border-transparent bg-[var(--ce-bg)] text-[var(--ce-text)]'
-                        : 'cal-tone-yellow border-transparent bg-[var(--ce-bg)] text-[var(--ce-text)]'
-                    }`}
-                  >
-                    <span className="block w-full truncate px-1.5 @max-[6rem]:px-0.5 @max-[6rem]:[text-overflow:clip]">
-                      {holiday.name}
-                    </span>
-                  </div>
+                {lines.map((line) =>
+                  line.kind === 'gap' ? (
+                    <div key={`gap-${line.lane}`} aria-hidden className="h-5" />
+                  ) : line.kind === 'holiday' ? (
+                    holiday && (
+                      <div
+                        key="holiday"
+                        title={`${holiday.kind === 'public' ? 'Public Holiday' : 'Company Off'}: ${holiday.name}`}
+                        className={`@container h-5 flex items-center rounded-[5px] border text-xs font-medium ${
+                          holiday.kind === 'public'
+                            ? 'cal-tone-red border-transparent bg-[var(--ce-bg)] text-[var(--ce-text)]'
+                            : 'cal-tone-yellow border-transparent bg-[var(--ce-bg)] text-[var(--ce-text)]'
+                        }`}
+                      >
+                        <span className="block w-full truncate px-1.5 @max-[6rem]:px-0.5 @max-[6rem]:[text-overflow:clip]">
+                          {holiday.name}
+                        </span>
+                      </div>
+                    )
+                  ) : (
+                    <MonthEventItem
+                      key={occurrenceKey(line.event)}
+                      event={line.event}
+                      triggerKey={`month-${cell.iso}-${occurrenceKey(line.event)}`}
+                      selectedEventKey={selectedEventKey}
+                      onSelectEventKey={onSelectEventKey}
+                      roomById={roomById}
+                      onEditEvent={onEditEvent}
+                      join={line.kind === 'bar' ? { left: line.joinLeft, right: line.joinRight } : undefined}
+                    />
+                  )
                 )}
-                {shownEvents.filter((ev) => !ev.isAllDay).map((ev) => (
-                  <MonthEventItem
-                    key={occurrenceKey(ev)}
-                    event={ev}
-                    triggerKey={`month-${cell.iso}-${occurrenceKey(ev)}`}
-                    selectedEventKey={selectedEventKey}
-                    onSelectEventKey={onSelectEventKey}
-                    roomById={roomById}
-                    onEditEvent={onEditEvent}
-                    join={ev.isAllDay ? {
-                      left: index % 7 !== 0 && eventOccursOnDate(ev, monthGridCells[index - 1].iso),
-                      right: index % 7 !== 6 && index + 1 < monthGridCells.length && eventOccursOnDate(ev, monthGridCells[index + 1].iso),
-                    } : undefined}
-                  />
-                ))}
 
-                {overflowCount > 0 && (
+                {hidden > 0 && (
                   <MonthDayMore
                     iso={cell.iso}
-                    hiddenCount={overflowCount}
+                    hiddenCount={hidden}
                     events={dayEvents}
                     roomById={roomById}
                     selectedEventKey={selectedEventKey}

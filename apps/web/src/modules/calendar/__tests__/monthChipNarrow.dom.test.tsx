@@ -68,6 +68,10 @@ describe('month chips below 6rem', () => {
     expect(screen.getByLabelText('Repeats').parentElement?.className).toBe('@max-[6rem]:sr-only');
     // Month rows carry no room icon at any width; the room is in the event popover.
     expectAbsent(chip.querySelector('.lucide-building-2'));
+    // The colour dot narrows to a bar instead of going away, so the row keeps its colour.
+    const colour = chip.querySelector<HTMLElement>('[data-event-colour]');
+    expect(colour?.className).toContain('@max-[6rem]:w-[3px]');
+    expect(colour?.className).not.toContain('@max-[6rem]:hidden');
 
     // A two-day event has a chip on each day.
     expect(screen.getAllByRole('button', { name: 'All day Stock count' })).toHaveLength(2);
