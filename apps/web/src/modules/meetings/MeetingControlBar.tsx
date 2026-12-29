@@ -192,6 +192,11 @@ export const MeetingControlBar: React.FC<MeetingControlBarProps> = ({
   };
 
   const togglePanel = (next: MeetingPanel) => onPanelChange?.(panel === next ? null : next);
+  const phonePanels = [
+    ...(meeting.kind !== 'call' ? [{ key: 'chat', label: chatBadge ? `Chat (${chatBadge})` : 'Chat', icon: MessageSquare, onClick: () => togglePanel('chat') }] : []),
+    ...(notesAvailable ? [{ key: 'notes', label: 'Notes', icon: NotebookText, onClick: () => togglePanel('notes') }] : []),
+    ...(meeting.kind !== 'call' ? [{ key: 'recordings', label: 'Recordings', icon: Film, onClick: () => togglePanel('recordings') }] : []),
+  ];
 
   // Recording capture is the host's alone, on a live non-call meeting. Starting needs the
   // capability; stopping stays available while active even if the capability turned off.
@@ -235,7 +240,7 @@ export const MeetingControlBar: React.FC<MeetingControlBarProps> = ({
       data-controls
       className={cn(
         narrow ? 'flex-wrap justify-center gap-y-2' : 'justify-between',
-        '@container relative flex items-center gap-2 bg-zinc-950 px-4 py-3',
+        '@container relative flex items-center gap-2 bg-zinc-950 px-4 py-3 max-md:pb-[max(0.75rem,env(safe-area-inset-bottom))]',
         'transition-opacity duration-200 motion-reduce:transition-none',
         !controlsVisible && 'pointer-events-none opacity-0'
       )}
@@ -339,6 +344,7 @@ export const MeetingControlBar: React.FC<MeetingControlBarProps> = ({
             onViewChange={onViewChange}
             onPictureInPicture={onPictureInPicture}
             fullscreen={fullscreen}
+            panels={narrow && onPanelChange ? phonePanels : undefined}
           />
         )}
 
@@ -360,7 +366,8 @@ export const MeetingControlBar: React.FC<MeetingControlBarProps> = ({
       </div>
 
       {/* No min-w-0: the right zone never shrinks under its buttons, so it cannot cover Leave. */}
-      <div ref={right} className={cn('flex items-center gap-2', narrow ? 'basis-full justify-center' : 'flex-1 basis-0 justify-end')}>
+      {/* On a phone Participants and host controls sit in the call's top row, the rest in More. */}
+      <div ref={right} className={cn('flex items-center gap-2', narrow && isConnected ? 'hidden' : narrow ? 'basis-full justify-center' : 'flex-1 basis-0 justify-end')}>
         {onPanelChange && (
           <button
             type="button"

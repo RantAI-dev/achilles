@@ -52,10 +52,15 @@ export const GalleryLayout: React.FC<{
   height: number;
   renderTile: TileRenderer;
   onMore: () => void;
-}> = ({ tiles, width, height, renderTile, onMore }) => {
+  /** One column fills the height: on a phone the tiles grow taller instead of leaving bands. */
+  fill?: boolean;
+}> = ({ tiles, width, height, renderTile, onMore, fill = false }) => {
   const shape = galleryShape(tiles.length, width, height);
   const shown = tiles.slice(0, shape.shownCount);
-  const fit: GridFit = shape.fit;
+  const fit: GridFit =
+    fill && shape.fit.cols === 1 && shape.fit.tileWidth > 0
+      ? { ...shape.fit, tileWidth: width, tileHeight: (height - GAP * (shape.fit.rows - 1)) / shape.fit.rows }
+      : shape.fit;
   const exact = fit.tileWidth > 0;
   const slotCount = shown.length + (shape.more > 0 ? 1 : 0);
   const positions = exact ? galleryPositions(slotCount, fit, GAP) : [];

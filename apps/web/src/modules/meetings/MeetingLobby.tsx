@@ -1,13 +1,16 @@
 import React, { useEffect, useRef } from 'react';
 import NumberFlow from '@number-flow/react';
-import { Film, FileText, MessageSquare, Mic, MicOff, NotebookText, Users, Video, VideoOff } from 'lucide-react';
+import { ChevronLeft, Film, FileText, MessageSquare, Mic, MicOff, NotebookText, Users, Video, VideoOff } from 'lucide-react';
 import type { MeetingDetail } from '../../api/clients/meetings';
 import { Button, buttonVariants } from '../../components/ui/button';
 import { UserAvatar } from '../../components/ui/UserAvatar';
 import { cn } from '../../lib/cn';
+import { useIsPhone } from '../../lib/phone';
 import { getTimezoneIana } from '../../lib/schedule';
 import { useCalendarUiStore } from '../../store/calendarUiStore';
 import type { UserProfile } from '../../types/achilles';
+import { FLOAT_BUTTON } from '../../components/layout/phone/PhoneTitleBar';
+import { setActiveMeetingId } from './state/meetingsNav';
 import { formatMeetingChatUnreadBadge, meetingChatButtonLabel } from './chat/meetingChatSeen';
 import type { MeetingPanel } from './MeetingSidePanel';
 import { useDeviceChoice } from './state/deviceChoice';
@@ -73,6 +76,7 @@ export const MeetingLobby: React.FC<MeetingLobbyProps> = ({
   const { deviceChoice } = sessionState;
   const { micOn, cameraOn } = useDeviceChoice(deviceChoice);
   const joining = sessionState.phase === 'joining';
+  const isPhone = useIsPhone();
   // The call takes the camera over, so the preview lets go of it as the join starts.
   const camera = useCameraPreview(shown && cameraOn && !joining);
   const timeZone = getTimezoneIana(useCalendarUiStore((s) => s.primaryTimezone));
@@ -91,12 +95,22 @@ export const MeetingLobby: React.FC<MeetingLobbyProps> = ({
   return (
     // data-controls: before joining, this page holds the controls the bar holds in the call.
     <div data-controls className="@container relative h-full min-h-0 overflow-y-auto">
-      {toolbar && <div className="absolute right-3 top-3 z-10 flex items-center gap-1">{toolbar}</div>}
-      <div className="mx-auto flex min-h-full w-full max-w-[1060px] flex-col justify-center gap-8 px-5 py-14 @2xl:px-8 @5xl:px-10">
-        <div className="grid items-center gap-8 @2xl:grid-cols-[minmax(0,1fr)_280px] @2xl:gap-10 @5xl:grid-cols-[minmax(0,1fr)_300px] @5xl:gap-12">
+      {/* On a phone the page has no header: back and the panels float over the camera, as on iOS. */}
+      {isPhone && (
+        <button type="button" aria-label="Back to meetings" onClick={() => setActiveMeetingId(null)} className={cn(FLOAT_BUTTON, 'absolute left-3 top-[max(0.75rem,env(safe-area-inset-top))] z-10 text-foreground')}>
+          <ChevronLeft aria-hidden="true" className="h-5 w-5" />
+        </button>
+      )}
+      {toolbar && (
+        <div className="absolute right-3 top-3 z-10 flex items-center gap-1 max-md:top-[max(0.75rem,env(safe-area-inset-top))] max-md:h-11 max-md:rounded-full max-md:bg-background/80 max-md:px-1 max-md:shadow-(--float-shadow-sm) max-md:backdrop-blur-xl">
+          {toolbar}
+        </div>
+      )}
+      <div className="mx-auto flex min-h-full w-full max-w-[1060px] flex-col justify-center gap-8 px-5 py-14 max-md:justify-start max-md:gap-6 max-md:pb-8 max-md:pt-0 @2xl:px-8 @5xl:px-10">
+        <div className="grid items-center gap-8 max-md:gap-5 @2xl:grid-cols-[minmax(0,1fr)_280px] @2xl:gap-10 @5xl:grid-cols-[minmax(0,1fr)_300px] @5xl:gap-12">
           {/* The camera never grows past the window height, so Join stays on screen. */}
           <div className="min-w-0 w-full max-w-[calc((100dvh-260px)*1.6)] justify-self-center">
-            <div className="relative aspect-[16/10] overflow-hidden rounded-[14px] bg-zinc-900 text-white">
+            <div className="relative aspect-[16/10] overflow-hidden rounded-[14px] bg-zinc-900 text-white max-md:-mx-5 max-md:aspect-square max-md:rounded-none max-md:rounded-b-[28px]">
               {camera.state === 'on' && <PreviewVideo stream={camera.stream} />}
               {camera.state !== 'on' && (
                 <div className="absolute inset-0 flex flex-col items-center justify-center gap-3">
@@ -104,7 +118,7 @@ export const MeetingLobby: React.FC<MeetingLobbyProps> = ({
                   {cameraNote && <p className="text-sm text-zinc-300">{cameraNote}</p>}
                 </div>
               )}
-              <span className="absolute left-3.5 top-3 text-[13px] font-medium text-white/90 [text-shadow:0_1px_2px_rgb(0_0_0/.4)]">
+              <span className="absolute left-3.5 top-3 max-md:hidden text-[13px] font-medium text-white/90 [text-shadow:0_1px_2px_rgb(0_0_0/.4)]">
                 {currentUser.name}
               </span>
               <div className="absolute inset-x-0 bottom-4 flex justify-center gap-3">
@@ -144,7 +158,8 @@ export const MeetingLobby: React.FC<MeetingLobbyProps> = ({
           </div>
 
           <div className="min-w-0">
-            <h2 className="text-2xl font-semibold tracking-[-0.02em] text-foreground">Ready to join?</h2>
+            <p className="text-xl font-semibold tracking-[-0.01em] text-foreground md:hidden">{meeting.title}</p>
+            <h2 className="text-2xl font-semibold tracking-[-0.02em] text-foreground max-md:sr-only">Ready to join?</h2>
             {when && <p className="mt-1 text-sm text-muted-foreground tabular-nums">{when}</p>}
             <div className="mt-5 flex items-center gap-2.5">
               {here.length > 0 && (

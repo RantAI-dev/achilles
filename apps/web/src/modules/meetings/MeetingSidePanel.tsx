@@ -16,6 +16,22 @@ export function defaultMeetingPanel(wide: boolean, notesAvailable: boolean): Mee
   return notesAvailable ? 'notes' : 'participants';
 }
 
+/**
+ * The panel to show for a choice that may come from another meeting: chat or recordings on a call,
+ * notes on a meeting that has none, and notes or recordings on the past page (it shows them inline)
+ * count as no choice. The stored choice itself is left alone.
+ */
+export function validMeetingPanel(
+  panel: MeetingPanel | null,
+  at: { isCall: boolean; hasNotes: boolean; pastPage: boolean }
+): MeetingPanel | null {
+  if (!panel) return null;
+  if (at.isCall && (panel === 'chat' || panel === 'recordings')) return null;
+  if (panel === 'notes' && !at.hasNotes) return null;
+  if (at.pastPage && (panel === 'notes' || panel === 'recordings')) return null;
+  return panel;
+}
+
 const PANEL_TITLE: Record<MeetingPanel, string> = {
   participants: 'Participants',
   notes: 'Notes',

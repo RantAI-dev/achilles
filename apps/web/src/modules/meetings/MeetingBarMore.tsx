@@ -39,6 +39,8 @@ export interface MeetingBarMoreProps {
   onViewChange?: (next: StageViewState) => void;
   onPictureInPicture?: () => void;
   fullscreen?: FullscreenControl;
+  /** On a phone the bar has no room for the panel buttons, so they lead the menu. */
+  panels?: { key: string; label: string; icon: React.ComponentType<{ className?: string; 'aria-hidden'?: boolean | 'true' }>; onClick: () => void }[];
 }
 
 /**
@@ -61,12 +63,24 @@ export const MeetingBarMore: React.FC<MeetingBarMoreProps> = ({
   onViewChange,
   onPictureInPicture,
   fullscreen,
+  panels,
 }) => (
   <MenuRoot>
     <MenuTrigger aria-label="More" className={controlButtonClass()}>
       <MoreHorizontal aria-hidden="true" className="h-[18px] w-[18px] shrink-0" />
     </MenuTrigger>
     <MenuContent aria-label="More options" side="top" align="end">
+      {panels && panels.length > 0 && (
+        <>
+          {panels.map(({ key, label, icon: Icon, onClick }) => (
+            <MenuItem key={key} onClick={onClick}>
+              <Icon aria-hidden="true" className="h-4 w-4" />
+              {label}
+            </MenuItem>
+          ))}
+          <MenuSeparator />
+        </>
+      )}
       {onShare && (
         <MenuItem onClick={onShare}>
           <MonitorUp aria-hidden="true" className="h-4 w-4" />

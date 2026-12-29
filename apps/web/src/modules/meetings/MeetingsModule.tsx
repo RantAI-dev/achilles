@@ -16,17 +16,19 @@ import { formatUserFacingError, isRefused } from '../../api/errors';
 import { useWorkspaceAsset } from '../../api/queries/useWorkspaceAssets';
 import { Button, buttonVariants } from '../../components/ui/button';
 import { PortalContainerContext } from '../../components/ui/portalContainer';
+import { useIsPhone } from '../../lib/phone';
 import { useMediaQuery } from '../../lib/useMediaQuery';
 import { useAchilles } from '../../store/AchillesContext';
 import { MeetingControlBar } from './MeetingControlBar';
 import { MeetingHeader } from './MeetingHeader';
 import { HostMenu, showsHostMenu, type MeetingHostActions } from './HostMenu';
 import { LobbyPanelButtons, MeetingLobby } from './MeetingLobby';
-import { MeetingPastView } from './MeetingPastView';
+import { MeetingPastView, RecordingsSection } from './MeetingPastView';
+import { MeetingPhoneCallTop } from './MeetingPhoneCallTop';
 import { MeetingNotesPanel } from './MeetingNotesPanel';
 import { MeetingParticipantsPanel } from './MeetingParticipantsPanel';
 import { AddPeopleDialog } from './AddPeopleDialog';
-import { MeetingSidePanel, MeetingSidePanelDrawer, defaultMeetingPanel, focusMeetingPanelButton, type MeetingPanel } from './MeetingSidePanel';
+import { MeetingSidePanel, MeetingSidePanelDrawer, defaultMeetingPanel, focusMeetingPanelButton, validMeetingPanel, type MeetingPanel } from './MeetingSidePanel';
 import { MeetingChatPanel } from './chat/MeetingChatPanel';
 import { MeetingChatPreview } from './chat/MeetingChatPreview';
 import { useMeetingChatSeen } from './chat/meetingChatSeen';
@@ -43,6 +45,7 @@ import { isListedMeeting } from './state/listedMeetings';
 import { setCreateDialogOpen, useMeetingsNav } from './state/meetingsNav';
 import { detailPollMs } from './state/detailPoll';
 import { describeMeeting, graceNoticeText } from './state/meetingPresentation';
+import { setActiveMeetingId } from './state/meetingsNav';
 import { formatMeetingStatusLabel } from './state/statusLabel';
 import { useMeetingRecording } from './state/useMeetingRecording';
 import { formatRecordingStartError } from './state/recordingState';
@@ -56,7 +59,6 @@ import { useIdleControls } from './stage/useIdleControls';
 import { usePictureInPicture } from './stage/usePictureInPicture';
 import { useStageViewState } from './stage/useStageViewState';
 import { usePhoneOpenItem } from '../../components/layout/phone/usePhoneOpenItem';
-import { useIsPhone } from '../../lib/phone';
 
 export const MeetingsModule: React.FC = () => {
   const {
@@ -170,19 +172,7 @@ export const MeetingsModule: React.FC = () => {
     (meeting.status === 'ended' || describeMeeting(meeting, { joinRefused: sessionState.joinRefused ?? false }).closed !== null);
   const rawPanel =
     panelChoice !== undefined ? panelChoice : defaultMeetingPanel(wide, Boolean(notes) && !pastPage);
-  // A choice made on another meeting can be invalid here and counts as no choice: chat on a
-  // call, or notes on a meeting that has none. The stored choice itself is left alone.
-  const panel: MeetingPanel | null = !rawPanel
-    ? null
-    : rawPanel === 'chat' && meeting?.kind === 'call'
-      ? null
-      : rawPanel === 'recordings' && meeting?.kind === 'call'
-        ? null
-        : rawPanel === 'notes' && !notes
-          ? null
-          : pastPage && (rawPanel === 'notes' || rawPanel === 'recordings')
-            ? null
-            : rawPanel;
+  const panel = validMeetingPanel(rawPanel, { isCall: meeting?.kind === 'call', hasNotes: Boolean(notes), pastPage });
 
   // The unread count and read mark for the open meeting; the mark only moves while the panel is
   // open, the page is visible and the list is at the bottom.
@@ -431,11 +421,14 @@ export const MeetingsModule: React.FC = () => {
 
   return (
     <div className="h-full flex flex-col bg-muted/25 overflow-hidden">
-      <MeetingHeader
-        meeting={meeting}
-        joinRefused={joinRefused}
-        onOpenCalendarEvent={meeting.calendarEventId ? openCalendarEvent : undefined}
-      />
+      {/* On a phone the page before joining and the call draw their own top. */}
+      {(!isPhone || pastPage) && (
+        <MeetingHeader
+          meeting={meeting}
+          joinRefused={joinRefused}
+          onOpenCalendarEvent={meeting.calendarEventId ? openCalendarEvent : undefined}
+        />
+      )}
       {showGraceNotice && (
         <p className="shrink-0 border-b border-border bg-card px-3 py-1.5 text-xs text-muted-foreground sm:px-6">
           {graceNoticeText(meeting.expiresAt, undefined, viewerZone)}
@@ -483,10 +476,7 @@ export const MeetingsModule: React.FC = () => {
                 onOpenAsset={openWorkspaceAsset}
                 recordingsSection={
                   lobbyPresentation.label === 'Past' && meeting.kind !== 'call' ? (
-                    <section className="@container flex flex-col gap-3 text-left">
-                      <h3 className="text-[13px] font-semibold text-foreground">Recordings</h3>
-                      <MeetingRecordingsPanel meetingId={meeting.id} isHost={isHost} viewerZone={viewerZone} showToast={showToast} layout="cards" />
-                    </section>
+                    <RecordingsSection meetingId={meeting.id} isHost={isHost} viewerZone={viewerZone} showToast={showToast} />
                   ) : undefined
                 }
                 toolbar={
@@ -513,6 +503,16 @@ export const MeetingsModule: React.FC = () => {
           ) : (
           // The call fills the page edge to edge, dark in both themes, as in Google Meet.
           <div className="flex-1 min-h-0 min-w-0 flex flex-col">
+            {isPhone && (
+              <MeetingPhoneCallTop
+                meeting={meeting}
+                count={connected ? (sessionState.snapshot?.participants.length ?? 0) : meeting.participants.filter((p) => p.admissionState !== 'rejected').length}
+                panel={panel}
+                onPanelChange={setPanelChoice}
+                onBack={() => setActiveMeetingId(null)}
+                host={showsHostMenu(meeting, isHost, { joinRefused, connected }) ? hostActions : null}
+              />
+            )}
             <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-zinc-950">
               <div className="flex-1 min-h-0 relative">
                 <MeetingStage
