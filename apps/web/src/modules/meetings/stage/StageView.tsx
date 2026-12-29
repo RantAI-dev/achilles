@@ -30,6 +30,9 @@ const PAD = 8;
  * room (auto, speaker, gallery, or the shared screen). Pure layout choices live in stageLayout.ts;
  * this component renders them.
  */
+/** The corner picture of you on a phone: portrait, like the phone's own camera. */
+const PHONE_SELF = { width: 96, height: 128 };
+
 export const StageView: React.FC<StageViewProps> = ({
   snapshot,
   session,
@@ -58,6 +61,14 @@ export const StageView: React.FC<StageViewProps> = ({
       lastSpeakerIdentity: activeSpeaker,
     });
   }
+
+  // On a phone a gallery stacks everyone in one column; you move to a small picture in the corner, above the last tile's name and menu row,
+  // instead, as in Google Meet, so the others get the room.
+  const phoneSelf =
+    !compact && layout.kind === 'gallery' && width > 0 && width < 480 && layout.tiles.length >= 3
+      ? (layout.tiles.find((p) => p.isLocal) ?? null)
+      : null;
+  if (phoneSelf && layout.kind === 'gallery') layout = { kind: 'gallery', tiles: layout.tiles.filter((p) => p !== phoneSelf) };
 
   const renderTile: TileRenderer = (participant, variant: StageTileVariant, options) => (
     <StageTile
@@ -108,7 +119,16 @@ export const StageView: React.FC<StageViewProps> = ({
           height={height}
           renderTile={renderTile}
           onMore={() => onViewChange({ ...view, mode: 'speaker' })}
+          fill={phoneSelf !== null}
         />
+      )}
+      {phoneSelf && (
+        <div
+          className="absolute bottom-20 right-5 z-20 overflow-hidden rounded-xl shadow-lg ring-1 ring-white/10"
+          style={{ width: PHONE_SELF.width, height: PHONE_SELF.height }}
+        >
+          {renderTile(phoneSelf, 'self', { tileWidth: PHONE_SELF.width, tileHeight: PHONE_SELF.height })}
+        </div>
       )}
       {layout.kind === 'speaker' && (
         <SpeakerLayout

@@ -4,8 +4,10 @@ function formatClock(now: Date): string {
   return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
 }
 
+export const peopleLabel = (count: number) => (count === 1 ? '1 person' : `${count} people`);
+
 /** Local time as HH:mm, refreshed every 15 seconds, so the minute is never more than 15 s late. */
-function useClock(): string {
+export function useClock(): string {
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
     const timer = setInterval(() => setNow(new Date()), 15_000);
@@ -24,7 +26,7 @@ export const MeetingBarTitle: React.FC<{ count: number }> = ({ count }) => {
     <div className="hidden min-w-0 items-center gap-3 text-sm text-zinc-300 @4xl:flex">
       <span className="shrink-0 font-medium tabular-nums text-zinc-100">{clock}</span>
       <span aria-hidden className="h-4 w-px bg-white/15" />
-      <span className="truncate">{count === 1 ? '1 person' : `${count} people`}</span>
+      <span className="truncate">{peopleLabel(count)}</span>
     </div>
   );
 };
