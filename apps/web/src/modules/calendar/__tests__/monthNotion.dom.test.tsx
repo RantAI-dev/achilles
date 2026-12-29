@@ -124,23 +124,58 @@ describe('month view, desktop', () => {
 });
 
 describe('month view, phone', () => {
+  const OVERNIGHT = eventRow({
+    id: id(30), title: 'Night deploy', startAt: '2026-12-17T22:30:00.000Z', endAt: '2026-12-18T01:30:00.000Z', startLocal: '2026-12-17T22:30:00', durationMinutes: 180,
+  });
+
   it('marks days with dots and lists the picked day under the grid', async () => {
     phoneViewport();
-    await openMonth([...BUSY_DAY, OFFSITE]);
-    const grid = await screen.findByRole('grid', { name: 'Month' });
-    const busy = within(grid).getByRole('gridcell', { name: 'Wed, Dec 16, 5 events' });
+    await openMonth([...BUSY_DAY, OFFSITE, OVERNIGHT]);
+    const month = await screen.findByRole('group', { name: 'Month' });
+    const busy = within(month).getByRole('button', { name: 'Wed, Dec 16, 5 events' });
     // Titles never squeeze into the grid on a phone; three marks at most.
-    expectAbsent(within(grid).queryByText('Design crit'));
+    expectAbsent(within(month).queryByText('Design crit'));
     expect(busy.querySelectorAll('i')).toHaveLength(3);
 
-    await userEvent.setup().click(busy);
+    const user = userEvent.setup();
+    await user.click(busy);
+    expect(busy.getAttribute('aria-pressed')).toBe('true');
     expect(useCalendarUiStore.getState().viewMode).toBe('month');
     const day = screen.getByRole('region', { name: 'Events on Wed, Dec 16' });
     expect(within(day).getByText('5 events')).toBeTruthy();
-    expect(within(day).getByRole('button', { name: /Release cutover/ })).toBeTruthy();
+    // Each row names its time first, then the title; the visible time line repeats it.
+    expect(within(day).getAllByRole('button').map((b) => b.textContent)).toEqual([
+      '09:00–09:30 Design crit09:00–09:30',
+      '11:00–11:30 1:1 with Grace11:00–11:30',
+      '13:00–13:30 Vendor call13:00–13:30',
+      '14:00–14:30 Hiring sync14:00–14:30',
+      '16:00–16:30 Release cutover16:00–16:30',
+    ]);
+    await user.click(within(day).getByRole('button', { name: '13:00–13:30 Vendor call' }));
+    const close = await screen.findByRole('button', { name: 'Close event details' });
+    expect(close.closest('[role="dialog"]')?.textContent).toContain('Vendor call');
+    await user.click(close);
 
-    await userEvent.setup().click(within(grid).getByRole('gridcell', { name: 'Thu, Dec 10, 1 event' }));
-    const offsite = screen.getByRole('region', { name: 'Events on Thu, Dec 10' });
-    expect(within(offsite).getByRole('button', { name: /Planning offsite/ })).toBeTruthy();
+    // The end is the real end time, not the start plus the length.
+    await user.click(within(month).getByRole('button', { name: 'Thu, Dec 17, 1 event' }));
+    expect(within(screen.getByRole('region', { name: 'Events on Thu, Dec 17' })).getByRole('button', { name: '22:30–01:30 Night deploy' })).toBeTruthy();
+
+    await user.click(within(month).getByRole('button', { name: 'Thu, Dec 10, 1 event' }));
+    expect(within(screen.getByRole('region', { name: 'Events on Thu, Dec 10' })).getByRole('button', { name: 'All day Planning offsite' })).toBeTruthy();
+
+    await user.click(within(month).getByRole('button', { name: 'Tue, Dec 22' }));
+    await user.click(within(screen.getByRole('region', { name: 'Events on Tue, Dec 22' })).getByRole('button', { name: 'New event' }));
+    expect(useCalendarUiStore.getState().createEventPrefill).toEqual({ date: '2026-12-22' });
+  });
+
+  it('opens an event a notification names', async () => {
+    phoneViewport();
+    mountCalendar({ events: BUSY_DAY, eventsById: { [id(3)]: BUSY_DAY[2] } });
+    await ready();
+    act(() => useCalendarUiStore.setState({ viewMode: 'month' }));
+    await screen.findByRole('group', { name: 'Month' });
+    act(() => useCalendarUiStore.getState().focusCalendarEvent(id(3), null));
+    const close = await screen.findByRole('button', { name: 'Close event details' }, { timeout: 4000 });
+    expect(close.closest('[role="dialog"]')?.textContent).toContain('Vendor call');
   });
 });
