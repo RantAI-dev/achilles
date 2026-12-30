@@ -334,8 +334,9 @@ describe('Work slots and disabled boundary', () => {
 });
 
 describe('Work permissions and focus filtering', () => {
-  it('never exposes private project items or counts to a guest', async () => {
+  it('shows a guest only their invited private project and items, and hides uninvited private projects', async () => {
     const guest = SEED_USERS.find((user) => user.orgRole === 'guest')!;
+    const pilot = SEED_PROJECTS.find((project) => project.name === 'Enterprise Pilot')!;
     const guestSource = {
       id: `work-as-${guest.id}`,
       mode: 'api' as const,
@@ -345,7 +346,7 @@ describe('Work permissions and focus filtering', () => {
       }),
     };
     window.history.replaceState(null, '', '/tasks?view=all');
-    render(
+    const first = render(
       <AccessProvider config={{ mode: 'demo', hybrid: false }} capabilities={['contacts']}>
         <AchillesProvider dataSource={guestSource}>
           <TooltipProvider>
@@ -358,8 +359,44 @@ describe('Work permissions and focus filtering', () => {
     );
     await waitFor(() => expect(app.currentUser.id).toBe(guest.id));
     expect(await screen.findByRole('heading', { name: 'All Work' })).toBeTruthy();
-    const expected = visibleWorkItems(guest, app.tasks, app.projects, app.teams).length;
-    await waitFor(() => expect(document.querySelector('[data-work-count]')?.textContent).toBe(`${expected} items`));
+    const visibleItems = visibleWorkItems(guest, app.tasks, app.projects, app.teams);
+    const pilotItems = visibleItems.filter((task) => task.projectId === pilot.id);
+    expect(pilotItems.length).toBe(2);
+    expect(visibleItems.every((task) => !task.projectId || task.projectId === pilot.id)).toBe(true);
+    await waitFor(() => expect(document.querySelector('[data-work-count]')?.textContent).toBe(`${visibleItems.length} items`));
+    first.unmount();
+
+    // A guest who is not a member of Enterprise Pilot sees nothing of it.
+    const outsiderId = 'outsider-guest-id';
+    const outsiderSource = {
+      id: `work-as-${outsiderId}`,
+      mode: 'api' as const,
+      loadInitialSnapshot: () => {
+        const snap = seedWorkspaceDataSource.loadInitialSnapshot();
+        return {
+          ...snap,
+          users: [...snap.users, { ...guest, id: outsiderId, name: 'Outside Guest', email: 'outside@example.com' }],
+          defaultUserId: outsiderId,
+        };
+      },
+    };
+    window.history.replaceState(null, '', '/tasks?view=all');
+    render(
+      <AccessProvider config={{ mode: 'demo', hybrid: false }} capabilities={['contacts']}>
+        <AchillesProvider dataSource={outsiderSource}>
+          <TooltipProvider>
+            <Probe />
+            <TasksSidebarSection />
+            <WorkShell />
+          </TooltipProvider>
+        </AchillesProvider>
+      </AccessProvider>,
+    );
+    await waitFor(() => expect(app.currentUser.id).toBe(outsiderId));
+    expect(await screen.findByRole('heading', { name: 'All Work' })).toBeTruthy();
+    await waitFor(() => expect(document.querySelector('[data-work-count]')?.textContent).toBe('0 items'));
+    expectAbsent(screen.queryByText(pilotItems[0]!.title));
+    expectAbsent(screen.queryByText(pilotItems[1]!.title));
   }, 20000);
 
   it('syncs project and product focus with activeProjectScope, truthful titles, and Edit project in demo mode', async () => {

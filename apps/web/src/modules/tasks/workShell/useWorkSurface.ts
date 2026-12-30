@@ -8,23 +8,19 @@ import type { ContextKey } from '../workTeams/contract';
 import { useWorkTeams } from '../workTeams/useWorkTeams';
 import { useProductMembership } from '../productWork/useProductMembership';
 
-/** Projects the viewer may read. Archived projects stay available for history; guests never see private ones. */
+/** Projects the viewer may read. Archived projects stay available for history. */
 export function visibleWorkProjects(
   actor: UserProfile,
   projects: readonly TaskProject[],
   teams: readonly Team[],
 ): TaskProject[] {
-  return projects.filter(
-    (project) =>
-      canViewProject(actor, project, [...teams]) &&
-      !(actor.orgRole === 'guest' && project.visibility === 'private'),
-  );
+  return projects.filter((project) => canViewProject(actor, project, [...teams]));
 }
 
 /**
  * The ACL boundary for Work rows. Project work follows canViewProject (archives included).
  * Projectless work is limited to the assignee, reporter, admins, the responsible team lead and
- * general triage rights. No count or row from a hidden project or private guest project is kept.
+ * general triage rights. No count or row from a hidden project is kept.
  */
 export function visibleWorkItems(
   actor: UserProfile,
@@ -38,16 +34,9 @@ export function visibleWorkItems(
   const rows: TaskItem[] = [];
   for (const task of tasks) {
     if (seen.has(task.id)) continue;
-    let visible: boolean;
-    if (task.projectId) {
-      const project = visibleProjects.find((row) => row.id === task.projectId);
-      visible =
-        projectIds.has(task.projectId) &&
-        !!project &&
-        !(actor.orgRole === 'guest' && project.visibility === 'private');
-    } else {
-      visible = canReadProjectless(actor, task, teams);
-    }
+    const visible = task.projectId
+      ? projectIds.has(task.projectId)
+      : canReadProjectless(actor, task, teams);
     if (!visible) continue;
     seen.add(task.id);
     rows.push(task);
