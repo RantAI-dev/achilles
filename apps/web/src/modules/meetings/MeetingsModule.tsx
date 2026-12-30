@@ -53,6 +53,8 @@ import { useFullscreen } from './stage/useFullscreen';
 import { useIdleControls } from './stage/useIdleControls';
 import { usePictureInPicture } from './stage/usePictureInPicture';
 import { useStageViewState } from './stage/useStageViewState';
+import { usePhoneOpenItem } from '../../components/layout/phone/usePhoneOpenItem';
+import { useIsPhone } from '../../lib/phone';
 
 export const MeetingsModule: React.FC = () => {
   const {
@@ -64,6 +66,10 @@ export const MeetingsModule: React.FC = () => {
   } = useAchilles();
   const { canAccess } = useAccess();
   const { activeMeetingId, createDialogOpen } = useMeetingsNav();
+  // On a phone the page hides behind the list until a meeting is opened; its camera waits until then.
+  const isPhone = useIsPhone();
+  const { meetingOpen } = usePhoneOpenItem();
+  const lobbyShown = !isPhone || meetingOpen;
   const viewerZone = getTimezoneIana(useCalendarUiStore((s) => s.primaryTimezone));
   const isGuest = currentUser.orgRole === 'guest';
   const canCreate = !isGuest && canAccess('meetings');
@@ -432,6 +438,7 @@ export const MeetingsModule: React.FC = () => {
           {inLobby ? (
             <div className="flex-1 min-h-0 min-w-0">
               <MeetingLobby
+                shown={lobbyShown}
                 meeting={meeting}
                 sessionState={sessionState}
                 currentUser={currentUser}

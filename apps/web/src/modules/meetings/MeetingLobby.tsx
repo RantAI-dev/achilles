@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef } from 'react';
 import NumberFlow from '@number-flow/react';
 import { Film, FileText, MessageSquare, Mic, MicOff, NotebookText, Users, Video, VideoOff } from 'lucide-react';
 import type { MeetingDetail } from '../../api/clients/meetings';
@@ -10,6 +10,7 @@ import { useCalendarUiStore } from '../../store/calendarUiStore';
 import type { UserProfile } from '../../types/achilles';
 import { formatMeetingChatUnreadBadge, meetingChatButtonLabel } from './chat/meetingChatSeen';
 import type { MeetingPanel } from './MeetingSidePanel';
+import { useDeviceChoice } from './state/deviceChoice';
 import { formatOccurrence, useMeetingOccurrence } from './state/meetingSchedule';
 import type { MeetingSessionState } from './state/useMeetingSession';
 import { useCameraPreview } from './stage/useCameraPreview';
@@ -26,6 +27,8 @@ interface MeetingLobbyProps {
   recordingsSection?: React.ReactNode;
   /** The panel buttons and host menu, top right. */
   toolbar?: React.ReactNode;
+  /** False while the page is on screen but hidden, as behind the list on a phone: the camera stays off. */
+  shown: boolean;
 }
 
 const firstName = (u: Pick<UserProfile, 'name'>) => u.name.split(' ')[0];
@@ -52,8 +55,8 @@ function PreviewVideo({ stream }: { stream: MediaStream }) {
 
 /**
  * The page before joining, as Google Meet has it: your camera with its mic and camera switches on
- * the left; the time, who is already in, and Join on the right. The choice of mic and camera is the
- * one the call opens with.
+ * the left; the time, who is already in, and Join on the right. The switches show the page's one
+ * device choice, so the call, the waiting room and a later return here all keep it.
  */
 export const MeetingLobby: React.FC<MeetingLobbyProps> = ({
   meeting,
@@ -65,12 +68,13 @@ export const MeetingLobby: React.FC<MeetingLobbyProps> = ({
   onOpenAsset,
   recordingsSection,
   toolbar,
+  shown,
 }) => {
-  const [micOn, setMicOn] = useState(true);
-  const [cameraOn, setCameraOn] = useState(true);
+  const { deviceChoice } = sessionState;
+  const { micOn, cameraOn } = useDeviceChoice(deviceChoice);
   const joining = sessionState.phase === 'joining';
   // The call takes the camera over, so the preview lets go of it as the join starts.
-  const camera = useCameraPreview(cameraOn && !joining);
+  const camera = useCameraPreview(shown && cameraOn && !joining);
   const timeZone = getTimezoneIana(useCalendarUiStore((s) => s.primaryTimezone));
   const occurrence = useMeetingOccurrence(meeting);
   const when = occurrence
@@ -107,7 +111,7 @@ export const MeetingLobby: React.FC<MeetingLobbyProps> = ({
                 <button
                   type="button"
                   aria-label={micOn ? 'Turn off microphone' : 'Turn on microphone'}
-                  onClick={() => setMicOn((v) => !v)}
+                  onClick={() => deviceChoice?.choose({ micOn: !micOn })}
                   className={cn(TOGGLE, micOn ? 'bg-white/15 text-white backdrop-blur-md hover:bg-white/25' : 'bg-destructive text-destructive-foreground hover:bg-destructive/90')}
                 >
                   {micOn ? <Mic className="h-5 w-5" /> : <MicOff className="h-5 w-5" />}
@@ -115,7 +119,7 @@ export const MeetingLobby: React.FC<MeetingLobbyProps> = ({
                 <button
                   type="button"
                   aria-label={cameraOn ? 'Turn off camera' : 'Turn on camera'}
-                  onClick={() => setCameraOn((v) => !v)}
+                  onClick={() => deviceChoice?.choose({ cameraOn: !cameraOn })}
                   className={cn(TOGGLE, cameraOn ? 'bg-white/15 text-white backdrop-blur-md hover:bg-white/25' : 'bg-destructive text-destructive-foreground hover:bg-destructive/90')}
                 >
                   {cameraOn ? <Video className="h-5 w-5" /> : <VideoOff className="h-5 w-5" />}
@@ -155,7 +159,8 @@ export const MeetingLobby: React.FC<MeetingLobbyProps> = ({
             <Button
               type="button"
               disabled={joining}
-              onClick={() => void sessionState.join({ micOn, cameraOn })}
+              aria-label="Join meeting"
+              onClick={() => void sessionState.join()}
               className="mt-4 h-11 w-full text-[15px]"
             >
               {joining ? 'Joining...' : 'Join meeting'}
