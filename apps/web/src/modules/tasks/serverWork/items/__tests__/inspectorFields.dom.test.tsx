@@ -308,6 +308,7 @@ describe('API-mode Work inspector fields and lifecycle', () => {
     // One-click Assign to me re-assigns to the current user.
     const assignBtn = await within(aside).findByRole('button', { name: 'Assign to me' });
     fireEvent.click(assignBtn);
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('Assignee');
     await waitFor(() => expect(apiCalls(server, 'PATCH', `/v1/work-items/${TASK_ID}`)).toHaveLength(2));
     expect(apiCalls(server, 'PATCH', `/v1/work-items/${TASK_ID}`)[1]!.body).toEqual({
       expectedVersion: 2,
