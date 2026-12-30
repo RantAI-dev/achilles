@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Lock } from 'lucide-react';
 import { Checkbox } from '../../../components/ui/checkbox';
 import { cn } from '../../../lib/cn';
+import { focusLost } from '../../../lib/focusLost';
 import { formatTaskDueDate, isTaskOverdue } from '../../../lib/taskDates';
 import type { TaskItem, TaskProject, TaskStatus, UserProfile } from '../../../types/achilles';
 import { PersonChip, WorkStatusBadge, WorkTypeIcon } from './Visuals';
@@ -22,7 +23,8 @@ export interface AllWorkBoardProps {
   selectedIds?: Set<string>;
   onToggleSelect?: (id: string, checked: boolean) => void;
   onOpen: (id: string) => void;
-  onMove: (id: string, status: TaskStatus) => void;
+  /** False when the move was refused. */
+  onMove: (id: string, status: TaskStatus) => boolean;
   /** Drawn once per group, so empty columns stay short. */
   compact?: boolean;
 }
@@ -56,7 +58,7 @@ export const AllWorkBoard: React.FC<AllWorkBoardProps> = ({
     if (!id) return;
     movedIdRef.current = null;
     // Moving a card remounts its select in the destination column, dropping focus to body.
-    if (document.activeElement === document.body) {
+    if (focusLost()) {
       selectRefs.current.get(id)?.focus({ preventScroll: true });
     }
   }, [items]);
@@ -189,8 +191,7 @@ export const AllWorkBoard: React.FC<AllWorkBoardProps> = ({
                         onChange={(event) => {
                           const next = Number(event.target.value);
                           if (next !== currentIndex) {
-                            movedIdRef.current = task.id;
-                            onMove(task.id, statusForStage(next));
+                            movedIdRef.current = onMove(task.id, statusForStage(next)) ? task.id : null;
                           }
                         }}
                         className="h-7 min-w-0 flex-1 rounded-md border border-input bg-background px-1.5 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-50 max-md:h-11"

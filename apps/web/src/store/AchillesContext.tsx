@@ -1718,13 +1718,13 @@ export const AchillesProvider: React.FC<{
   );
 
   const addTaskComment = useCallback(
-    (taskId: string, content: string) => {
+    (taskId: string, content: string): boolean => {
       const trimmed = content.trim();
-      if (!trimmed) return;
+      if (!trimmed) return false;
       const target = tasks.find((t) => t.id === taskId);
       if (!target || !canMutateTask(target)) {
         showToast('Access restricted', 'You do not have permission to comment on this task.', 'info');
-        return;
+        return false;
       }
       setTasks((prev) =>
         prev.map((t) => {
@@ -1743,6 +1743,7 @@ export const AchillesProvider: React.FC<{
           };
         })
       );
+      return true;
     },
     [tasks, canMutateTask, currentUserId, showToast]
   );

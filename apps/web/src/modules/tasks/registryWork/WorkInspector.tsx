@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Circle, CircleCheck, CircleDot } from 'lucide-react';
 import { Button } from '../../../components/ui/button';
 import { cn } from '../../../lib/cn';
+import { focusLost } from '../../../lib/focusLost';
 import { usePhoneBack } from '../../../lib/usePhoneBack';
 import { workChangeError, workParent } from '../../../lib/workHierarchy';
 import { useAchilles } from '../../../store/AchillesContext';
@@ -112,30 +113,23 @@ export const WorkInspector: React.FC<WorkInspectorProps> = (props) => {
     return true;
   };
 
-  const changeStatus = (status: TaskStatus) => {
-    if (readOnly) {
-      setError(readOnlyReason ?? 'This work is read-only.');
-      return;
+  const changeStatus = (status: TaskStatus): boolean => {
+    const refusal = readOnly
+      ? readOnlyReason ?? 'This work is read-only.'
+      : directMoveBlocked(item) ?? workChangeError(allItems, item, { status });
+    if (refusal) {
+      setError(refusal);
+      return false;
     }
-    const locked = directMoveBlocked(item);
-    if (locked) {
-      setError(locked);
-      return;
-    }
-    const guard = workChangeError(allItems, item, { status });
-    if (guard) {
-      setError(guard);
-      return;
-    }
-    const ok = app.updateTask(item.id, { status });
-    if (!ok) {
+    if (!app.updateTask(item.id, { status })) {
       setError('Could not change status.');
-      return;
+      return false;
     }
     setError('');
     setLiveMessage(`Status changed to ${stageLabel({ ...item, status }, customTypes)}.`);
   };
 
+    return true;
   const changeTeam = (teamId: string | null) => {
     if (readOnly) {
       setError(readOnlyReason ?? 'This work is read-only.');
@@ -178,8 +172,7 @@ export const WorkInspector: React.FC<WorkInspectorProps> = (props) => {
     if (!pendingWorkflowFocusRef.current) return;
     pendingWorkflowFocusRef.current = false;
     // Becoming the current step disables the clicked workflow button and blurs it to body.
-    const active = document.activeElement;
-    if (active && active !== document.body && !(active instanceof HTMLButtonElement && active.disabled)) return;
+    if (!focusLost()) return;
     const buttons = workflowButtonsRef.current;
     const nextEnabled = buttons.slice(currentStage + 1).find((button) => button && !button.disabled);
     const prevEnabled = [...buttons.slice(0, currentStage)].reverse().find((button) => button && !button.disabled);
@@ -216,8 +209,7 @@ export const WorkInspector: React.FC<WorkInspectorProps> = (props) => {
                 aria-current={current ? 'step' : undefined}
                 disabled={readOnly || !!locked || current}
                 onClick={() => {
-                  pendingWorkflowFocusRef.current = true;
-                  changeStatus(statusForStage(index));
+                  pendingWorkflowFocusRef.current = changeStatus(statusForStage(index));
                 }}
                 className={cn(
                   'inline-flex min-h-8 items-center gap-2 rounded-md px-1 text-[13px] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 max-md:min-h-11 cursor-pointer disabled:cursor-default',

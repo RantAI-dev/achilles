@@ -167,9 +167,7 @@ export const MeetingActionWork: React.FC<MeetingActionWorkProps> = ({
       <WorkBacklinks
         links={controller.links}
         onOpen={openItem}
-        onUnlink={(linkId) => {
-          void controller.unlink(linkId);
-        }}
+        onUnlink={controller.unlink}
         variant="list"
         emptyText="No linked work yet."
       />

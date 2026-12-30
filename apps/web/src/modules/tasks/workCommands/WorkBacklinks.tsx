@@ -1,12 +1,14 @@
 import React, { useEffect, useRef } from 'react';
 import { ArrowUpRight, Link2, Unlink } from 'lucide-react';
 import { cn } from '../../../lib/cn';
+import { focusLost } from '../../../lib/focusLost';
 import type { WorkBacklinkRow } from './types';
 
 interface WorkBacklinksProps {
   links: readonly WorkBacklinkRow[];
   onOpen: (itemId: string) => void;
-  onUnlink: (linkId: string) => void;
+  /** Resolves to a message when the unlink was refused. */
+  onUnlink: (linkId: string) => void | Promise<string | null>;
   variant?: 'chips' | 'list';
   className?: string;
   emptyText?: string;
@@ -22,17 +24,18 @@ export const WorkBacklinks: React.FC<WorkBacklinksProps> = ({
 }) => {
   const sectionRef = useRef<HTMLElement | null>(null);
   const parentRef = useRef<HTMLElement | null>(null);
-  const pendingIndexRef = useRef<number | null>(null);
+  const unlinkingRef = useRef<{ linkId: string; index: number } | null>(null);
 
   useEffect(() => {
-    const index = pendingIndexRef.current;
-    if (index === null) return;
-    pendingIndexRef.current = null;
+    const unlinking = unlinkingRef.current;
+    if (!unlinking || links.some((link) => link.linkId === unlinking.linkId)) return;
+    unlinkingRef.current = null;
+    if (!focusLost()) return;
     if (links.length > 0 && sectionRef.current) {
       const openButtons = Array.from(
         sectionRef.current.querySelectorAll<HTMLButtonElement>('[data-backlink-open]')
       );
-      const target = openButtons[Math.min(index, openButtons.length - 1)];
+      const target = openButtons[Math.min(unlinking.index, openButtons.length - 1)];
       if (target) {
         target.focus({ preventScroll: true });
         return;
@@ -45,7 +48,18 @@ export const WorkBacklinks: React.FC<WorkBacklinksProps> = ({
     );
     const preferred = buttons.find((button) => /link existing/i.test(button.textContent ?? ''));
     (preferred ?? buttons[0])?.focus({ preventScroll: true });
-  }, [links.length]);
+  }, [links]);
+
+  const unlink = async (linkId: string, index: number) => {
+    const unlinking = { linkId, index };
+    unlinkingRef.current = unlinking;
+    let refused = true;
+    try {
+      refused = typeof (await onUnlink(linkId)) === 'string';
+    } finally {
+      if (refused && unlinkingRef.current === unlinking) unlinkingRef.current = null;
+    }
+  };
 
   if (links.length === 0) {
     if (!emptyText) return null;
@@ -97,10 +111,7 @@ export const WorkBacklinks: React.FC<WorkBacklinksProps> = ({
               {canUnlink && linkId && (
                 <button
                   type="button"
-                  onClick={() => {
-                    pendingIndexRef.current = index;
-                    onUnlink(linkId);
-                  }}
+                  onClick={() => void unlink(linkId, index)}
                   aria-label={`Unlink ${label}`}
                   title="Unlink reference (keeps the work item and the source)"
                   className="grid h-7 w-7 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 max-sm:h-11 max-sm:w-11"
