@@ -216,12 +216,29 @@ describe('WorkSurface ACL boundary', () => {
     expect(ids).not.toContain('missing-project');
   });
 
-  test('guests never receive private project items, even when listed as a member', () => {
+  test('guest member sees only invited private project items without edit rights on others work', () => {
     const guest = user('guest', 'guest');
-    expect(visibleWorkProjects(guest, projects, teams).map((row) => row.id)).toEqual([]);
+    expect(visibleWorkProjects(guest, projects, teams).map((row) => row.id)).toEqual(['private']);
+    const otherPrivate = tasks.find((item) => item.id === 'private-work')!;
+    expect(canViewWorkItem(guest, otherPrivate, projects, teams)).toBe(true);
+    expect(canChangeWorkItem(guest, otherPrivate, projects, teams)).toBe(false);
     const ids = visibleWorkItems(guest, [...tasks, task('guest-own', { assigneeId: 'guest' })], projects, teams).map(
       (row) => row.id,
     );
-    expect(ids).toEqual(['guest-own']);
+    expect(ids).toEqual(['private-work', 'guest-own']);
+  });
+
+  test('non-member guest sees no private or company projects, items, or counts', () => {
+    const outsider = user('outsider-guest', 'guest');
+    expect(visibleWorkProjects(outsider, projects, teams)).toEqual([]);
+    const privateItem = tasks.find((item) => item.id === 'private-work')!;
+    expect(canViewWorkItem(outsider, privateItem, projects, teams)).toBe(false);
+    const ids = visibleWorkItems(
+      outsider,
+      [...tasks, task('outsider-own', { assigneeId: 'outsider-guest' })],
+      projects,
+      teams,
+    ).map((row) => row.id);
+    expect(ids).toEqual(['outsider-own']);
   });
 });

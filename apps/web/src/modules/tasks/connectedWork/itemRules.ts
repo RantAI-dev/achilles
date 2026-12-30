@@ -64,7 +64,7 @@ export function canViewWorkItem(
 ): boolean {
   if (item.projectId) {
     const project = projects.find((p) => p.id === item.projectId);
-    return Boolean(project && !(user.orgRole === 'guest' && project.visibility === 'private') && canViewProject(user, project, [...teams]));
+    return Boolean(project && canViewProject(user, project, [...teams]));
   }
   return canReadProjectless(user, item, teams);
 }
