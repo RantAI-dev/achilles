@@ -15,6 +15,7 @@ import { ContactProfilePanel } from '../ContactProfilePanel';
 import { useContactsStore } from '../contactsStore';
 import { useWorkTeams } from '../../tasks/workTeams/useWorkTeams';
 import { FocusSwitcher } from '../../tasks/workTeams/ui/FocusSwitcher';
+import { PeopleTeamsDirectory } from '../../tasks/workTeams/ui/PeopleTeamsDirectory';
 import { WorkTeamsPage } from '../../tasks/workTeams/ui/WorkTeamsPage';
 
 const CAPS = ['contacts', 'contacts.departments', 'chat', 'tasks'];
@@ -27,7 +28,7 @@ const JORDAN = {
   departmentName: 'Engineering',
 };
 
-function mountWithProviders(children: React.ReactNode) {
+function mountWithProviders(children: React.ReactNode, capabilities = CAPS) {
   const snap = seedWorkspaceDataSource.loadInitialSnapshot();
   const directory = snap.users.map((u) => ({
     id: u.id,
@@ -49,11 +50,11 @@ function mountWithProviders(children: React.ReactNode) {
     },
     { migrated: ['contacts', 'contacts.departments', 'contacts.groups', 'chat', 'teams'] }
   );
-  scripted.runtime.setCapabilities(CAPS);
+  scripted.runtime.setCapabilities(capabilities);
   return render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <RuntimeProvider runtime={scripted.runtime}>
-        <AccessProvider config={{ mode: 'demo', hybrid: false }} capabilities={CAPS}>
+        <AccessProvider config={{ mode: 'demo', hybrid: false }} capabilities={capabilities}>
           <AchillesProvider dataSource={seedWorkspaceDataSource}>
             <TooltipProvider>{children}</TooltipProvider>
           </AchillesProvider>
@@ -175,4 +176,21 @@ describe('People Teams and profile roles', () => {
       )
     );
   }, 30000);
+
+  it('gives the focus back to New team when its dialog is dismissed', async () => {
+    const user = userEvent.setup();
+    mountWithProviders(<PeopleTeamsDirectory search="" />, [...CAPS, 'admin', 'admin.teams']);
+    const newTeam = await screen.findByRole('button', { name: 'New team' });
+    for (const dismiss of [
+      () => user.keyboard('{Escape}'),
+      () => user.click(screen.getByRole('button', { name: 'Cancel' })),
+    ]) {
+      await user.click(newTeam);
+      const dialog = await screen.findByRole('dialog', { name: 'New team' });
+      await waitFor(() => expect(document.activeElement === within(dialog).getAllByRole('textbox')[0]).toBe(true));
+      await dismiss();
+      await waitFor(() => expectAbsent(screen.queryByRole('dialog', { name: 'New team' })));
+      await waitFor(() => expect(document.activeElement === newTeam).toBe(true));
+    }
+  }, 25000);
 });
