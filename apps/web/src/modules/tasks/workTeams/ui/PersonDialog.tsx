@@ -3,6 +3,7 @@ import { Button } from '../../../../components/ui/button';
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from '../../../../components/ui/dialog';
 import { Select, type SelectOption } from '../../../../components/ui/select';
 import { PersonAvatar } from '../../../../components/profile/PersonAvatar';
+import { usePhoneBack } from '../../../../lib/usePhoneBack';
 import type { UserProfile } from '../../../../types/achilles';
 import type { ContextKey, Contributor, WorkTeams } from '../contract';
 import { contextName, InlineAlert } from './WorkTeamBits';
@@ -29,6 +30,7 @@ export const PersonDialog: React.FC<PersonDialogProps> = ({
   const [role, setRole] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [confirmRemove, setConfirmRemove] = useState(false);
+  usePhoneBack(open, () => onOpenChange(false));
   const contextNameValue = contextName(workTeams.contexts, contextKey);
 
   const availablePeople = useMemo(() => {

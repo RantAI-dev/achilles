@@ -228,6 +228,13 @@ export const WorkShell: React.FC<WorkShellProps> = ({ renderTeamPage }) => {
         writeState({ view, itemId }, { url: false });
       } else if (parsed.teamPage) {
         writeState({ view: { kind: 'teams' }, itemId: null }, { url: false });
+      } else if (
+        (window.history.state as { phonePage?: string } | null)?.phonePage &&
+        current.view.kind === 'my' &&
+        current.itemId
+      ) {
+        // Closing an overlay pushed over a phone My Work inspector pops back to the inspector's entry.
+        return;
       } else {
         writeState(defaultWorkState(app.taskScope, app.tasksFilter, app.activeProjectId), { url: false });
       }

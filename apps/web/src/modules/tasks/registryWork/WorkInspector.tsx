@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Circle, CircleCheck, CircleDot } from 'lucide-react';
 import { Button } from '../../../components/ui/button';
 import { cn } from '../../../lib/cn';
+import { usePhoneBack } from '../../../lib/usePhoneBack';
 import { workChangeError, workParent } from '../../../lib/workHierarchy';
 import { useAchilles } from '../../../store/AchillesContext';
 import type { TaskItem, TaskStatus } from '../../../types/achilles';
@@ -56,6 +57,7 @@ export const WorkInspector: React.FC<WorkInspectorProps> = (props) => {
   const [promoteError, setPromoteError] = useState('');
   const [liveMessage, setLiveMessage] = useState('');
   const [childOpen, setChildOpen] = useState(false);
+  usePhoneBack(childOpen, () => setChildOpen(false));
 
   useEffect(() => {
     setTitleDraft(item.title);

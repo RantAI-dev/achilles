@@ -4,6 +4,7 @@ import { Button } from '../../../../components/ui/button';
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from '../../../../components/ui/dialog';
 import { Select, type SelectOption } from '../../../../components/ui/select';
 import { PersonAvatar } from '../../../../components/profile/PersonAvatar';
+import { usePhoneBack } from '../../../../lib/usePhoneBack';
 import type { Team, UserProfile } from '../../../../types/achilles';
 import type { ContextKey, Participation, WorkContext, WorkTeams } from '../contract';
 import { contextName, eligibleTeamMembers, InlineAlert } from './WorkTeamBits';
@@ -53,6 +54,7 @@ export const LinkTeamDialog: React.FC<LinkTeamDialogProps> = ({
   const [roleInputs, setRoleInputs] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const [confirmRemove, setConfirmRemove] = useState(false);
+  usePhoneBack(open, () => onOpenChange(false));
   const teamFixed = mode === 'edit' || Boolean(teamId && contextOptions);
   const contextFixed = mode === 'edit' || Boolean(contextKey);
 

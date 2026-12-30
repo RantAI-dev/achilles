@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useAccess } from '../../../api/AccessProvider';
+import { usePhoneBack } from '../../../lib/usePhoneBack';
 import { useAchilles } from '../../../store/AchillesContext';
 import type { TaskPriority } from '../../../types/achilles';
 import { useConnectedWork } from '../connectedWork/useConnectedWork';
@@ -123,6 +124,7 @@ export function useSourceWorkController(options: SourceWorkOptions) {
     setLinkOpen(false);
     options.onDialogClosed?.();
   };
+  usePhoneBack(createOpen || linkOpen, closeDialogs);
 
   const openCreate = () => {
     if (!available) {

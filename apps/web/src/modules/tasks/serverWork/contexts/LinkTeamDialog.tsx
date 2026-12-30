@@ -9,6 +9,7 @@ import type {
   UpdateTeamLink,
 } from '../../../../api/clients/work/contexts';
 import { randomUuid } from '../../../../lib/randomUuid';
+import { usePhoneBack } from '../../../../lib/usePhoneBack';
 import type { Team, UserProfile } from '../../../../types/achilles';
 import { useWorkApi } from './data';
 import { eligibleTeamMembers, findUser, type ContextTarget } from './identity';
@@ -58,6 +59,10 @@ export const LinkTeamDialog: React.FC<{
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState(false);
+  usePhoneBack(open, () => {
+    if (pending) return false;
+    onOpenChange(false);
+  });
   const keyRef = useRef(randomUuid());
 
   const availableTeams = useMemo(
