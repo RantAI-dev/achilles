@@ -304,17 +304,19 @@ export async function handleCreateCapture(ctx: RequestContext): Promise<Response
     source.partType === 'action_item' &&
     source.partId !== null
   ) {
-    const priorAction = [...extras.captures.values()].find(
-      (row) =>
-        row.source.sourceModule === 'meetings' &&
-        row.source.resourceType === 'meeting' &&
-        row.source.resourceId === source.resourceId &&
-        row.source.partType === 'action_item' &&
-        row.source.partId === source.partId,
-    );
-    if (priorAction) {
+    const priorMatches = [...extras.captures.values()]
+      .filter(
+        (row) =>
+          row.source.sourceModule === 'meetings' &&
+          row.source.resourceType === 'meeting' &&
+          row.source.resourceId === source.resourceId &&
+          row.source.partType === 'action_item' &&
+          row.source.partId === source.partId,
+      )
+      .sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    for (const priorAction of priorMatches) {
       const result = descriptorForItem(work, priorAction.targetId);
-      if (!result) return missing(ctx.requestId);
+      if (!result) continue;
       const outcome: StoredCaptureOutcome = { result, created: false };
       storeReceipt(work.extras, work.caller.userId, 'POST', route, idempotencyKey, input, 200, outcome);
       return jsonResponse(result, 200, ctx.requestId);
@@ -372,8 +374,7 @@ export async function handleCreateCapture(ctx: RequestContext): Promise<Response
 
   if (projectId !== null) {
     const project = work.state.projects.get(projectId);
-    if (!project) return missing(ctx.requestId);
-    if (!work.acl.project(projectId)) return denied(ctx.requestId);
+    if (!project || !work.acl.project(projectId)) return missing(ctx.requestId);
     if (project.state !== 'active') return conflict(ctx.requestId);
   }
   if (teamId !== null) {

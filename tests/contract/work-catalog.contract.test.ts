@@ -1,7 +1,7 @@
 import { workFixtures } from './work-fixtures.ts';
 import { expect, setDefaultTimeout, test } from 'bun:test';
 import { describeContract, expectCamelCaseKeys, expectErrorEnvelope } from './harness.ts';
-import { deactivateInDb, json, orgWithRoles, person } from './org-fixtures.ts';
+import { api, deactivateInDb, json, orgWithRoles, person } from './org-fixtures.ts';
 import { newProduct, workApi, type WorkRow } from './work-v7-fixtures.ts';
 
 setDefaultTimeout(30000);
@@ -253,12 +253,20 @@ describeContract('tasks', (target) => {
       201,
     );
 
-    const docId = Bun.randomUUIDv7();
+    const createdAsset = await json<{ id: string; title: string }>(
+      await api(target(), 'POST', '/v1/workspace/assets', {
+        cookie: owner.cookie,
+        body: { kind: 'doc', title: 'RFC-1' },
+      }),
+      201,
+    );
+    const docId = createdAsset.id;
     const docKey = Bun.randomUUIDv7();
-    const doc = await json<{ id: string; sourceId: string; revision: string }>(
+    const doc = await json<{ id: string; sourceId: string; revision: string; title: string }>(
       await client('POST', `/features/${feat.id}/documents`, { sourceId: docId, revision: 'r1', title: 'RFC-1' }, docKey),
       201,
     );
+    expect(doc.title).toBe(createdAsset.title);
     expect(
       await json(
         await client('POST', `/features/${feat.id}/documents`, { sourceId: docId, revision: 'r1', title: 'RFC-1' }, docKey),

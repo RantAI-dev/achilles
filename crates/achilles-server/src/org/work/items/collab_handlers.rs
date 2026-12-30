@@ -2,6 +2,9 @@
 use super::super::{OrgCaller, OrgState};
 use super::{optional_request_key, parse_expected_version_query, parse_page_query};
 use crate::middleware::ErrorEnvelope;
+use achilles_core::error::ApiError;
+use achilles_core::error_codes::ErrorCode;
+use achilles_perm::{ObjectRef, ObjectType, Relation};
 use achilles_tasks::{
     Page, PageQuery, Result, invalid,
     items::{
@@ -13,7 +16,7 @@ use achilles_tasks::{
         },
         views,
     },
-    parse_id,
+    missing, parse_id,
 };
 use axum::{
     Json,
@@ -71,12 +74,57 @@ pub(super) async fn create_work_item_comment(
     Json(input): Json<NewWorkComment>,
 ) -> Result<(StatusCode, Json<WorkComment>)> {
     let id = parse_id(&item_id, "itemId")?;
+    if input.attachment_ids.len() > 20 {
+        return Err(invalid("/attachmentIds"));
+    }
+    if !input.attachment_ids.is_empty() {
+        // Check item read access before attachment permissions.
+        collab::check_item_readable(s.pool(), &c, id).await?;
+        check_comment_attachments(&s, &c, &input.attachment_ids).await?;
+    }
     let key = optional_request_key(&headers)?;
     let comment = collab::create_comment(s.pool(), &c, id, key, input).await?;
     if let Some(wake) = s.outbox_wake() {
         wake.notify_one();
     }
     Ok((StatusCode::CREATED, Json(comment)))
+}
+
+async fn check_comment_attachments(
+    s: &OrgState,
+    c: &achilles_contacts::Caller,
+    raw_ids: &[String],
+) -> Result<()> {
+    let org = c
+        .org()
+        .map_err(|err| ApiError::new(ErrorCode::Internal).with_cause(err.to_string()))?;
+    let subject = c
+        .subject()
+        .map_err(|err| ApiError::new(ErrorCode::Internal).with_cause(err.to_string()))?;
+    let blob_type = ObjectType::new("blob")
+        .map_err(|err| ApiError::new(ErrorCode::Internal).with_cause(err.to_string()))?;
+    let viewer_rel = Relation::new("viewer")
+        .map_err(|err| ApiError::new(ErrorCode::Internal).with_cause(err.to_string()))?;
+
+    let mut seen = Vec::with_capacity(raw_ids.len());
+    for raw in raw_ids {
+        let aid = parse_id(raw, "/attachmentIds")?;
+        if seen.contains(&aid) {
+            continue;
+        }
+        seen.push(aid);
+        let obj = ObjectRef::new(blob_type.clone(), aid)
+            .map_err(|err| ApiError::new(ErrorCode::Internal).with_cause(err.to_string()))?;
+        let allowed = s
+            .perm()
+            .check(org, &subject, &viewer_rel, &obj)
+            .await
+            .map_err(|err| ApiError::new(ErrorCode::Internal).with_cause(err.to_string()))?;
+        if !allowed {
+            return Err(missing());
+        }
+    }
+    Ok(())
 }
 
 /// Replaces the watcher set on an authorized work item.

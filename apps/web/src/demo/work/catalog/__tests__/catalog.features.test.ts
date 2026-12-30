@@ -255,12 +255,34 @@ describe('work catalog demo: areas and features', () => {
     );
     expect(restored.stage).toBe('deprecated');
 
+    const seedAsset = (orgId: string, ownerId: string, title: string, trashed = false) => {
+      const id = Bun.randomUUIDv7();
+      const now = h.store.nowIso();
+      h.store.workspace.assets.set(id, {
+        id,
+        orgId,
+        kind: 'doc',
+        title,
+        ownerId,
+        spaceId: null,
+        trashedAt: trashed ? now : null,
+        purgeAt: null,
+        currentFileVersionId: null,
+        aiExcluded: false,
+        createdAt: now,
+        updatedAt: now,
+      });
+      return id;
+    };
+
+    const assetId = seedAsset(owner.orgId, owner.userId, 'RFC-1');
     const docKey = Bun.randomUUIDv7();
-    const docBody = { sourceId: Bun.randomUUIDv7(), revision: 'r1', title: 'RFC-1' };
-    const doc = await h.json<{ id: string; sourceId: string; revision: string }>(
+    const docBody = { sourceId: assetId, revision: 'r1', title: 'Spoofed' };
+    const doc = await h.json<{ id: string; sourceId: string; revision: string; title: string }>(
       await h.call('POST', `/v1/features/${featA.id}/documents`, owner, { body: docBody, key: docKey }),
       201,
     );
+    expect(doc.title).toBe('RFC-1');
     expect(
       await h.json(
         await h.call('POST', `/v1/features/${featA.id}/documents`, owner, { body: docBody, key: docKey }),
@@ -270,6 +292,52 @@ describe('work catalog demo: areas and features', () => {
     await expect(
       errorCode(await h.call('POST', `/v1/features/${featA.id}/documents`, owner, { body: docBody })),
     ).resolves.toBe('conflict');
+
+    // Renamed asset reflects live title on list, detail, and replay.
+    h.store.workspace.assets.get(assetId)!.title = 'RFC-1 renamed';
+    const replayed = await h.json<{ title: string }>(
+      await h.call('POST', `/v1/features/${featA.id}/documents`, owner, { body: docBody, key: docKey }),
+      201,
+    );
+    expect(replayed.title).toBe('RFC-1 renamed');
+    const listedOwner = await h.json<{ data: Array<{ id: string; title: string }> }>(
+      await h.call('GET', `/v1/features/${featA.id}/documents`, owner),
+      200,
+    );
+    expect(listedOwner.data).toEqual([expect.objectContaining({ id: doc.id, title: 'RFC-1 renamed' })]);
+
+    // Hidden, foreign, trashed, and missing assets all return 404 not_found.
+    const memberAsset = seedAsset(owner.orgId, member.userId, 'Member secret');
+    const trashedAsset = seedAsset(owner.orgId, owner.userId, 'Trashed', true);
+    const outsider = await h.person('owner');
+    const foreignAsset = seedAsset(outsider.orgId, outsider.userId, 'Foreign');
+    for (const badId of [memberAsset, trashedAsset, foreignAsset, Bun.randomUUIDv7()]) {
+      const res = await h.call('POST', `/v1/features/${featA.id}/documents`, owner, {
+        body: { sourceId: badId, revision: 'r1', title: 'Ignored' },
+      });
+      expect(res.status).toBe(404);
+      expect(await errorCode(res)).toBe('not_found');
+    }
+
+    // Member cannot see owner's private asset in list or feature detail.
+    const listedMember = await h.json<{ data: unknown[] }>(
+      await h.call('GET', `/v1/features/${featA.id}/documents`, member),
+      200,
+    );
+    expect(listedMember.data).toEqual([]);
+    const detailMember = await h.json<Feature>(await h.call('GET', `/v1/features/${featA.id}`, member), 200);
+    expect(detailMember.documents).toEqual([]);
+
+    // Trashing the asset hides it and blocks replay with 404 not_found.
+    h.store.workspace.assets.get(assetId)!.trashedAt = h.store.nowIso();
+    const replayAfterTrash = await h.call('POST', `/v1/features/${featA.id}/documents`, owner, {
+      body: docBody,
+      key: docKey,
+    });
+    expect(replayAfterTrash.status).toBe(404);
+    expect(await errorCode(replayAfterTrash)).toBe('not_found');
+    // Restore asset so the detail assertion below still verifies the linked doc.
+    h.store.workspace.assets.get(assetId)!.trashedAt = null;
     const dec1 = await h.json<{ id: string }>(
       await h.call('POST', `/v1/features/${featA.id}/decisions`, owner, {
         body: { title: 'Use flat list', reason: 'Simpler MVP', supersedesId: null },

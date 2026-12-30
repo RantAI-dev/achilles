@@ -98,7 +98,7 @@ export function workContext(ctx: RequestContext) {
     state = new WorkState();
     ctx.store.work.set(caller.orgId, state);
   }
-  return { ok: true as const, caller, state, acl: workAccess(ctx, caller, state) };
+  return { ok: true as const, caller, state, store: ctx.store, acl: workAccess(ctx, caller, state) };
 }
 
 /** Single shared project visibility rule for GET, mentions, notifications and mutations. */

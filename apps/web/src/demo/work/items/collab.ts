@@ -105,7 +105,14 @@ export async function handleCreateComment(ctx: RequestContext): Promise<Response
     if (!id) return invalidField(ctx.requestId, '/attachmentIds');
     if (attachments.includes(id)) continue;
     const blob = ctx.store.chat.blobs.get(id);
-    if (!blob || blob.orgId !== work.caller.orgId) return missing(ctx.requestId);
+    if (
+      !blob ||
+      blob.orgId !== work.caller.orgId ||
+      blob.status !== 'ready' ||
+      blob.ownerUserId !== work.caller.userId
+    ) {
+      return missing(ctx.requestId);
+    }
     attachments.push(id);
   }
 
