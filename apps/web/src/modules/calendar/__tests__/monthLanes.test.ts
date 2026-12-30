@@ -47,4 +47,16 @@ describe('month cell lines', () => {
     expect(cell(isos, events, '2026-12-08', '2026-12-08')).toEqual({ lines: ['bar handover', 'holiday'], hidden: 0 });
     expect(cell(isos, events, '2026-12-07', '2026-12-08')).toEqual({ lines: ['bar a', 'bar b', 'bar c', 'bar handover'], hidden: 0 });
   });
+
+  it('puts the holiday under the last bar, so a bar below a timed row keeps its line', () => {
+    const isos = week('2026-12-07');
+    const events = [
+      allDay('leave-a', '2026-12-07', '2026-12-08'),
+      allDay('leave-b', '2026-12-07', '2026-12-08'),
+      allDay('conference', '2026-12-08', '2026-12-09'),
+      timed('standup', '2026-12-09', 9),
+    ];
+    expect(cell(isos, events, '2026-12-08', '2026-12-09')).toEqual({ lines: ['bar leave-a <', 'bar leave-b <', 'bar conference >'], hidden: 0 });
+    expect(cell(isos, events, '2026-12-09', '2026-12-09')).toEqual({ lines: ['row standup', 'gap', 'bar conference <', 'holiday'], hidden: 0 });
+  });
 });
