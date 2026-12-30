@@ -217,6 +217,8 @@ function serializeInlineContent(parent: PmNode, ctx: InlineContext): string {
   if (parent.childCount === 0) return '';
   const children: PmNode[] = [];
   parent.forEach((child) => children.push(child));
+  // Markdown has no line break at the end of a block: it would show as a literal backslash.
+  while (children.at(-1)?.type.name === 'hardBreak') children.pop();
   const raw = serializeMarkedChildren(children, [], ctx);
   if (ctx.inTableCell) return raw;
   // Escape line-start Markdown block triggers on EVERY visual line (including lines after a
