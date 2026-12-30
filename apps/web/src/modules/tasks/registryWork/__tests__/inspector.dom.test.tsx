@@ -1,8 +1,9 @@
-import { describe, expect, it } from 'bun:test';
+import { afterEach, describe, expect, it } from 'bun:test';
 import React, { useState } from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { AccessProvider } from '../../../../api/AccessProvider';
+import { demoRuntime } from '../../../../api/demoRuntime';
 import { seedWorkspaceDataSource } from '../../../../demo/seedDataSource';
 import { AchillesProvider, useAchilles } from '../../../../store/AchillesContext';
 import type { WorkDestination, WorkSurface } from '../../workSurface';
@@ -56,6 +57,9 @@ function mountInspector() {
 const ready = async (app: () => App) => {
   await waitFor(() => expect(app().tasks.length).toBeGreaterThan(0), { timeout: 4000 });
 };
+
+// The demo session is shared by every file in the process: a test that acts as a guest must hand it back.
+afterEach(() => demoRuntime!.fetch.reset());
 
 describe('Work inspector', () => {
   it('edits identity, details, watchers, recurrence, checklist promotion, comments and child work', async () => {
