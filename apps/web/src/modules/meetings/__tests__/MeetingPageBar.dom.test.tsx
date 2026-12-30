@@ -183,6 +183,29 @@ describe('meeting control bar, before and after join', () => {
   }, 15000);
 });
 
+describe('a narrow bar on a screen wider than a phone', () => {
+  it('keeps Participants and Host controls on a second row, since no phone top row holds them', async () => {
+    const user = userEvent.setup();
+    // A 460 px bar in a window wider than a phone: a narrow window, or the side panel open.
+    const original = HTMLElement.prototype.getBoundingClientRect;
+    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+      return this.hasAttribute('data-controls') ? ({ width: 460, height: 72 } as DOMRect) : original.call(this);
+    };
+    const restore = stubMatchMedia({ '(min-width: 1024px)': false });
+    try {
+      await openMeeting('Narrow Window');
+      await user.click(screen.getByRole('button', { name: 'Join meeting' }));
+      expect(await screen.findByRole('button', { name: 'Leave meeting' }, ASYNC_FIND_TIMEOUT)).toBeTruthy();
+      for (const name of ['Participants', 'Host controls']) {
+        expect(within(bar()).getByRole('button', { name }).closest('.hidden') === null).toBe(true);
+      }
+    } finally {
+      restore();
+      HTMLElement.prototype.getBoundingClientRect = original;
+    }
+  }, 15000);
+});
+
 describe('inline device failure in the bar', () => {
   const snapshot: MediaSessionSnapshot = {
     connection: 'connected',

@@ -56,6 +56,8 @@ export interface MeetingControlBarProps {
   fullscreen?: FullscreenControl;
   /** False hides the bar (idle in fullscreen). Hidden controls stay in the tab order. */
   controlsVisible?: boolean;
+  /** True when the call's phone top row shows Participants and the host's controls (MeetingPhoneCallTop). */
+  phoneTopRow?: boolean;
 }
 
 const DEVICE_ERROR_MS = 4000;
@@ -89,6 +91,7 @@ export const MeetingControlBar: React.FC<MeetingControlBarProps> = ({
   onStopRecording,
   fullscreen,
   controlsVisible = true,
+  phoneTopRow = false,
 }) => {
   const { phase, session, snapshot, join, leave } = sessionState;
   const { showToast } = useAchilles();
@@ -344,7 +347,8 @@ export const MeetingControlBar: React.FC<MeetingControlBarProps> = ({
             onViewChange={onViewChange}
             onPictureInPicture={onPictureInPicture}
             fullscreen={fullscreen}
-            panels={narrow && onPanelChange ? phonePanels : undefined}
+            panels={phoneTopRow && onPanelChange ? phonePanels : undefined}
+            chatUnread={phoneTopRow && meeting.kind !== 'call' ? unreadCount : 0}
           />
         )}
 
@@ -366,8 +370,9 @@ export const MeetingControlBar: React.FC<MeetingControlBarProps> = ({
       </div>
 
       {/* No min-w-0: the right zone never shrinks under its buttons, so it cannot cover Leave. */}
-      {/* On a phone Participants and host controls sit in the call's top row, the rest in More. */}
-      <div ref={right} className={cn('flex items-center gap-2', narrow && isConnected ? 'hidden' : narrow ? 'basis-full justify-center' : 'flex-1 basis-0 justify-end')}>
+      {/* On a phone Participants and host controls sit in the call's top row, the rest in More. A
+          narrow bar on a wider screen has no top row, so it keeps them on a second row instead. */}
+      <div ref={right} className={cn('flex items-center gap-2', phoneTopRow && isConnected ? 'hidden' : narrow ? 'basis-full justify-center' : 'flex-1 basis-0 justify-end')}>
         {onPanelChange && (
           <button
             type="button"

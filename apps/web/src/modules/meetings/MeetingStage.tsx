@@ -63,7 +63,7 @@ function CoViewPill({ asset, onOpen }: { asset: { id: string; title: string }; o
     <button
       type="button"
       onClick={() => onOpen(asset.id)}
-      className="inline-flex h-8 max-w-xs items-center gap-2 rounded-full bg-zinc-900/80 max-md:max-w-[11rem] pl-2.5 pr-3 text-[13px] text-zinc-100 backdrop-blur-md transition-[transform,background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] hover:bg-zinc-800 active:scale-[0.97] cursor-pointer"
+      className="inline-flex h-8 max-w-[min(20rem,100%)] items-center gap-2 rounded-full bg-zinc-900/80 pl-2.5 pr-3 text-[13px] text-zinc-100 backdrop-blur-md transition-[transform,background-color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] hover:bg-zinc-800 active:scale-[0.97] cursor-pointer"
     >
       <FileText aria-hidden className="h-4 w-4 shrink-0 text-zinc-400" />
       <span className="truncate">{asset.title}</span>

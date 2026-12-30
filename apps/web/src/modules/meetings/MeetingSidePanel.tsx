@@ -49,9 +49,16 @@ const CLOSE_LABEL: Record<MeetingPanel, string> = {
 /** Focuses the bar button that toggles `panel`, so closing a panel leaves focus where it started. */
 export function focusMeetingPanelButton(panel: MeetingPanel): void {
   if (typeof document === 'undefined') return;
-  document
-    .querySelector<HTMLElement>(`[data-meeting-panel-button="${panel}"]`)
-    ?.focus({ preventScroll: true });
+  // A hidden copy (the bar's right zone on a phone) refuses focus, so try each; a panel opened from
+  // More has no button of its own and returns focus to More.
+  const targets = [
+    ...document.querySelectorAll<HTMLElement>(`[data-meeting-panel-button="${panel}"]`),
+    ...document.querySelectorAll<HTMLElement>('[data-meeting-more]'),
+  ];
+  for (const target of targets) {
+    target.focus({ preventScroll: true });
+    if (document.activeElement === target) return;
+  }
 }
 
 interface MeetingSidePanelContentProps {

@@ -10,6 +10,8 @@ import {
   MenuSeparator,
   MenuTrigger,
 } from '../../components/ui/menu';
+import { cn } from '../../lib/cn';
+import { formatMeetingChatUnreadBadge } from './chat/meetingChatSeen';
 import { controlButtonClass } from './stage/controls/ControlButton';
 import type { StageMode, StageViewState } from './stage/stageLayout';
 import type { FullscreenControl } from './stage/useFullscreen';
@@ -41,6 +43,30 @@ export interface MeetingBarMoreProps {
   fullscreen?: FullscreenControl;
   /** On a phone the bar has no room for the panel buttons, so they lead the menu. */
   panels?: { key: string; label: string; icon: React.ComponentType<{ className?: string; 'aria-hidden'?: boolean | 'true' }>; onClick: () => void }[];
+  /** Unread chat, shown on More while Chat lives inside it. */
+  chatUnread?: number;
+}
+
+/** The More button; panels it holds return focus to it (data-meeting-more) when they close. */
+function MoreTrigger({ chatUnread }: { chatUnread: number }) {
+  const badge = formatMeetingChatUnreadBadge(chatUnread);
+  return (
+    <MenuTrigger
+      aria-label={badge ? `More, ${badge} unread chat ${chatUnread === 1 ? 'message' : 'messages'}` : 'More'}
+      data-meeting-more=""
+      className={cn(controlButtonClass(), 'relative')}
+    >
+      <MoreHorizontal aria-hidden="true" className="h-[18px] w-[18px] shrink-0" />
+      {badge && (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute -right-1 -top-1 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-badge px-1 text-[11px] font-semibold tabular-nums text-badge-foreground ring-2 ring-zinc-950"
+        >
+          {badge}
+        </span>
+      )}
+    </MenuTrigger>
+  );
 }
 
 /**
@@ -64,11 +90,10 @@ export const MeetingBarMore: React.FC<MeetingBarMoreProps> = ({
   onPictureInPicture,
   fullscreen,
   panels,
+  chatUnread = 0,
 }) => (
   <MenuRoot>
-    <MenuTrigger aria-label="More" className={controlButtonClass()}>
-      <MoreHorizontal aria-hidden="true" className="h-[18px] w-[18px] shrink-0" />
-    </MenuTrigger>
+    <MoreTrigger chatUnread={chatUnread} />
     <MenuContent aria-label="More options" side="top" align="end">
       {panels && panels.length > 0 && (
         <>

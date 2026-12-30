@@ -41,6 +41,7 @@ export const MeetingPhoneCallTop: React.FC<MeetingPhoneCallTopProps> = ({ meetin
         type="button"
         aria-label="Participants"
         aria-pressed={panel === 'participants'}
+        data-meeting-panel-button="participants"
         onClick={() => onPanelChange(panel === 'participants' ? null : 'participants')}
         className={cn(CALL_ROUND_BUTTON, panel === 'participants' && 'bg-white/20')}
       >
