@@ -39,6 +39,8 @@ import { calendarTitle, shownWeekNumber } from './calendarTitle';
 import { CalendarMonthView } from './CalendarMonthView';
 import { CalendarRoomsView } from './CalendarRoomsView';
 import { CalendarWeekView } from './CalendarWeekView';
+import { CalendarPhoneAgenda } from './CalendarPhoneAgenda';
+import { useIsPhone } from '../../lib/phone';
 import { calendarNowInZone } from './calendarNow';
 import { useGridHours } from './useGridHours';
 import type { FocusRequest } from './useGridScroll';
@@ -95,7 +97,10 @@ export const CalendarModule: React.FC = () => {
   const { id: callerId, isGuest } = useActingCaller();
   // A persona switch keeps this component mounted; an event selected as the last person stays shut.
   useEffect(() => setSelectedEventKey(null), [callerId]);
-  const effectiveViewMode: CalendarViewMode = isGuest && viewMode === 'rooms' ? 'week' : viewMode;
+  const isPhone = useIsPhone();
+  // A phone shows Week and Day as one agenda of the week.
+  const effectiveViewMode: CalendarViewMode =
+    (isGuest && viewMode === 'rooms') || (isPhone && viewMode === 'day') ? 'week' : viewMode;
   const ianaTimeZone = getTimezoneIana(primaryTimezone);
 
   const calSettings = useOrgCalendarSettings();
@@ -257,14 +262,16 @@ export const CalendarModule: React.FC = () => {
   const quickCreate = { timeZone: ianaTimeZone, rooms, roomBookings, roomsState, callerTeams, calSettings, holidayByDate, onSaved: setSelectedDate } as const;
 
   const viewModeOptions = useMemo<SegmentedControlOption<CalendarViewMode>[]>(() => {
-    const base: SegmentedControlOption<CalendarViewMode>[] = [
-      { value: 'day', label: 'Day' },
-      { value: 'week', label: 'Week' },
-      { value: 'month', label: 'Month' },
-    ];
+    const base: SegmentedControlOption<CalendarViewMode>[] = isPhone
+      ? [{ value: 'week', label: 'Agenda' }, { value: 'month', label: 'Month' }]
+      : [
+          { value: 'day', label: 'Day' },
+          { value: 'week', label: 'Week' },
+          { value: 'month', label: 'Month' },
+        ];
     if (!isGuest) base.push({ value: 'rooms', label: 'Rooms' });
     return base;
-  }, [isGuest]);
+  }, [isGuest, isPhone]);
 
   const handlePrev = () => {
     if (effectiveViewMode === 'month') setSelectedDate(addMonths(selectedDate, -1));
@@ -502,7 +509,29 @@ export const CalendarModule: React.FC = () => {
         />
       )}
 
-      {effectiveViewMode === 'week' && (
+      {effectiveViewMode === 'week' && isPhone && (
+        <CalendarPhoneAgenda
+          weekDates={fullWeekDates}
+          selectedDate={selectedDate}
+          todayIso={todayIso}
+          timeZone={ianaTimeZone}
+          weekStartsOn={calSettings.weekStartsOn}
+          workingDays={calSettings.workingDays}
+          holidayByDate={holidayByDate}
+          events={visibleEvents}
+          busyBlocks={busyBlocks}
+          roomById={roomById}
+          nowAtMs={nowAtMs}
+          selectedEventKey={selectedEventKey}
+          onSelectEventKey={setSelectedEventKey}
+          focusRequest={focusRequest}
+          onPickDate={setSelectedDate}
+          onOpenCreateModal={handleOpenCreate}
+          onEditEvent={handleEditEvent}
+        />
+      )}
+
+      {effectiveViewMode === 'week' && !isPhone && (
         <CalendarWeekView
           visibleWeekDates={visibleWeekDates}
           selectedDate={selectedDate}
