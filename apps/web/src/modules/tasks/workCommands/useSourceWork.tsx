@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useAccess } from '../../../api/AccessProvider';
 import { usePhoneBack } from '../../../lib/usePhoneBack';
 import { useAchilles } from '../../../store/AchillesContext';
@@ -124,7 +124,20 @@ export function useSourceWorkController(options: SourceWorkOptions) {
     setLinkOpen(false);
     options.onDialogClosed?.();
   };
-  usePhoneBack(createOpen || linkOpen, closeDialogs);
+  // A request that fails reports in the dialog, next to what was typed, so Back waits for it as Escape does.
+  const submitting = useRef(false);
+  usePhoneBack(createOpen || linkOpen, () => {
+    if (submitting.current) return false;
+    closeDialogs();
+  });
+  const holdOpen = async <T,>(request: () => T | Promise<T>): Promise<T> => {
+    submitting.current = true;
+    try {
+      return await request();
+    } finally {
+      submitting.current = false;
+    }
+  };
 
   const openCreate = () => {
     if (!available) {
@@ -143,9 +156,9 @@ export function useSourceWorkController(options: SourceWorkOptions) {
   };
 
   const submitCreate = async (draft: WorkTaskDraft): Promise<string | null> => {
-    const result = apiRoute
-      ? await api.createWork(draft)
-      : createWorkFromSource(app, options.source, draft, { available: localAvailable && available });
+    const result = await holdOpen(() => apiRoute
+      ? api.createWork(draft)
+      : createWorkFromSource(app, options.source, draft, { available: localAvailable && available }));
     if (!result.ok || !result.itemId) {
       return result.error ?? 'Could not create work. Check the project and permissions, then try again.';
     }
@@ -157,11 +170,11 @@ export function useSourceWorkController(options: SourceWorkOptions) {
   };
 
   const submitLink = async (itemId: string): Promise<string | null> => {
-    const result = apiRoute
-      ? await api.linkExisting(itemId)
+    const result = await holdOpen(() => apiRoute
+      ? api.linkExisting(itemId)
       : linkWorkToSource(app, state, options.source, itemId, actions.addItemLink, {
           available: localAvailable && available,
-        });
+        }));
     if (!result.ok) {
       return result.error ?? 'Could not link work. Check permissions and try again.';
     }
