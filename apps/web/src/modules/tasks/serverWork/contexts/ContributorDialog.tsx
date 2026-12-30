@@ -118,7 +118,7 @@ export const ContributorDialog: React.FC<{
     } catch (err) {
       if (isApiError(err, 'conflict')) {
         await queryClient.invalidateQueries({ queryKey: ['work'] });
-        retakeVersion();
+        await retakeVersion();
         setError('This contributor changed. The latest values are loaded; review your draft and save again.');
       } else {
         setError(formatUserFacingError(err, 'The contributor could not be saved. Try again.'));
@@ -143,7 +143,7 @@ export const ContributorDialog: React.FC<{
     } catch (err) {
       if (isApiError(err, 'conflict')) {
         await queryClient.invalidateQueries({ queryKey: ['work'] });
-        retakeVersion();
+        await retakeVersion();
         setError('This contributor changed. The latest values are loaded; review and try again.');
       } else {
         setError(formatUserFacingError(err, 'The contributor could not be removed. Try again.'));

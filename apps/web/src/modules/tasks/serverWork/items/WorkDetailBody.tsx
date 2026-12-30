@@ -123,7 +123,7 @@ export const WorkDetailBody: React.FC<WorkDetailBodyProps> = ({
     } catch (caught) {
       if (isWorkConflict(caught)) {
         await api.invalidate();
-        retakeMoveVersion();
+        await retakeMoveVersion();
         setMoveError(
           `${formatMutationError(caught)} Latest values were loaded; review the destination and try again.`,
         );

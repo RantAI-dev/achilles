@@ -90,9 +90,7 @@ export function ControlsMilestones({ project }: Props) {
       ? client.createMilestone(project.id, vars.body, vars.key)
       : client.updateMilestone(project.id, vars.id, vars.body),
     {
-      onConflict() {
-        retakeEdit();
-      },
+      onConflict: retakeEdit,
       onSuccess() {
         opKey.clear();
         setMode(null);

@@ -101,25 +101,24 @@ export function useServerMutation<TData, TVars>(
   options: {
     onSuccess?: (data: TData, vars: TVars) => void | Promise<void>;
     onError?: (error: unknown) => void;
-    /** Only a refused version, never another failure. */
-    onConflict?: () => void;
+    /** Only a refused version, never another failure. `refresh` settles when it has been read again. */
+    onConflict?: (refresh: Promise<unknown>) => void;
   } = {},
 ) {
   const cache = useWorkQueryClient();
   const mutation = useMutation<TData, Error, TVars>({
     mutationFn: vars => fn(vars),
     onSuccess: async (data, vars) => {
+      // Read again before the form closes, so that opening it again holds the saved version.
+      await cache.invalidateQueries({ queryKey: ['work'] });
       await options.onSuccess?.(data, vars);
     },
     onError: error => {
+      const refresh = cache.invalidateQueries({ queryKey: ['work'] });
       if (isApiError(error) && (error.status === 409 || error.code === 'conflict')) {
-        void cache.invalidateQueries({ queryKey: ['work'] });
-        options.onConflict?.();
+        options.onConflict?.(refresh);
       }
       options.onError?.(error);
-    },
-    onSettled: () => {
-      void cache.invalidateQueries({ queryKey: ['work'] });
     },
   }, cache);
   const busy = useRef(false);

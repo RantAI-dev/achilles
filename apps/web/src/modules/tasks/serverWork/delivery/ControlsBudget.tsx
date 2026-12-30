@@ -74,9 +74,7 @@ export function ControlsBudget({ project }: { project: WorkProject }) {
   const budgetMutation = useServerMutation(
     (body: UpsertBudget) => client.upsertBudget(project.id, body),
     {
-      onConflict() {
-        retakeEdit();
-      },
+      onConflict: retakeEdit,
       onSuccess() {
         budgetKey.clear();
         setEditOpen(false);
@@ -88,9 +86,7 @@ export function ControlsBudget({ project }: { project: WorkProject }) {
     (vars: { body: RecordBudgetPayment; key: string }) =>
       client.recordBudgetPayment(project.id, vars.body, vars.key),
     {
-      onConflict() {
-        retakePay();
-      },
+      onConflict: retakePay,
       onSuccess() {
         paymentKey.clear();
         setPayOpen(false);

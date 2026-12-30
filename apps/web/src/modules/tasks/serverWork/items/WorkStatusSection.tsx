@@ -78,7 +78,7 @@ export const WorkStatusSection: React.FC<WorkStatusSectionProps> = ({ detail }) 
     } catch (caught) {
       if (isWorkConflict(caught)) {
         await api.invalidate();
-        retakeVersion();
+        await retakeVersion();
         const text = `${formatMutationError(caught)} Latest values were loaded; review before retrying.`;
         if (reopenTarget) setDialogError(text);
         else setError(text);

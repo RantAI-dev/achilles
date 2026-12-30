@@ -151,9 +151,15 @@ export function SprintsTab({ project }: { project: WorkProject }) {
     retry: false,
   }, cache);
 
-  const itemList = workItems.data ?? [];
+  const itemList = readable(workItems) ?? [];
   const itemById = new Map(itemList.map(item => [item.id, item]));
   const plannedOthers = rows.filter(row => row.status === 'planned' && row.id !== selected?.id);
+
+  // The answer is written after the reread, so it must not go over a newer sprint.
+  const keepSprint = (data: WorkSprintDetail) => cache.setQueryData<WorkSprintDetail>(
+    ['work', scope, 'sprint', project.id, data.sprint.id],
+    old => (old && old.sprint.version > data.sprint.version ? old : data),
+  );
 
   const createMutation = useServerMutation(
     (vars: { body: NewSprint; key: string }) => client.createSprint(project.id, vars.body, vars.key),
@@ -174,11 +180,9 @@ export function SprintsTab({ project }: { project: WorkProject }) {
     async (vars: { sprintId: string; body: ReplaceSprintItems }): Promise<WorkSprintDetail> =>
       client.replaceSprintItems(vars.sprintId, vars.body),
     {
-      onConflict() {
-        retakeEdit();
-      },
+      onConflict: retakeEdit,
       onSuccess(data) {
-        cache.setQueryData(['work', scope, 'sprint', project.id, data.sprint.id], data);
+        keepSprint(data);
         setEditOpen(false);
         setEditError('');
       },
@@ -190,7 +194,7 @@ export function SprintsTab({ project }: { project: WorkProject }) {
     {
       onSuccess(data) {
         startKey.clear();
-        cache.setQueryData(['work', scope, 'sprint', project.id, data.sprint.id], data);
+        keepSprint(data);
         setActionError('');
       },
     },
@@ -204,7 +208,7 @@ export function SprintsTab({ project }: { project: WorkProject }) {
     {
       onSuccess(data) {
         finishKey.clear();
-        cache.setQueryData(['work', scope, 'sprint', project.id, data.sprint.id], data);
+        keepSprint(data);
         setFinishOpen(false);
         setNextSprintId('');
         setFinishError('');

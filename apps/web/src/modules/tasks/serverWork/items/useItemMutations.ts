@@ -86,7 +86,7 @@ export function useItemMutations({ isGuest, items, selectedIds, clearSelection, 
     } catch (caught) {
       if (isWorkConflict(caught)) {
         await api.invalidate();
-        retake();
+        await retake();
         return `${formatMutationError(caught)} Latest versions were loaded; your selection and changes were kept. Review and apply again.`;
       }
       return formatMutationError(caught);

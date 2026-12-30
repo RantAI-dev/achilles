@@ -223,7 +223,7 @@ export const LinkTeamDialog: React.FC<{
     } catch (err) {
       if (isApiError(err, 'conflict')) {
         await queryClient.invalidateQueries({ queryKey: ['work'] });
-        retakeVersion();
+        await retakeVersion();
         setError('This participation changed. The latest values are loaded; review your draft and save again.');
       } else {
         setError(formatUserFacingError(err, 'The team participation could not be saved. Try again.'));
@@ -252,7 +252,7 @@ export const LinkTeamDialog: React.FC<{
     } catch (err) {
       if (isApiError(err, 'conflict')) {
         await queryClient.invalidateQueries({ queryKey: ['work'] });
-        retakeVersion();
+        await retakeVersion();
         setError('This participation changed. The latest values are loaded; review and try again.');
       } else {
         setError(formatUserFacingError(err, 'The team could not be removed from this context. Try again.'));
