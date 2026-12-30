@@ -565,6 +565,7 @@ export const MeetingsModule: React.FC = () => {
                   onStopRecording={() => void handleStopRecording()}
                   fullscreen={fullscreen}
                   controlsVisible={controlsVisible}
+                  phoneTopRow={isPhone}
                 />
               </div>
             </div>

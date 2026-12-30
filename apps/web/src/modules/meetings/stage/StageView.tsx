@@ -7,6 +7,7 @@ import { StageTile, type StageTileVariant } from './StageTile';
 import { computeStageLayout, maxGridTiles, type StageViewState } from './stageLayout';
 import { useActiveSpeaker } from './useActiveSpeaker';
 import { useElementSize } from './useElementSize';
+import { phoneSelfBox } from './phoneSelfBox';
 
 export interface StageViewProps {
   snapshot: MediaSessionSnapshot;
@@ -31,7 +32,6 @@ const PAD = 8;
  * this component renders them.
  */
 /** The corner picture of you on a phone: portrait, like the phone's own camera. */
-const PHONE_SELF = { width: 96, height: 128 };
 
 export const StageView: React.FC<StageViewProps> = ({
   snapshot,
@@ -62,13 +62,14 @@ export const StageView: React.FC<StageViewProps> = ({
     });
   }
 
-  // On a phone a gallery stacks everyone in one column; you move to a small picture in the corner, above the last tile's name and menu row,
-  // instead, as in Google Meet, so the others get the room.
+  // On a phone a gallery stacks everyone in one column; you move to a small picture on the right
+  // instead, as in Google Meet, so the others get the room. It keeps clear of every name and ⋮ menu.
   const phoneSelf =
     !compact && layout.kind === 'gallery' && width > 0 && width < 480 && layout.tiles.length >= 3
       ? (layout.tiles.find((p) => p.isLocal) ?? null)
       : null;
   if (phoneSelf && layout.kind === 'gallery') layout = { kind: 'gallery', tiles: layout.tiles.filter((p) => p !== phoneSelf) };
+  const selfBox = phoneSelf && layout.kind === 'gallery' ? phoneSelfBox(layout.tiles.length, outer, PAD) : null;
 
   const renderTile: TileRenderer = (participant, variant: StageTileVariant, options) => (
     <StageTile
@@ -122,12 +123,13 @@ export const StageView: React.FC<StageViewProps> = ({
           fill={phoneSelf !== null}
         />
       )}
-      {phoneSelf && (
+      {selfBox && phoneSelf && (
         <div
-          className="absolute bottom-20 right-5 z-20 overflow-hidden rounded-xl shadow-lg ring-1 ring-white/10"
-          style={{ width: PHONE_SELF.width, height: PHONE_SELF.height }}
+          data-phone-self=""
+          className="absolute z-20 overflow-hidden rounded-xl shadow-lg ring-1 ring-white/10"
+          style={selfBox}
         >
-          {renderTile(phoneSelf, 'self', { tileWidth: PHONE_SELF.width, tileHeight: PHONE_SELF.height })}
+          {renderTile(phoneSelf, 'self', { tileWidth: selfBox.width, tileHeight: selfBox.height })}
         </div>
       )}
       {layout.kind === 'speaker' && (
