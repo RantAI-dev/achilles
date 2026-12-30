@@ -2,9 +2,9 @@
 use crate::{
     Caller, Result, access, begin, conflict, db, denied, invalid,
     items::{
-        assignee_checked, feature_checked, item_depth, next_key, product_checked, record_history,
-        team_exists, validate_date, validate_date_range, validate_labels, validate_priority,
-        validate_title, validate_type_key,
+        assignee_checked, feature_checked, item_depth, next_key, product_checked,
+        project_key_checked, record_history, team_exists, validate_date, validate_date_range,
+        validate_labels, validate_priority, validate_title, validate_type_key,
     },
     parse_id,
     receipt::Receipt,
@@ -135,63 +135,33 @@ async fn find_meeting_action_target(
     let Some(part_id) = source.part_id.as_deref() else {
         return Ok(None);
     };
-    let target: Option<Uuid> = sqlx::query_scalar(
-        "SELECT target_id FROM work_captures
-         WHERE org_id = $1 AND source_module = 'meetings' AND resource_type = 'meeting'
-           AND resource_id = $2 AND part_type = 'action_item' AND part_id = $3
-         LIMIT 1",
-    )
-    .bind(caller.org_id)
-    .bind(&source.resource_id)
-    .bind(part_id)
-    .fetch_optional(&mut *conn)
-    .await
-    .map_err(db)?;
-    Ok(target)
-}
-
-async fn resolve_project_prefix(
-    conn: &mut sqlx::PgConnection,
-    caller: &Caller,
-    project_id: Uuid,
-) -> Result<String> {
+    // The organization lock in begin keeps concurrent captures of one action apart.
     let sql = format!(
-        "SELECT p.key, p.state FROM task_projects p
-         WHERE p.org_id = $1 AND p.id = $5 AND {}",
-        access::PROJECT_READ
+        "SELECT wc.target_id
+         FROM work_captures wc
+         JOIN tasks w ON w.org_id = wc.org_id AND w.id = wc.target_id
+         WHERE wc.org_id = $1
+           AND wc.source_module = 'meetings'
+           AND wc.resource_type = 'meeting'
+           AND wc.resource_id = $5
+           AND wc.part_type = 'action_item'
+           AND wc.part_id = $6
+           AND {}
+         ORDER BY wc.created_at ASC, wc.id ASC
+         LIMIT 1",
+        access::item_read()
     );
-    let row: Option<(String, String)> = sqlx::query_as(AssertSqlSafe(sql.as_str()))
+    let target: Option<Uuid> = sqlx::query_scalar(AssertSqlSafe(sql.as_str()))
         .bind(caller.org_id)
         .bind(caller.user_id)
         .bind(caller.is_org_admin())
         .bind(caller.is_guest())
-        .bind(project_id)
+        .bind(&source.resource_id)
+        .bind(part_id)
         .fetch_optional(&mut *conn)
         .await
         .map_err(db)?;
-    match row {
-        Some((key, state)) => {
-            if state != "active" {
-                return Err(conflict());
-            }
-            Ok(key)
-        }
-        None => {
-            let exists: bool = sqlx::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM task_projects WHERE org_id = $1 AND id = $2)",
-            )
-            .bind(caller.org_id)
-            .bind(project_id)
-            .fetch_one(&mut *conn)
-            .await
-            .map_err(db)?;
-            if exists {
-                Err(denied())
-            } else {
-                Err(crate::missing())
-            }
-        }
-    }
+    Ok(target)
 }
 
 fn dedup_uuids(values: &[String], field: &str) -> Result<Vec<Uuid>> {
@@ -303,7 +273,7 @@ pub async fn capture(
     let feature_ids = dedup_uuids(&draft.feature_ids, "/draft/featureIds")?;
 
     let prefix = match project_id {
-        Some(pid) => resolve_project_prefix(&mut tx, caller, pid).await?,
+        Some(pid) => project_key_checked(&mut tx, caller, pid, true).await?,
         None => "WRK".to_owned(),
     };
     if let Some(tid) = team_id {

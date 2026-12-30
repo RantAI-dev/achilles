@@ -82,17 +82,20 @@ impl ResourceRef {
         if !type_allowed {
             return Err(invalid(&format!("{prefix}/resourceType")));
         }
-        let resource_id = clean_required(&self.resource_id, 160, &format!("{prefix}/resourceId"))?;
+        let mut resource_id =
+            clean_required(&self.resource_id, 160, &format!("{prefix}/resourceId"))?;
         if matches!(
             source_module.as_str(),
             "workspace" | "chat" | "meetings" | "calendar"
-        ) && Uuid::parse_str(&resource_id).is_err()
-        {
-            return Err(invalid(&format!("{prefix}/resourceId")));
+        ) {
+            resource_id = Uuid::parse_str(&resource_id)
+                .map_err(|_| invalid(&format!("{prefix}/resourceId")))?
+                .to_string();
         }
         let part_type =
             clean_optional(self.part_type.as_deref(), 60, &format!("{prefix}/partType"))?;
-        let part_id = clean_optional(self.part_id.as_deref(), 160, &format!("{prefix}/partId"))?;
+        let mut part_id =
+            clean_optional(self.part_id.as_deref(), 160, &format!("{prefix}/partId"))?;
         if part_type.is_some() != part_id.is_some() {
             return Err(invalid(&format!("{prefix}/partType")));
         }
@@ -100,6 +103,12 @@ impl ResourceRef {
             && !ALLOWED_PART_TYPES.contains(&kind.as_str())
         {
             return Err(invalid(&format!("{prefix}/partType")));
+        }
+        if source_module == "chat"
+            && let Some(ref raw_part_id) = part_id
+            && let Ok(parsed) = Uuid::parse_str(raw_part_id)
+        {
+            part_id = Some(parsed.to_string());
         }
         let revision_id = clean_optional(
             self.revision_id.as_deref(),
@@ -166,5 +175,25 @@ mod tests {
         assert_eq!(normalized.resource_id, id);
         assert_eq!(normalized.part_type.as_deref(), Some("message"));
         assert_eq!(normalized.part_id.as_deref(), Some("m-1"));
+    }
+
+    #[test]
+    fn resource_ref_canonicalizes_uuid_case() {
+        let id = Uuid::now_v7();
+        let part = Uuid::now_v7();
+        let input = ResourceRef {
+            source_module: "chat".into(),
+            resource_type: "channel".into(),
+            resource_id: id.to_string().to_uppercase(),
+            part_type: Some("message".into()),
+            part_id: Some(part.to_string().to_uppercase()),
+            revision_id: None,
+        };
+        let normalized = input.validate("/source").unwrap();
+        assert_eq!(normalized.resource_id, id.to_string());
+        assert_eq!(
+            normalized.part_id.as_deref(),
+            Some(part.to_string().as_str())
+        );
     }
 }

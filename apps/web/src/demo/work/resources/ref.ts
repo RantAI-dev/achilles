@@ -129,20 +129,26 @@ export function parseResourceRef(
     errors.push(fieldError(`${prefix}/resourceId`, 'invalid_type', 'Must be a string.'));
     resourceIdRaw = '';
   }
-  const resourceId = cleanText(resourceIdRaw as string, 160, `${prefix}/resourceId`, errors);
-  if (
-    resourceId !== null &&
-    ['workspace', 'chat', 'meetings', 'calendar'].includes(sourceModule) &&
-    parseUuid(resourceId) === null
-  ) {
-    errors.push(fieldError(`${prefix}/resourceId`, 'invalid_value', 'Use a valid UUID.'));
+  const rawResourceId = cleanText(resourceIdRaw as string, 160, `${prefix}/resourceId`, errors);
+  let resourceId = rawResourceId;
+  if (rawResourceId !== null && ['workspace', 'chat', 'meetings', 'calendar'].includes(sourceModule)) {
+    const canonical = parseUuid(rawResourceId);
+    if (canonical === null) {
+      errors.push(fieldError(`${prefix}/resourceId`, 'invalid_value', 'Use a valid UUID.'));
+    } else {
+      resourceId = canonical;
+    }
   }
   const partType = optionalText(raw.partType, 60, `${prefix}/partType`, errors);
-  const partId = optionalText(raw.partId, 160, `${prefix}/partId`, errors);
+  let partId = optionalText(raw.partId, 160, `${prefix}/partId`, errors);
   if ((partType !== null) !== (partId !== null)) {
     errors.push(fieldError(`${prefix}/partType`, 'invalid_value', 'partType and partId must be paired.'));
   } else if (partType !== null && !ALLOWED_PART_TYPES.has(partType)) {
     errors.push(fieldError(`${prefix}/partType`, 'invalid_value', 'Check the value of this field.'));
+  }
+  if (sourceModule === 'chat' && partId !== null) {
+    const canonicalPart = parseUuid(partId);
+    if (canonicalPart !== null) partId = canonicalPart;
   }
   const revisionId = optionalText(raw.revisionId, 120, `${prefix}/revisionId`, errors);
   if (errors.length > 0) {
