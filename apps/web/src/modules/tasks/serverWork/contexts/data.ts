@@ -16,6 +16,7 @@ import { createWorkItemsClient, type WorkItemSummary } from '../../../../api/cli
 import { dirKeys, useDirectoryQueryClient } from '../../../../api/queries/queryKeys';
 import { useServerNavigation, useWorkQueryClient } from '../navigation';
 import { collectWorkPages } from '../pages';
+import { useLiveRefresh } from '../liveRefresh';
 
 export type RosterKind = 'project' | 'product';
 
@@ -48,9 +49,11 @@ export function useInvalidateDirectory() {
 export function useProductsQuery() {
   const { enabled, scope, client } = useWorkApi();
   const queryClient = useWorkQueryClient();
+  const live = useLiveRefresh('page', queryClient);
   return useQuery<WorkProduct[]>(
     {
       enabled,
+      ...live,
       queryKey: ['work', scope, 'products'],
       queryFn: ({ signal }) =>
         collectWorkPages<WorkProduct>(
@@ -65,9 +68,11 @@ export function useProductsQuery() {
 export function useProjectsQuery() {
   const { enabled, scope, client } = useWorkApi();
   const queryClient = useWorkQueryClient();
+  const live = useLiveRefresh('page', queryClient);
   return useQuery<WorkProject[]>(
     {
       enabled,
+      ...live,
       queryKey: ['work', scope, 'projects'],
       queryFn: ({ signal }) =>
         collectWorkPages<WorkProject>(

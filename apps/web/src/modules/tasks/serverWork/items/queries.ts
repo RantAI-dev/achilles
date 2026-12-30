@@ -17,6 +17,8 @@ import {
   workReadRetry,
 } from './api';
 
+import { useLiveRefresh } from '../liveRefresh';
+
 const PAGE_LIMIT = 50;
 
 export function flattenPages<T>(pages: readonly ({ data: T[] } | undefined)[]): T[] {
@@ -57,8 +59,10 @@ export function useWorkItemsList(
       context.mine,
     ],
   );
+  const live = useLiveRefresh('page', queryClient);
   return useInfiniteQuery(
     {
+      ...live,
       queryKey: workKeys.list(scope, query),
       initialPageParam: null as string | null,
       queryFn: ({ pageParam, signal }) =>
@@ -74,8 +78,10 @@ export function useWorkItemDetail(itemId: string | null) {
   const { items } = useWorkClients();
   const scope = useWorkScope();
   const queryClient = useWorkQueryClient();
+  const live = useLiveRefresh('item', queryClient);
   return useQuery(
     {
+      ...live,
       queryKey: workKeys.detail(scope, itemId ?? ''),
       queryFn: ({ signal }) => items.getWorkItem(itemId!, signal),
       enabled: Boolean(itemId),
@@ -123,8 +129,10 @@ export function useWorkComments(itemId: string, enabled: boolean) {
   const { items } = useWorkClients();
   const scope = useWorkScope();
   const queryClient = useWorkQueryClient();
+  const live = useLiveRefresh('item', queryClient);
   return useInfiniteQuery(
     {
+      ...live,
       queryKey: workKeys.comments(scope, itemId),
       initialPageParam: null as string | null,
       queryFn: ({ pageParam, signal }) =>
@@ -145,8 +153,10 @@ export function useWorkHistory(itemId: string, enabled: boolean) {
   const { items } = useWorkClients();
   const scope = useWorkScope();
   const queryClient = useWorkQueryClient();
+  const live = useLiveRefresh('item', queryClient);
   return useInfiniteQuery(
     {
+      ...live,
       queryKey: workKeys.history(scope, itemId),
       initialPageParam: null as string | null,
       queryFn: ({ pageParam, signal }) =>

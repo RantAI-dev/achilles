@@ -8,6 +8,7 @@ import type { WorkProduct, WorkProject } from '../../../../api/clients/work/cont
 import { randomUuid } from '../../../../lib/randomUuid';
 import { useServerNavigation, useWorkQueryClient } from '../navigation';
 import { collectWorkPages } from '../pages';
+import { useLiveRefresh } from '../liveRefresh';
 import {
   createWorkCatalogClient,
   type FeatureDetail,
@@ -85,9 +86,11 @@ export function useAreasQuery(productId: string) {
 export function useFeaturesQuery(productId: string, includeRetired: boolean) {
   const { enabled, scope, catalog } = useCatalogApi();
   const queryClient = useWorkQueryClient();
+  const live = useLiveRefresh('page', queryClient);
   return useQuery<FeatureSummary[]>(
     {
       enabled: enabled && Boolean(productId),
+      ...live,
       queryKey: ['work', scope, 'catalog', 'features', productId, includeRetired],
       queryFn: ({ signal }) =>
         collectWorkPages<FeatureSummary>(
@@ -108,9 +111,11 @@ export function useFeaturesQuery(productId: string, includeRetired: boolean) {
 export function useFeatureDetailQuery(featureId: string | null) {
   const { enabled, scope, catalog } = useCatalogApi();
   const queryClient = useWorkQueryClient();
+  const live = useLiveRefresh('page', queryClient);
   return useQuery<FeatureDetail>(
     {
       enabled: enabled && Boolean(featureId),
+      ...live,
       queryKey: ['work', scope, 'catalog', 'feature', featureId],
       queryFn: ({ signal }) => catalog.getFeature(featureId!, signal),
       retry: false,
@@ -234,9 +239,11 @@ export function useFeatureWorkQuery(featureIds: readonly string[]) {
   const queryClient = useWorkQueryClient();
   const sorted = useMemo(() => [...featureIds].sort(), [featureIds]);
   const signature = sorted.join(',');
+  const live = useLiveRefresh('page', queryClient);
   return useQuery<WorkItemSummary[]>(
     {
       enabled: enabled && sorted.length > 0,
+      ...live,
       queryKey: ['work', scope, 'catalog', 'featureWork', signature],
       queryFn: ({ signal }) =>
         collectWorkPages<WorkItemSummary>(

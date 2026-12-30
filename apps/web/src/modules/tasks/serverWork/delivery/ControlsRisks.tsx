@@ -13,6 +13,7 @@ import { formatMutationError } from '../../../../api/errors';
 import { Button } from '../../../../components/ui/button';
 import { formatDate, isValidDate } from '../../deliveryWork/dates';
 import { useServerNavigation, useWorkQueryClient } from '../navigation';
+import { useLiveRefresh } from '../liveRefresh';
 import { collectWorkPages } from '../pages';
 import { sentenceCase } from '../items/labels';
 import {
@@ -49,6 +50,7 @@ function statusTone(status: string): 'green' | 'blue' | 'orange' | 'gray' {
 export function ControlsRisks({ project }: { project: WorkProject }) {
   const { scope } = useServerNavigation();
   const cache = useWorkQueryClient();
+  const live = useLiveRefresh('page', cache);
   const client = createWorkDeliveryClient(useFeatureTransport('tasks'));
   const actor = useDeliveryActor(project);
   const directory = useActiveDirectory();
@@ -68,6 +70,7 @@ export function ControlsRisks({ project }: { project: WorkProject }) {
   const opKey = useOperationKey();
 
   const query = useQuery({
+    ...live,
     queryKey: ['work', scope, 'risks', project.id],
     queryFn: ({ signal }) => collectWorkPages(
       cursor => client.listRisks(project.id, { cursor }, signal),

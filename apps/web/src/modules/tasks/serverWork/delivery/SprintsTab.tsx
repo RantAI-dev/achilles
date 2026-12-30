@@ -16,6 +16,7 @@ import { addDays } from '../../../../lib/schedule';
 import { Button } from '../../../../components/ui/button';
 import { formatDate, isValidDate } from '../../deliveryWork/dates';
 import { useServerNavigation, useWorkQueryClient } from '../navigation';
+import { useLiveRefresh } from '../liveRefresh';
 import { collectWorkPages } from '../pages';
 import { sentenceCase, statusLabel, todayIsoLocal } from '../items/labels';
 import {
@@ -89,6 +90,7 @@ function MembershipPicker({
 export function SprintsTab({ project }: { project: WorkProject }) {
   const { scope } = useServerNavigation();
   const cache = useWorkQueryClient();
+  const live = useLiveRefresh('page', cache);
   const client = createWorkDeliveryClient(useFeatureTransport('tasks'));
   const itemsClient = createWorkItemsClient(useFeatureTransport('tasks'));
   const actor = useDeliveryActor(project);
@@ -113,6 +115,7 @@ export function SprintsTab({ project }: { project: WorkProject }) {
   const finishKey = useOperationKey();
 
   const sprints = useQuery({
+    ...live,
     queryKey: ['work', scope, 'sprints', project.id],
     queryFn: ({ signal }) => collectWorkPages(
       cursor => client.listSprints(project.id, { cursor }, signal),
@@ -121,6 +124,7 @@ export function SprintsTab({ project }: { project: WorkProject }) {
     retry: false,
   }, cache);
   const workItems = useQuery({
+    ...live,
     queryKey: ['work', scope, 'project', project.id, 'workItems'],
     queryFn: ({ signal }) => collectWorkPages(
       cursor => itemsClient.listWorkItems({ projectId: project.id, cursor }, signal),
@@ -138,6 +142,7 @@ export function SprintsTab({ project }: { project: WorkProject }) {
 
   const selected = rows.find(row => row.id === selectedId) ?? null;
   const detail = useQuery({
+    ...live,
     queryKey: ['work', scope, 'sprint', project.id, selectedId],
     queryFn: ({ signal }) => client.getSprint(selectedId!, signal),
     enabled: Boolean(selectedId),

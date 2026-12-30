@@ -11,6 +11,7 @@ import type { WorkProject } from '../../../../api/clients/work/contexts';
 import { formatMutationError, isApiError } from '../../../../api/errors';
 import { Button } from '../../../../components/ui/button';
 import { useServerNavigation, useWorkQueryClient } from '../navigation';
+import { useLiveRefresh } from '../liveRefresh';
 import {
   formatMoney,
   moneyFromInput,
@@ -40,12 +41,14 @@ function toMoney(amount: number, currency: string): { amount: number; currency: 
 export function ControlsBudget({ project }: { project: WorkProject }) {
   const { scope } = useServerNavigation();
   const cache = useWorkQueryClient();
+  const live = useLiveRefresh('page', cache);
   const client = createWorkDeliveryClient(useFeatureTransport('tasks'));
   const actor = useDeliveryActor(project);
   const canRead = !actor.isGuest && (project.budgetAccess === 'read' || project.budgetAccess === 'manage');
   const canManage = !actor.isGuest && project.budgetAccess === 'manage' && project.state === 'active';
 
   const budgetQuery = useQuery({
+    ...live,
     queryKey: ['work', scope, 'budget', project.id],
     queryFn: ({ signal }) => client.getBudget(project.id, signal),
     enabled: canRead,

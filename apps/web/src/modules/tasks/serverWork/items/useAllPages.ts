@@ -90,6 +90,8 @@ export function useAllPages(
       }
     }
 
+    // A finished load forgets its cursors: a later refresh may grow the list past one of them again.
+    if (data && !hasNextPage) guard.current.requested.clear();
     if (!data || !hasNextPage || isFetchingNextPage || isFetchNextPageError || !nextCursor) return;
     if (guard.current.requested.has(nextCursor)) {
       guard.current.repeated = true;
