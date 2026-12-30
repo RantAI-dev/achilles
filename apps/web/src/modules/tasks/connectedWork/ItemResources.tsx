@@ -24,6 +24,7 @@ import {
   getTimezoneIana,
 } from '../../../lib/schedule';
 import { WORKSPACE_TODAY_ISO } from '../../../lib/taskDates';
+import { usePhoneBack } from '../../../lib/usePhoneBack';
 import { instantToWallClock, wallClockToInstant } from '../../../lib/zonedTime';
 import { useAchilles } from '../../../store/AchillesContext';
 import { useCalendarUiStore } from '../../../store/calendarUiStore';
@@ -68,6 +69,11 @@ export const ItemResources: React.FC<ItemSurfaceProps> = (props) => {
   const [scheduleZone, setScheduleZone] = useState(currentTimeZone);
   const [scheduleError, setScheduleError] = useState<string | null>(null);
   const [scheduling, setScheduling] = useState(false);
+  usePhoneBack(attachOpen, () => setAttachOpen(false));
+  usePhoneBack(scheduleOpen, () => {
+    if (scheduling) return false;
+    setScheduleOpen(false);
+  });
 
   const projects = props.projects.length > 0 ? props.projects : app.projects;
   const canEdit = canChangeWorkItem(app.currentUser, props.item, projects, app.teams);

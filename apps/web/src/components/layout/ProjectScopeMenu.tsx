@@ -15,6 +15,7 @@ import {
 import { useAccess } from '../../api/AccessProvider';
 import { useAchilles } from '../../store/AchillesContext';
 import { canManageProject, canViewProject } from '../../lib/permissions';
+import { usePhoneBack } from '../../lib/usePhoneBack';
 import type { ModuleId } from '../../types/achilles';
 import type { WorkDestination } from '../../modules/tasks/workSurface';
 import { NewProjectDialog } from '../../modules/tasks/deliveryWork/ui/NewProjectDialog';
@@ -66,6 +67,10 @@ export const ProjectScopeMenu: React.FC = () => {
   const surface = useWorkSurface(nav.open);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
+  usePhoneBack(open, () => {
+    setOpen(false);
+    setQuery('');
+  });
   const [productOpen, setProductOpen] = useState(false);
   const [productName, setProductName] = useState('');
   const [productProjects, setProductProjects] = useState<string[]>([]);

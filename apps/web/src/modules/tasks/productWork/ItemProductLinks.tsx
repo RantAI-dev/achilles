@@ -7,6 +7,7 @@ import {
 } from '../../../components/ui/dialog';
 import { Checkbox } from '../../../components/ui/checkbox';
 import { cn } from '../../../lib/cn';
+import { usePhoneBack } from '../../../lib/usePhoneBack';
 import type { ItemSurfaceProps } from '../workSurface';
 import type { WorkDestination } from '../workSurface';
 import type { WorkContext } from '../workTeams/contract';
@@ -39,6 +40,7 @@ export const ItemProductLinks: React.FC<ItemSurfaceProps> = ({
   useEnsureAllProducts(viewerId, productContexts, users, items, projects);
 
   const [editing, setEditing] = useState(false);
+  usePhoneBack(editing, () => setEditing(false));
   const visibleProjects = useMemo(
     () => new Map(projects.map((project) => [project.id, project])),
     [projects]
