@@ -424,9 +424,9 @@ export const WorkFieldsForm: React.FC<WorkFieldsFormProps> = ({
                 Guests can update their own work details but cannot change the assignee or team.
               </p>
             )}
-            <div className="mt-3">
-              {/* The result sits by the button: on a phone the title is far above it. */}
-              <div ref={resultRef}>
+            {/* The result sits by the button: on a phone the title is far above it. */}
+            <div ref={resultRef} className="mt-3">
+              <div>
                 {error && (
                   <p
                     role="alert"
