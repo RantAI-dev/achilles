@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import { Search, X } from 'lucide-react';
 import { cn } from '../../lib/cn';
 import { Tooltip } from './tooltip';
@@ -26,6 +26,7 @@ export const SearchInput: React.FC<SearchInputProps> = ({
   autoFocus,
   onKeyDown,
 }) => {
+  const inputRef = useRef<HTMLInputElement>(null);
   return (
     <div className={cn('relative', className)}>
       <Search
@@ -35,6 +36,7 @@ export const SearchInput: React.FC<SearchInputProps> = ({
         )}
       />
       <input
+        ref={inputRef}
         type="text"
         value={value}
         onChange={(e) => onChange(e.target.value)}
@@ -54,7 +56,11 @@ export const SearchInput: React.FC<SearchInputProps> = ({
         <Tooltip content="Clear search">
           <button
             type="button"
-            onClick={() => onChange('')}
+            onClick={() => {
+              onChange('');
+              // The button leaves with the text it clears; the search goes on in the field.
+              inputRef.current?.focus();
+            }}
             aria-label="Clear search"
             data-keep-sheet
             className={cn(
