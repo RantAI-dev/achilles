@@ -1,7 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Popover } from '@base-ui/react/popover';
-import NumberFlow from '@number-flow/react';
-import { AlertTriangle, Building2, Lock, Plus, Users } from 'lucide-react';
+import { Building2, Lock, Plus, Users } from 'lucide-react';
 import type { RoomResponse } from '../../api/clients/calendar';
 import { RoomCoverThumb } from '../../components/rooms/RoomCoverThumb';
 import { RoomMediaGallery } from '../../components/rooms/RoomMediaGallery';
@@ -22,21 +21,13 @@ import {
 } from './calendarSegments';
 import { useGridScroll, type FocusRequest } from './useGridScroll';
 import { useSlotKeys } from './useSlotKeys';
+import { ANY_EQUIPMENT, CAPACITY_FILTER_OPTIONS, RoomsFilterBar, type CapacityFilter } from './RoomsFilterBar';
 import { RoomEventPopoverBody } from './EventPopoverContent';
 import { EVENT_POPOVER_SURFACE } from './eventPopoverSurface';
 
 const BOOKING_ROW_HEIGHT = 68;
 const BOOKING_ROW_GAP = 8;
 const BOOKING_TOP_PAD = 8;
-
-type CapacityFilter = 'any' | '4' | '6' | '10';
-
-const CAPACITY_FILTER_OPTIONS: { value: CapacityFilter; label: string; minSeats: number }[] = [
-  { value: 'any', label: 'Any', minSeats: 0 },
-  { value: '4', label: '4+', minSeats: 4 },
-  { value: '6', label: '6+', minSeats: 6 },
-  { value: '10', label: '10+ seats', minSeats: 10 },
-];
 
 interface CalendarRoomsViewProps {
   selectedDate: string;
@@ -78,20 +69,18 @@ export const CalendarRoomsView: React.FC<CalendarRoomsViewProps> = ({
   onEditEvent,
 }) => {
   const [capacityFilter, setCapacityFilter] = useState<CapacityFilter>('any');
-  const [equipmentFilter, setEquipmentFilter] = useState<string>('all');
+  const [equipmentFilter, setEquipmentFilter] = useState<string>(ANY_EQUIPMENT);
   const [galleryRoom, setGalleryRoom] = useState<RoomResponse | null>(null);
 
   const roomsHoliday = holidayByDate.get(selectedDate);
 
-  const equipmentFilterOptions = useMemo(() => {
-    const unique = Array.from(
-      new Set(rooms.flatMap((r) => r.equipment).map((eq) => eq.trim()).filter(Boolean))
-    ).sort((a, b) => a.localeCompare(b));
-    return [
-      { value: 'all', label: 'All' },
-      ...unique.map((eq) => ({ value: eq, label: eq })),
-    ];
-  }, [rooms]);
+  const equipmentNames = useMemo(
+    () =>
+      Array.from(new Set(rooms.flatMap((r) => r.equipment).map((eq) => eq.trim()).filter(Boolean))).sort((a, b) =>
+        a.localeCompare(b)
+      ),
+    [rooms]
+  );
 
   const filteredRooms = useMemo(() => {
     const capDef = CAPACITY_FILTER_OPTIONS.find((c) => c.value === capacityFilter);
@@ -99,7 +88,7 @@ export const CalendarRoomsView: React.FC<CalendarRoomsViewProps> = ({
 
     return rooms.filter((room) => {
       if (room.capacity < minSeats) return false;
-      if (equipmentFilter !== 'all') {
+      if (equipmentFilter !== ANY_EQUIPMENT) {
         const needle = equipmentFilter.toLowerCase();
         if (!room.equipment.some((eq) => eq.toLowerCase().includes(needle))) return false;
       }
@@ -125,90 +114,31 @@ export const CalendarRoomsView: React.FC<CalendarRoomsViewProps> = ({
 
   return (
     <div className="flex-1 flex flex-col min-h-0 bg-background">
-      <div className="px-6 py-2.5 border-b border-border bg-card/60 flex flex-wrap items-center justify-between gap-3 shrink-0">
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="flex items-center gap-1.5">
-            <span className="text-xs font-medium text-muted-foreground mr-1">Capacity:</span>
-            {CAPACITY_FILTER_OPTIONS.map((opt) => {
-              const active = capacityFilter === opt.value;
-              return (
-                <button
-                  key={opt.value}
-                  type="button"
-                  onClick={() => setCapacityFilter(opt.value)}
-                  className={`h-7 px-2.5 rounded-md border text-xs font-medium transition-[transform,background-color,border-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer tabular-nums ${
-                    active
-                      ? 'border-primary bg-primary/10 text-foreground'
-                      : 'border-border bg-background text-muted-foreground hover:text-foreground hover:bg-muted/50'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="h-4 w-px bg-border hidden sm:block" />
-
-          <div className="flex items-center gap-1.5 flex-wrap">
-            <span className="text-xs font-medium text-muted-foreground mr-1">Equipment:</span>
-            {equipmentFilterOptions.map((opt) => {
-              const active = equipmentFilter === opt.value;
-              return (
-                <button
-                  key={opt.value}
-                  type="button"
-                  onClick={() => setEquipmentFilter(opt.value)}
-                  className={`h-7 px-2.5 rounded-md border text-xs font-medium transition-[transform,background-color,border-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer ${
-                    active
-                      ? 'border-primary bg-primary/10 text-foreground'
-                      : 'border-border bg-background text-muted-foreground hover:text-foreground hover:bg-muted/50'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2 text-xs text-muted-foreground tabular-nums">
-          {roomsHoliday && (
-            <span
-              className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-medium ${
-                roomsHoliday.kind === 'public'
-                  ? 'border-rose-500/25 bg-rose-500/10 text-rose-700 dark:text-rose-300'
-                  : 'border-amber-500/25 bg-amber-500/10 text-amber-700 dark:text-amber-300'
-              }`}
-            >
-              <AlertTriangle className="h-3 w-3" />
-              Holiday: {roomsHoliday.name}
-            </span>
-          )}
-          <span>
-            <NumberFlow value={filteredRooms.length} /> of {rooms.length} rooms shown
-            {' · '}click any free slot to book
-          </span>
-        </div>
-      </div>
+      <RoomsFilterBar
+        capacity={capacityFilter}
+        onCapacity={setCapacityFilter}
+        equipment={equipmentFilter}
+        equipmentNames={equipmentNames}
+        onEquipment={setEquipmentFilter}
+        shown={filteredRooms.length}
+        total={rooms.length}
+        holiday={roomsHoliday}
+      />
 
       {filteredRooms.length === 0 ? (
         <div className="flex-1 flex flex-col items-center justify-center p-8 text-center">
           <Building2 className="h-8 w-8 text-muted-foreground/60 mb-2" />
-          <p className="text-sm font-medium text-foreground">No meeting rooms match your filters</p>
-          <p className="text-xs text-muted-foreground mt-1">
-            Try lowering the capacity threshold or clearing equipment filters.
-          </p>
+          <p className="text-sm font-medium text-foreground">No room fits these filters</p>
           <Button
             variant="outline"
             size="sm"
             className="mt-3"
             onClick={() => {
               setCapacityFilter('any');
-              setEquipmentFilter('all');
+              setEquipmentFilter(ANY_EQUIPMENT);
             }}
           >
-            Reset filters
+            Show all rooms
           </Button>
         </div>
       ) : (
@@ -243,7 +173,7 @@ export const CalendarRoomsView: React.FC<CalendarRoomsViewProps> = ({
                 <div
                   key={h}
                   data-grid-hour={h}
-                  className="px-2.5 py-2.5 border-r border-border last:border-r-0 text-xs font-mono font-medium text-muted-foreground tabular-nums"
+                  className="px-2.5 py-2.5 border-r border-border last:border-r-0 text-xs font-medium text-muted-foreground tabular-nums"
                 >
                   {formatHour(h)}
                 </div>

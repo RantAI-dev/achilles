@@ -386,7 +386,7 @@ function stubRectsWhere(rectOf: (el: HTMLElement) => { top: number; bottom: numb
 }
 
 describe('rooms full-day grid', () => {
-  it('opens scrolled to working hours when rooms load late, and restores position after Reset filters', async () => {
+  it('opens scrolled to working hours when rooms load late, and restores position after Show all rooms', async () => {
     let openRooms!: () => void;
     const gate = new Promise<void>((resolve) => {
       openRooms = resolve;
@@ -399,7 +399,7 @@ describe('rooms full-day grid', () => {
       'GET /v1/calendar/rooms/timeline': () => Response.json({ data: [], nextCursor: null }),
     };
     await mountView('rooms', '2026-12-15', { handlers });
-    expect(await screen.findByRole('button', { name: 'Reset filters' })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Show all rooms' })).toBeTruthy();
     openRooms();
     await screen.findByText('Boardroom');
     await waitFor(() => expect(scroller('rooms').scrollLeft).toBe(828));
@@ -410,8 +410,9 @@ describe('rooms full-day grid', () => {
       fireEvent.scroll(el);
     });
     const user = userEvent.setup();
-    await user.click(screen.getByRole('button', { name: '10+ seats' }));
-    await user.click(await screen.findByRole('button', { name: 'Reset filters' }));
+    await user.click(screen.getByRole('button', { name: 'Room size: Any size' }));
+    await user.click(await screen.findByRole('menuitemradio', { name: '10+ people' }));
+    await user.click(await screen.findByRole('button', { name: 'Show all rooms' }));
     await screen.findByText('Boardroom');
     await waitFor(() => expect(scroller('rooms').scrollLeft).toBe(500));
   });
