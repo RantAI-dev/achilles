@@ -20,6 +20,7 @@ use crate::{
     parse_id,
     receipt::Receipt,
 };
+use achilles_core::error_codes::ErrorCode;
 use achilles_core::workspace_hooks::StorageQuotaContributor;
 use serde_json::{Map, Value};
 use sqlx::{PgConnection, PgPool, types::Json};
@@ -611,6 +612,71 @@ async fn apply_validated_changes(
     Ok((new_version, newly_assigned))
 }
 
+async fn self_unassign_detail_snapshot(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    id: Uuid,
+    mut detail: WorkItemDetail,
+    changes: &ValidatedChanges,
+    new_version: i64,
+) -> Result<WorkItemDetail> {
+    if let Some(ref title) = changes.title {
+        detail.title = title.clone();
+    }
+    if let Some(ref description) = changes.description {
+        detail.description = description.clone();
+    }
+    if let Some(ref acceptance) = changes.acceptance {
+        detail.acceptance = acceptance.clone();
+    }
+    if let Some(ref priority) = changes.priority {
+        detail.priority = priority.clone();
+    }
+    if let Some(team_id) = changes.team_id {
+        detail.team_id = team_id.map(|t| t.to_string());
+    }
+    if let Some(ref start_on) = changes.start_on {
+        detail.start_on = start_on.clone();
+    }
+    if let Some(ref due_on) = changes.due_on {
+        detail.due_on = due_on.clone();
+    }
+    if let Some(ref publish_on) = changes.publish_on {
+        detail.publish_on = publish_on.clone();
+    }
+    if let Some(ref published_at) = changes.published_at {
+        detail.published_at = published_at.clone();
+    }
+    if let Some(ref labels) = changes.labels {
+        detail.labels = labels.clone();
+    }
+    if let Some(ref field_values) = changes.field_values {
+        detail.field_values = field_values.clone();
+    }
+    if let Some(is_archived) = changes.is_archived {
+        detail.is_archived = is_archived;
+    }
+    detail.assignee_id = None;
+    detail.version = new_version;
+    detail.capabilities.can_edit = false;
+    detail.capabilities.can_move = false;
+    detail.capabilities.can_reparent = false;
+    detail.capabilities.can_transition = false;
+    detail.capabilities.can_manage_links = false;
+    detail.capabilities.can_comment = false;
+    detail.capabilities.can_promote_checklist = false;
+    detail.updated_at = sqlx::query_scalar(
+        "SELECT to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')
+         FROM tasks WHERE org_id = $1 AND id = $2",
+    )
+    .bind(org_id)
+    .bind(id)
+    .fetch_one(conn)
+    .await
+    .map_err(db)?;
+    Ok(detail)
+}
+
 /// Patches allowed fields of a work item with optimistic locking (`expectedVersion`).
 pub async fn patch_item(
     pool: &PgPool,
@@ -625,6 +691,16 @@ pub async fn patch_item(
     access::item(&mut tx, caller, id, true).await?;
     let changes = validate_changes(&mut tx, caller, input.changes, "/changes").await?;
     let locked = load_locked_item(&mut tx, caller.org_id, id).await?;
+    let self_unassign_no_project = locked.project_id.is_none()
+        && locked.assignee_id == Some(caller.user_id)
+        && changes.assignee_id == Some(None);
+    // Capture the authorized snapshot before unassigning so a projectless assignee who loses
+    // read access on commit still gets the response instead of rolling back with 404.
+    let pre_detail = if self_unassign_no_project {
+        Some(query::load_detail(&mut tx, caller, id).await?)
+    } else {
+        None
+    };
     let (new_version, newly_assigned) = apply_validated_changes(
         &mut tx,
         caller,
@@ -657,7 +733,15 @@ pub async fn patch_item(
         )
         .await?;
 
-    let detail = query::load_detail(&mut tx, caller, id).await?;
+    let detail = match query::load_detail(&mut tx, caller, id).await {
+        Ok(detail) => detail,
+        Err(err) if self_unassign_no_project && err.code() == ErrorCode::NotFound => {
+            let snapshot = pre_detail.ok_or(err)?;
+            self_unassign_detail_snapshot(&mut tx, caller.org_id, id, snapshot, &changes, new_version)
+                .await?
+        }
+        Err(err) => return Err(err),
+    };
     tx.commit().await.map_err(db)?;
     Ok(detail)
 }
