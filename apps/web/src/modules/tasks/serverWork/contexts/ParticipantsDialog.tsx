@@ -5,6 +5,7 @@ import { PersonAvatar } from '../../../../components/profile/PersonAvatar';
 import type { TeamRosterRow } from '../../../../api/clients/work/contexts';
 import type { UserProfile } from '../../../../types/achilles';
 import { findUser } from './identity';
+import { useUnknownName } from '../unknownName';
 
 export const ParticipantsDialog: React.FC<{
   open: boolean;
@@ -15,6 +16,7 @@ export const ParticipantsDialog: React.FC<{
   canEdit: boolean;
   onEdit: () => void;
 }> = ({ open, onOpenChange, row, contextName, users, canEdit, onEdit }) => {
+  const unknownName = useUnknownName();
   if (!row) return null;
   const rows = row.participants
     .map((participant) => ({
@@ -54,7 +56,7 @@ export const ParticipantsDialog: React.FC<{
                       </span>
                     </>
                   ) : (
-                    <span className="min-w-0 flex-1 text-sm text-fg-2">Directory member</span>
+                    <span className="min-w-0 flex-1 text-sm text-fg-2">{unknownName}</span>
                   )}
                   <span className="max-w-[45%] shrink-0 truncate text-xs text-fg-3">
                     {roleLabel}

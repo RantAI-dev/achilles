@@ -13,6 +13,7 @@ import {
   typeLabel,
 } from './labels';
 import type { PersonOption } from './people';
+import { useUnknownName } from '../unknownName';
 
 export const WorkType: React.FC<{ typeKey: string; iconOnly?: boolean; className?: string }> = ({
   typeKey,
@@ -65,8 +66,9 @@ export const PersonChip: React.FC<{ person: PersonOption | undefined; unassigned
   unassigned = false,
   className,
 }) => {
+  const unknown = useUnknownName();
   if (!person) {
-    return <span className={cn('truncate text-[13px] text-fg-3', className)}>{unassigned ? 'Unassigned' : 'Unknown user'}</span>;
+    return <span className={cn('truncate text-[13px] text-fg-3', className)}>{unassigned ? 'Unassigned' : unknown}</span>;
   }
   return (
     <span className={cn('inline-flex min-w-0 items-center gap-2 text-[13px]', className)}>

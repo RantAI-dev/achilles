@@ -23,6 +23,7 @@ import {
   inputClass,
   selectClass,
 } from './ui';
+import { useUnknownName } from '../unknownName';
 
 function accessLabel(access: FinanceAccessLevel): string {
   return access === 'manage' ? 'Can manage' : 'Read only';
@@ -40,6 +41,7 @@ export function FinanceAccess({ project }: { project: WorkProject }) {
   const [access, setAccess] = useState<FinanceAccessLevel>('read');
   const [error, setError] = useState('');
   const [status, setStatus] = useState('');
+  const unknownName = useUnknownName();
 
   const grantsQuery = useQuery({
     queryKey: ['work', scope, 'financeAccess', project.id],
@@ -148,7 +150,7 @@ export function FinanceAccess({ project }: { project: WorkProject }) {
       ) : (
         <ul aria-label="Finance grants" className="divide-y divide-border border-y border-border">
           {grants.map(grant => {
-            const name = nameByUser.get(grant.userId) ?? 'Unavailable member';
+            const name = nameByUser.get(grant.userId) ?? unknownName;
             const accessId = `finance-access-${grant.userId}`;
             return (
               <li key={grant.userId} className="flex min-w-0 flex-wrap items-center gap-2 py-2">

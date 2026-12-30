@@ -17,11 +17,13 @@ import {
   LoadingState,
   StatusNote,
 } from './shared';
+import { useNameLabel } from '../unknownName';
 
 export const PortfolioView: React.FC<{ open: (destination: ServerDestination) => void }> = ({
   open,
 }) => {
   const { users, teams, isGuest } = useDirectoryIdentity();
+  const nameLabel = useNameLabel();
   const productsQuery = useProductsQuery();
   const projectsQuery = useProjectsQuery();
   const [search, setSearch] = useState('');
@@ -210,7 +212,7 @@ export const PortfolioView: React.FC<{ open: (destination: ServerDestination) =>
                             <span className="min-w-0">
                               <span className="block truncate text-sm font-medium text-foreground">{project.name}</span>
                               <span className="block truncate text-xs text-fg-3">
-                                {project.key} · Lead {lead?.name ?? 'Unassigned'}
+                                {project.key} · Lead {nameLabel(project.leadId, lead?.name)}
                                 {ownerTeam ? ` · Team ${ownerTeam.name}` : ''}
                               </span>
                             </span>
@@ -275,7 +277,7 @@ export const PortfolioView: React.FC<{ open: (destination: ServerDestination) =>
                             <span className="min-w-0">
                               <span className="block truncate text-sm font-medium text-foreground">{product.name}</span>
                               <span className="block truncate text-xs text-fg-3">
-                                Owner {owner?.name ?? 'Unassigned'}
+                                Owner {nameLabel(product.ownerId, owner?.name)}
                                 {product.audience ? ` · ${product.audience}` : ''}
                               </span>
                             </span>

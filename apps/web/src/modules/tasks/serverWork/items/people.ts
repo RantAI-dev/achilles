@@ -1,5 +1,6 @@
 import type { DirectoryEntryResponse } from '../../../../api/clients/contacts';
 import type { OrgRole, UserProfile } from '../../../../types/achilles';
+import { NAME_UNAVAILABLE } from '../unknownName';
 
 export interface PersonOption {
   id: string;
@@ -50,7 +51,11 @@ export function personById(people: readonly PersonOption[], id: string | null | 
   return people.find((person) => person.id === id);
 }
 
-export function personName(people: readonly PersonOption[], id: string | null | undefined): string {
+export function personName(
+  people: readonly PersonOption[],
+  id: string | null | undefined,
+  unknown = NAME_UNAVAILABLE,
+): string {
   if (!id) return 'Unassigned';
-  return personById(people, id)?.name ?? 'Unknown user';
+  return personById(people, id)?.name ?? unknown;
 }

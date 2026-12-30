@@ -22,9 +22,11 @@ import {
 } from '../ui';
 import { PersonAvatar } from '../../../../../components/profile/PersonAvatar';
 import { FeatureTable, type FeatureArea, type FeatureItem } from '../../../workOutline';
+import { useNameLabel } from '../../unknownName';
 
 export function CatalogTab({ product, open }: { product: WorkProduct; open: ServerNavigation['open'] }) {
   const { currentUser, users, isGuest } = useDirectoryIdentity();
+  const nameLabel = useNameLabel();
   const canManage = !isGuest && !product.isArchived && canManageProductCandidate(currentUser, product);
   const [selectedFeatureId, setSelectedFeatureId] = useState<string | null>(null);
   const [query, setQuery] = useState('');
@@ -118,7 +120,7 @@ export function CatalogTab({ product, open }: { product: WorkProduct; open: Serv
       expanded: !parent && childCount > 0 && !activeFilter ? !collapsed.has(feature.id) : undefined,
       stage: { label: STAGE_LABEL[feature.stage] ?? feature.stage, tone: `cal-tone-${STAGE_TONE[feature.stage] ?? 'gray'}` },
       owner: {
-        name: owner?.name ?? 'Unassigned',
+        name: nameLabel(feature.ownerId, owner?.name),
         avatar: owner && <PersonAvatar userId={owner.id} name={owner.name} size="xs" />,
       },
     };

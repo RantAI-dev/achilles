@@ -29,6 +29,7 @@ import {
   formatOn,
   type Tone,
 } from '../ui';
+import { useNameLabel } from '../../unknownName';
 
 const OUTCOME_TONE: Record<string, Tone> = {
   pending: 'gray',
@@ -38,6 +39,7 @@ const OUTCOME_TONE: Record<string, Tone> = {
 
 export function InsightsTab({ product, open }: { product: WorkProduct; open: ServerNavigation['open'] }) {
   const { currentUser, users, teams, isGuest, isAdmin } = useDirectoryIdentity();
+  const nameLabel = useNameLabel();
   const { catalog, invalidate } = useCatalogApi();
   const canWrite = !isGuest && !product.isArchived;
   const featuresQuery = useFeaturesQuery(product.id, false);
@@ -291,7 +293,7 @@ export function InsightsTab({ product, open }: { product: WorkProduct; open: Ser
                     <div className="min-w-0">
                       <p className="text-[13px] font-medium text-foreground">{goal.title}</p>
                       <p className="mt-0.5 text-[11px] text-fg-3">
-                        {goal.periodLabel} · {formatOn(goal.startsOn)} – {formatOn(goal.endsOn)} · {owner?.name ?? 'Unassigned'}
+                        {goal.periodLabel} · {formatOn(goal.startsOn)} – {formatOn(goal.endsOn)} · {nameLabel(goal.ownerId, owner?.name)}
                       </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5">
@@ -370,7 +372,7 @@ export function InsightsTab({ product, open }: { product: WorkProduct; open: Ser
                   <div className="min-w-0">
                     <p className="text-[13px] font-medium text-foreground">{initiative.title}</p>
                     <p className="mt-0.5 text-[11px] text-fg-3">
-                      {findUser(users, initiative.ownerId)?.name ?? 'Unassigned'} · {countOf(initiative.goalIds.length, 'goal')} ·{' '}
+                      {nameLabel(initiative.ownerId, findUser(users, initiative.ownerId)?.name)} · {countOf(initiative.goalIds.length, 'goal')} ·{' '}
                       {countOf(initiative.projectIds.length, 'project')}
                     </p>
                   </div>

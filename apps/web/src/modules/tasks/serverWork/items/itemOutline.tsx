@@ -20,6 +20,7 @@ import { formatDateOnly, isOverdue, isTerminal, statusForIcon, statusLabel, toda
 import { personById, type PersonOption } from './people';
 import type { WorkRef } from './queries';
 import type { ColumnPrefs, CreateDefaults } from './types';
+import { useUnknownName } from '../unknownName';
 
 export interface ItemsOutlineOptions {
   fold: OutlineFold;
@@ -65,10 +66,12 @@ export interface WorkRowLookups {
   people: readonly PersonOption[];
   /** Key of the parent, where the row itself has to name it. */
   parentKey?: string;
+  /** What to write for an assignee the directory does not resolve. */
+  unknownName: string;
 }
 
 /** One server item as every work list draws it. */
-export function toWorkRow(item: WorkItemSummary, { projects, teams, people, parentKey }: WorkRowLookups): OutlineItem {
+export function toWorkRow(item: WorkItemSummary, { projects, teams, people, parentKey, unknownName }: WorkRowLookups): OutlineItem {
   const source = outlineSource(item);
   const person = personById(people, item.assigneeId);
   const open = !isTerminal(item.category);
@@ -86,7 +89,11 @@ export function toWorkRow(item: WorkItemSummary, { projects, teams, people, pare
       : item.isBlocked ? 'Waiting on other work'
         : item.hasRestrictedBlockers ? 'Waiting on work you cannot see' : undefined,
     priority: PRIORITIES.includes(item.priority) ? (item.priority as TaskPriority) : undefined,
-    person: person && { name: person.name, avatar: <PersonAvatar userId={person.id} name={person.name} size="xs" /> },
+    person: person
+      ? { name: person.name, avatar: <PersonAvatar userId={person.id} name={person.name} size="xs" /> }
+      : item.assigneeId
+        ? { name: unknownName, avatar: <span aria-hidden="true" className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-muted text-[10px] text-fg-3">?</span> }
+        : undefined,
     due: item.dueOn ? dueLabel(item.dueOn) : undefined,
     late: isOverdue(item.dueOn, item.category),
     progress: { done: item.childDoneCount, total: item.childTotalCount },
@@ -115,12 +122,13 @@ export const ItemsOutline: React.FC<ItemsOutlineProps> = ({
   selectedIds,
   onToggleSelect,
 }) => {
+  const unknownName = useUnknownName();
   const pool = grouped ? items : loaded;
   const byId = new Map(pool.map((item) => [item.id, item]));
   const toRow = (item: WorkItemSummary) => {
-    if (!item.parentId || byId.has(item.parentId)) return toWorkRow(item, { projects, teams, people });
+    if (!item.parentId || byId.has(item.parentId)) return toWorkRow(item, { projects, teams, people, unknownName });
     // Under an unseen parent the depth is unknown, so the row cannot say whether a child still fits.
-    return { ...toWorkRow(item, { projects, teams, people, parentKey: getRef(item.parentId)?.key }), canAddChild: false };
+    return { ...toWorkRow(item, { projects, teams, people, unknownName, parentKey: getRef(item.parentId)?.key }), canAddChild: false };
   };
   const nodes = buildOutline(items.map(toRow), pool.map(toRow));
   const progress = outlineProgress(pool.filter((item) => item.category !== 'declined').map(outlineSource));

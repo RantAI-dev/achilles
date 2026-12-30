@@ -4,6 +4,7 @@ import type { WorkProject } from '../../../../api/clients/work/contexts';
 import type { TeamResponse } from '../../../../api/clients/teams';
 import { priorityColumn, WorkTable, type TableColumn } from '../../workOutline';
 import { toWorkRow } from './itemOutline';
+import { useUnknownName } from '../unknownName';
 import { formatDateOnly } from './labels';
 import type { PersonOption } from './people';
 import type { WorkRef } from './queries';
@@ -39,6 +40,7 @@ export const ItemsList: React.FC<ItemsListProps> = ({
   hideProject = false,
   hideTeam = false,
 }) => {
+  const unknownName = useUnknownName();
   const byId = new Map(items.map((item) => [item.id, item]));
   const extra: TableColumn[] = [];
   if (columns.priority) extra.push(priorityColumn);
@@ -55,6 +57,7 @@ export const ItemsList: React.FC<ItemsListProps> = ({
           projects,
           teams,
           people,
+          unknownName,
           parentKey: item.parentId ? (parent?.available ? parent.key ?? parent.title : parent?.loading ? 'Loading…' : 'Unavailable item') : undefined,
         });
       })}

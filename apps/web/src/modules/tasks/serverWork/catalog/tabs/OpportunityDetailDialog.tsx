@@ -34,6 +34,7 @@ import {
   textareaClass,
   type Tone,
 } from '../ui';
+import { useNameLabel } from '../../unknownName';
 
 const STAGE_META: Record<string, { label: string; tone: Tone }> = {
   discovery: { label: 'Discovery', tone: 'purple' },
@@ -59,6 +60,7 @@ export function OpportunityDetailDialog({
 }) {
   const { catalog, invalidate } = useCatalogApi();
   const { currentUser, users, isGuest } = useDirectoryIdentity();
+  const nameLabel = useNameLabel();
   const featuresQuery = useFeaturesQuery(product.id, false);
   const projectsQuery = useProjectsQuery();
   const workQuery = useProductWorkQuery(product.id);
@@ -246,7 +248,7 @@ export function OpportunityDetailDialog({
             </div>
 
             <dl className="rounded-lg border border-border px-3 py-1">
-              <KeyValue label="Owner">{findUser(users, current.ownerId)?.name ?? 'Unassigned'}</KeyValue>
+              <KeyValue label="Owner">{nameLabel(current.ownerId, findUser(users, current.ownerId)?.name)}</KeyValue>
               {current.rank > 0 && <KeyValue label="Rank">{current.rank}</KeyValue>}
               <KeyValue label="Features">
                 {current.featureIds.length === 0

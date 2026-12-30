@@ -11,6 +11,7 @@ import { useWorkApi, useIdempotencyKey, isGuestUser, isWorkConflict } from './ap
 import { useWorkApprovals } from './queries';
 import { personName, type PersonOption } from './people';
 import { formatDateTime } from './labels';
+import { useUnknownName } from '../unknownName';
 
 const STATUS_LABEL: Record<WorkItemApprovalLink['status'], string> = {
   pending: 'Pending decision',
@@ -32,6 +33,7 @@ export interface WorkApprovalsProps {
 }
 
 export const WorkApprovals: React.FC<WorkApprovalsProps> = ({ detail, people }) => {
+  const unknownName = useUnknownName();
   const api = useWorkApi();
   const app = useAchilles();
   const keys = useIdempotencyKey();
@@ -154,12 +156,12 @@ export const WorkApprovals: React.FC<WorkApprovalsProps> = ({ detail, people }) 
                   {row.requestNumber} · rev {row.revision}
                 </dd>
                 <dt>Approver</dt>
-                <dd>{personName(people, row.approverId)}</dd>
+                <dd>{personName(people, row.approverId, unknownName)}</dd>
                 {row.decidedBy && (
                   <>
                     <dt>Decided by</dt>
                     <dd>
-                      {personName(people, row.decidedBy)}
+                      {personName(people, row.decidedBy, unknownName)}
                       {row.decidedAt ? ` · ${formatDateTime(row.decidedAt)}` : ''}
                     </dd>
                   </>

@@ -14,6 +14,7 @@ import type {
   CopilotRefs,
 } from './types';
 import { collectWorkPages } from '../pages';
+import { NAME_UNAVAILABLE } from '../unknownName';
 
 export interface CopilotClients {
   transport: Transport;
@@ -192,7 +193,7 @@ export function personName(
   id: string,
 ): string {
   if (id === actor.id) return actor.name;
-  return directory.find((entry) => entry.id === id)?.displayName ?? 'Unknown user';
+  return directory.find((entry) => entry.id === id)?.displayName ?? NAME_UNAVAILABLE;
 }
 
 export function projectName(

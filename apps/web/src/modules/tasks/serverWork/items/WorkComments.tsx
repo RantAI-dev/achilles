@@ -12,6 +12,7 @@ import { useWorkApi, useIdempotencyKey, isWorkConflict, isWorkRefused } from './
 import { useWorkComments } from './queries';
 import { personById, type PersonOption } from './people';
 import { formatDateTime } from './labels';
+import { useUnknownName } from '../unknownName';
 
 export interface WorkCommentsProps {
   detail: WorkItemDetail;
@@ -21,6 +22,7 @@ export interface WorkCommentsProps {
 export const WorkComments: React.FC<WorkCommentsProps> = ({ detail, people }) => {
   const api = useWorkApi();
   const keys = useIdempotencyKey();
+  const unknown = useUnknownName();
   const commentsQuery = useWorkComments(detail.id, true);
   const [comment, setComment] = useState('');
   const [error, setError] = useState('');
@@ -121,7 +123,7 @@ export const WorkComments: React.FC<WorkCommentsProps> = ({ detail, people }) =>
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-baseline gap-2">
                     <span className="truncate text-[13px] font-medium text-foreground">
-                      {author?.name ?? 'Unknown user'}
+                      {author?.name ?? unknown}
                     </span>
                     <span className="shrink-0 text-xs tabular-nums text-fg-3">
                       {formatDateTime(entry.createdAt)}

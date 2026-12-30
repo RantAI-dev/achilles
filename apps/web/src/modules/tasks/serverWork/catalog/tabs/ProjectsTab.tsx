@@ -28,9 +28,11 @@ import {
   inputClass,
   selectClass,
 } from '../ui';
+import { useNameLabel } from '../../unknownName';
 
 export function ProjectsTab({ product, open }: { product: WorkProduct; open: ServerNavigation['open'] }) {
   const { currentUser, users, teams, isGuest } = useDirectoryIdentity();
+  const nameLabel = useNameLabel();
   const { contexts, invalidate } = useCatalogApi();
   const linked = useLinkedProjects(product.id);
   const [linkOpen, setLinkOpen] = useState(false);
@@ -144,7 +146,7 @@ export function ProjectsTab({ product, open }: { product: WorkProduct; open: Ser
                         <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-fg-3" aria-hidden="true" />
                       </button>
                       <p className="mt-0.5 text-[11px] text-fg-3">
-                        {project.key} · Lead {lead?.name ?? 'Unassigned'}
+                        {project.key} · Lead {nameLabel(project.leadId, lead?.name)}
                         {project.targetOn ? ` · Target ${formatOn(project.targetOn)}` : ''}
                       </p>
                     </div>
@@ -217,6 +219,7 @@ function LinkProjectsDialog({
 }) {
   const { contexts, invalidate } = useCatalogApi();
   const { users } = useDirectoryIdentity();
+  const nameLabel = useNameLabel();
   const projectsQuery = useProjectsQuery();
   const [query, setQuery] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -303,7 +306,7 @@ function LinkProjectsDialog({
                   <li key={project.id} className="flex min-w-0 flex-wrap items-center gap-2 py-2.5">
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-[13px] font-medium text-foreground">{project.name}</p>
-                      <p className="text-[11px] text-fg-3">{project.key} · {findUser(users, project.leadId)?.name ?? 'Lead'}</p>
+                      <p className="text-[11px] text-fg-3">{project.key} · {nameLabel(project.leadId, findUser(users, project.leadId)?.name)}</p>
                     </div>
                     <Button
                       type="button"
