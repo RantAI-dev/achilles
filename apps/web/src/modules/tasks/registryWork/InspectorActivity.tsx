@@ -18,12 +18,14 @@ export const InspectorActivity: React.FC<InspectorActivityProps> = ({ item, getU
   const commentCount = item.comments?.length ?? 0;
   const postedFrom = useRef<number | null>(null);
   const announcer = useRef<HTMLParagraphElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
     if (postedFrom.current === null || commentCount <= postedFrom.current) return;
     postedFrom.current = null;
     setComment('');
     if (announcer.current) announcer.current.textContent = `Comment posted. ${commentCount} in all.`;
+    textareaRef.current?.focus({ preventScroll: true });
   }, [commentCount, setComment]);
 
   const submit = (event: React.FormEvent) => {
@@ -75,6 +77,7 @@ export const InspectorActivity: React.FC<InspectorActivityProps> = ({ item, getU
         </ol>
         <form onSubmit={submit} className="mt-3 flex items-end gap-2 rounded-lg p-2 shadow-[inset_0_0_0_1px_var(--border)] focus-within:shadow-[inset_0_0_0_1px_var(--ring)]">
           <textarea
+            ref={textareaRef}
             value={comment}
             disabled={readOnly}
             onChange={(event) => setComment(event.target.value)}

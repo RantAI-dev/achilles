@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import { ArrowUpRight, Link2, Unlink } from 'lucide-react';
 import { cn } from '../../../lib/cn';
 import type { WorkBacklinkRow } from './types';
@@ -20,12 +20,43 @@ export const WorkBacklinks: React.FC<WorkBacklinksProps> = ({
   className,
   emptyText,
 }) => {
+  const sectionRef = useRef<HTMLElement | null>(null);
+  const parentRef = useRef<HTMLElement | null>(null);
+  const pendingIndexRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const index = pendingIndexRef.current;
+    if (index === null) return;
+    pendingIndexRef.current = null;
+    if (links.length > 0 && sectionRef.current) {
+      const openButtons = Array.from(
+        sectionRef.current.querySelectorAll<HTMLButtonElement>('[data-backlink-open]')
+      );
+      const target = openButtons[Math.min(index, openButtons.length - 1)];
+      if (target) {
+        target.focus({ preventScroll: true });
+        return;
+      }
+    }
+    const parent = parentRef.current;
+    if (!parent) return;
+    const buttons = Array.from(parent.querySelectorAll<HTMLButtonElement>('button')).filter(
+      (button) => !button.disabled && !button.closest('[aria-label="Linked work"]')
+    );
+    const preferred = buttons.find((button) => /link existing/i.test(button.textContent ?? ''));
+    (preferred ?? buttons[0])?.focus({ preventScroll: true });
+  }, [links.length]);
+
   if (links.length === 0) {
     if (!emptyText) return null;
     return <p className={cn('text-[11px] text-muted-foreground', className)}>{emptyText}</p>;
   }
   return (
     <section
+      ref={(el) => {
+        sectionRef.current = el;
+        if (el?.parentElement) parentRef.current = el.parentElement;
+      }}
       aria-label="Linked work"
       className={cn(
         variant === 'list' ? 'flex flex-col gap-1' : 'flex flex-wrap items-center gap-1.5',
@@ -40,7 +71,7 @@ export const WorkBacklinks: React.FC<WorkBacklinksProps> = ({
         </span>
       )}
       <div className={variant === 'list' ? 'flex flex-col gap-1' : 'flex flex-wrap items-center gap-1.5'}>
-        {links.map(({ item, relation, linkId, canUnlink }) => {
+        {links.map(({ item, relation, linkId, canUnlink }, index) => {
           const label = item.key ?? item.title;
           return (
             <span
@@ -52,6 +83,7 @@ export const WorkBacklinks: React.FC<WorkBacklinksProps> = ({
             >
               <button
                 type="button"
+                data-backlink-open=""
                 onClick={() => onOpen(item.id)}
                 aria-label={`Open ${label} in Work`}
                 className="inline-flex min-h-7 max-w-[18rem] items-center gap-1.5 rounded-full px-2 text-left font-medium text-foreground hover:bg-accent cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 max-sm:min-h-11"
@@ -65,7 +97,10 @@ export const WorkBacklinks: React.FC<WorkBacklinksProps> = ({
               {canUnlink && linkId && (
                 <button
                   type="button"
-                  onClick={() => onUnlink(linkId)}
+                  onClick={() => {
+                    pendingIndexRef.current = index;
+                    onUnlink(linkId);
+                  }}
                   aria-label={`Unlink ${label}`}
                   title="Unlink reference (keeps the work item and the source)"
                   className="grid h-7 w-7 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 max-sm:h-11 max-sm:w-11"

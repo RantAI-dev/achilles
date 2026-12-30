@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Lock } from 'lucide-react';
 import { Checkbox } from '../../../components/ui/checkbox';
 import { cn } from '../../../lib/cn';
@@ -48,6 +48,18 @@ export const AllWorkBoard: React.FC<AllWorkBoardProps> = ({
 }) => {
   const [dragId, setDragId] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState<number | null>(null);
+  const movedIdRef = useRef<string | null>(null);
+  const selectRefs = useRef(new Map<string, HTMLSelectElement>());
+
+  useEffect(() => {
+    const id = movedIdRef.current;
+    if (!id) return;
+    movedIdRef.current = null;
+    // Moving a card remounts its select in the destination column, dropping focus to body.
+    if (document.activeElement === document.body) {
+      selectRefs.current.get(id)?.focus({ preventScroll: true });
+    }
+  }, [items]);
   const keys = new Set(items.map((item) => flowKey(item, customTypes)));
   const common = keys.size === 1 && items.length > 0 ? flowFor(items[0], customTypes) : null;
   const labels: readonly string[] = common ?? SHARED_LABELS;
@@ -167,12 +179,19 @@ export const AllWorkBoard: React.FC<AllWorkBoardProps> = ({
                     <label className="flex items-center gap-1.5 text-xs text-fg-3">
                       <span className="shrink-0">Status</span>
                       <select
+                        ref={(el) => {
+                          if (el) selectRefs.current.set(task.id, el);
+                          else selectRefs.current.delete(task.id);
+                        }}
                         aria-label={`Move ${task.key ?? task.title}`}
                         value={String(currentIndex)}
                         disabled={archived || !!locked}
                         onChange={(event) => {
                           const next = Number(event.target.value);
-                          if (next !== currentIndex) onMove(task.id, statusForStage(next));
+                          if (next !== currentIndex) {
+                            movedIdRef.current = task.id;
+                            onMove(task.id, statusForStage(next));
+                          }
                         }}
                         className="h-7 min-w-0 flex-1 rounded-md border border-input bg-background px-1.5 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-50 max-md:h-11"
                       >

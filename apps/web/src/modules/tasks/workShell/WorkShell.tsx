@@ -98,6 +98,7 @@ export const WorkShell: React.FC<WorkShellProps> = ({ renderTeamPage }) => {
   const teamPageRef = useRef(initial.teamPage);
   const stateRef = useRef(state);
   stateRef.current = state;
+  const inspectorOpenerRef = useRef<HTMLElement | null>(null);
 
   const writeState = useCallback(
     (next: WorkNavState, options: { url?: boolean; push?: boolean } = {}) => {
@@ -293,6 +294,14 @@ export const WorkShell: React.FC<WorkShellProps> = ({ renderTeamPage }) => {
       }
       const current = stateRef.current;
       if (destination.kind === 'item') {
+        const active = typeof document !== 'undefined' ? document.activeElement : null;
+        if (
+          active instanceof HTMLElement &&
+          active !== document.body &&
+          !active.closest('aside[aria-label$="details"]')
+        ) {
+          inspectorOpenerRef.current = active;
+        }
         if (isPhone && current.view.kind === 'my') {
           const next = { ...current, itemId: destination.id };
           writeState(next, { url: false });
@@ -369,6 +378,17 @@ export const WorkShell: React.FC<WorkShellProps> = ({ renderTeamPage }) => {
   const selected = visibleSelectedItem(surface, state.itemId);
   const triageView = state.view.kind === 'legacy' && state.view.scope === 'triage';
   const inspectorOpen = !!state.itemId && !triageView;
+  const wasInspectorOpenRef = useRef(inspectorOpen);
+  useEffect(() => {
+    const closing = wasInspectorOpenRef.current && !inspectorOpen;
+    wasInspectorOpenRef.current = inspectorOpen;
+    if (!closing) return;
+    const opener = inspectorOpenerRef.current;
+    inspectorOpenerRef.current = null;
+    if (document.activeElement === document.body && opener?.isConnected) {
+      opener.focus({ preventScroll: true });
+    }
+  }, [inspectorOpen]);
   const phoneLegacyMy = isPhone && state.view.kind === 'my' && inspectorOpen && !!selected;
   const phoneDetailOpen = isPhone && inspectorOpen;
   const pageRoot = usePhoneTaskPage(phoneDetailOpen, closeItem);

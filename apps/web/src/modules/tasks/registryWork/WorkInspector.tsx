@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Circle, CircleCheck, CircleDot } from 'lucide-react';
 import { Button } from '../../../components/ui/button';
 import { cn } from '../../../lib/cn';
@@ -58,6 +58,9 @@ export const WorkInspector: React.FC<WorkInspectorProps> = (props) => {
   const [liveMessage, setLiveMessage] = useState('');
   const [childOpen, setChildOpen] = useState(false);
   usePhoneBack(childOpen, () => setChildOpen(false));
+  const pendingWorkflowFocusRef = useRef(false);
+  const workflowButtonsRef = useRef<Array<HTMLButtonElement | null>>([]);
+  const footerActionRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     setTitleDraft(item.title);
@@ -170,6 +173,19 @@ export const WorkInspector: React.FC<WorkInspectorProps> = (props) => {
   const flow = flowFor(item, customTypes);
   const locked = directMoveBlocked(item);
   const currentStage = stageIndex(item.status);
+
+  useEffect(() => {
+    if (!pendingWorkflowFocusRef.current) return;
+    pendingWorkflowFocusRef.current = false;
+    // Becoming the current step disables the clicked workflow button and blurs it to body.
+    const active = document.activeElement;
+    if (active && active !== document.body && !(active instanceof HTMLButtonElement && active.disabled)) return;
+    const buttons = workflowButtonsRef.current;
+    const nextEnabled = buttons.slice(currentStage + 1).find((button) => button && !button.disabled);
+    const prevEnabled = [...buttons.slice(0, currentStage)].reverse().find((button) => button && !button.disabled);
+    const footerButton = footerActionRef.current && !footerActionRef.current.disabled ? footerActionRef.current : null;
+    (nextEnabled ?? prevEnabled ?? footerButton)?.focus({ preventScroll: true });
+  }, [currentStage]);
   const nextStatus = item.completed && item.status !== 'done' ? 'todo' : statusForStage(currentStage + 1);
   const nextLabel = item.completed
     ? 'Reopen'
@@ -192,11 +208,17 @@ export const WorkInspector: React.FC<WorkInspectorProps> = (props) => {
           return (
             <li key={`${label}-${index}`}>
               <button
+                ref={(el) => {
+                  workflowButtonsRef.current[index] = el;
+                }}
                 type="button"
                 aria-label={`Set status to ${label}`}
                 aria-current={current ? 'step' : undefined}
                 disabled={readOnly || !!locked || current}
-                onClick={() => changeStatus(statusForStage(index))}
+                onClick={() => {
+                  pendingWorkflowFocusRef.current = true;
+                  changeStatus(statusForStage(index));
+                }}
                 className={cn(
                   'inline-flex min-h-8 items-center gap-2 rounded-md px-1 text-[13px] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 max-md:min-h-11 cursor-pointer disabled:cursor-default',
                   current ? 'font-semibold text-foreground' : past ? 'text-fg-2' : 'text-fg-3',
@@ -223,6 +245,7 @@ export const WorkInspector: React.FC<WorkInspectorProps> = (props) => {
         <>
           {nextGuard && <span className="mr-auto text-xs text-fg-3">{nextGuard}</span>}
           <Button
+            ref={footerActionRef}
             type="button"
             disabled={!item.completed && !!nextGuard}
             onClick={() => changeStatus(nextStatus)}
