@@ -71,7 +71,7 @@ CREATE TABLE work_captures (
     UNIQUE (org_id, capture_id),
     FOREIGN KEY (org_id, requested_by) REFERENCES org_members (org_id, user_id)
 );
-CREATE UNIQUE INDEX uq_work_captures_meeting_action
+CREATE INDEX idx_work_captures_meeting_action
     ON work_captures (org_id, resource_id, part_id)
     WHERE source_module = 'meetings'
       AND resource_type = 'meeting'
