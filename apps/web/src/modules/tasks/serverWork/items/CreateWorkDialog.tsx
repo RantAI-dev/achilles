@@ -14,6 +14,7 @@ import type { WorkProduct, WorkProject } from '../../../../api/clients/work/cont
 import type { TeamResponse } from '../../../../api/clients/teams';
 import { useAchilles } from '../../../../store/AchillesContext';
 import { inputClass, labelClass, textareaClass } from '../../registryWork/formStyles';
+import { MissingTeamOption } from './MissingTeamOption';
 import { useWorkApi, useIdempotencyKey } from './api';
 import { BUILTIN_TYPE_KEYS, typeLabel } from './labels';
 import type { PersonOption } from './people';
@@ -411,7 +412,7 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
                 >
                   <option value="">No team</option>
                   {draft.teamId && !teamInList && (
-                    <option value={draft.teamId}>Current team</option>
+                    <MissingTeamOption teamId={draft.teamId} />
                   )}
                   {teams.map((team) => (
                     <option key={team.id} value={team.id}>
