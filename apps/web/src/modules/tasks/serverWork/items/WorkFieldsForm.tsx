@@ -18,6 +18,7 @@ import {
 } from '../../workDetail/detailStyles';
 import { MissingTeamOption } from './MissingTeamOption';
 import { useWorkApi, isWorkConflict, isGuestUser, workKeys } from './api';
+import { refusedSaveMessage } from './clashMessage';
 import { rebaseDraft } from './draftRebase';
 import { projectName } from './grouping';
 import { personName, type PersonOption } from './people';
@@ -30,7 +31,7 @@ import {
 import { WorkCustomFields } from './WorkCustomFields';
 import { useUnknownName } from '../unknownName';
 
-interface Draft {
+export interface Draft {
   title: string;
   description: string;
   acceptance: string;
@@ -126,6 +127,10 @@ export const WorkFieldsForm: React.FC<WorkFieldsFormProps> = ({
   draftRef.current = draft;
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const resultRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (error || notice) resultRef.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [error, notice]);
 
   const versionRef = useRef(detail.version);
   // While set, a save names the older version, so the server refuses to overwrite the other change.
@@ -233,11 +238,12 @@ export const WorkFieldsForm: React.FC<WorkFieldsFormProps> = ({
     setError('');
     setNotice('');
     const sent = draft;
+    const before = baselineRef.current;
+    // Fields a read has already found changed on both sides, before this save.
+    const found = [...clashRef.current];
+    const expectedVersion = heldRef.current ?? detail.version;
     try {
-      const updated = await patchMutation.mutateAsync({
-        expectedVersion: heldRef.current ?? detail.version,
-        changes: nextChanges,
-      });
+      const updated = await patchMutation.mutateAsync({ expectedVersion, changes: nextChanges });
       accept(sent, updated);
       api.putDetail(updated);
       await api.invalidate();
@@ -249,9 +255,19 @@ export const WorkFieldsForm: React.FC<WorkFieldsFormProps> = ({
         if (latest) follow(draftFrom(latest), latest.version);
         // The reader is asked to review the latest values, so the next save is theirs to make.
         release();
-        setError(
-          `${formatMutationError(caught)} Latest values were loaded; review your changes and save again.`,
-        );
+        if (latest && latest.version > expectedVersion) {
+          const theirs = draftFrom(latest);
+          const clashed = new Set([...found, ...rebaseDraft(sent, before, theirs, sameValue).clashed]);
+          setError(refusedSaveMessage(
+            [...clashed].filter((key) => !sameValue(sent[key], theirs[key])),
+            theirs,
+            { people, teams, unknownName },
+          ));
+        } else {
+          setError(
+            `${formatMutationError(caught)} Latest values were loaded; review your changes and save again.`,
+          );
+        }
       } else {
         setError(formatMutationError(caught));
       }
@@ -268,20 +284,6 @@ export const WorkFieldsForm: React.FC<WorkFieldsFormProps> = ({
         onChange={(event) => update('title', event.target.value.replace(/\n/g, ' '))}
         className="mt-3 text-[20px] font-semibold leading-snug tracking-[-0.01em] text-foreground disabled:opacity-70"
       />
-      <div>
-        {error && (
-          <p
-            role="alert"
-            className="cal-tone-red mt-2 rounded-md bg-[var(--ce-bg)] px-2.5 py-2 text-xs text-[var(--ce-text)]"
-          >
-            {error}
-          </p>
-        )}
-        <p role="status" aria-live="polite" className="mt-1 text-xs text-fg-2">
-          {notice}
-        </p>
-      </div>
-
       <div className={detailGridClass}>
         <div className={detailAboutClass}>
           <Section title="Description">
@@ -422,17 +424,33 @@ export const WorkFieldsForm: React.FC<WorkFieldsFormProps> = ({
                 Guests can update their own work details but cannot change the assignee or team.
               </p>
             )}
-            <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
-              {dirty && <span className="mr-auto text-[11px] text-fg-3">Unsaved changes</span>}
-              <Button
-                type="submit"
-                form={formId}
-                size="sm"
-                disabled={readOnly || !dirty || patchMutation.isPending}
-                className="max-md:h-11"
-              >
-                {patchMutation.isPending ? 'Saving…' : 'Save changes'}
-              </Button>
+            <div className="mt-3">
+              {/* The result sits by the button: on a phone the title is far above it. */}
+              <div ref={resultRef}>
+                {error && (
+                  <p
+                    role="alert"
+                    className="cal-tone-red mb-2 whitespace-pre-line break-words rounded-md bg-[var(--ce-bg)] px-2.5 py-2 text-xs text-[var(--ce-text)]"
+                  >
+                    {error}
+                  </p>
+                )}
+                <p role="status" aria-live="polite" className="mb-1 text-right text-xs text-fg-2">
+                  {notice}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                {dirty && <span className="mr-auto text-[11px] text-fg-3">Unsaved changes</span>}
+                <Button
+                  type="submit"
+                  form={formId}
+                  size="sm"
+                  disabled={readOnly || !dirty || patchMutation.isPending}
+                  className="max-md:h-11"
+                >
+                  {patchMutation.isPending ? 'Saving…' : 'Save changes'}
+                </Button>
+              </div>
             </div>
           </Section>
 
