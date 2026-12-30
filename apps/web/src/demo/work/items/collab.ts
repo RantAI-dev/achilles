@@ -74,6 +74,23 @@ export async function handleCreateComment(ctx: RequestContext): Promise<Response
   if (bodyLength < 1 || bodyLength > 10_000) return invalidField(ctx.requestId, '/body');
   if (input.attachmentIds.length > 20) return invalidField(ctx.requestId, '/attachmentIds');
 
+  const attachments: string[] = [];
+  if (input.attachmentIds.length > 0) {
+    // Check item read access and attachment ownership before receipt replay.
+    const readRes = requireItemRead(work, itemId.id);
+    if (!readRes.ok) return readRes.response;
+    for (const raw of input.attachmentIds) {
+      const id = parseUuid(raw);
+      if (!id) return invalidField(ctx.requestId, '/attachmentIds');
+      if (attachments.includes(id)) continue;
+      const blob = ctx.store.chat.blobs.get(id);
+      if (!blob || blob.orgId !== work.caller.orgId || blob.ownerUserId !== work.caller.userId) {
+        return missing(ctx.requestId);
+      }
+      attachments.push(id);
+    }
+  }
+
   const route = `/work-items/${itemId.id}/comments`;
   if (key.key !== null) {
     const existing = lookupReceipt(work.extras, work.caller.userId, 'POST', route, key.key, input);
@@ -97,21 +114,9 @@ export async function handleCreateComment(ctx: RequestContext): Promise<Response
     const exists = commentsOf(work.extras, itemId.id).some((comment) => comment.data.id === replyToId);
     if (!exists) return missing(ctx.requestId);
   }
-  const attachments: string[] = [];
-  for (const raw of input.attachmentIds) {
-    const id = parseUuid(raw);
-    if (!id) return invalidField(ctx.requestId, '/attachmentIds');
-    if (attachments.includes(id)) continue;
+  for (const id of attachments) {
     const blob = ctx.store.chat.blobs.get(id);
-    if (
-      !blob ||
-      blob.orgId !== work.caller.orgId ||
-      blob.status !== 'ready' ||
-      blob.ownerUserId !== work.caller.userId
-    ) {
-      return missing(ctx.requestId);
-    }
-    attachments.push(id);
+    if (!blob || blob.status !== 'ready') return missing(ctx.requestId);
   }
 
   const now = ctx.store.nowIso();

@@ -3,6 +3,8 @@ import { DemoStore, type OrgRole } from '../../../store';
 import { createDemoFetchWithStore } from '../../../transport';
 import { getResourceExtras } from '../state';
 import { parseResourceRef } from '../ref';
+import { resolveSource } from '../source';
+import type { WorkScope } from '../../items/access';
 
 type Person = { userId: string; orgId: string; role: OrgRole; email: string; cookie: string };
 type JsonResponse = { status: number; body: unknown };
@@ -430,6 +432,28 @@ describe('work resources demo: review fixes (items 1 and 5)', () => {
     const resetList = (await memberApi('GET', `/v1/work-items/${item.id}/resource-links`)).body as { data: Array<{ title: string }> };
     expect(resetList.data).toHaveLength(1);
 
+    // Deactivated member and inactive user are both rejected by resolveSource.
+    const scope = {
+      ctx: { store },
+      caller: { orgId: member.orgId, userId: member.userId },
+    } as unknown as WorkScope;
+    const membership = store.findMembership(member.orgId, member.userId)!;
+    const prevDeactivated = membership.deactivatedAt;
+    try {
+      membership.deactivatedAt = store.nowIso();
+      expect(resolveSource(scope, meetingSource)).toBeUndefined();
+    } finally {
+      membership.deactivatedAt = prevDeactivated;
+    }
+    const user = store.users.get(member.userId)!;
+    const prevStatus = user.status;
+    try {
+      user.status = 'deactivated';
+      expect(resolveSource(scope, meetingSource)).toBeUndefined();
+    } finally {
+      user.status = prevStatus;
+    }
+    expect(resolveSource(scope, meetingSource)?.title).toBe('Planning');
   });
 
   test('captures return 404 for hidden project, scope dedupe to readable items, and canonicalize uuid case', async () => {
