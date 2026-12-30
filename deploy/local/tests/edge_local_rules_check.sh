@@ -36,7 +36,7 @@ chmod -R a+rX "$work"
 printf '# the next release\n' >>"$edge/Caddyfile"
 { g commit -qam two && g checkout -q --detach HEAD~1; } || die "git"
 
-printf '{\n\tadmin off\n}\nhttp://:8080 {\n\trespond "server" 200\n}\n' >"$work/server.Caddyfile"
+printf '{\n\tadmin off\n}\nhttp://:8080, http://:7880 {\n\trespond "server" 200\n}\n' >"$work/server.Caddyfile"
 chmod 644 "$work/server.Caddyfile"
 docker network create "$prefix" >/dev/null || die "network"
 docker run -d --name "$prefix-server" --network "$prefix" --network-alias server --network-alias web \
@@ -46,33 +46,57 @@ docker run -d --name "$prefix-edge" --network "$prefix" --user 10001:10001 --cap
   -p 127.0.0.1::8443 -v "$edge:/etc/caddy:ro" "$image" >/dev/null || die "edge"
 
 # A restart can give another host port, so it is read each time.
-ask() { curl -ks -m 5 "https://127.0.0.1:$(docker port "$prefix-edge" 8443/tcp | sed 's/.*://')/v1/local-rule"; }
-answers() { local n; for n in $(seq 40); do [ -z "$(ask)" ] || break; sleep 0.25; done; [ "$n" -gt 0 ] && ask; }
+ask() { curl -ks -m 5 "https://127.0.0.1:$(docker port "$prefix-edge" 8443/tcp | sed 's/.*://')$1"; }
+# One path of the API, one of the signalling and one of the web app. One word when all three answer the same.
+answers() {
+  local _ path
+  for _ in $(seq 40); do [ -z "$(ask /ready)" ] || break; sleep 0.25; done
+  for path in /v1/local-rule /rtc/local-rule /local-rule; do ask "$path"; echo; done | sort -u | paste -sd+
+}
 reload() { if docker exec "$prefix-edge" caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1; then echo taken; else echo refused; fi; }
 valid() { if stg_validate_caddyfile 127.0.0.1; then echo valid; else echo invalid; fi; }
 restart() { docker restart -t 2 "$prefix-edge" >/dev/null; }
-rule() { printf 'handle /v1/local-rule {\n\trespond "local" 200\n}\n' >"$edge/site.local"; chmod 644 "$edge/site.local"; }
+rule() {
+  printf '@local_api {\n\tpath_regexp ^/v1/local-rule$\n\tnot remote_ip 192.0.2.1\n}\nhandle @local_api {\n\trespond "local" 200\n}\n' >"$edge/api.local"
+  printf '@local_rest path /rtc/local-rule /local-rule\nhandle @local_rest {\n\trespond "local" 200\n}\n' >"$edge/rest.local"
+  chmod 644 "$edge"/*.local
+}
+comes_up() {
+  local _
+  for _ in $(seq 20); do
+    [ "$(docker inspect -f '{{.State.Running}}' "$prefix-edge")" = true ] || { echo no; return; }
+    sleep 0.25
+  done
+  echo yes
+}
 
 check "no local file: the deploy's check passes" "$(valid)" valid
 check "no local file: the server answers" "$(answers)" server
 rule
-check "a local file: the deploy's check passes" "$(valid)" valid
-check "a local file: the reload takes it" "$(reload) $(answers)" "taken local"
+check "two local files: the deploy's check passes" "$(valid)" valid
+check "two local files: the reload takes it" "$(reload) $(answers)" "taken local"
 restart
 check "after a restart of the web server" "$(answers)" "local"
 g checkout -q --detach -
 check "after the checkout, check and reload of a deploy" "$(tail -n 1 "$edge/Caddyfile") $(valid) $(reload) $(answers)" "# the next release valid taken local"
-echo 'handle {' >"$edge/site.local"
+chmod 600 "$edge/rest.local"
+check "a local file Caddy cannot read: the deploy's check fails" "$(valid)" invalid
+chmod 644 "$edge/rest.local"
+echo 'handle {' >"$edge/rest.local"
 check "a broken local file: the deploy's check fails" "$(valid)" invalid
 check "a broken local file: the reload is refused, the rules that ran stay" "$(reload) $(answers)" "refused local"
+restart
+check "a broken local file: a restart does not come up" "$(comes_up)" no
 rule
+docker start "$prefix-edge" >/dev/null
+check "the file is mended: the web server starts with the rules" "$(answers)" "local"
 sed -i '/^\timport \*\.local$/d' "$edge/Caddyfile"
 restart
-check "without the import line a restart loses the rule" "$(answers)" server
+check "without the import line a restart loses the rules" "$(answers)" server
 g checkout -q -- .
-check "with it the rule is there again" "$(reload) $(answers)" "taken local"
-rm "$edge/site.local"
-check "the local file is gone: the server answers" "$(reload) $(answers)" "taken server"
+check "with it the rules are there again" "$(reload) $(answers)" "taken local"
+rm "$edge"/*.local
+check "the local files are gone: the server answers" "$(reload) $(answers)" "taken server"
 
 [ "$failures" -eq 0 ] || exit 1
 echo "edge_local_rules_check: all checks passed"

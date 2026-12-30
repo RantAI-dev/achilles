@@ -12,7 +12,8 @@ app_site="$(awk '/^https:.*:8443 \{$/ { on = 1 } on { print } on && /^}$/ { exit
 first="$(grep -nE '^[[:space:]]*(import|@|handle)' <<<"$app_site" | head -n 1 | sed 's/^[0-9]*:[[:space:]]*//')"
 check "the app site reads the local rules before its own" "$first" "import *.local"
 check "no other site reads them" "$(grep -cE '^[[:space:]]*import' "$REPO_ROOT/$edge/Caddyfile")" 1
-check "the repository holds no local rules" "$(git -C "$REPO_ROOT" ls-files -- "$edge/*.local")" ""
+tracked="$(git -C "$REPO_ROOT" ls-files -- "$edge/Caddyfile" "$edge/*.local")" || tracked="git failed"
+check "the repository holds the Caddyfile and no local rules" "$tracked" "$edge/Caddyfile"
 
 T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT

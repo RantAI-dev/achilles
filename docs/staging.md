@@ -1079,13 +1079,22 @@ deploy recreates Egress once (through the same media deferral). Running `install
 the new checkout first installs the profile-aware scripts, after which deploys behave as
 described above.
 
-Staging can add local rules to the web server: a file named `*.local` in `repo/deploy/staging/edge/`,
-readable by Caddy's uid, holds directives for the app site and comes before the rules of `Caddyfile`. Git
-ignores it, so a deploy keeps it, and a restart of `caddy` reads it again. Load a change with
-`docker exec achilles-staging-caddy-1 caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile`. A file
-with an error fails that reload and the next deploy, the rules that run stay, and a restart of `caddy`
-does not come up until the file is mended or removed. `deploy/local/tests/edge_local_rules_check.sh` checks this
-with a real Caddy.
+Staging can add local rules to the web server: files named `*.local` in `repo/deploy/staging/edge/` hold
+directives for the app site. Caddy sorts directives by kind, so write a rule as a `handle` block with a
+named matcher, and it is tried before the `handle` blocks of `Caddyfile`. Git ignores these files, so a
+deploy keeps them, and a restart of `caddy` reads them again. Load a change with
+`docker exec achilles-staging-caddy-1 caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile`.
+
+- Caddy's uid must be able to read each file (mode `0644`) and to list the directory (mode `0755`). The
+  import is a pattern, because a host without local rules has no such file, and Caddy takes a pattern
+  without a match as no rule. So ask the web server after each change whether the rule answers.
+- Matcher names are shared by all files and `Caddyfile`, so each name is used once.
+- A file with an error, or one Caddy cannot read, fails that reload and the next deploy, and the rules
+  that run stay. A restart of `caddy` does not come up until the file is mended or removed. The timer does
+  not try the failed release again: mend the file, then run `deploy.sh --retry`.
+- A release from before this import does not read the files, so a rollback to one runs without them.
+
+`deploy/local/tests/edge_local_rules_check.sh` checks this with a real Caddy.
 
 ## Changing the network
 
