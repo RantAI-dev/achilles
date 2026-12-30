@@ -60,28 +60,38 @@ pub(crate) const DECISION_FIELDS: &str = "d.id::text, d.feature_id::text, d.titl
     d.actor_id::text, \
     to_char(d.created_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at";
 
-pub async fn list_documents(
+pub async fn list_document_batch(
     pool: &PgPool,
     caller: &Caller,
     feature_id: Uuid,
-    page: PageQuery,
-) -> Result<Page<FeatureDocument>> {
-    let (cursor, limit) = page.bounds()?;
+    after_id: Uuid,
+    batch_limit: i64,
+) -> Result<Vec<FeatureDocument>> {
     let mut tx = begin(pool, caller, false).await?;
     let _ = load_feature_access(&mut tx, caller, feature_id, false).await?;
     let sql = format!(
         "SELECT {DOC_FIELDS} FROM feature_documents
          WHERE org_id=$1 AND feature_id=$2 AND id>$3 ORDER BY id LIMIT $4"
     );
-    let rows: Vec<FeatureDocument> = sqlx::query_as(AssertSqlSafe(sql.as_str()))
+    sqlx::query_as(AssertSqlSafe(sql.as_str()))
         .bind(caller.org_id)
         .bind(feature_id)
-        .bind(cursor)
-        .bind(limit + 1)
+        .bind(after_id)
+        .bind(batch_limit)
         .fetch_all(&mut *tx)
         .await
-        .map_err(db)?;
-    Ok(Page::new(rows, limit, |d| d.id.clone()))
+        .map_err(db)
+}
+
+/// Checks that the caller can add documents to this feature before source ACL resolution.
+pub async fn check_feature_document_add(
+    pool: &PgPool,
+    caller: &Caller,
+    feature_id: Uuid,
+) -> Result<()> {
+    let mut tx = begin(pool, caller, false).await?;
+    let fa = load_feature_access(&mut tx, caller, feature_id, false).await?;
+    require_feature_edit(caller, &fa)
 }
 
 pub async fn add_document(
@@ -90,6 +100,7 @@ pub async fn add_document(
     feature_id: Uuid,
     key: &str,
     input: NewFeatureDocument,
+    live_title: &str,
 ) -> Result<FeatureDocument> {
     let mut tx = begin(pool, caller, true).await?;
     let fa = load_feature_access(&mut tx, caller, feature_id, false).await?;
@@ -102,6 +113,7 @@ pub async fn add_document(
     let source_id = parse_id(&input.source_id, "/sourceId")?;
     check_len(&input.revision, 120, "/revision")?;
     check_len(&input.title, 200, "/title")?;
+    let stored_title: String = live_title.trim().chars().take(200).collect();
     let id = Uuid::now_v7();
     sqlx::query(
         "INSERT INTO feature_documents(id, org_id, feature_id, source_id, revision, title, created_by)
@@ -112,7 +124,7 @@ pub async fn add_document(
     .bind(feature_id)
     .bind(source_id)
     .bind(input.revision.trim())
-    .bind(input.title.trim())
+    .bind(stored_title)
     .bind(caller.user_id)
     .execute(&mut *tx)
     .await

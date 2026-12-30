@@ -246,6 +246,36 @@ impl Env {
         self.db.finish().await;
     }
 
+    pub(crate) async fn create_other_org_owner(&self, name: &str, email: &str) -> (Uuid, User) {
+        let mut tx = self.pool.begin().await.unwrap();
+        let created = create_org_with_owner(
+            &mut tx,
+            &self.auth,
+            OrgCreation::Bootstrap,
+            Uuid::now_v7(),
+            name,
+            Uuid::now_v7(),
+            email,
+            name,
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        let token = created.link.rsplit_once("/invite/").unwrap().1.to_owned();
+        let session = self
+            .auth
+            .accept_invite(&token, PASSWORD, None, &client())
+            .await
+            .unwrap();
+        (
+            session.me.organization.id,
+            User {
+                id: session.me.user.id,
+                cookie: format!("achilles_session={}", session.token),
+            },
+        )
+    }
+
     pub(crate) async fn invite(&self, email: &str, role: OrgRole) -> User {
         let mut tx = self.pool.begin().await.unwrap();
         let prepared = self

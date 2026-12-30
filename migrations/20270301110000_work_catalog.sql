@@ -90,9 +90,11 @@ CREATE TABLE feature_documents (
     updated_at timestamptz NOT NULL DEFAULT now(),
     UNIQUE (org_id, feature_id, source_id, revision),
     FOREIGN KEY (org_id, feature_id) REFERENCES features(org_id, id) ON DELETE CASCADE,
+    FOREIGN KEY (org_id, source_id) REFERENCES workspace_assets(org_id, id) ON DELETE CASCADE,
     FOREIGN KEY (org_id, created_by) REFERENCES org_members(org_id, user_id)
 );
 CREATE INDEX idx_feature_documents_feature ON feature_documents(org_id, feature_id, id);
+CREATE INDEX idx_feature_documents_source ON feature_documents(org_id, source_id, feature_id);
 
 CREATE TABLE feature_decisions (
     id uuid PRIMARY KEY,
