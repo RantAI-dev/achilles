@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { demoRuntime } from '../../../../api/demoRuntime';
 import { ProjectScopeMenu } from '../../../../components/layout/ProjectScopeMenu';
 import { clearPersistedWorkspace } from '../../../../data/persistence';
-import { SEED_PROJECTS, SEED_TASKS } from '../../../../data/seedData';
+import { SEED_PROJECTS, SEED_TASKS, SEED_USERS } from '../../../../data/seedData';
 import { useAchilles } from '../../../../store/AchillesContext';
 import { resetAllStores } from '../../../../store/resetRegistry';
 import { installBrowserHistory, type BrowserHistory } from '../../../../test/browserHistory';
@@ -174,6 +174,21 @@ describe('Work history entries', () => {
     await Promise.resolve();
     resetAllStores();
     await mount(home!, { ...entry!, state: { page: { ...page, focus: 'project:gone' } } });
+    expect(label()).toBe(EVERYTHING);
+  }, 30000);
+
+  it('shows no focus on an entry whose project is gone', async () => {
+    const gone = { state: { page: { id: 'earlier', focus: 'project:gone', user: SEED_USERS[0].id } }, url: '/tasks?project=gone' };
+    const focused = { state: { page: { id: 'later', focus: `project:${Q4L.id}`, user: SEED_USERS[0].id } }, url: `/tasks?project=${Q4L.id}&tab=overview` };
+    await mount(gone, focused);
+    expect(label()).toBe(Q4L.name);
+    await browser.back();
+    expect(browser.address()).toBe('/tasks?project=gone');
+    expect(label()).toBe(EVERYTHING);
+    await browser.forward();
+    expect(label()).toBe(Q4L.name);
+    await browser.back();
+    await reload();
     expect(label()).toBe(EVERYTHING);
   }, 30000);
 });

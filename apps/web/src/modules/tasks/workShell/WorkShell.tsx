@@ -314,7 +314,12 @@ export const WorkShell: React.FC<WorkShellProps> = ({ renderTeamPage }) => {
   );
 
   const surface: WorkSurface = useWorkSurface(open);
-  useWorkPageHistory(surface.teams.focus, surface.teams.setFocus, app.currentUser.id);
+  // The model ignores a key it does not know, which would leave the focus of the entry the user came from.
+  const restoreFocus = (key: ContextKey | null) => {
+    const { enabled, contexts, setFocus } = surface.teams;
+    setFocus(!enabled || contexts.some((context) => context.key === key && !context.archived) ? key : null);
+  };
+  useWorkPageHistory(surface.teams.focus, restoreFocus, app.currentUser.id);
   const productContexts = useMemo(
     () => surface.teams.contexts.filter((context) => context.key.startsWith('product:')),
     [surface.teams.contexts],
