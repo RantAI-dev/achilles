@@ -104,7 +104,7 @@ impl ResourceRef {
         {
             return Err(invalid(&format!("{prefix}/partType")));
         }
-        if source_module == "chat"
+        if matches!(source_module.as_str(), "chat" | "meetings")
             && let Some(ref raw_part_id) = part_id
             && let Ok(parsed) = Uuid::parse_str(raw_part_id)
         {
@@ -181,19 +181,41 @@ mod tests {
     fn resource_ref_canonicalizes_uuid_case() {
         let id = Uuid::now_v7();
         let part = Uuid::now_v7();
-        let input = ResourceRef {
-            source_module: "chat".into(),
-            resource_type: "channel".into(),
-            resource_id: id.to_string().to_uppercase(),
-            part_type: Some("message".into()),
-            part_id: Some(part.to_string().to_uppercase()),
-            revision_id: None,
-        };
-        let normalized = input.validate("/source").unwrap();
-        assert_eq!(normalized.resource_id, id.to_string());
-        assert_eq!(
-            normalized.part_id.as_deref(),
-            Some(part.to_string().as_str())
-        );
+        for (module, resource_type, part_type) in [
+            ("chat", "channel", "message"),
+            ("meetings", "meeting", "action_item"),
+        ] {
+            let input = ResourceRef {
+                source_module: module.into(),
+                resource_type: resource_type.into(),
+                resource_id: id.to_string().to_uppercase(),
+                part_type: Some(part_type.into()),
+                part_id: Some(part.to_string().to_uppercase()),
+                revision_id: None,
+            };
+            let normalized = input.validate("/source").unwrap();
+            assert_eq!(normalized.resource_id, id.to_string());
+            assert_eq!(
+                normalized.part_id.as_deref(),
+                Some(part.to_string().as_str())
+            );
+        }
+
+        // Mail and base keep their partId text unchanged.
+        let raw_part = part.to_string().to_uppercase();
+        for (module, resource_type, part_type) in
+            [("mail", "thread", "message"), ("base", "table", "record")]
+        {
+            let input = ResourceRef {
+                source_module: module.into(),
+                resource_type: resource_type.into(),
+                resource_id: "ext-1".into(),
+                part_type: Some(part_type.into()),
+                part_id: Some(raw_part.clone()),
+                revision_id: None,
+            };
+            let normalized = input.validate("/source").unwrap();
+            assert_eq!(normalized.part_id.as_deref(), Some(raw_part.as_str()));
+        }
     }
 }
