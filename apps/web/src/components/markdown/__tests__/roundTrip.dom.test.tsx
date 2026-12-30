@@ -460,4 +460,11 @@ describe('Markdown parse/serialize round-trip', () => {
     expect(li2).toBe(`${linkedImg} caption!`);
     expect(li2).not.toContain('&nbsp;');
   });
+
+  test('a line break at the end of a paragraph leaves no backslash in the text', () => {
+    expect(serializeDocToMarkdown(d(p(txt('First line'), br())))).toBe('First line');
+    expect(
+      serializeDocToMarkdown(d(p(txt('Bold', [bold()]), hardBreak.create(null, null, [bold()]), br()), p(txt('Next')))),
+    ).toBe('**Bold**\n\nNext');
+  });
 });
