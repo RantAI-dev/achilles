@@ -1,3 +1,5 @@
+SET LOCAL lock_timeout = '5s';
+
 ALTER TABLE tasks
     ADD COLUMN is_archived boolean NOT NULL DEFAULT false,
     ADD COLUMN labels text[] NOT NULL DEFAULT '{}',

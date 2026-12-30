@@ -1,4 +1,6 @@
 -- Team membership stays in People. Participation links never grant visibility.
+SET LOCAL lock_timeout = '5s';
+
 CREATE TABLE task_projects (
     id uuid PRIMARY KEY,
     org_id uuid NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,

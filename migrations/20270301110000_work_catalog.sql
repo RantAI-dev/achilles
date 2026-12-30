@@ -1,6 +1,8 @@
 -- Work v7 product catalog, discovery, immutable release snapshots, and outcomes.
 -- Every table is org-scoped with composite FKs and forced RLS via achilles.work_org.
 
+SET LOCAL lock_timeout = '5s';
+
 CREATE TABLE product_areas (
     id uuid PRIMARY KEY,
     org_id uuid NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,

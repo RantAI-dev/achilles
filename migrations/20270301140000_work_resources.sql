@@ -2,6 +2,8 @@
 -- No copied source text is stored here; source modules resolve titles and ACLs on read.
 -- Every table is org-scoped with composite foreign keys and forced transaction-local RLS.
 
+SET LOCAL lock_timeout = '5s';
+
 CREATE TABLE work_resource_links (
     id uuid PRIMARY KEY,
     org_id uuid NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
