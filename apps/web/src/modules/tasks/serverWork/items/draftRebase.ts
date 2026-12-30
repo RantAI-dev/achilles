@@ -7,16 +7,16 @@ export function rebaseDraft<T extends object>(
 ) {
   const next = { ...after };
   let edited = false;
-  /** Someone else changed a field that is also edited here. */
-  let clash = false;
+  /** Fields someone else changed that are also edited here. */
+  const clashed: (keyof T)[] = [];
   for (const key of Object.keys(after) as (keyof T)[]) {
     if (same(draft[key], before[key])) continue;
     next[key] = draft[key];
     if (same(draft[key], after[key])) continue;
     edited = true;
-    if (!same(before[key], after[key])) clash = true;
+    if (!same(before[key], after[key])) clashed.push(key);
   }
-  return { draft: next, edited, clash };
+  return { draft: next, edited, clashed };
 }
 
 /** The same for a chosen set: what was added or removed here is applied to the newer set. */

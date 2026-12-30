@@ -130,11 +130,24 @@ export const WorkFieldsForm: React.FC<WorkFieldsFormProps> = ({
   const versionRef = useRef(detail.version);
   // While set, a save names the older version, so the server refuses to overwrite the other change.
   const heldRef = useRef<number | null>(null);
+  const clashRef = useRef(new Set<keyof Draft>());
+  // The hold lasts only while a field both sides changed still differs from the server.
+  const settle = (shown: Draft, latest: Draft) => {
+    for (const key of clashRef.current) {
+      if (sameValue(shown[key], latest[key])) clashRef.current.delete(key);
+    }
+    if (clashRef.current.size === 0) heldRef.current = null;
+  };
+  const release = () => {
+    clashRef.current.clear();
+    heldRef.current = null;
+  };
   const follow = (latest: Draft, version: number) => {
     const next = rebaseDraft(draftRef.current, baselineRef.current, latest, sameValue);
     setDraft(next.draft);
-    if (next.clash) heldRef.current ??= versionRef.current;
-    else if (!next.edited) heldRef.current = null;
+    if (next.clashed.length) heldRef.current ??= versionRef.current;
+    for (const key of next.clashed) clashRef.current.add(key);
+    settle(next.draft, latest);
     baselineRef.current = latest;
     versionRef.current = version;
   };
@@ -142,7 +155,7 @@ export const WorkFieldsForm: React.FC<WorkFieldsFormProps> = ({
   useEffect(() => {
     if (detail.id === itemRef.current) return follow(baseline, detail.version);
     itemRef.current = detail.id;
-    heldRef.current = null;
+    release();
     baselineRef.current = baseline;
     versionRef.current = detail.version;
     setDraft(baseline);
@@ -163,8 +176,25 @@ export const WorkFieldsForm: React.FC<WorkFieldsFormProps> = ({
 
   const update = <K extends keyof Draft>(field: K, value: Draft[K]) => {
     setDraft((previous) => ({ ...previous, [field]: value }));
+    if (clashRef.current.has(field)) settle({ ...draftRef.current, [field]: value }, baselineRef.current);
     setError('');
     setNotice('');
+  };
+
+  /** Only what was sent becomes clean; what was typed since stays, and stays unsaved. */
+  const accept = (sent: Draft, updated: WorkItemDetail) => {
+    const answer = draftFrom(updated);
+    // A newer copy may have arrived meanwhile; the answer must not go over it.
+    if (updated.version > versionRef.current) {
+      baselineRef.current = answer;
+      versionRef.current = updated.version;
+    }
+    const latest = baselineRef.current;
+    const next = rebaseDraft(draftRef.current, sent, latest, sameValue).draft;
+    release();
+    for (const key of rebaseDraft(next, answer, latest, sameValue).clashed) clashRef.current.add(key);
+    if (clashRef.current.size) heldRef.current = updated.version;
+    setDraft(next);
   };
 
   const submit = async (event: React.FormEvent) => {
@@ -202,17 +232,15 @@ export const WorkFieldsForm: React.FC<WorkFieldsFormProps> = ({
     }
     setError('');
     setNotice('');
+    const sent = draft;
     try {
       const updated = await patchMutation.mutateAsync({
         expectedVersion: heldRef.current ?? detail.version,
         changes: nextChanges,
       });
+      accept(sent, updated);
       api.putDetail(updated);
       await api.invalidate();
-      setDraft(draftFrom(updated));
-      baselineRef.current = draftFrom(updated);
-      versionRef.current = updated.version;
-      heldRef.current = null;
       setNotice('Changes saved.');
     } catch (caught) {
       if (isWorkConflict(caught)) {
@@ -220,7 +248,7 @@ export const WorkFieldsForm: React.FC<WorkFieldsFormProps> = ({
         const latest = api.queryClient.getQueryData<WorkItemDetail>(workKeys.detail(api.scope, detail.id));
         if (latest) follow(draftFrom(latest), latest.version);
         // The reader is asked to review the latest values, so the next save is theirs to make.
-        heldRef.current = null;
+        release();
         setError(
           `${formatMutationError(caught)} Latest values were loaded; review your changes and save again.`,
         );
