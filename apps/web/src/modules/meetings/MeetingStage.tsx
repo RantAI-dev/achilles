@@ -57,7 +57,7 @@ function CoViewButton({ asset, onOpen, className }: { asset: { id: string; title
   );
 }
 
-/** The meeting doc during the call: a small pill over the stage, so it never covers a tile. */
+/** The meeting doc during the call: a small pill in the row above the tiles. */
 function CoViewPill({ asset, onOpen }: { asset: { id: string; title: string }; onOpen: (id: string) => void }) {
   return (
     <button
@@ -97,7 +97,7 @@ export const MeetingStage: React.FC<MeetingStageProps> = ({
   if (phase === 'connected' && snapshot) {
     const local = snapshot.participants.find((p) => p.isLocal);
     return (
-      <div className="relative h-full min-h-0">
+      <div className="relative flex h-full min-h-0 flex-col">
         {snapshot.mutedByHost && (
           <div
             role="status"
@@ -106,26 +106,33 @@ export const MeetingStage: React.FC<MeetingStageProps> = ({
             The host muted your microphone
           </div>
         )}
-        <StageView
-          snapshot={snapshot}
-          session={session}
-          userOf={getUserById}
-          view={view}
-          onViewChange={onViewChange}
-          hostUserId={meeting.hostId}
-        />
-        {/* Top left, where no tile puts a badge: REC, your share, and the meeting doc. */}
+        {/* REC, your share and the meeting doc get a row of their own above the tiles: over the
+            stage they covered the badges tiles keep in their corners (connection, hand raised). */}
         {(effectiveRecording?.isActive || local?.screenSharing || coViewAsset) && (
-          <div className="absolute left-3 top-3 z-20 flex flex-wrap items-center gap-2">
+          <div data-stage-status className="flex shrink-0 items-center gap-2 overflow-hidden bg-zinc-950 px-3 pt-3">
             {effectiveRecording?.isActive && <RecordingIndicator recording={effectiveRecording} />}
             {local?.screenSharing && (
-              <span className="rounded-md bg-rose-600 px-2.5 py-1 text-xs font-medium text-white">
+              <span className="shrink-0 rounded-md bg-rose-600 px-2.5 py-1 text-xs font-medium text-white">
                 Sharing screen
               </span>
             )}
-            {coViewAsset && <CoViewPill asset={coViewAsset} onOpen={onOpenAsset} />}
+            {coViewAsset && (
+              <div data-meeting-doc className="min-w-0">
+                <CoViewPill asset={coViewAsset} onOpen={onOpenAsset} />
+              </div>
+            )}
           </div>
         )}
+        <div className="min-h-0 flex-1">
+          <StageView
+            snapshot={snapshot}
+            session={session}
+            userOf={getUserById}
+            view={view}
+            onViewChange={onViewChange}
+            hostUserId={meeting.hostId}
+          />
+        </div>
       </div>
     );
   }
