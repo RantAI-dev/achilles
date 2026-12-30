@@ -277,4 +277,30 @@ describe('Work inspector', () => {
     expect(secondLabels.value).toBe('existing');
     expect(app().tasks.find((task) => task.id === secondId)?.labels).toEqual(['existing']);
   }, 20000);
+
+  it('shows a neutral label when a guest views an item whose owning team is not listed', async () => {
+    const { app, control } = mountInspector();
+    await ready(app);
+    const guest = app().users.find((user) => user.orgRole === 'guest')!;
+    const hiddenTeam = app().teams.find(
+      (team) => !team.memberIds.includes(guest.id) && team.leadId !== guest.id,
+    )!;
+    let id = '';
+    act(() => {
+      id = app().addTask({
+        title: 'Guest team task',
+        projectId: undefined,
+        teamId: hiddenTeam.id,
+        assigneeId: guest.id,
+      });
+    });
+    await waitFor(() => expect(app().tasks.some((task) => task.id === id)).toBe(true));
+    act(() => app().switchCurrentUser(guest.id));
+    await waitFor(() => expect(app().currentUser.id).toBe(guest.id));
+    act(() => control.select?.(id));
+    const select = (await screen.findByLabelText('Owning team')) as HTMLSelectElement;
+    const selectedOption = select.selectedOptions[0];
+    expect(selectedOption?.value).toBe(hiddenTeam.id);
+    expect(selectedOption?.textContent).toBe('Team not available');
+  }, 20000);
 });

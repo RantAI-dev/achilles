@@ -1,6 +1,8 @@
 -- Work v7 product catalog, discovery, immutable release snapshots, and outcomes.
 -- Every table is org-scoped with composite FKs and forced RLS via achilles.work_org.
 
+SET LOCAL lock_timeout = '5s';
+
 CREATE TABLE product_areas (
     id uuid PRIMARY KEY,
     org_id uuid NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
@@ -53,7 +55,7 @@ CREATE INDEX idx_features_parent ON features(org_id, parent_id, id);
 -- Shared link table: item agent owns writes, catalog reads for attribution, retirement and releases.
 CREATE TABLE work_features (
     id uuid PRIMARY KEY,
-    org_id uuid NOT NULL,
+    org_id uuid NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
     item_id uuid NOT NULL,
     feature_id uuid NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now(),
@@ -66,7 +68,7 @@ CREATE INDEX idx_work_features_feature ON work_features(org_id, feature_id, item
 
 CREATE TABLE feature_dependencies (
     id uuid PRIMARY KEY,
-    org_id uuid NOT NULL,
+    org_id uuid NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
     source_feature_id uuid NOT NULL,
     target_feature_id uuid NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now(),
@@ -80,7 +82,7 @@ CREATE INDEX idx_feature_dependencies_target ON feature_dependencies(org_id, tar
 
 CREATE TABLE feature_documents (
     id uuid PRIMARY KEY,
-    org_id uuid NOT NULL,
+    org_id uuid NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
     feature_id uuid NOT NULL,
     source_id uuid NOT NULL,
     revision text NOT NULL DEFAULT '' CHECK (char_length(revision) <= 120),
@@ -90,13 +92,15 @@ CREATE TABLE feature_documents (
     updated_at timestamptz NOT NULL DEFAULT now(),
     UNIQUE (org_id, feature_id, source_id, revision),
     FOREIGN KEY (org_id, feature_id) REFERENCES features(org_id, id) ON DELETE CASCADE,
+    FOREIGN KEY (org_id, source_id) REFERENCES workspace_assets(org_id, id) ON DELETE CASCADE,
     FOREIGN KEY (org_id, created_by) REFERENCES org_members(org_id, user_id)
 );
 CREATE INDEX idx_feature_documents_feature ON feature_documents(org_id, feature_id, id);
+CREATE INDEX idx_feature_documents_source ON feature_documents(org_id, source_id, feature_id);
 
 CREATE TABLE feature_decisions (
     id uuid PRIMARY KEY,
-    org_id uuid NOT NULL,
+    org_id uuid NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
     feature_id uuid NOT NULL,
     title text NOT NULL CHECK (char_length(btrim(title)) BETWEEN 1 AND 200),
     reason text NOT NULL CHECK (char_length(btrim(reason)) BETWEEN 1 AND 4000),
@@ -140,7 +144,7 @@ CREATE INDEX idx_product_releases_product_status ON product_releases(org_id, pro
 
 CREATE TABLE release_items (
     id uuid PRIMARY KEY,
-    org_id uuid NOT NULL,
+    org_id uuid NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
     release_id uuid NOT NULL,
     item_id uuid NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now(),
@@ -153,7 +157,7 @@ CREATE INDEX idx_release_items_item ON release_items(org_id, item_id, release_id
 
 CREATE TABLE release_reviews (
     id uuid PRIMARY KEY,
-    org_id uuid NOT NULL,
+    org_id uuid NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
     release_id uuid NOT NULL,
     actor_id uuid NOT NULL,
     release_version bigint NOT NULL CHECK (release_version > 0),
@@ -198,7 +202,7 @@ CREATE INDEX idx_opportunities_product ON opportunities(org_id, product_id, stag
 
 CREATE TABLE opportunity_features (
     id uuid PRIMARY KEY,
-    org_id uuid NOT NULL,
+    org_id uuid NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
     product_id uuid NOT NULL,
     opportunity_id uuid NOT NULL,
     feature_id uuid NOT NULL,
@@ -212,7 +216,7 @@ CREATE INDEX idx_opportunity_features_feature ON opportunity_features(org_id, fe
 
 CREATE TABLE opportunity_projects (
     id uuid PRIMARY KEY,
-    org_id uuid NOT NULL,
+    org_id uuid NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
     opportunity_id uuid NOT NULL,
     project_id uuid NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now(),
@@ -225,7 +229,7 @@ CREATE INDEX idx_opportunity_projects_project ON opportunity_projects(org_id, pr
 
 CREATE TABLE opportunity_required_items (
     id uuid PRIMARY KEY,
-    org_id uuid NOT NULL,
+    org_id uuid NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
     opportunity_id uuid NOT NULL,
     item_id uuid NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now(),
@@ -238,7 +242,7 @@ CREATE INDEX idx_opportunity_required_items_item ON opportunity_required_items(o
 
 CREATE TABLE opportunity_evidence (
     id uuid PRIMARY KEY,
-    org_id uuid NOT NULL,
+    org_id uuid NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
     product_id uuid NOT NULL,
     opportunity_id uuid NOT NULL,
     source_kind text NOT NULL CHECK (source_kind IN ('manual', 'chat', 'mail', 'meeting', 'doc', 'wiki', 'base', 'support')),
@@ -265,7 +269,7 @@ CREATE INDEX idx_opportunity_evidence_opp ON opportunity_evidence(org_id, opport
 -- Immutable release snapshots: frozen values survive renames, unlinks, and archiving.
 CREATE TABLE release_snapshots (
     id uuid PRIMARY KEY,
-    org_id uuid NOT NULL,
+    org_id uuid NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
     release_id uuid NOT NULL,
     product_id uuid NOT NULL,
     product_name text NOT NULL,
@@ -287,7 +291,7 @@ CREATE TABLE release_snapshots (
 
 CREATE TABLE release_snapshot_items (
     id uuid PRIMARY KEY,
-    org_id uuid NOT NULL,
+    org_id uuid NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
     release_id uuid NOT NULL,
     item_id uuid NOT NULL,
     item_key text NOT NULL,
@@ -304,7 +308,7 @@ CREATE INDEX idx_release_snapshot_items_item ON release_snapshot_items(org_id, i
 
 CREATE TABLE release_snapshot_features (
     id uuid PRIMARY KEY,
-    org_id uuid NOT NULL,
+    org_id uuid NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
     release_id uuid NOT NULL,
     feature_id uuid NOT NULL,
     feature_name text NOT NULL,
@@ -318,7 +322,7 @@ CREATE INDEX idx_release_snapshot_features_feature ON release_snapshot_features(
 
 CREATE TABLE release_snapshot_decisions (
     id uuid PRIMARY KEY,
-    org_id uuid NOT NULL,
+    org_id uuid NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
     release_id uuid NOT NULL,
     decision_id uuid NOT NULL,
     feature_id uuid NOT NULL,
@@ -333,7 +337,7 @@ CREATE TABLE release_snapshot_decisions (
 
 CREATE TABLE release_snapshot_opportunities (
     id uuid PRIMARY KEY,
-    org_id uuid NOT NULL,
+    org_id uuid NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
     release_id uuid NOT NULL,
     opportunity_id uuid NOT NULL,
     problem text NOT NULL,
@@ -366,7 +370,7 @@ CREATE TABLE goals (
 
 CREATE TABLE key_results (
     id uuid PRIMARY KEY,
-    org_id uuid NOT NULL,
+    org_id uuid NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
     goal_id uuid NOT NULL,
     title text NOT NULL CHECK (char_length(btrim(title)) BETWEEN 1 AND 200),
     owner_id uuid NOT NULL,
@@ -381,7 +385,7 @@ CREATE INDEX idx_key_results_goal ON key_results(org_id, goal_id, id);
 
 CREATE TABLE goal_products (
     id uuid PRIMARY KEY,
-    org_id uuid NOT NULL,
+    org_id uuid NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
     goal_id uuid NOT NULL,
     product_id uuid NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now(),
@@ -393,7 +397,7 @@ CREATE TABLE goal_products (
 
 CREATE TABLE goal_projects (
     id uuid PRIMARY KEY,
-    org_id uuid NOT NULL,
+    org_id uuid NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
     goal_id uuid NOT NULL,
     project_id uuid NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now(),
@@ -419,7 +423,7 @@ CREATE TABLE initiatives (
 
 CREATE TABLE initiative_goals (
     id uuid PRIMARY KEY,
-    org_id uuid NOT NULL,
+    org_id uuid NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
     initiative_id uuid NOT NULL,
     goal_id uuid NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now(),
@@ -431,7 +435,7 @@ CREATE TABLE initiative_goals (
 
 CREATE TABLE initiative_products (
     id uuid PRIMARY KEY,
-    org_id uuid NOT NULL,
+    org_id uuid NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
     initiative_id uuid NOT NULL,
     product_id uuid NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now(),
@@ -443,7 +447,7 @@ CREATE TABLE initiative_products (
 
 CREATE TABLE initiative_projects (
     id uuid PRIMARY KEY,
-    org_id uuid NOT NULL,
+    org_id uuid NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
     initiative_id uuid NOT NULL,
     project_id uuid NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now(),
@@ -492,7 +496,7 @@ CREATE INDEX idx_metrics_kr ON metrics(org_id, key_result_id, id) WHERE key_resu
 
 CREATE TABLE metric_observations (
     id uuid PRIMARY KEY,
-    org_id uuid NOT NULL,
+    org_id uuid NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
     metric_id uuid NOT NULL,
     value double precision NOT NULL,
     observed_on date NOT NULL,
@@ -515,7 +519,7 @@ CREATE INDEX idx_metric_observations_latest ON metric_observations(org_id, metri
 
 CREATE TABLE observation_followups (
     id uuid PRIMARY KEY,
-    org_id uuid NOT NULL,
+    org_id uuid NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
     observation_id uuid NOT NULL,
     target_kind text NOT NULL CHECK (target_kind IN ('opportunity', 'work_item')),
     destination_key text NOT NULL CHECK (char_length(btrim(destination_key)) BETWEEN 1 AND 128),

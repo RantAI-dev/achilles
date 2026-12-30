@@ -2,6 +2,8 @@
 -- projection linked to canonical request steps and revisions.
 -- Every table is org-scoped with composite foreign keys and forced transaction-local RLS.
 
+SET LOCAL lock_timeout = '5s';
+
 DO $$
 DECLARE constraint_name text;
 BEGIN

@@ -1,5 +1,7 @@
+SET LOCAL lock_timeout = '5s';
+
 CREATE TABLE work_calendar_sources (
-    org_id uuid NOT NULL,
+    org_id uuid NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
     user_id uuid NOT NULL,
     kind text NOT NULL CHECK (kind IN ('item', 'project', 'product')),
     source_id uuid NOT NULL,

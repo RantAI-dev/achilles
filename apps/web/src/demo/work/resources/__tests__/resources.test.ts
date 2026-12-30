@@ -452,8 +452,8 @@ describe('work connected resources demo', () => {
         draft: { ...draft, projectId: privateProjectId },
       },
     );
-    expect(denied.status).toBe(403);
-    expect((denied.body as { error: { code: string } }).error.code).toBe('permission_denied');
+    expect(denied.status).toBe(404);
+    expect((denied.body as { error: { code: string } }).error.code).toBe('not_found');
     const links = await ownerApi('GET', `/v1/work-items/${targetId}/resource-links`);
     const origins = (links.body as { data: Array<{ relation: string; source: { partId: string } }> }).data;
     expect(origins.filter((row) => row.relation === 'origin')).toHaveLength(1);

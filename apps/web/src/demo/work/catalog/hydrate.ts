@@ -1,3 +1,4 @@
+import { resolveAssetByCaller } from '../resources/source';
 import type { WorkState } from '../state';
 import {
   itemContributesToProduct,
@@ -60,9 +61,17 @@ export function hydrateFeature(wc: WorkCtx, feature: Schema['FeatureDetail']): S
   for (const item of state.items.values()) {
     if (item.featureIds.includes(feature.id) && acl.item(item.id)) linkedWorkItemIds.push(item.id);
   }
-  const documents = feature.documents
-    .map((doc) => ({ ...doc }))
-    .sort((a, b) => compareIds(a.id, b.id));
+  const docTitleCache = new Map<string, string | null>();
+  const documents: Schema['FeatureDocument'][] = [];
+  for (const doc of feature.documents) {
+    let title = docTitleCache.get(doc.sourceId);
+    if (title === undefined) {
+      title = resolveAssetByCaller(wc.store, wc.caller, doc.sourceId)?.title ?? null;
+      docTitleCache.set(doc.sourceId, title);
+    }
+    if (title !== null) documents.push({ ...doc, title });
+  }
+  documents.sort((a, b) => compareIds(a.id, b.id));
   const decisions = feature.decisions
     .map((decision) => ({
       ...decision,

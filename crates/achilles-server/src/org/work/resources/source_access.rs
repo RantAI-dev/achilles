@@ -129,6 +129,34 @@ impl<'a> SourceResolver<'a> {
         };
         let id = Uuid::parse_str(&source.resource_id).ok()?;
         let detail = service.get_meeting(&caller, id).await.ok()?;
+        // Uses the same participant rule as session reads.
+        let allowed: bool = sqlx::query_scalar(
+            "SELECT EXISTS (
+                 SELECT 1
+                 FROM org_members om
+                 JOIN users u ON u.id = om.user_id
+                 WHERE om.org_id = $1
+                   AND om.user_id = $2
+                   AND om.deactivated_at IS NULL
+                   AND u.status = 'active'
+             ) AND NOT EXISTS (
+                 SELECT 1
+                 FROM meeting_participants mp
+                 WHERE mp.meeting_id = $3
+                   AND mp.participant_org_id = $1
+                   AND mp.user_id = $2
+                   AND mp.admission_state = 'rejected'
+             )",
+        )
+        .bind(self.caller.org_id)
+        .bind(self.caller.user_id)
+        .bind(id)
+        .fetch_one(self.state.pool())
+        .await
+        .ok()?;
+        if !allowed {
+            return None;
+        }
         Some(ResolvedSource {
             title: detail.meeting.title,
         })

@@ -1,6 +1,8 @@
 -- Work v7 delivery: Requests/decisions/fulfillment, project controls, handovers, and sprints.
 -- Every table is org-scoped with composite foreign keys and forced transaction-local RLS.
 
+SET LOCAL lock_timeout = '5s';
+
 CREATE TABLE work_requests (
     id uuid PRIMARY KEY,
     org_id uuid NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
@@ -48,7 +50,7 @@ CREATE INDEX idx_work_requests_service ON work_requests(org_id, service_id, deci
 
 CREATE TABLE work_request_steps (
     id uuid PRIMARY KEY,
-    org_id uuid NOT NULL,
+    org_id uuid NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
     request_id uuid NOT NULL,
     revision integer NOT NULL CHECK (revision > 0),
     name text NOT NULL CHECK (char_length(btrim(name)) BETWEEN 1 AND 120),
@@ -71,7 +73,7 @@ CREATE INDEX idx_work_request_steps_approver ON work_request_steps(org_id, appro
 
 CREATE TABLE work_request_fulfillments (
     id uuid PRIMARY KEY,
-    org_id uuid NOT NULL,
+    org_id uuid NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
     request_id uuid NOT NULL,
     fulfillment_step_id uuid NOT NULL,
     status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'in_progress', 'resolved', 'cancelled')),
@@ -93,7 +95,7 @@ CREATE TABLE work_request_fulfillments (
 
 CREATE TABLE project_milestones (
     id uuid PRIMARY KEY,
-    org_id uuid NOT NULL,
+    org_id uuid NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
     project_id uuid NOT NULL,
     title text NOT NULL CHECK (char_length(btrim(title)) BETWEEN 1 AND 160),
     owner_id uuid NOT NULL,
@@ -114,7 +116,7 @@ CREATE INDEX idx_project_milestones_project ON project_milestones(org_id, projec
 
 CREATE TABLE project_target_changes (
     id uuid PRIMARY KEY,
-    org_id uuid NOT NULL,
+    org_id uuid NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
     project_id uuid NOT NULL,
     actor_id uuid NOT NULL,
     baseline_target_on date NOT NULL,
@@ -133,7 +135,7 @@ CREATE INDEX idx_project_target_changes_project ON project_target_changes(org_id
 
 CREATE TABLE project_budgets (
     id uuid PRIMARY KEY,
-    org_id uuid NOT NULL,
+    org_id uuid NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
     project_id uuid NOT NULL,
     currency text NOT NULL CHECK (currency ~ '^[A-Z]{3}$'),
     budget_minor bigint NOT NULL CHECK (budget_minor >= 0),
@@ -149,7 +151,7 @@ CREATE TABLE project_budgets (
 
 CREATE TABLE project_budget_entries (
     id uuid PRIMARY KEY,
-    org_id uuid NOT NULL,
+    org_id uuid NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
     project_id uuid NOT NULL,
     kind text NOT NULL CHECK (kind IN ('set', 'payment')),
     currency text NOT NULL CHECK (currency ~ '^[A-Z]{3}$'),
@@ -167,7 +169,7 @@ CREATE INDEX idx_project_budget_entries_project ON project_budget_entries(org_id
 
 CREATE TABLE project_budget_access (
     id uuid PRIMARY KEY,
-    org_id uuid NOT NULL,
+    org_id uuid NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
     project_id uuid NOT NULL,
     user_id uuid NOT NULL,
     can_manage boolean NOT NULL DEFAULT false,
@@ -180,7 +182,7 @@ CREATE TABLE project_budget_access (
 
 CREATE TABLE project_risks (
     id uuid PRIMARY KEY,
-    org_id uuid NOT NULL,
+    org_id uuid NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
     project_id uuid NOT NULL,
     title text NOT NULL CHECK (char_length(btrim(title)) BETWEEN 1 AND 160),
     owner_id uuid NOT NULL,
@@ -203,7 +205,7 @@ CREATE INDEX idx_project_risks_project ON project_risks(org_id, project_id, stat
 
 CREATE TABLE project_handovers (
     id uuid PRIMARY KEY,
-    org_id uuid NOT NULL,
+    org_id uuid NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
     project_id uuid NOT NULL,
     submitted_by uuid NOT NULL,
     recipient_id uuid NOT NULL,
@@ -230,7 +232,7 @@ CREATE INDEX idx_project_handovers_project ON project_handovers(org_id, project_
 
 CREATE TABLE project_lifecycle_states (
     id uuid PRIMARY KEY,
-    org_id uuid NOT NULL,
+    org_id uuid NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
     project_id uuid NOT NULL,
     archived_from_state text CHECK (archived_from_state IS NULL OR archived_from_state IN ('active', 'closed')),
     last_reason text,
@@ -244,7 +246,7 @@ CREATE TABLE project_lifecycle_states (
 
 CREATE TABLE work_sprints (
     id uuid PRIMARY KEY,
-    org_id uuid NOT NULL,
+    org_id uuid NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
     project_id uuid NOT NULL,
     name text NOT NULL CHECK (char_length(btrim(name)) BETWEEN 1 AND 120),
     goal text NOT NULL DEFAULT '',
@@ -266,7 +268,7 @@ CREATE INDEX idx_work_sprints_project ON work_sprints(org_id, project_id, id);
 
 CREATE TABLE work_sprint_items (
     id uuid PRIMARY KEY,
-    org_id uuid NOT NULL,
+    org_id uuid NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
     project_id uuid NOT NULL,
     sprint_id uuid NOT NULL,
     item_id uuid NOT NULL,
@@ -282,7 +284,7 @@ CREATE INDEX idx_work_sprint_items_sprint ON work_sprint_items(org_id, sprint_id
 
 CREATE TABLE work_sprint_snapshots (
     id uuid PRIMARY KEY,
-    org_id uuid NOT NULL,
+    org_id uuid NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
     sprint_id uuid NOT NULL,
     phase text NOT NULL CHECK (phase IN ('start', 'finish')),
     item_id uuid NOT NULL,

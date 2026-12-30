@@ -1,3 +1,5 @@
+SET LOCAL lock_timeout = '5s';
+
 ALTER TABLE tasks
     ADD COLUMN is_archived boolean NOT NULL DEFAULT false,
     ADD COLUMN labels text[] NOT NULL DEFAULT '{}',
@@ -9,7 +11,7 @@ CREATE INDEX idx_work_products_product ON work_products (org_id, product_id, ite
 
 CREATE TABLE checklist_entries (
     id uuid PRIMARY KEY,
-    org_id uuid NOT NULL,
+    org_id uuid NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
     item_id uuid NOT NULL,
     position integer NOT NULL CHECK (position >= 0),
     text text NOT NULL CHECK (char_length(btrim(text)) BETWEEN 1 AND 160),
@@ -26,7 +28,7 @@ CREATE INDEX idx_checklist_entries_item ON checklist_entries (org_id, item_id, p
 
 CREATE TABLE work_watchers (
     id uuid PRIMARY KEY,
-    org_id uuid NOT NULL,
+    org_id uuid NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
     item_id uuid NOT NULL,
     user_id uuid NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now(),
@@ -39,7 +41,7 @@ CREATE INDEX idx_work_watchers_user ON work_watchers (org_id, user_id, item_id);
 
 CREATE TABLE work_comments (
     id uuid PRIMARY KEY,
-    org_id uuid NOT NULL,
+    org_id uuid NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
     item_id uuid NOT NULL,
     actor_id uuid NOT NULL,
     reply_to_id uuid,
@@ -56,7 +58,7 @@ CREATE INDEX idx_work_comments_item ON work_comments (org_id, item_id, id);
 
 CREATE TABLE work_history (
     id uuid PRIMARY KEY,
-    org_id uuid NOT NULL,
+    org_id uuid NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
     item_id uuid NOT NULL,
     actor_id uuid NOT NULL,
     event text NOT NULL CHECK (char_length(btrim(event)) BETWEEN 1 AND 80),
@@ -75,7 +77,7 @@ CREATE INDEX idx_work_history_item ON work_history (org_id, item_id, id);
 
 CREATE TABLE saved_work_views (
     id uuid PRIMARY KEY,
-    org_id uuid NOT NULL,
+    org_id uuid NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
     owner_id uuid NOT NULL,
     name text NOT NULL CHECK (char_length(btrim(name)) BETWEEN 1 AND 120),
     filters jsonb NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(filters) = 'object'),
