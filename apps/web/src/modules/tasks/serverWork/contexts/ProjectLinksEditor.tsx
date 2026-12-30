@@ -84,8 +84,8 @@ export const ProjectLinksEditor: React.FC<{
         try {
           const latest = await client.getProject(project.id);
           onProjectUpdated(latest);
-          retakeVersion();
           await queryClient.invalidateQueries({ queryKey: ['work'] });
+          await retakeVersion();
           return 'This project changed. The latest links are loaded; review them and try again.';
         } catch (refreshErr) {
           await queryClient.invalidateQueries({ queryKey: ['work'] });

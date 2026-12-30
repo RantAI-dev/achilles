@@ -68,9 +68,7 @@ export function ControlsTarget({
     (vars: { body: NewTargetChange; key: string }) =>
       client.recordTargetChange(project.id, vars.body, vars.key),
     {
-      onConflict() {
-        retakeVersion();
-      },
+      onConflict: retakeVersion,
       onSuccess() {
         opKey.clear();
         setOpenForm(false);

@@ -95,9 +95,9 @@ export function ControlsRisks({ project }: { project: WorkProject }) {
       return client.updateRisk(project.id, vars.id, vars.body);
     },
     {
-      onConflict() {
-        retakeEdit();
-        retakeDecision();
+      onConflict(refresh) {
+        retakeEdit(refresh);
+        retakeDecision(refresh);
       },
       onSuccess(_data, vars) {
         opKey.clear();

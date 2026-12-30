@@ -188,7 +188,7 @@ export function ServerScheduleTime({ item }: ServerScheduleTimeProps) {
     } catch (caught) {
       if (isApiError(caught, 'conflict')) {
         await queryClient.invalidateQueries({ queryKey: ['work'] });
-        retakeVersion();
+        await retakeVersion();
         setError(
           `${formatMutationError(caught)} Latest work values were loaded; review and try again.`,
         );
