@@ -1,5 +1,6 @@
 import { render } from '@testing-library/react';
 import type { ReactNode } from 'react';
+import { MIGRATED_MODULES } from '../../../../../api/migratedModules';
 import { AccessProvider } from '../../../../../api/AccessProvider';
 import { RuntimeProvider } from '../../../../../api/RuntimeProvider';
 import { createAppRuntime } from '../../../../../api/runtime';
@@ -43,6 +44,21 @@ export interface RecordedCall {
   headers: Record<string, string>;
 }
 
+/** What the document picker needs beside Work: the Docs module and one empty answer for each list. */
+export const WITH_DOCS = ['tasks', 'workspace'];
+
+export function documentRoutes(docs: { id: string; title: string }[], search = ''): Record<string, RouteHandler> {
+  const list = (view: string, rows: unknown[]): [string, RouteHandler] => [
+    `GET /v1/workspace/assets?view=${view}&limit=10${search}&kind=doc&sort=-updatedAt`,
+    () => page(rows),
+  ];
+  return Object.fromEntries([
+    ['GET /v1/workspace/spaces?limit=100', () => page([])],
+    list('my_drive', docs.map((doc) => ({ ...doc, kind: 'doc', updatedAt: '2026-12-01T00:00:00.000Z' }))),
+    list('shared_with_me', []),
+  ]);
+}
+
 export function runtimeWith(routes: Record<string, RouteHandler>, options: { capabilities?: string[] } = {}) {
   const calls: RecordedCall[] = [];
   const fetch = async (input: string, init?: RequestInit) => {
@@ -56,7 +72,8 @@ export function runtimeWith(routes: Record<string, RouteHandler>, options: { cap
     const handler = routes[key];
     return handler ? handler(body, headers) : envelope(404, 'not_found');
   };
-  const runtime = createAppRuntime(API_ONLY, null, { fetch, migrated: ['tasks'] });
+  const migrated = options.capabilities?.includes('workspace') ? [...MIGRATED_MODULES, 'tasks' as const] : ['tasks' as const];
+  const runtime = createAppRuntime(API_ONLY, null, { fetch, migrated });
   runtime.setCapabilities(options.capabilities ?? ['tasks']);
   return { runtime, calls, routes };
 }
@@ -65,6 +82,8 @@ export function mountCatalog(
   product: typeof PRODUCT,
   tab: string,
   runtime: ReturnType<typeof runtimeWith>['runtime'],
+  capabilities: string[] = ['tasks'],
+  probe: ReactNode = null,
 ) {
   const destinations: ServerDestination[] = [];
   const open: ServerNavigation['open'] = (destination) => {
@@ -72,9 +91,14 @@ export function mountCatalog(
   };
   const ui: ReactNode = (
     <RuntimeProvider runtime={runtime}>
-      <AccessProvider config={API_ONLY} capabilities={['tasks']} migrated={['tasks']}>
+      <AccessProvider
+        config={API_ONLY}
+        capabilities={capabilities}
+        migrated={capabilities.includes('workspace') ? [...MIGRATED_MODULES, 'tasks'] : ['tasks']}
+      >
         <AchillesProvider dataSource={seedWorkspaceDataSource}>
           <ServerCatalog product={product} tab={tab} open={open} />
+          {probe}
         </AchillesProvider>
       </AccessProvider>
     </RuntimeProvider>
