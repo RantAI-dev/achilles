@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { AccessProvider } from '../../../api/AccessProvider';
 import { AchillesShell } from '../../../components/layout/AchillesShell';
@@ -7,6 +7,7 @@ import { TooltipProvider } from '../../../components/ui/tooltip';
 import { seedWorkspaceDataSource } from '../../../demo/seedDataSource';
 import { PHONE_QUERY } from '../../../lib/phone';
 import { AchillesProvider } from '../../../store/AchillesContext';
+import { installBrowserHistory } from '../../../test/browserHistory';
 import { tick } from '../../../auth/__tests__/fakeServer';
 
 const originalMatchMedia = window.matchMedia;
@@ -65,5 +66,48 @@ describe('the phone shell around a contact profile', () => {
     await tick(50);
     await waitFor(() => expect(tabBar() === null).toBe(false));
     expect(menuButton() === null).toBe(false);
+  }, 20000);
+
+  it.each([
+    ['Message', /^\/chat/],
+    ['Call', /^\/chat/],
+    ['Email', /^\/mail/],
+    ['Calendar', /^\/calendar/],
+  ])('keeps one entry for Contacts when a profile opens %s, so Back leads straight to the profile', async (action, address) => {
+    setPhone();
+    const browser = installBrowserHistory('/', '/contacts');
+    const modules = [...MODULES, 'calendar'];
+    const view = render(
+      <AccessProvider config={{ mode: 'demo', hybrid: false }} capabilities={modules} migrated={modules}>
+        <AchillesProvider dataSource={seedWorkspaceDataSource}>
+          <TooltipProvider>
+            <AchillesShell />
+          </TooltipProvider>
+        </AchillesProvider>
+      </AccessProvider>
+    );
+    try {
+      await userEvent.click(await screen.findByRole('button', { name: /Jordan Lee/, pressed: false }, { timeout: 4000 }));
+      const profile = await screen.findByRole('complementary', { name: 'Jordan Lee profile' });
+      await browser.settle();
+      expect(browser.depth()).toBe(2);
+      await userEvent.click(within(profile).getByRole('button', { name: new RegExp(action) }));
+      await waitFor(() => expect(browser.address()).toMatch(address));
+      await browser.settle();
+
+      expect(browser.entries().filter((entry) => entry.url === '/contacts')).toHaveLength(1);
+      for (let left = browser.depth() - 1; left > 0; left -= 1) await browser.back();
+      expect(browser.address()).toBe('/contacts');
+      await screen.findByRole('complementary', { name: 'Jordan Lee profile' });
+      await browser.settle();
+      expect(browser.depth()).toBe(2);
+      await browser.back();
+      expect(screen.queryByRole('complementary', { name: 'Jordan Lee profile' }) === null).toBe(true);
+      await browser.back();
+      expect(browser.address()).toBe('/');
+    } finally {
+      view.unmount();
+      browser.restore();
+    }
   }, 20000);
 });

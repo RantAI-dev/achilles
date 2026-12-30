@@ -20,6 +20,7 @@ import { effectiveRights } from '../modules/workspace/drive/editorAsset';
 import { getOpenedShareLink } from '../modules/workspace/shareLinkOpened';
 import { isRefused } from '../api/errors';
 import { useLiveSessionWriter } from './liveSession';
+import { pushAddress } from '../lib/usePhoneBack';
 import { resolveVisibleProjectScope } from './resolveProjectScope';
 import { resolveApprovalRoute, type WorkspaceDataSource, type WorkspaceSnapshot } from '../data/dataSource';
 import { chatNav } from '../modules/chat/state/chatNav';
@@ -513,7 +514,7 @@ export const AchillesProvider: React.FC<{
       return;
     }
     if (window.location.pathname !== targetPath) {
-      window.history.pushState(historyStateFor(targetPath), '', targetPath);
+      pushAddress(targetPath, historyStateFor(targetPath));
     }
   }, [appMode, activeModule, docsTab]);
 
