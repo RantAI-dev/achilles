@@ -586,7 +586,7 @@ describeContract('tasks', (target) => {
       'not_found',
     );
 
-    // A destination project hidden from the actor is 403 permission_denied (CN-11).
+    // A destination project hidden from the actor returns 404 not_found, matching a missing project.
     const privateProject = await json<WorkRow>(
       await ownerApi('POST', '/projects', newProject(owner.userId)),
       201,
@@ -603,7 +603,21 @@ describeContract('tasks', (target) => {
         ),
         Bun.randomUUIDv7(),
       ),
-      'permission_denied',
+      'not_found',
+    );
+    await expectErrorEnvelope(
+      await memberApi(
+        'POST',
+        '/work-captures',
+        captureBody(
+          Bun.randomUUIDv7(),
+          { ...source, partId: Bun.randomUUIDv7() },
+          member.userId,
+          Bun.randomUUIDv7(),
+        ),
+        Bun.randomUUIDv7(),
+      ),
+      'not_found',
     );
 
     const originLinks = await json<Page<ResourceLink>>(

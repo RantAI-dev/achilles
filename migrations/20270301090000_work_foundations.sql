@@ -1,4 +1,6 @@
 -- Team membership stays in People. Participation links never grant visibility.
+SET LOCAL lock_timeout = '5s';
+
 CREATE TABLE task_projects (
     id uuid PRIMARY KEY,
     org_id uuid NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
@@ -22,7 +24,7 @@ CREATE TABLE task_projects (
 
 CREATE TABLE task_project_members (
     id uuid PRIMARY KEY,
-    org_id uuid NOT NULL,
+    org_id uuid NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
     project_id uuid NOT NULL,
     user_id uuid NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now(),
@@ -51,7 +53,7 @@ CREATE UNIQUE INDEX uq_products_org_name ON products(org_id,lower(btrim(name))) 
 
 CREATE TABLE product_members (
     id uuid PRIMARY KEY,
-    org_id uuid NOT NULL,
+    org_id uuid NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
     product_id uuid NOT NULL,
     user_id uuid NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now(),
@@ -63,7 +65,7 @@ CREATE TABLE product_members (
 
 CREATE TABLE project_products (
     id uuid PRIMARY KEY,
-    org_id uuid NOT NULL,
+    org_id uuid NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
     product_id uuid NOT NULL,
     project_id uuid NOT NULL,
     mode text NOT NULL CHECK (mode IN ('all','selected')),
@@ -122,7 +124,7 @@ CREATE INDEX idx_tasks_team ON tasks(org_id,team_id,id);
 
 CREATE TABLE project_product_items (
     id uuid PRIMARY KEY,
-    org_id uuid NOT NULL,
+    org_id uuid NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
     project_id uuid NOT NULL,
     product_id uuid NOT NULL,
     item_id uuid NOT NULL,
@@ -135,7 +137,7 @@ CREATE TABLE project_product_items (
 
 CREATE TABLE work_products (
     id uuid PRIMARY KEY,
-    org_id uuid NOT NULL,
+    org_id uuid NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
     item_id uuid NOT NULL,
     product_id uuid NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now(),
@@ -147,7 +149,7 @@ CREATE TABLE work_products (
 
 CREATE TABLE work_relations (
     id uuid PRIMARY KEY,
-    org_id uuid NOT NULL,
+    org_id uuid NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
     source_id uuid NOT NULL,
     target_id uuid NOT NULL,
     kind text NOT NULL CHECK (kind IN ('requires','related','duplicate_of')),
@@ -163,7 +165,7 @@ CREATE INDEX idx_work_relations_target ON work_relations(org_id,target_id);
 
 CREATE TABLE work_command_receipts (
     id uuid PRIMARY KEY,
-    org_id uuid NOT NULL,
+    org_id uuid NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
     actor_id uuid NOT NULL,
     route text NOT NULL,
     request_key text NOT NULL CHECK (char_length(request_key) BETWEEN 1 AND 128),

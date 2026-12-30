@@ -355,4 +355,186 @@ describe('work resources demo: review fixes (items 1 and 5)', () => {
     const listed = (await ownerApi('GET', `/v1/work-contexts/product/${product.id}/documents`)).body as { data: unknown[] };
     expect(listed.data).toEqual([]);
   });
+
+  test('meeting source rejects rejected participants and inactive members', async () => {
+    const { store, org, api } = setup();
+    const { owner, member } = await org();
+    const ownerApi = api(owner);
+    const memberApi = api(member);
+
+    const created = await ownerApi('POST', '/v1/meetings', {
+      kind: 'scheduled',
+      title: 'Planning',
+      participantIds: [member.userId],
+      isLobbyEnabled: true,
+    });
+    expect(created.status).toBe(201);
+    const meetingId = (created.body as { id: string }).id;
+
+    const proj = (await ownerApi('POST', '/v1/projects', {
+      name: 'Meetings',
+      key: 'MTG',
+      description: '',
+      color: '#2563eb',
+      visibility: 'company',
+      leadId: owner.userId,
+      ownerTeamId: null,
+      memberIds: [],
+      targetOn: null,
+    })).body as { id: string };
+    const item = (await ownerApi('POST', '/v1/work-items', {
+      title: 'Ref item',
+      typeKey: 'task',
+      projectId: proj.id,
+      teamId: null,
+      parentId: null,
+      assigneeId: owner.userId,
+      priority: 'medium',
+      startOn: null,
+      dueOn: null,
+      publishOn: null,
+      productIds: [],
+      featureIds: [],
+      fieldValues: {},
+    })).body as { id: string };
+
+    const meetingSource = {
+      sourceModule: 'meetings',
+      resourceType: 'meeting',
+      resourceId: meetingId,
+      partType: null,
+      partId: null,
+      revisionId: null,
+    };
+    const linked = await ownerApi('POST', `/v1/work-items/${item.id}/resource-links`, {
+      expectedVersion: 1,
+      source: meetingSource,
+    });
+    expect(linked.status).toBe(201);
+
+    // Pending participant sees the meeting link.
+    const pendingList = (await memberApi('GET', `/v1/work-items/${item.id}/resource-links`)).body as { data: Array<{ title: string }> };
+    expect(pendingList.data).toHaveLength(1);
+    expect(pendingList.data[0]!.title).toBe('Planning');
+
+    // Rejected participant no longer sees the meeting link.
+    const meeting = store.meetings.meetings.get(meetingId)!;
+    const pRow = store.meetings.findParticipantOf(meeting, member.orgId, member.userId)!;
+    pRow.admissionState = 'rejected';
+    const rejectedList = (await memberApi('GET', `/v1/work-items/${item.id}/resource-links`)).body as { data: unknown[] };
+    expect(rejectedList.data).toEqual([]);
+
+    // Resetting the row to pending restores visibility.
+    pRow.admissionState = 'pending';
+    const resetList = (await memberApi('GET', `/v1/work-items/${item.id}/resource-links`)).body as { data: Array<{ title: string }> };
+    expect(resetList.data).toHaveLength(1);
+  });
+
+  test('captures return 404 for hidden project, scope dedupe to readable items, and canonicalize uuid case', async () => {
+    const { org, api } = setup();
+    const { owner, member, admin } = await org();
+    const ownerApi = api(owner);
+    const memberApi = api(member);
+    const adminApi = api(admin);
+
+    const createdMeeting = await ownerApi('POST', '/v1/meetings', {
+      kind: 'instant',
+      title: 'Action sync',
+      participantIds: [member.userId, admin.userId],
+    });
+    expect(createdMeeting.status).toBe(201);
+    const meetingId = (createdMeeting.body as { id: string }).id;
+
+    const privateProj = (await ownerApi('POST', '/v1/projects', {
+      name: 'Private',
+      key: 'PRV',
+      description: '',
+      color: '#2563eb',
+      visibility: 'private',
+      leadId: owner.userId,
+      ownerTeamId: null,
+      memberIds: [admin.userId],
+      targetOn: null,
+    })).body as { id: string };
+    const memberProj = (await memberApi('POST', '/v1/projects', {
+      name: 'Member Private',
+      key: 'MBR',
+      description: '',
+      color: '#2563eb',
+      visibility: 'private',
+      leadId: member.userId,
+      ownerTeamId: null,
+      memberIds: [],
+      targetOn: null,
+    })).body as { id: string };
+
+    const draft = (projectId: string, title: string) => ({
+      title,
+      typeKey: 'task',
+      projectId,
+      teamId: null,
+      parentId: null,
+      assigneeId: null,
+      priority: 'medium',
+      startOn: null,
+      dueOn: null,
+      publishOn: null,
+      description: '',
+      acceptance: '',
+      productIds: [],
+      featureIds: [],
+      labels: [],
+      fieldValues: {},
+    });
+    const actionSource = (resourceId: string) => ({
+      sourceModule: 'meetings',
+      resourceType: 'meeting',
+      resourceId,
+      partType: 'action_item',
+      partId: 'act-1',
+      revisionId: null,
+    });
+
+    // Hidden and missing projects both return 404 not_found.
+    for (const pid of [privateProj.id, crypto.randomUUID()]) {
+      const res = await memberApi('POST', '/v1/work-captures', {
+        captureId: crypto.randomUUID(),
+        source: actionSource(meetingId),
+        targetKind: 'work_item',
+        draft: draft(pid, 'Hidden'),
+      });
+      expect(res.status).toBe(404);
+      expect((res.body as { error: { code: string } }).error.code).toBe('not_found');
+    }
+
+    // Owner captures into private project using uppercase meeting UUID.
+    const first = await ownerApi('POST', '/v1/work-captures', {
+      captureId: crypto.randomUUID(),
+      source: actionSource(meetingId.toUpperCase()),
+      targetKind: 'work_item',
+      draft: draft(privateProj.id, 'First'),
+    });
+    expect(first.status).toBe(201);
+    const firstId = (first.body as { targetId: string }).targetId;
+
+    // Member who cannot read owner's item creates their own item.
+    const second = await memberApi('POST', '/v1/work-captures', {
+      captureId: crypto.randomUUID(),
+      source: actionSource(meetingId),
+      targetKind: 'work_item',
+      draft: draft(memberProj.id, 'Second'),
+    });
+    expect(second.status).toBe(201);
+    expect((second.body as { targetId: string }).targetId).not.toBe(firstId);
+
+    // Admin who can read owner's item gets it back with lowercase UUID (canonicalized).
+    const repeat = await adminApi('POST', '/v1/work-captures', {
+      captureId: crypto.randomUUID(),
+      source: actionSource(meetingId.toLowerCase()),
+      targetKind: 'work_item',
+      draft: draft(privateProj.id, 'Repeat'),
+    });
+    expect(repeat.status).toBe(200);
+    expect((repeat.body as { targetId: string }).targetId).toBe(firstId);
+  });
 });

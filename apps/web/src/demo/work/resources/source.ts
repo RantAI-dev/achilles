@@ -11,12 +11,21 @@ export interface ResolvedSource {
 }
 
 /** Live asset metadata only when the caller may view the asset and it is not trashed. */
-export function resolveAsset(work: WorkScope, assetId: string): ResolvedSource | undefined {
+export function resolveAssetByCaller(
+  store: WorkScope['ctx']['store'],
+  caller: WorkScope['caller'],
+  assetId: string,
+): ResolvedSource | undefined {
   const id = parseUuid(assetId);
   if (!id) return undefined;
-  const asset = viewedAsset(work.ctx.store, work.caller, id);
+  const asset = viewedAsset(store, caller, id);
   if (!asset || asset.trashedAt !== null) return undefined;
   return { title: asset.title };
+}
+
+/** Live asset metadata only when the caller may view the asset and it is not trashed. */
+export function resolveAsset(work: WorkScope, assetId: string): ResolvedSource | undefined {
+  return resolveAssetByCaller(work.ctx.store, work.caller, assetId);
 }
 
 function chatTitle(work: WorkScope, conversationId: string): string {
@@ -75,7 +84,12 @@ function resolveMeeting(work: WorkScope, source: Schema['ResourceRef']): Resolve
   const reachable = meeting.orgId === caller.orgId || (meeting.orgId === null && meeting.kind === 'call');
   if (!reachable) return undefined;
   const participant = store.meetings.findParticipantOf(meeting, caller.orgId, caller.userId);
-  if (!participant) return undefined;
+  if (!participant || participant.admissionState === 'rejected') return undefined;
+  const membership = store.findMembership(caller.orgId, caller.userId);
+  const user = store.users.get(caller.userId);
+  if (!membership || membership.deactivatedAt !== null || !user || user.status !== 'active') {
+    return undefined;
+  }
   if (meeting.kind === 'call') {
     if (!meeting.conversationId) return undefined;
     if (!requireConversationMember(store, meeting.conversationId, caller.orgId, caller.userId)) {

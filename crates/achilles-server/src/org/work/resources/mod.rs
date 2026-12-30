@@ -4,7 +4,7 @@ mod calendar;
 mod captures;
 mod context_docs;
 mod links;
-pub(super) mod source_access;
+pub(in crate::org::work) mod source_access;
 mod time_blocks;
 
 use crate::org::OrgState;

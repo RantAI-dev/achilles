@@ -2,6 +2,8 @@
 -- No copied source text is stored here; source modules resolve titles and ACLs on read.
 -- Every table is org-scoped with composite foreign keys and forced transaction-local RLS.
 
+SET LOCAL lock_timeout = '5s';
+
 CREATE TABLE work_resource_links (
     id uuid PRIMARY KEY,
     org_id uuid NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
@@ -71,7 +73,7 @@ CREATE TABLE work_captures (
     UNIQUE (org_id, capture_id),
     FOREIGN KEY (org_id, requested_by) REFERENCES org_members (org_id, user_id)
 );
-CREATE UNIQUE INDEX uq_work_captures_meeting_action
+CREATE INDEX idx_work_captures_meeting_action
     ON work_captures (org_id, resource_id, part_id)
     WHERE source_module = 'meetings'
       AND resource_type = 'meeting'

@@ -1,13 +1,17 @@
 //! Product feature, document reference, and decision endpoints.
+use std::collections::HashMap;
+
+use super::super::resources::source_access::SourceResolver;
 use super::super::{OrgCaller, OrgState, request_key};
 use super::{parse_bool, parse_page_query, parse_u32, query_pairs};
+use achilles_contacts::Caller;
 use achilles_tasks::{
     Page, PageQuery, Result,
     catalog::features::{
         self, FeatureDecision, FeatureDetail, FeatureDocument, FeatureSummary, ListFeaturesQuery,
         NewFeature, NewFeatureDecision, NewFeatureDocument, UpdateFeature,
     },
-    invalid, parse_id,
+    invalid, missing, parse_id,
 };
 use axum::{
     Json, Router,
@@ -15,6 +19,34 @@ use axum::{
     http::{HeaderMap, StatusCode, Uri},
     routing::get,
 };
+use uuid::Uuid;
+
+async fn filter_live_documents(
+    s: &OrgState,
+    c: &Caller,
+    docs: Vec<FeatureDocument>,
+) -> Vec<FeatureDocument> {
+    let resolver = SourceResolver::new(s, c);
+    let mut cache: HashMap<Uuid, Option<String>> = HashMap::new();
+    let mut visible = Vec::with_capacity(docs.len());
+    for mut doc in docs {
+        let Ok(asset_id) = Uuid::parse_str(&doc.source_id) else {
+            continue;
+        };
+        let title = if let Some(cached) = cache.get(&asset_id) {
+            cached.clone()
+        } else {
+            let resolved = resolver.resolve_asset(asset_id).await.map(|r| r.title);
+            cache.insert(asset_id, resolved.clone());
+            resolved
+        };
+        if let Some(title) = title {
+            doc.title = title;
+            visible.push(doc);
+        }
+    }
+    visible
+}
 
 #[derive(utoipa::OpenApi)]
 #[openapi(
@@ -107,7 +139,7 @@ async fn create_feature(
     headers: HeaderMap,
     Json(input): Json<NewFeature>,
 ) -> Result<(StatusCode, Json<FeatureDetail>)> {
-    let feat = features::create_feature(
+    let mut feat = features::create_feature(
         s.pool(),
         &c,
         parse_id(&id, "productId")?,
@@ -115,6 +147,7 @@ async fn create_feature(
         input,
     )
     .await?;
+    feat.documents = filter_live_documents(&s, &c, feat.documents).await;
     Ok((StatusCode::CREATED, Json(feat)))
 }
 
@@ -129,9 +162,9 @@ async fn get_feature(
     OrgCaller(c): OrgCaller,
     Path(id): Path<String>,
 ) -> Result<Json<FeatureDetail>> {
-    Ok(Json(
-        features::get_feature(s.pool(), &c, parse_id(&id, "featureId")?).await?,
-    ))
+    let mut feat = features::get_feature(s.pool(), &c, parse_id(&id, "featureId")?).await?;
+    feat.documents = filter_live_documents(&s, &c, feat.documents).await;
+    Ok(Json(feat))
 }
 
 #[utoipa::path(
@@ -147,9 +180,10 @@ async fn update_feature(
     Path(id): Path<String>,
     Json(input): Json<UpdateFeature>,
 ) -> Result<Json<FeatureDetail>> {
-    Ok(Json(
-        features::update_feature(s.pool(), &c, parse_id(&id, "featureId")?, input).await?,
-    ))
+    let mut feat =
+        features::update_feature(s.pool(), &c, parse_id(&id, "featureId")?, input).await?;
+    feat.documents = filter_live_documents(&s, &c, feat.documents).await;
+    Ok(Json(feat))
 }
 
 #[utoipa::path(
@@ -165,9 +199,46 @@ async fn list_documents(
     uri: Uri,
 ) -> Result<Json<Page<FeatureDocument>>> {
     let query = parse_page_query(&uri)?;
-    Ok(Json(
-        features::list_documents(s.pool(), &c, parse_id(&id, "featureId")?, query).await?,
-    ))
+    let (mut after_id, limit) = query.bounds()?;
+    let feature_id = parse_id(&id, "featureId")?;
+    let wanted = usize::try_from(limit + 1).unwrap_or(usize::MAX);
+    let batch_limit = (limit + 1).clamp(16, 100);
+    let resolver = SourceResolver::new(&s, &c);
+    let mut cache: HashMap<Uuid, Option<String>> = HashMap::new();
+    let mut visible = Vec::with_capacity(wanted.min(101));
+
+    loop {
+        let batch =
+            features::list_document_batch(s.pool(), &c, feature_id, after_id, batch_limit).await?;
+        let batch_len = batch.len();
+        let Some(last_raw_id) = batch.last().and_then(|d| Uuid::parse_str(&d.id).ok()) else {
+            break;
+        };
+        for mut doc in batch {
+            if let Ok(asset_id) = Uuid::parse_str(&doc.source_id) {
+                let title = if let Some(cached) = cache.get(&asset_id) {
+                    cached.clone()
+                } else {
+                    let resolved = resolver.resolve_asset(asset_id).await.map(|r| r.title);
+                    cache.insert(asset_id, resolved.clone());
+                    resolved
+                };
+                if let Some(title) = title {
+                    doc.title = title;
+                    visible.push(doc);
+                    if visible.len() >= wanted {
+                        return Ok(Json(Page::new(visible, limit, |d| d.id.clone())));
+                    }
+                }
+            }
+        }
+        if i64::try_from(batch_len).unwrap_or(i64::MAX) < batch_limit {
+            break;
+        }
+        after_id = last_raw_id;
+    }
+
+    Ok(Json(Page::new(visible, limit, |d| d.id.clone())))
 }
 
 #[utoipa::path(
@@ -184,14 +255,23 @@ async fn add_document(
     headers: HeaderMap,
     Json(input): Json<NewFeatureDocument>,
 ) -> Result<(StatusCode, Json<FeatureDocument>)> {
-    let doc = features::add_document(
+    let feature_id = parse_id(&id, "featureId")?;
+    features::check_feature_document_add(s.pool(), &c, feature_id).await?;
+    let source_id = parse_id(&input.source_id, "/sourceId")?;
+    let resolved = SourceResolver::new(&s, &c)
+        .resolve_asset(source_id)
+        .await
+        .ok_or_else(missing)?;
+    let mut doc = features::add_document(
         s.pool(),
         &c,
-        parse_id(&id, "featureId")?,
+        feature_id,
         request_key(&headers)?,
         input,
+        &resolved.title,
     )
     .await?;
+    doc.title = resolved.title;
     Ok((StatusCode::CREATED, Json(doc)))
 }
 

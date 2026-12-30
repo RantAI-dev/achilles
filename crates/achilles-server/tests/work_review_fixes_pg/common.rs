@@ -110,6 +110,7 @@ impl NotificationSource for NoopSource {
 pub(crate) struct Env {
     db: TestDb,
     pub(crate) pool: PgPool,
+    pub(crate) perm: Arc<dyn PermissionService>,
     auth: Arc<AuthService>,
     pub(crate) app: Router,
     pub(crate) org_id: Uuid,
@@ -131,6 +132,10 @@ fn client() -> ClientInfo {
 
 impl Env {
     pub(crate) async fn new() -> Self {
+        Self::new_with_conference(false).await
+    }
+
+    pub(crate) async fn new_with_conference(conference_available: bool) -> Self {
         let db = TestDb::new().await;
         let pool = db.pool.clone();
         let auth = Arc::new(AuthService::new(
@@ -155,8 +160,15 @@ impl Env {
         )
         .with_capabilities(capabilities);
         let perm: Arc<dyn PermissionService> = Arc::new(PgPermissionService::new(pool.clone()));
-        let org = OrgState::new(auth_state.clone(), pool.clone(), Arc::clone(&perm))
+        let mut org = OrgState::new(auth_state.clone(), pool.clone(), Arc::clone(&perm))
             .with_workspace_hooks(WorkspaceHooks::default());
+        if conference_available {
+            let provisioner = Arc::new(achilles_meetings::MeetingsConferenceProvisioner::new(
+                pool.clone(),
+                WEB_ORIGIN,
+            ));
+            org = org.with_conference(provisioner, true);
+        }
         let tickets = Arc::new(TicketStore::new(
             Arc::new(SystemClock),
             TicketSettings::default(),
@@ -219,6 +231,7 @@ impl Env {
         Self {
             db,
             pool,
+            perm,
             auth,
             app,
             org_id: session.me.organization.id,
@@ -231,6 +244,36 @@ impl Env {
 
     pub(crate) async fn finish(self) {
         self.db.finish().await;
+    }
+
+    pub(crate) async fn create_other_org_owner(&self, name: &str, email: &str) -> (Uuid, User) {
+        let mut tx = self.pool.begin().await.unwrap();
+        let created = create_org_with_owner(
+            &mut tx,
+            &self.auth,
+            OrgCreation::Bootstrap,
+            Uuid::now_v7(),
+            name,
+            Uuid::now_v7(),
+            email,
+            name,
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        let token = created.link.rsplit_once("/invite/").unwrap().1.to_owned();
+        let session = self
+            .auth
+            .accept_invite(&token, PASSWORD, None, &client())
+            .await
+            .unwrap();
+        (
+            session.me.organization.id,
+            User {
+                id: session.me.user.id,
+                cookie: format!("achilles_session={}", session.token),
+            },
+        )
     }
 
     pub(crate) async fn invite(&self, email: &str, role: OrgRole) -> User {

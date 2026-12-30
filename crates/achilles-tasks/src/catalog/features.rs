@@ -2,7 +2,7 @@
 use super::feature_refs::{DECISION_FIELDS, DOC_FIELDS};
 pub use super::feature_refs::{
     FeatureDecision, FeatureDocument, NewFeatureDecision, NewFeatureDocument, add_decision,
-    add_document, list_decisions, list_documents,
+    add_document, check_feature_document_add, list_decisions, list_document_batch,
 };
 use super::{
     areas::ensure_default_area, check_len, non_empty_trimmed, parse_date_opt, parse_unique_ids,
