@@ -21,6 +21,7 @@ import { resolveWorkRecipients, type WorkPerson } from '../attachments/workPeopl
 import { useDemoCreateAttachments } from '../connectedWork/useDemoCreateAttachments';
 import { useGuestCollaboratorIds } from '../../chat/useGuestCollaboratorIds';
 import { canCreateInProjects } from '../connectedWork/itemRules';
+import { visibleWorkItems } from '../workShell/workVisibility';
 import { MAX_DESCRIPTION_LENGTH } from '../workDetail/WorkDescriptionField';
 import { isContentEditableElement } from '../workDetail/editableFocus';
 import { DescriptionCharNotice, WorkMarkdownEditor } from '../workDetail/WorkMarkdownEditor';
@@ -168,15 +169,37 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
     () => visibleUsers.map((user) => ({ id: user.id, name: user.name, email: user.email })),
     [visibleUsers],
   );
-  const draftRecipients = useMemo(
-    () =>
-      resolveWorkRecipients(
-        { assigneeId: draft.assigneeId || null },
-        workPeople,
-        [currentUser.id],
-      ),
-    [draft.assigneeId, workPeople, currentUser.id],
-  );
+  const draftRecipients = useMemo(() => {
+    const base = resolveWorkRecipients(
+      { assigneeId: draft.assigneeId || null },
+      workPeople,
+      [currentUser.id],
+    );
+    if (base.length === 0) return base;
+    const candidateItem = {
+      ...draftToTempTask({ ...draft, title: draft.title.trim() || 'Draft' }, customTypes),
+      reporterId: currentUser.id,
+      teamId: draft.teamId && draft.teamId !== '__none__' ? draft.teamId : undefined,
+      projectId: draft.projectId || undefined,
+      assigneeId: draft.assigneeId || null,
+    };
+    const byId = new Map(visibleUsers.map((user) => [user.id, user]));
+    return base.filter((person) => {
+      const user = byId.get(person.id);
+      return Boolean(
+        user &&
+          visibleWorkItems(user, [candidateItem], surface.projects, visibleTeams).length > 0,
+      );
+    });
+  }, [
+    draft,
+    customTypes,
+    currentUser.id,
+    workPeople,
+    visibleUsers,
+    surface.projects,
+    visibleTeams,
+  ]);
 
   const submit = (event: React.FormEvent) => {
     event.preventDefault();
@@ -257,7 +280,7 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
     const stagedPlan = resolveCreateAttachmentPlan(
       attachments,
       shareUploads,
-      draftRecipients.length > 0,
+      draftRecipients,
     );
     setAttachments([]);
     setShareUploads(true);

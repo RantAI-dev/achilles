@@ -216,7 +216,7 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
     const stagedPlan = resolveCreateAttachmentPlan(
       attachments,
       shareUploads,
-      draftRecipients.length > 0,
+      draftRecipients,
     );
     setError('');
     try {

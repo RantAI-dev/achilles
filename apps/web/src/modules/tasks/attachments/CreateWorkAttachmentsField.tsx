@@ -8,11 +8,12 @@ import { formatBytes } from '../../../lib/formatBytes';
 import { DriveFilePickerDialog } from './DriveFilePickerDialog';
 import { hasDroppedFiles } from './ItemAttachmentModals';
 import {
+  resolveStagedDriveRecipients,
   stageDriveAsset,
   stageUploadFiles,
   type DraftAttachment,
 } from './draftAttachments';
-import { describeShareRecipients, type WorkPerson } from './workPeople';
+import { describeShareRecipients, formatNameList, type WorkPerson } from './workPeople';
 
 export interface CreateWorkAttachmentsFieldProps {
   attachments: readonly DraftAttachment[];
@@ -32,14 +33,22 @@ function attachmentName(entry: DraftAttachment): string {
   return entry.asset.currentVersion?.filename ?? entry.asset.title;
 }
 
-function attachmentMeta(entry: DraftAttachment): string {
+function attachmentMeta(entry: DraftAttachment, recipients: readonly WorkPerson[]): string {
   if (entry.kind === 'upload') {
     return formatBytes(entry.file.size) || '0 B';
   }
   const sizeBytes =
     entry.asset.currentVersion?.sizeBytes ?? entry.asset.fileSummary?.sizeBytes ?? null;
   const size = sizeBytes !== null ? formatBytes(sizeBytes) : '';
-  return size ? `${size} · From Drive` : 'From Drive';
+  const base = size ? `${size} · From Drive` : 'From Drive';
+  const shareRecipients = resolveStagedDriveRecipients(entry, recipients);
+  if (shareRecipients.length > 0) {
+    return `${base} · Viewer access for ${formatNameList(shareRecipients.map((person) => person.name))}`;
+  }
+  if (entry.shareWithWorkPeople) {
+    return `${base} · Not shared (work people changed)`;
+  }
+  return `${base} · Not shared`;
 }
 
 /**
@@ -85,11 +94,14 @@ export const CreateWorkAttachmentsField: React.FC<CreateWorkAttachmentsFieldProp
     asset: AssetResponse,
     shareWithWorkPeople: boolean,
   ): Promise<string | null> => {
+    const recipientIds = recipients
+      .filter((person) => person.id !== asset.owner.id)
+      .map((person) => person.id);
     onAttachmentsChange((previous) => {
       if (previous.some((entry) => entry.kind === 'drive' && entry.asset.id === asset.id)) {
         return previous;
       }
-      return [...previous, stageDriveAsset(asset, shareWithWorkPeople)];
+      return [...previous, stageDriveAsset(asset, shareWithWorkPeople, recipientIds)];
     });
     return null;
   };
@@ -186,7 +198,7 @@ export const CreateWorkAttachmentsField: React.FC<CreateWorkAttachmentsFieldProp
                   <span className="min-w-0 flex-1">
                     <span className="block truncate font-medium text-foreground">{name}</span>
                     <span className="block truncate text-[11px] tabular-nums text-muted-foreground">
-                      {attachmentMeta(entry)}
+                      {attachmentMeta(entry, recipients)}
                     </span>
                   </span>
                   <Button

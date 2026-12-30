@@ -31,6 +31,7 @@ import { useWorkTeams } from '../../workTeams/useWorkTeams';
 
 const CREATED_ID = '0193b2c4-7777-7777-8777-777777777701';
 const ALICE_ID = '0193b2c4-bbbb-7bbb-8bbb-bbbbbbbbbbb1';
+const BOB_ID = '0193b2c4-bbbb-7bbb-8bbb-bbbbbbbbbbb2';
 const DRIVE_FILE_ID = '0193b2c4-aaaa-7aaa-8aaa-aaaaaaaaaa21';
 const UPLOAD_ASSET_1 = '0193b2c4-cccc-7ccc-8ccc-cccccccccc01';
 const UPLOAD_ASSET_2 = '0193b2c4-cccc-7ccc-8ccc-cccccccccc02';
@@ -102,6 +103,7 @@ afterEach(() => {
 const PEOPLE: PersonOption[] = [
   { id: ME.user.id, name: ME.user.displayName, email: ME.user.email, orgRole: 'admin', jobTitle: 'Admin', teamIds: [] },
   { id: ALICE_ID, name: 'Alice Chen', email: 'alice@example.com', orgRole: 'member', jobTitle: 'Eng', teamIds: [] },
+  { id: BOB_ID, name: 'Bob Diaz', email: 'bob@example.com', orgRole: 'member', jobTitle: 'Eng', teamIds: [] },
 ];
 
 function mountServerCreate(
@@ -376,6 +378,68 @@ describe('Create work attachments (server mode)', () => {
     const noWsDialog = await screen.findByRole('dialog', { name: 'New work' });
     expectAbsent(within(noWsDialog).queryByLabelText('Choose files to attach'));
     noWsView.unmount();
+  }, 20000);
+
+  it('does not share a staged Drive file with a new assignee chosen after staging', async () => {
+    const user = userEvent.setup();
+    const linkedAssetIds: string[] = [];
+    const grantedAssets: { assetId: string; email?: string; role?: string }[] = [];
+    const driveAsset = makeFileAsset(DRIVE_FILE_ID, 'shared-after-change.pdf');
+
+    const createdItem = detailOf(CREATED_ID, 'WRK-11', {
+      title: 'Changed assignee',
+      version: 1,
+      assigneeId: BOB_ID,
+      reporterId: ME.user.id,
+    });
+
+    const routes: Record<string, Route> = {
+      'POST /v1/work-items': () => ok(createdItem, 201),
+      'GET /v1/workspace/spaces?limit=100': () => ok({ data: [], nextCursor: null }),
+      'GET /v1/workspace/assets?view=my_drive&limit=10&sort=-updatedAt': () =>
+        ok({ data: [driveAsset], nextCursor: null }),
+      'GET /v1/workspace/assets?view=shared_with_me&limit=10&sort=-updatedAt': () =>
+        ok({ data: [], nextCursor: null }),
+      [`GET /v1/workspace/assets/${DRIVE_FILE_ID}/grants?limit=100`]: () =>
+        ok({ data: [], nextCursor: null }),
+      [`POST /v1/workspace/assets/${DRIVE_FILE_ID}/grants`]: (raw) => {
+        const body = raw as { email?: string; role?: string };
+        grantedAssets.push({ assetId: DRIVE_FILE_ID, ...body });
+        return ok({ id: 'g-bob', role: body.role ?? 'viewer', createdAt: T0, subject: { id: BOB_ID, type: 'user', email: body.email } }, 201);
+      },
+      [`GET /v1/work-items/${CREATED_ID}/mention-candidates?q=Bob+Diaz&limit=100`]: () =>
+        ok({ data: [{ id: BOB_ID, displayName: 'Bob Diaz', isGuest: false }], nextCursor: null }),
+      [`POST /v1/work-items/${CREATED_ID}/resource-links`]: (raw) => {
+        const body = raw as { source: { resourceId: string } };
+        linkedAssetIds.push(body.source.resourceId);
+        return ok({ id: 'l-1', linkId: 'l-1', itemId: CREATED_ID, relation: 'reference', source: body.source, title: 'file', restricted: false, hasOpenAccess: true, hasDetachAccess: true, capabilities: { hasOpenAccess: true, hasDetachAccess: true }, itemVersion: 2, createdAt: T0 }, 201);
+      },
+    };
+
+    const { rerenderTree } = mountServerCreate(routes, {
+      onOpenChange: (next) => rerenderTree(next),
+    });
+
+    const dialog = await screen.findByRole('dialog', { name: 'New work' });
+    fireEvent.change(within(dialog).getByLabelText('Title'), { target: { value: 'Changed assignee' } });
+    fireEvent.change(within(dialog).getByLabelText('Assignee'), { target: { value: ALICE_ID } });
+
+    await user.click(within(dialog).getByRole('button', { name: 'From Drive' }));
+    await user.click(await screen.findByRole('radio', { name: /shared-after-change\.pdf/ }));
+    const driveShare = screen.getByRole('checkbox', { name: 'Let people on this work open the file' });
+    await user.click(driveShare);
+    expect(driveShare.getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByText(/Viewer access for Alice Chen/)).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Attach file' }));
+
+    // Change assignee from Alice to Bob after staging the Drive file.
+    fireEvent.change(within(dialog).getByLabelText('Assignee'), { target: { value: BOB_ID } });
+    expect(within(dialog).getByText(/Not shared/)).toBeTruthy();
+
+    await user.click(within(dialog).getByRole('button', { name: 'Create work' }));
+    await waitFor(() => expect(linkedAssetIds).toEqual([DRIVE_FILE_ID]), { timeout: 10000 });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(grantedAssets).toHaveLength(0);
   }, 20000);
 });
 
