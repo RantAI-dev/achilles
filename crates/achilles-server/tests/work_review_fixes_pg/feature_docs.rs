@@ -445,3 +445,108 @@ async fn feature_documents_keyset_paging_survives_trash_and_hidden_rows() {
 
     env.finish().await;
 }
+
+#[tokio::test]
+async fn feature_documents_paging_crosses_second_batch() {
+    let env = Env::new().await;
+    let member = env.invite("reader@acme.test", OrgRole::Member).await;
+
+    let (st, prod) = env
+        .post(
+            &env.owner,
+            "/v1/products",
+            json!({
+                "name": "Batch Paging",
+                "vision": "",
+                "audience": "",
+                "visibility": "company",
+                "ownerId": env.owner.id,
+                "memberIds": []
+            }),
+        )
+        .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let prod_id = prod["id"].as_str().unwrap();
+
+    let (st, feat) = env
+        .post(
+            &env.owner,
+            &format!("/v1/products/{prod_id}/features"),
+            json!({
+                "name": "Batches",
+                "description": "",
+                "areaId": null,
+                "parentId": null,
+                "ownerId": env.owner.id,
+                "stage": "planned",
+                "dependencyIds": []
+            }),
+        )
+        .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let feat_id = feat["id"].as_str().unwrap();
+
+    // 17 hidden documents fill the first batch (16 rows for limit=1) and spill into the second.
+    let mut asset_ids = Vec::new();
+    let mut doc_ids = Vec::new();
+    for i in 0..19 {
+        let (st, asset) = env
+            .post(
+                &env.owner,
+                "/v1/workspace/assets",
+                json!({ "kind": "doc", "title": format!("Batch Doc {i}") }),
+            )
+            .await;
+        assert_eq!(st, StatusCode::CREATED);
+        let aid = asset["id"].as_str().unwrap().to_owned();
+        let (st, doc) = env
+            .post(
+                &env.owner,
+                &format!("/v1/features/{feat_id}/documents"),
+                json!({ "sourceId": aid, "revision": "v1", "title": "" }),
+            )
+            .await;
+        assert_eq!(st, StatusCode::CREATED);
+        doc_ids.push(doc["id"].as_str().unwrap().to_owned());
+        asset_ids.push(aid);
+    }
+
+    // Grant viewer access only to the last two documents (indexes 17 and 18).
+    for idx in [17usize, 18usize] {
+        let (st, _) = env
+            .post(
+                &env.owner,
+                &format!("/v1/workspace/assets/{}/grants", asset_ids[idx]),
+                json!({ "email": "reader@acme.test", "role": "viewer" }),
+            )
+            .await;
+        assert_eq!(st, StatusCode::CREATED);
+    }
+
+    let (st, p1) = env
+        .get(
+            &member,
+            &format!("/v1/features/{feat_id}/documents?limit=1"),
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK);
+    let rows1 = p1["data"].as_array().unwrap();
+    assert_eq!(rows1.len(), 1);
+    assert_eq!(rows1[0]["id"], json!(doc_ids[17]));
+    let cursor = p1["nextCursor"].as_str().unwrap();
+    assert_eq!(cursor, doc_ids[17]);
+
+    let (st, p2) = env
+        .get(
+            &member,
+            &format!("/v1/features/{feat_id}/documents?limit=1&cursor={cursor}"),
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK);
+    let rows2 = p2["data"].as_array().unwrap();
+    assert_eq!(rows2.len(), 1);
+    assert_eq!(rows2[0]["id"], json!(doc_ids[18]));
+    assert!(p2["nextCursor"].is_null());
+
+    env.finish().await;
+}
