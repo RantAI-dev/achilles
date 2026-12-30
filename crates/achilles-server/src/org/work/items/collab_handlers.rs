@@ -308,6 +308,11 @@ pub(super) async fn promote_work_item_checklist_entry(
     };
     let (created, detail) =
         collab::promote_checklist_entry(s.pool(), &c, item_uuid, entry_uuid, key, input).await?;
+    if created
+        && let Some(wake) = s.outbox_wake()
+    {
+        wake.notify_one();
+    }
     let status = if created {
         StatusCode::CREATED
     } else {

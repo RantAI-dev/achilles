@@ -258,6 +258,15 @@ pub async fn create_followup(
         .execute(&mut *tx)
         .await
         .map_err(db)?;
+        crate::items::events::emit_item_assigned_if_readable(
+            &mut tx,
+            caller.org_id,
+            tid,
+            caller.user_id,
+            owner_id,
+            1,
+        )
+        .await?;
         sqlx::query(
             "INSERT INTO observation_followups(
                 id, org_id, observation_id, target_kind, destination_key, work_item_id, created_by

@@ -317,5 +317,10 @@ async fn create_followup(
         input,
     )
     .await?;
+    if fu.work_item_id.is_some()
+        && let Some(wake) = s.outbox_wake()
+    {
+        wake.notify_one();
+    }
     Ok((StatusCode::CREATED, Json(fu)))
 }

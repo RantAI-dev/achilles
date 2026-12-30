@@ -112,6 +112,7 @@ pub(crate) async fn next_key(conn: &mut PgConnection, org: Uuid, prefix: &str) -
 
 pub(crate) struct FulfillmentTaskInput<'a> {
     pub org_id: Uuid,
+    pub actor_id: Uuid,
     pub project_id: Option<Uuid>,
     pub team_id: Option<Uuid>,
     pub assignee_id: Uuid,
@@ -160,6 +161,15 @@ pub(crate) async fn create_fulfillment_task(
     .execute(&mut *conn)
     .await
     .map_err(db)?;
+    crate::items::events::emit_item_assigned_if_readable(
+        conn,
+        input.org_id,
+        task_id,
+        input.actor_id,
+        input.assignee_id,
+        1,
+    )
+    .await?;
     Ok((task_id, key))
 }
 

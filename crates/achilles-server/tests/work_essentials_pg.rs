@@ -5,6 +5,8 @@
 //! every read path, image reclaim & org storage quota, every work notification kind including
 //! unassign-before-read, and guest mention candidates.
 
+#[path = "work_essentials_pg/assign_notify.rs"]
+mod assign_notify;
 #[path = "work_essentials_pg/images_notify.rs"]
 mod images_notify;
 #[path = "work_essentials_pg/review_fixes.rs"]

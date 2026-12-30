@@ -109,16 +109,18 @@ async fn decide_work_request(
     Path(id): Path<String>,
     Json(input): Json<DecideWorkRequest>,
 ) -> Result<Json<WorkRequest>> {
-    Ok(Json(
-        requests::decide_work_request(
-            &s.pool,
-            &c,
-            parse_id(&id, "requestId")?,
-            request_key(&headers)?,
-            input,
-        )
-        .await?,
-    ))
+    let decided = requests::decide_work_request(
+        &s.pool,
+        &c,
+        parse_id(&id, "requestId")?,
+        request_key(&headers)?,
+        input,
+    )
+    .await?;
+    if let Some(wake) = s.outbox_wake() {
+        wake.notify_one();
+    }
+    Ok(Json(decided))
 }
 
 #[utoipa::path(get, path = "/v1/requests", params(RequestListQuery), responses((status = 200, body = Page<WorkRequest>)))]
@@ -204,16 +206,18 @@ async fn fulfill_request(
     Path(id): Path<String>,
     Json(input): Json<FulfillRequest>,
 ) -> Result<Json<WorkRequest>> {
-    Ok(Json(
-        requests::fulfill_request(
-            &s.pool,
-            &c,
-            parse_id(&id, "requestId")?,
-            request_key(&headers)?,
-            input,
-        )
-        .await?,
-    ))
+    let fulfilled = requests::fulfill_request(
+        &s.pool,
+        &c,
+        parse_id(&id, "requestId")?,
+        request_key(&headers)?,
+        input,
+    )
+    .await?;
+    if let Some(wake) = s.outbox_wake() {
+        wake.notify_one();
+    }
+    Ok(Json(fulfilled))
 }
 
 #[utoipa::path(post, path = "/v1/requests/{requestId}/resolve", params(("requestId" = String, Path), ("Idempotency-Key" = String, Header)), request_body = ResolveRequest, responses((status = 200, body = WorkRequest)))]

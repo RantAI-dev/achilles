@@ -122,6 +122,7 @@ pub async fn decide_work_request(
                 &mut tx,
                 FulfillmentTaskInput {
                     org_id: caller.org_id,
+                    actor_id: caller.user_id,
                     project_id: target_project,
                     team_id: target_team,
                     assignee_id,
@@ -711,6 +712,7 @@ pub async fn fulfill_request(
         &mut tx,
         FulfillmentTaskInput {
             org_id: caller.org_id,
+            actor_id: caller.user_id,
             project_id: target_project,
             team_id: target_team,
             assignee_id,
