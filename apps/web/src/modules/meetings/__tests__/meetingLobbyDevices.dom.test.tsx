@@ -4,8 +4,10 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createDemoRuntime, type DemoRuntime } from '../../../demo';
+import type { MeetingResponse } from '../../../api/clients/meetings';
 import { PHONE_QUERY } from '../../../lib/phone';
 import { setActiveMeetingId } from '../state/meetingsNav';
+import { isListedMeeting } from '../state/listedMeetings';
 import { ALEX_ID, ASYNC_FIND_TIMEOUT, JORDAN_ID, createMeetingViaApi, mountMeetingsPage, postDemo, setupMeetingPageEnvironment, stubMatchMedia, teardownMeetingPageEnvironment } from './meetingPageHarness';
 
 /** A camera that counts the tracks it hands out and the tracks stopped again. */
@@ -162,6 +164,29 @@ describe('the lobby camera after a call', () => {
     expect(live()).toBe(0);
     act(() => setActiveMeetingId(other.id));
     await waitFor(() => expect(live()).toBe(1), ASYNC_FIND_TIMEOUT);
+  }, 20000);
+
+  it('starts for another meeting opened from the phone list during a call', async () => {
+    restore.push(stubMatchMedia({ [PHONE_QUERY]: true }));
+    let next = '';
+    const makeNext = async (demo: DemoRuntime) => {
+      ({ id: next } = await createMeetingViaApi(demo, ALEX_ID, { title: 'Next Room', kind: 'instant', participantIds: [JORDAN_ID], isLobbyEnabled: false }));
+    };
+    const { demo } = await open('Older Room', ALEX_ID, { active: false, before: makeNext });
+    // With none opened the page keeps the first of the list, so this call goes on behind the list.
+    const list = (await (await demo.fetch('/v1/meetings')).json()) as { data: MeetingResponse[] };
+    const first = list.data.filter(isListedMeeting)[0].id;
+    const target = first === next ? list.data.filter(isListedMeeting)[1].id : next;
+    act(() => setActiveMeetingId(first));
+    await lobby();
+    await press('Join meeting');
+    await screen.findByRole('button', { name: 'Leave meeting' }, ASYNC_FIND_TIMEOUT);
+    act(() => setActiveMeetingId(null));
+    await settle();
+    act(() => setActiveMeetingId(target));
+    await lobby();
+    await waitFor(() => expect(live()).toBe(1), ASYNC_FIND_TIMEOUT);
+    expect(screen.queryByText('Your camera starts when you join') === null).toBe(true);
   }, 20000);
 
   it('stays off after being removed', async () => {
