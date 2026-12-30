@@ -69,8 +69,8 @@ pub async fn run_leftover_repair_every(
             batch_limit,
             Some(&stop),
         );
-        // One repair can wait 5 s for a locked meeting row. Dropping the pass rolls that repair
-        // back, and the next start finds the meeting again.
+        // One repair can wait 5 s for a locked meeting row. Each repair is one transaction, so a
+        // dropped pass leaves it done or not done, and the next start finds what is left.
         let result = tokio::select! {
             result = pass => result,
             () = stopped(&mut shutdown) => return,
