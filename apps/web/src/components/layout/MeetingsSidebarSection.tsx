@@ -5,7 +5,7 @@ import { SearchInput } from '../ui/SearchInput';
 import { Tooltip } from '../ui/tooltip';
 import { useAccess } from '../../api/AccessProvider';
 import { useMeetingsList } from '../../api/queries/useMeetings';
-import { COLOR_BAR } from '../../lib/calendarTone';
+import { COLOR_BAR, toneClass } from '../../lib/calendarTone';
 import { formatShortDate, getTimezoneIana } from '../../lib/schedule';
 import { instantToWallClock } from '../../lib/zonedTime';
 import { eventColorOf, formatInstantRange } from '../../modules/calendar/calendarMappers';
@@ -23,7 +23,7 @@ function subline(item: ScheduledMeeting, past: boolean, timeZone: string): React
   if (meeting.status === 'live') {
     return (
       <>
-        <span className="inline-flex items-center gap-1.5 font-medium text-[var(--cal-today)]">
+        <span className={`inline-flex items-center gap-1.5 font-medium text-[var(--ce-text)] ${toneClass('red')}`}>
           <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-current motion-safe:animate-pulse" />
           Live
         </span>

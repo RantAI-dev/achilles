@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import type { EventResponse } from '../../../api/clients/calendar';
 import type { MeetingResponse } from '../../../api/clients/meetings';
-import { groupMeetings } from '../state/meetingSchedule';
+import { groupMeetings, nextChangeAt } from '../state/meetingSchedule';
 
 const TZ = 'Asia/Jakarta';
 // Sunday 27 Dec 2026, 10:00 in Jakarta.
@@ -42,7 +42,7 @@ const shape = (groups: ReturnType<typeof groupMeetings>) =>
 describe('groupMeetings', () => {
   it('splits meetings into Now, each coming day, Rooms and Past, in that order', () => {
     const meetings = [
-      meeting('past'),
+      meeting('past', { scheduleState: 'grace' }),
       meeting('room', { kind: 'instant' }),
       meeting('tomorrow'),
       meeting('later-today'),
@@ -70,19 +70,46 @@ describe('groupMeetings', () => {
     ]);
   });
 
-  it('shows the next occurrence of a series, and the latest one once all have ended', () => {
-    const series = meeting('weekly', { calendarEventId: 'master' });
+  it('shows the next occurrence of a series, and the latest one once the server calls it past', () => {
+    // Series rows carry the series meeting, as the server copies the master's conference.
     const occurrences = [
-      event('w1', 'x', NOW - 7 * 24 * HOUR, 30, { conference: null, seriesId: 'master' }),
-      event('w2', 'x', NOW + 24 * HOUR, 30, { conference: null, seriesId: 'master' }),
+      event('w1', 'weekly', NOW - 7 * 24 * HOUR, 30, { seriesId: 'master' }),
+      event('w2', 'weekly', NOW + 24 * HOUR, 30, { seriesId: 'master' }),
     ];
-    const [upcoming] = groupMeetings([series], occurrences, NOW, TZ);
+    const [upcoming] = groupMeetings([meeting('weekly', { calendarEventId: 'master' })], occurrences, NOW, TZ);
     expect(upcoming.label).toBe('Tomorrow');
     expect(upcoming.items[0].event?.id).toBe('w2');
 
-    const [ended] = groupMeetings([series], occurrences, NOW + 2 * 24 * HOUR, TZ);
+    const later = NOW + 2 * 24 * HOUR;
+    const [ended] = groupMeetings([meeting('weekly', { calendarEventId: 'master', scheduleState: 'grace' })], occurrences, later, TZ);
     expect(ended.label).toBe('Past');
     expect(ended.items[0].event?.id).toBe('w2');
+  });
+
+  it('keeps a series the server still calls upcoming out of Past, without a date, when its next occurrence is outside the window', () => {
+    const series = meeting('quarterly', { calendarEventId: 'master', scheduleState: 'upcoming' });
+    const [group] = groupMeetings([series], [event('q1', 'quarterly', NOW - 5 * 24 * HOUR, 30, { seriesId: 'master' })], NOW, TZ);
+    expect(group.label).toBe('Rooms');
+    expect(group.items[0].event).toBeUndefined();
+  });
+
+  it('does not count a series row that left the meeting, with no conference or another provider', () => {
+    const series = meeting('weekly', { calendarEventId: 'master' });
+    for (const conference of [null, { provider: 'zoom', joinUrl: 'https://zoom.example/j/1' }]) {
+      const running = event('w1', 'x', NOW - 10 * 60_000, 60, { seriesId: 'master', conference });
+      expect(shape(groupMeetings([series], [running], NOW, TZ))).toEqual([['Rooms', ['weekly']]]);
+    }
+  });
+
+  it('names the next start or end as the moment the groups change, and regroups there', () => {
+    const meetings = [meeting('standup'), meeting('review')];
+    const events = [event('e1', 'standup', NOW - 10 * 60_000, 30), event('e2', 'review', NOW + HOUR, 60)];
+    const first = nextChangeAt(meetings, events, NOW);
+    expect(first).toBe(NOW + 20 * 60_000);
+    expect(shape(groupMeetings(meetings, events, NOW, TZ))[0]).toEqual(['Now', ['standup']]);
+    expect(nextChangeAt(meetings, events, first!)).toBe(NOW + HOUR);
+    expect(shape(groupMeetings(meetings, events, NOW + HOUR, TZ))[0]).toEqual(['Now', ['review']]);
+    expect(nextChangeAt(meetings, events, NOW + 2 * HOUR)).toBeNull();
   });
 
   it('puts a closed meeting in Past even while its slot is running, and skips cancelled events', () => {
@@ -103,7 +130,7 @@ describe('groupMeetings', () => {
 
   it('lists the most recent past meeting first', () => {
     const groups = groupMeetings(
-      [meeting('old'), meeting('recent')],
+      [meeting('old', { scheduleState: 'grace' }), meeting('recent', { scheduleState: 'grace' })],
       [event('e1', 'old', NOW - 5 * 24 * HOUR), event('e2', 'recent', NOW - 2 * HOUR)],
       NOW,
       TZ
