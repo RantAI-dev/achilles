@@ -8,6 +8,7 @@ import type { WorkProduct, WorkProject } from '../../../../api/clients/work/cont
 import type { PersonOption } from './people';
 import { BUILTIN_TYPE_KEYS, STAGE_CATEGORIES, statusLabel, typeLabel } from './labels';
 import { DEFAULT_FILTERS, type WorkFilterState, type WorkListContext } from './types';
+import { MissingTeamOption } from './MissingTeamOption';
 
 export interface WorkFilterDialogProps {
   open: boolean;
@@ -119,7 +120,7 @@ export const WorkFilterDialog: React.FC<WorkFilterDialogProps> = ({
                   <option value="">Any team</option>
                   <option value="__none__">No team</option>
                   {draft.teamId && draft.teamId !== '__none__' && !teamInList && (
-                    <option value={draft.teamId}>Current team</option>
+                    <MissingTeamOption teamId={draft.teamId} />
                   )}
                   {teams.map((team) => (
                     <option key={team.id} value={team.id}>

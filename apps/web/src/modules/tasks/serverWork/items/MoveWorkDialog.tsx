@@ -7,6 +7,7 @@ import type { WorkItemDetail } from '../../../../api/clients/work/items';
 import type { WorkProject } from '../../../../api/clients/work/contexts';
 import type { TeamResponse } from '../../../../api/clients/teams';
 import { inputClass, labelClass } from '../../registryWork/formStyles';
+import { MissingTeamOption } from './MissingTeamOption';
 
 export interface MoveWorkDialogProps {
   open: boolean;
@@ -108,7 +109,7 @@ export const MoveWorkDialog: React.FC<MoveWorkDialogProps> = ({
                 className={inputClass}
               >
                 <option value="">No team</option>
-                {teamId && !teamInList && <option value={teamId}>Current team</option>}
+                {teamId && !teamInList && <MissingTeamOption teamId={teamId} />}
                 {teams.map((team) => (
                   <option key={team.id} value={team.id}>
                     {team.name}

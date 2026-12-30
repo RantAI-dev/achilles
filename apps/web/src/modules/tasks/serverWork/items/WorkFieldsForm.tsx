@@ -16,6 +16,7 @@ import {
   propInputClass,
   propListClass,
 } from '../../workDetail/detailStyles';
+import { MissingTeamOption } from './MissingTeamOption';
 import { useWorkApi, isWorkConflict, isGuestUser } from './api';
 import { projectName } from './grouping';
 import { personName, type PersonOption } from './people';
@@ -326,7 +327,7 @@ export const WorkFieldsForm: React.FC<WorkFieldsFormProps> = ({
                   className={propInputClass}
                 >
                   <option value="__none__">No team</option>
-                  {teamMissing && <option value={draft.teamId}>Current team</option>}
+                  {teamMissing && <MissingTeamOption teamId={draft.teamId} />}
                   {teams.map((team) => (
                     <option key={team.id} value={team.id}>
                       {team.name}

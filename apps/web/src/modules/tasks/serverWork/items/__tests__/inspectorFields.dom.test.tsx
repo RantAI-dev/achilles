@@ -247,4 +247,22 @@ describe('API-mode Work inspector fields and lifecycle', () => {
     await user.selectOptions(within(aside).getByLabelText('Assignee'), MEMBER_ID);
     expect((within(aside).getByLabelText('Assignee') as HTMLSelectElement).value).toBe(MEMBER_ID);
   });
+
+  it('names a hidden owning team only once the team list has arrived', async () => {
+    const server = createMockServer();
+    let sendTeams = () => {};
+    const hold = new Promise<void>((resolve) => { sendTeams = resolve; });
+    server.setIntercept(async (req) => {
+      if (req.pathname !== '/v1/teams') return null;
+      await hold;
+      return Response.json({ data: [], nextCursor: null });
+    });
+    renderServerItems(server, { props: { itemId: TASK_ID } });
+    const team = (await screen.findByLabelText('Team')) as HTMLSelectElement;
+    const shown = () => team.selectedOptions[0]?.textContent;
+    expect(shown()).toBe('Loading team…');
+    await act(async () => sendTeams());
+    await waitFor(() => expect(shown()).toBe('Team not available'));
+    expect(team.value).toBe(server.state.details.get(TASK_ID)!.teamId!);
+  }, 20000);
 });
