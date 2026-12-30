@@ -32,6 +32,8 @@ interface MeetingLobbyProps {
   toolbar?: React.ReactNode;
   /** False while the page is on screen but hidden, as behind the list on a phone: the camera stays off. */
   shown: boolean;
+  /** Paused after a call, so the camera does not come back on by itself; a press on its switch resumes it. */
+  previewPause: { paused: boolean; resume: () => void };
 }
 
 const firstName = (u: Pick<UserProfile, 'name'>) => u.name.split(' ')[0];
@@ -72,13 +74,14 @@ export const MeetingLobby: React.FC<MeetingLobbyProps> = ({
   recordingsSection,
   toolbar,
   shown,
+  previewPause,
 }) => {
   const { deviceChoice } = sessionState;
   const { micOn, cameraOn } = useDeviceChoice(deviceChoice);
   const joining = sessionState.phase === 'joining';
   const isPhone = useIsPhone();
   // The call takes the camera over, so the preview lets go of it as the join starts.
-  const camera = useCameraPreview(shown && cameraOn && !joining);
+  const camera = useCameraPreview(shown && cameraOn && !joining && !previewPause.paused);
   const timeZone = getTimezoneIana(useCalendarUiStore((s) => s.primaryTimezone));
   const occurrence = useMeetingOccurrence(meeting);
   const when = occurrence
@@ -90,7 +93,7 @@ export const MeetingLobby: React.FC<MeetingLobbyProps> = ({
     .filter((p) => p.isConnected && p.userId !== currentUser.id)
     .map((p) => getUserById(p.userId));
   const cameraNote =
-    !cameraOn ? 'Camera is off' : camera.state === 'unavailable' ? 'Camera is not available' : null;
+    !cameraOn ? 'Camera is off' : previewPause.paused ? 'Your camera starts when you join' : camera.state === 'unavailable' ? 'Camera is not available' : null;
 
   return (
     // data-controls: before joining, this page holds the controls the bar holds in the call.
@@ -133,7 +136,10 @@ export const MeetingLobby: React.FC<MeetingLobbyProps> = ({
                 <button
                   type="button"
                   aria-label={cameraOn ? 'Turn off camera' : 'Turn on camera'}
-                  onClick={() => deviceChoice?.choose({ cameraOn: !cameraOn })}
+                  onClick={() => {
+                    previewPause.resume();
+                    deviceChoice?.choose({ cameraOn: !cameraOn });
+                  }}
                   className={cn(TOGGLE, cameraOn ? 'bg-white/15 text-white backdrop-blur-md hover:bg-white/25' : 'bg-destructive text-destructive-foreground hover:bg-destructive/90')}
                 >
                   {cameraOn ? <Video className="h-5 w-5" /> : <VideoOff className="h-5 w-5" />}

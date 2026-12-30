@@ -57,6 +57,7 @@ import { useReserveCallWindowBottom } from '../calls/state/callWindowInset';
 import { useFullscreen } from './stage/useFullscreen';
 import { useIdleControls } from './stage/useIdleControls';
 import { usePictureInPicture } from './stage/usePictureInPicture';
+import { usePreviewPause } from './stage/usePreviewPause';
 import { useStageViewState } from './stage/useStageViewState';
 import { usePhoneOpenItem } from '../../components/layout/phone/usePhoneOpenItem';
 
@@ -88,6 +89,7 @@ export const MeetingsModule: React.FC = () => {
   // First fetch without polling; once detail + session state are known, pollMs adjusts.
   const { data: initialDetail } = useMeetingDetail(resolvedId);
   const sessionState = useMeetingSession(initialDetail, currentUser.id);
+  const previewPause = usePreviewPause(resolvedId, sessionState.phase, lobbyShown);
 
   const isHost = Boolean(
     initialDetail &&
@@ -467,6 +469,7 @@ export const MeetingsModule: React.FC = () => {
             <div className="flex-1 min-h-0 min-w-0">
               <MeetingLobby
                 shown={lobbyShown}
+                previewPause={previewPause}
                 meeting={meeting}
                 sessionState={sessionState}
                 currentUser={currentUser}
