@@ -84,6 +84,12 @@ export function useDemoWorkImages() {
     pendingIdsRef.current.clear();
   }, []);
 
+  /** The images uploaded in this form that the text still shows; other blob paths are only text. */
+  const blobIdsIn = useCallback(
+    (markdown: string) => extractBlobIdsFromMarkdown(markdown).filter((id) => pendingIdsRef.current.has(id)),
+    [],
+  );
+
   const currentUserId = app.currentUser.id;
   const images = useMemo<MarkdownImages>(
     () => ({
@@ -166,5 +172,5 @@ export function useDemoWorkImages() {
     [currentUserId, orgId],
   );
 
-  return { images, commitUsed, cancelPending };
+  return { images, blobIdsIn, commitUsed, cancelPending };
 }
