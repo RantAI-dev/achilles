@@ -75,7 +75,12 @@ function resolveMeeting(work: WorkScope, source: Schema['ResourceRef']): Resolve
   const reachable = meeting.orgId === caller.orgId || (meeting.orgId === null && meeting.kind === 'call');
   if (!reachable) return undefined;
   const participant = store.meetings.findParticipantOf(meeting, caller.orgId, caller.userId);
-  if (!participant) return undefined;
+  if (!participant || participant.admissionState === 'rejected') return undefined;
+  const membership = store.findMembership(caller.orgId, caller.userId);
+  const user = store.users.get(caller.userId);
+  if (!membership || membership.deactivatedAt !== null || !user || user.status !== 'active') {
+    return undefined;
+  }
   if (meeting.kind === 'call') {
     if (!meeting.conversationId) return undefined;
     if (!requireConversationMember(store, meeting.conversationId, caller.orgId, caller.userId)) {
