@@ -929,6 +929,18 @@ pub async fn promote_checklist_entry(
 
     recompute_epic_category(&mut tx, caller.org_id, item_id).await?;
 
+    if let Some(aid) = parent.assignee_id {
+        crate::items::events::emit_item_assigned_if_readable(
+            &mut tx,
+            caller.org_id,
+            child_id,
+            caller.user_id,
+            aid,
+            1,
+        )
+        .await?;
+    }
+
     record_history(
         &mut tx,
         caller.org_id,

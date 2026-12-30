@@ -4,7 +4,7 @@ use achilles_core::error::ApiError;
 use achilles_core::error_codes::ErrorCode;
 use achilles_db::outbox::{DeliveryMode, NewOutboxEvent, OutboxError, insert_outbox_event};
 use serde_json::{Value, json};
-use sqlx::PgConnection;
+use sqlx::{AssertSqlSafe, PgConnection};
 use uuid::Uuid;
 
 pub const EVENT_ITEM_ASSIGNED: &str = "work_item.assigned";
@@ -58,6 +58,53 @@ pub async fn emit_item_assigned(
         }),
     )
     .await
+}
+
+/// Emits `work_item.assigned` only when `assignee_id` differs from `actor_id` and is an active
+/// org member who can currently open `item_id`.
+pub(crate) async fn emit_item_assigned_if_readable(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    item_id: Uuid,
+    actor_id: Uuid,
+    assignee_id: Uuid,
+    seq: i64,
+) -> Result<()> {
+    if assignee_id == actor_id {
+        return Ok(());
+    }
+    let Some((is_admin, is_guest)): Option<(bool, bool)> = sqlx::query_as(
+        "SELECT om.role IN ('owner', 'admin'), om.role = 'guest'
+         FROM org_members om
+         JOIN users u ON u.id = om.user_id
+         WHERE om.org_id = $1 AND om.user_id = $2
+           AND om.deactivated_at IS NULL AND u.status = 'active'",
+    )
+    .bind(org_id)
+    .bind(assignee_id)
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(db)?
+    else {
+        return Ok(());
+    };
+    let sql = format!(
+        "SELECT EXISTS (SELECT 1 FROM tasks w WHERE w.org_id = $1 AND w.id = $5 AND {})",
+        crate::access::item_read()
+    );
+    let can_read: bool = sqlx::query_scalar(AssertSqlSafe(sql.as_str()))
+        .bind(org_id)
+        .bind(assignee_id)
+        .bind(is_admin)
+        .bind(is_guest)
+        .bind(item_id)
+        .fetch_one(&mut *conn)
+        .await
+        .map_err(db)?;
+    if can_read {
+        emit_item_assigned(conn, org_id, item_id, actor_id, assignee_id, seq).await?;
+    }
+    Ok(())
 }
 
 /// Emits one `work_item.assigned` row for a bulk edit that assigned `item_ids` (in request order)
