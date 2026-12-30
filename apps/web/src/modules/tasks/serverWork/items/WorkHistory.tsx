@@ -23,13 +23,14 @@ export const WorkHistory: React.FC<WorkHistoryProps> = ({ detail, people }) => {
     () => historyQuery.data?.pages.flatMap((page) => page.data) ?? [],
     [historyQuery.data],
   );
-  const initialError = historyQuery.isError && entries.length === 0 ? historyQuery.error : null;
+  const refused = historyQuery.isError && isWorkRefused(historyQuery.error);
+  const initialError = refused || (historyQuery.isError && entries.length === 0) ? historyQuery.error : null;
   const fetchError = historyQuery.isFetchNextPageError ? historyQuery.error : null;
 
   return (
     <Section
       title="History"
-      aside={entries.length ? `${entries.length} ${entries.length === 1 ? 'entry' : 'entries'}` : undefined}
+      aside={entries.length && !refused ? `${entries.length} ${entries.length === 1 ? 'entry' : 'entries'}` : undefined}
     >
       {initialError ? (
         <div className="space-y-2">
@@ -81,7 +82,7 @@ export const WorkHistory: React.FC<WorkHistoryProps> = ({ detail, people }) => {
         </ol>
       )}
       <LoadMoreFooter
-        hasNextPage={Boolean(historyQuery.hasNextPage)}
+        hasNextPage={!refused && Boolean(historyQuery.hasNextPage)}
         loadingMore={historyQuery.isFetchingNextPage}
         error={fetchError}
         errorMessage={fetchError ? formatMutationError(fetchError) : undefined}

@@ -44,7 +44,7 @@ export function AreaDialog({
     setTargetAreaId('');
     setError(null);
     setStatus(null);
-  }, [editing?.id, editing?.version, editing?.name, editing?.description]);
+  }, [editing?.id]); // Held from opening: a later read was not reviewed.
 
   const mergeTargets = areas.filter((area) => area.id !== editing?.id && !area.isArchived);
 

@@ -1,3 +1,4 @@
+import { useVersionAtOpen } from '../heldVersion';
 import { useState, type FormEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ShieldAlert } from 'lucide-react';
@@ -79,6 +80,12 @@ export function ControlsRisks({ project }: { project: WorkProject }) {
     retry: false,
   }, cache);
 
+  const editing = mode?.kind === 'edit' ? mode.risk : null;
+  const editRow = query.data?.find(row => row.id === editing?.id) ?? editing;
+  const [editVersion, retakeEdit] = useVersionAtOpen(!!editing, editRow?.version ?? 0, editing?.id);
+  const decisionRow = query.data?.find(row => row.id === decision?.risk.id) ?? decision?.risk;
+  const [decisionVersion, retakeDecision] = useVersionAtOpen(!!decision, decisionRow?.version ?? 0, decision?.risk.id);
+
   const saveMutation = useServerMutation(
     async (vars:
       | { kind: 'new'; body: NewRisk; key: string }
@@ -88,6 +95,10 @@ export function ControlsRisks({ project }: { project: WorkProject }) {
       return client.updateRisk(project.id, vars.id, vars.body);
     },
     {
+      onConflict() {
+        retakeEdit();
+        retakeDecision();
+      },
       onSuccess(_data, vars) {
         opKey.clear();
         setFormError('');
@@ -153,9 +164,8 @@ export function ControlsRisks({ project }: { project: WorkProject }) {
       setFormError('A resolution note is required for resolved or accepted risks.');
       return;
     }
-    const current = query.data?.find(row => row.id === mode.risk.id) ?? mode.risk;
     const body: PatchRisk = {
-      expectedVersion: current.version,
+      expectedVersion: editVersion,
       title: cleanTitle,
       ownerId,
       severity,
@@ -172,9 +182,8 @@ export function ControlsRisks({ project }: { project: WorkProject }) {
     if (!decision || saveMutation.mutation.isPending) return;
     const note = decisionNote.trim();
     if (!note) { setDecisionError('A resolution note is required.'); return; }
-    const current = query.data?.find(row => row.id === decision.risk.id) ?? decision.risk;
     const body: PatchRisk = {
-      expectedVersion: current.version,
+      expectedVersion: decisionVersion,
       status: decision.status,
       resolutionNote: note,
     };

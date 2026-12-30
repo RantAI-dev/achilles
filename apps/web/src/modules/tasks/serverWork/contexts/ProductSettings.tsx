@@ -61,12 +61,20 @@ export const ProductSettings: React.FC<{ product: WorkProduct }> = ({ product })
   const [status, setStatus] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
 
+  // A newer read replaces the form only while nothing is edited; an edit keeps its version, so
+  // the save is refused and reviewed instead of overwriting.
+  const untouched = JSON.stringify(draft) === JSON.stringify(draftFrom(current));
   useEffect(() => {
+    if (product.id === current.id && (product.version <= current.version || !untouched)) return;
     setCurrent(product);
     setDraft(draftFrom(product));
     setExtraMembers(product.memberIds.filter((id) => !visibleIds.has(id)));
     setError(null);
-  }, [product.id, product.version, visibleIds]);
+  }, [product.id, product.version, untouched]);
+
+  useEffect(() => {
+    setExtraMembers(current.memberIds.filter((id) => !visibleIds.has(id)));
+  }, [visibleIds]);
 
   const canManage = canManageProductCandidate(currentUser, current);
   const archived = current.isArchived;

@@ -59,7 +59,7 @@ export function ReleaseDetailDialog({
     setCurrent(release);
     setVersion(release.version);
     setReview(null);
-  }, [release.id, release.version]);
+  }, [release.id]); // Held from opening: a later read was not reviewed.
 
   useEffect(() => {
     setError(null);

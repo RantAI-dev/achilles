@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { useVersionAtOpen } from '../heldVersion';
 import { Button } from '../../../../components/ui/button';
 import { Dialog, DialogContent } from '../../../../components/ui/dialog';
 import { formatUserFacingError, isApiError } from '../../../../api/errors';
@@ -51,6 +52,7 @@ export const ProjectLinksEditor: React.FC<{
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const [removing, setRemoving] = useState<string | null>(null);
+  const [openedVersion, retakeVersion] = useVersionAtOpen(dialog !== null, project.version);
 
   useEffect(() => {
     if (linksQuery.data) setLinks(linksQuery.data);
@@ -69,7 +71,7 @@ export const ProjectLinksEditor: React.FC<{
     setStatus(null);
     try {
       const updated = await client.replaceProjectLinks(project.id, {
-        expectedVersion: project.version,
+        expectedVersion: openedVersion,
         links: payloadFromLinks(next),
       });
       await queryClient.invalidateQueries({ queryKey: ['work'] });
@@ -82,6 +84,7 @@ export const ProjectLinksEditor: React.FC<{
         try {
           const latest = await client.getProject(project.id);
           onProjectUpdated(latest);
+          retakeVersion();
           await queryClient.invalidateQueries({ queryKey: ['work'] });
           return 'This project changed. The latest links are loaded; review them and try again.';
         } catch (refreshErr) {

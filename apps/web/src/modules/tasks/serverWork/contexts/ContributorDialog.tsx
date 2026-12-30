@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useVersionAtOpen } from '../heldVersion';
 import { Button } from '../../../../components/ui/button';
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from '../../../../components/ui/dialog';
 import { formatUserFacingError, isApiError } from '../../../../api/errors';
@@ -33,6 +34,7 @@ export const ContributorDialog: React.FC<{
   const { client, queryClient } = useWorkApi();
   const editing = Boolean(existing);
   const activeUsers = useMemo(() => activeUsersOf(users), [users]);
+  const [openedVersion, retakeVersion] = useVersionAtOpen(open, existing?.version ?? 0, existing?.userId);
   const [userId, setUserId] = useState(existing?.userId ?? '');
   const [role, setRole] = useState(existing?.roleLabel ?? '');
   const [error, setError] = useState<string | null>(null);
@@ -95,7 +97,7 @@ export const ContributorDialog: React.FC<{
       if (editing && existing) {
         const body: UpdateContributor = {
           roleLabel: trimmedRole,
-          expectedVersion: existing.version,
+          expectedVersion: openedVersion,
         };
         if (target.kind === 'project') {
           await client.updateProjectContributor(target.id, existing.userId, body);
@@ -116,6 +118,7 @@ export const ContributorDialog: React.FC<{
     } catch (err) {
       if (isApiError(err, 'conflict')) {
         await queryClient.invalidateQueries({ queryKey: ['work'] });
+        retakeVersion();
         setError('This contributor changed. The latest values are loaded; review your draft and save again.');
       } else {
         setError(formatUserFacingError(err, 'The contributor could not be saved. Try again.'));
@@ -130,9 +133,9 @@ export const ContributorDialog: React.FC<{
     setError(null);
     try {
       if (target.kind === 'project') {
-        await client.removeProjectContributor(target.id, existing.userId, existing.version);
+        await client.removeProjectContributor(target.id, existing.userId, openedVersion);
       } else {
-        await client.removeProductContributor(target.id, existing.userId, existing.version);
+        await client.removeProductContributor(target.id, existing.userId, openedVersion);
       }
       await queryClient.invalidateQueries({ queryKey: ['work'] });
       setPending(false);
@@ -140,6 +143,7 @@ export const ContributorDialog: React.FC<{
     } catch (err) {
       if (isApiError(err, 'conflict')) {
         await queryClient.invalidateQueries({ queryKey: ['work'] });
+        retakeVersion();
         setError('This contributor changed. The latest values are loaded; review and try again.');
       } else {
         setError(formatUserFacingError(err, 'The contributor could not be removed. Try again.'));

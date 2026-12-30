@@ -96,7 +96,7 @@ export function OpportunityDetailDialog({
   useEffect(() => {
     setCurrent(opportunity);
     setVersion(opportunity.version);
-  }, [opportunity.id, opportunity.version]);
+  }, [opportunity.id]); // Held from opening: a later read was not reviewed.
 
   const canManage = !isGuest && !product.isArchived && canManageProductCandidate(currentUser, product);
   const canContribute = !isGuest && !product.isArchived;

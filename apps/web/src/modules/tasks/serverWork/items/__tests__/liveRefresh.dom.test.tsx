@@ -1,7 +1,8 @@
 import { expectAbsent } from '../../../../../test/expectAbsent';
-import { afterEach, describe, expect, it } from 'bun:test';
+import { afterEach, describe, expect, it, setSystemTime } from 'bun:test';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { resetAllStores } from '../../../../../store/resetRegistry';
+import { groupSummaries } from '../grouping';
 import { refreshLiveWork } from '../../liveRefresh';
 import { renderServerItems } from './harness';
 import { createMockServer, COMMENT_1, OWNER_ID, PROJECT_1, TASK_ID } from './mockServer';
@@ -10,6 +11,7 @@ const DETAIL = `/v1/work-items/${TASK_ID}`;
 
 afterEach(() => {
   setVisibility(undefined);
+  setSystemTime();
   resetAllStores();
 });
 
@@ -107,6 +109,8 @@ describe('open Work follows changes made by others', () => {
     expect(server.requests.length).toBe(before);
 
     setVisibility(undefined);
+    // The reader was away for longer than the gap between two reads on return.
+    setSystemTime(Date.now() + 6_000);
     commentElsewhere(server, 'Seen on return');
     await act(async () => { window.dispatchEvent(new Event('focus')); });
     expect(await within(aside).findByText('Seen on return')).toBeTruthy();
@@ -174,5 +178,119 @@ describe('open Work follows changes made by others', () => {
     const settled = listReads();
     await later(view, 31);
     expect(listReads()).toBe(settled);
+  });
+});
+
+describe('saving and reviewing while Work moves underneath', () => {
+  const field = (aside: HTMLElement, label: string) => within(aside).getByLabelText(label) as HTMLTextAreaElement;
+  const save = (aside: HTMLElement) => fireEvent.click(within(aside).getByRole('button', { name: 'Save changes' }));
+
+  it('keeps what is typed during a save, and does not put an older answer over a newer copy', async () => {
+    const server = createMockServer();
+    const { aside, title } = await openTask(server);
+    let answer: () => void = () => {};
+    const gate = new Promise<void>((resolve) => { answer = resolve; });
+    server.setIntercept(async (req) => {
+      if (req.method !== 'PATCH') return null;
+      changeElsewhere(server, (req.body as { changes: Record<string, unknown> }).changes);
+      const saved = server.json(server.state.details.get(TASK_ID)!);
+      await gate;
+      return saved;
+    });
+    fireEvent.change(title, { target: { value: 'First title' } });
+    save(aside);
+    await waitFor(() => expect(patches(server)).toHaveLength(1));
+
+    fireEvent.change(title, { target: { value: 'Second title' } });
+    fireEvent.change(field(aside, 'Description'), { target: { value: 'Typed during the save' } });
+    changeElsewhere(server, { priority: 'urgent' });
+    await act(async () => { answer(); });
+    expect(await within(aside).findByText('Changes saved.')).toBeTruthy();
+
+    expect(title.value).toBe('Second title');
+    expect(field(aside, 'Description').value).toBe('Typed during the save');
+    await waitFor(() => expect(field(aside, 'Priority').value).toBe('urgent'));
+    server.setIntercept(() => null);
+    save(aside);
+    await waitFor(() => expect(patches(server)).toHaveLength(2));
+    expect(patches(server)[1]!.body).toEqual({
+      expectedVersion: 3,
+      changes: { title: 'Second title', description: 'Typed during the save' },
+    });
+  });
+
+  it('needs no extra review once a field both sides changed was matched by hand', async () => {
+    const server = createMockServer();
+    const { view, aside, title } = await openTask(server);
+    fireEvent.change(title, { target: { value: 'My title' } });
+    fireEvent.change(field(aside, 'Description'), { target: { value: 'My description' } });
+    changeElsewhere(server, { title: 'Their title' });
+    await later(view, 16);
+    fireEvent.change(title, { target: { value: 'Their title' } });
+    save(aside);
+    await waitFor(() => expect(patches(server)).toHaveLength(1));
+    expect(patches(server)[0]!.body).toEqual({ expectedVersion: 2, changes: { description: 'My description' } });
+  });
+
+  it('drops the comments and history that were read once access is refused', async () => {
+    const server = createMockServer();
+    const { view, aside } = await openTask(server);
+    server.setIntercept((req) =>
+      req.method === 'GET' && /\/(comments|history)$/.test(req.pathname)
+        ? server.apiError(403, 'permission_denied', 'No.')
+        : null,
+    );
+    await later(view, 16);
+    expect(await within(aside).findByText('Comments are not available.')).toBeTruthy();
+    expect(await within(aside).findByText('History is not available.')).toBeTruthy();
+    expectAbsent(within(aside).queryByText('Please double-check the pricing copy.'));
+  });
+
+  it('reads once when a return to the tab fires both events', async () => {
+    const server = createMockServer();
+    const { view } = await openTask(server);
+    const before = reads(server, DETAIL);
+    setSystemTime(Date.now() + 6_000);
+    for (const event of [() => document.dispatchEvent(new Event('visibilitychange')), () => window.dispatchEvent(new Event('focus'))]) {
+      await act(async () => {
+        event();
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+      await waitFor(() => expect(view.queryClient.isFetching()).toBe(0));
+    }
+    expect(reads(server, DETAIL)).toBe(before + 1);
+  });
+
+  it('moves with the version the dialog opened on, then with the reviewed one', async () => {
+    const server = createMockServer();
+    // Only an item with no parent and no child can move.
+    for (const row of server.state.details.values()) {
+      if (row.id === TASK_ID || row.parentId === TASK_ID) row.parentId = null;
+    }
+    const { view, aside } = await openTask(server);
+    fireEvent.click(within(aside).getByRole('button', { name: 'Move work' }));
+    const dialog = await screen.findByRole('dialog');
+    // A read that was already on its way lands after the dialog opened.
+    changeElsewhere(server, { description: 'Moved by a colleague' });
+    await act(async () => { await view.queryClient.refetchQueries({ type: 'active' }); });
+    const moves = () => server.requests.filter((req) => req.pathname === `${DETAIL}/move`);
+    const submit = () => fireEvent.click(within(dialog).getByRole('button', { name: 'Move work' }));
+
+    submit();
+    await waitFor(() => expect(moves()).toHaveLength(1));
+    expect(moves()[0]!.body).toMatchObject({ expectedVersion: 1 });
+    expect(await within(dialog).findByText(/Latest values were loaded/)).toBeTruthy();
+    submit();
+    await waitFor(() => expect(moves()).toHaveLength(2));
+    expect(moves()[1]!.body).toMatchObject({ expectedVersion: 2 });
+  });
+
+  it('names a group with the loading text while the directory is on its way', () => {
+    const groups = groupSummaries(
+      [{ id: 'w1', assigneeId: 'someone' }] as unknown as Parameters<typeof groupSummaries>[0],
+      'Assignee',
+      { projects: [], products: [], teams: [], people: [], unknownName: 'Loading name…' },
+    );
+    expect(groups.map((group) => group.label)).toEqual(['Loading name…']);
   });
 });

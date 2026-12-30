@@ -101,6 +101,8 @@ export function useServerMutation<TData, TVars>(
   options: {
     onSuccess?: (data: TData, vars: TVars) => void | Promise<void>;
     onError?: (error: unknown) => void;
+    /** Only a refused version, never another failure. */
+    onConflict?: () => void;
   } = {},
 ) {
   const cache = useWorkQueryClient();
@@ -112,6 +114,7 @@ export function useServerMutation<TData, TVars>(
     onError: error => {
       if (isApiError(error) && (error.status === 409 || error.code === 'conflict')) {
         void cache.invalidateQueries({ queryKey: ['work'] });
+        options.onConflict?.();
       }
       options.onError?.(error);
     },

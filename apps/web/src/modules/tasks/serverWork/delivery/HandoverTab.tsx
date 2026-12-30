@@ -14,7 +14,7 @@ import { Button } from '../../../../components/ui/button';
 import { formatDate, isValidDate } from '../../deliveryWork/dates';
 import type { ServerDeliveryProps } from '../contract';
 import { useServerNavigation, useWorkQueryClient } from '../navigation';
-import { useLiveRefresh } from '../liveRefresh';
+import { readable, useLiveRefresh } from '../liveRefresh';
 import { collectWorkPages } from '../pages';
 import { countOf, sentenceCase } from '../items/labels';
 import {
@@ -106,11 +106,11 @@ export function HandoverTab({ project }: Pick<ServerDeliveryProps, 'project' | '
   const reopenKey = useOperationKey();
 
   const [acceptedLocally, setAcceptedLocally] = useState(false);
-  const pending = handovers.data?.find(row => row.status === 'pending') ?? null;
-  const history = handovers.data?.filter(row => row.status !== 'pending') ?? [];
-  const openRisks = risks.data?.filter(risk => risk.status === 'open') ?? [];
-  const incompleteMilestones = milestones.data?.filter(m => m.isRequired && m.status !== 'completed') ?? [];
-  const controlsData = controls.data;
+  const pending = readable(handovers)?.find(row => row.status === 'pending') ?? null;
+  const history = readable(handovers)?.filter(row => row.status !== 'pending') ?? [];
+  const openRisks = readable(risks)?.filter(risk => risk.status === 'open') ?? [];
+  const incompleteMilestones = readable(milestones)?.filter(m => m.isRequired && m.status !== 'completed') ?? [];
+  const controlsData = readable(controls);
   const total = controlsData?.deliverableTotal ?? 0;
   const done = controlsData?.deliverableDone ?? 0;
   const version = Math.max(

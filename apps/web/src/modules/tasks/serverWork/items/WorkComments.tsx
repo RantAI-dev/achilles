@@ -77,12 +77,14 @@ export const WorkComments: React.FC<WorkCommentsProps> = ({ detail, people }) =>
   };
 
   const fetchError = commentsQuery.isFetchNextPageError ? commentsQuery.error : null;
-  const initialError = commentsQuery.isError && comments.length === 0 ? commentsQuery.error : null;
+  // Lost access hides what was read before; any other failure keeps it.
+  const refused = commentsQuery.isError && isWorkRefused(commentsQuery.error);
+  const initialError = refused || (commentsQuery.isError && comments.length === 0) ? commentsQuery.error : null;
 
   return (
     <Section
       title="Comments"
-      aside={comments.length ? `${comments.length} ${comments.length === 1 ? 'comment' : 'comments'}` : undefined}
+      aside={comments.length && !refused ? `${comments.length} ${comments.length === 1 ? 'comment' : 'comments'}` : undefined}
     >
       {initialError ? (
         <div className="space-y-2">
@@ -140,7 +142,7 @@ export const WorkComments: React.FC<WorkCommentsProps> = ({ detail, people }) =>
       )}
 
       <LoadMoreFooter
-        hasNextPage={Boolean(commentsQuery.hasNextPage)}
+        hasNextPage={!refused && Boolean(commentsQuery.hasNextPage)}
         loadingMore={commentsQuery.isFetchingNextPage}
         error={fetchError}
         errorMessage={fetchError ? formatMutationError(fetchError) : undefined}

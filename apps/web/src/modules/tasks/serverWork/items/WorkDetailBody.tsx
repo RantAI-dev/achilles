@@ -6,6 +6,7 @@ import type { WorkItemDetail, WorkItemSummary } from '../../../../api/clients/wo
 import type { WorkProduct, WorkProject } from '../../../../api/clients/work/contexts';
 import type { TeamResponse } from '../../../../api/clients/teams';
 import { useAchilles } from '../../../../store/AchillesContext';
+import { useVersionAtOpen } from '../heldVersion';
 import { Section } from '../../taskDetailParts';
 import { useWorkApi, useIdempotencyKey, isGuestUser, isWorkConflict } from './api';
 import type { WorkRef } from './queries';
@@ -84,6 +85,7 @@ export const WorkDetailBody: React.FC<WorkDetailBodyProps> = ({
   const [moveError, setMoveError] = useState('');
   const [moveNotice, setMoveNotice] = useState('');
   const [childOpen, setChildOpen] = useState(false);
+  const [moveVersion, retakeMoveVersion] = useVersionAtOpen(moveOpen, detail.version);
   const [announcement, setAnnouncement] = useState('');
 
   const moveMutation = useMutation({
@@ -110,7 +112,7 @@ export const WorkDetailBody: React.FC<WorkDetailBodyProps> = ({
     if (moveMutation.isPending) return;
     setMoveError('');
     setMoveNotice('');
-    const body = { expectedVersion: detail.version, projectId, teamId };
+    const body = { expectedVersion: moveVersion, projectId, teamId };
     try {
       const updated = await moveMutation.mutateAsync({ ...body, key: keys.keyFor(body) });
       keys.reset();
@@ -121,6 +123,7 @@ export const WorkDetailBody: React.FC<WorkDetailBodyProps> = ({
     } catch (caught) {
       if (isWorkConflict(caught)) {
         await api.invalidate();
+        retakeMoveVersion();
         setMoveError(
           `${formatMutationError(caught)} Latest values were loaded; review the destination and try again.`,
         );

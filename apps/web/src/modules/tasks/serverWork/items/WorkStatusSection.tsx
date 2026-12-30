@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useVersionAtOpen } from '../heldVersion';
 import { useMutation } from '@tanstack/react-query';
 import { Circle, CircleCheck, CircleDot } from 'lucide-react';
 import { Button } from '../../../../components/ui/button';
@@ -23,6 +24,8 @@ export const WorkStatusSection: React.FC<WorkStatusSectionProps> = ({ detail }) 
   const [reopenTarget, setReopenTarget] = useState<string | null>(null);
   const [reopenReason, setReopenReason] = useState('');
   const [dialogError, setDialogError] = useState('');
+
+  const [reopenVersion, retakeVersion] = useVersionAtOpen(reopenTarget !== null, detail.version);
 
   const transitionMutation = useMutation({
     mutationFn: (input: {
@@ -59,7 +62,7 @@ export const WorkStatusSection: React.FC<WorkStatusSectionProps> = ({ detail }) 
     setError('');
     setNotice('');
     setDialogError('');
-    const body = { expectedVersion: detail.version, category, reason };
+    const body = { expectedVersion: reopenVersion, category, reason };
     try {
       const updated = await transitionMutation.mutateAsync({
         ...body,
@@ -75,6 +78,7 @@ export const WorkStatusSection: React.FC<WorkStatusSectionProps> = ({ detail }) 
     } catch (caught) {
       if (isWorkConflict(caught)) {
         await api.invalidate();
+        retakeVersion();
         const text = `${formatMutationError(caught)} Latest values were loaded; review before retrying.`;
         if (reopenTarget) setDialogError(text);
         else setError(text);

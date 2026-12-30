@@ -275,7 +275,7 @@ function StrategyDialog({
     setVision(product.vision);
     setAudience(product.audience);
     setVersion(product.version);
-  }, [product.id, product.version, product.name, product.vision, product.audience]);
+  }, [product.id]); // Held from opening: a later read was not reviewed.
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
