@@ -42,10 +42,10 @@ export function useRankQueue({
   const serverIdsRef = useRef<readonly string[]>(serverIds);
   serverIdsRef.current = serverIds;
 
-  // Clear optimistic override whenever the list query changes or we leave Manual order.
+  // Clear optimistic override whenever the list query changes or we leave Manual order,
+  // but keep queued moves so pending reorders are still sent to the server in order.
   useEffect(() => {
     generationRef.current += 1;
-    queueRef.current = [];
     optimisticRef.current = null;
     setOptimisticIds(null);
   }, [queryKey, isManualOrder]);
@@ -64,14 +64,14 @@ export function useRankQueue({
     try {
       while (queueRef.current.length > 0) {
         const next = queueRef.current.shift()!;
-        if (next.generation !== generationRef.current) continue;
         try {
           await api.items.rankWorkItem(next.itemId, next.anchor);
         } catch (caught) {
-          if (next.generation !== generationRef.current) return;
           queueRef.current = [];
-          optimisticRef.current = null;
-          setOptimisticIds(null);
+          if (next.generation === generationRef.current) {
+            optimisticRef.current = null;
+            setOptimisticIds(null);
+          }
           const message = formatMutationError(caught);
           setRankError(`${next.itemLabel}: ${message}`);
           announce(`Could not move ${next.itemLabel}. Returned to its previous place.`);

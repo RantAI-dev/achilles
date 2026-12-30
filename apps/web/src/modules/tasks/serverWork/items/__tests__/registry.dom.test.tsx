@@ -489,6 +489,50 @@ describe('API-mode Work registry', () => {
     expectAbsent(screen.queryByRole('button', { name: 'Order actions for WRK-3' }));
   });
 
+  it('sends queued rank moves even after switching sort while the first move is in flight', async () => {
+    const server = createMockServer();
+    const user = userEvent.setup();
+    renderServerItems(server, { props: { backlog: true } });
+    await screen.findByText('Review onboarding copy');
+
+    let releaseFirst!: () => void;
+    let firstHeld = true;
+    server.setIntercept(async (req) => {
+      if (req.method === 'POST' && req.pathname.endsWith('/rank') && firstHeld) {
+        firstHeld = false;
+        await new Promise<void>((resolve) => {
+          releaseFirst = resolve;
+        });
+      }
+      return null;
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Order actions for WRK-3' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Move up' }));
+    await user.click(screen.getByRole('button', { name: 'Order actions for WRK-3' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Move down' }));
+
+    // Switch sort before releasing the first rank call.
+    fireEvent.click(screen.getByRole('button', { name: 'Display options' }));
+    const displayDialog = await screen.findByRole('dialog');
+    fireEvent.change(within(displayDialog).getByLabelText('Sort by'), { target: { value: 'Due date' } });
+    fireEvent.click(within(displayDialog).getByRole('button', { name: 'Done' }));
+    await waitFor(() =>
+      expect(calls(server, 'GET', '/v1/work-items').some((req) => req.search.get('sort') === 'dueOn')).toBe(true),
+    );
+
+    releaseFirst();
+    await waitFor(() =>
+      expect(
+        calls(server, 'POST', '/v1/work-items/').filter((req) => req.pathname.endsWith('/rank')),
+      ).toHaveLength(2),
+    );
+    const rankCalls = calls(server, 'POST', '/v1/work-items/').filter((req) => req.pathname.endsWith('/rank'));
+    expect(rankCalls[0]!.body).toEqual({ beforeId: '0193b2c4-6666-7666-8666-666666666662' });
+    expect(rankCalls[1]!.body).toEqual({ afterId: '0193b2c4-6666-7666-8666-666666666662' });
+    server.setIntercept(null);
+  });
+
   it('offers closed-by-default Acceptance criteria and row-based Checklist for every work type, enforces limits, and resets between items', async () => {
     const server = createMockServer();
     const user = userEvent.setup();
