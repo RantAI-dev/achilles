@@ -250,6 +250,30 @@ describe('Demo Work round-2 review fixes', () => {
     expect(bulkNotifs[0]!.preview).toContain('and 1 more');
   }, 25000);
 
+  it('counts uploaded images toward the create limit, not image addresses written as text', async () => {
+    (globalThis as { IntersectionObserver?: unknown }).IntersectionObserver = undefined;
+    const { app } = mountDemo((surface) => <CreateWorkDialog open onOpenChange={() => {}} surface={surface} />);
+    await ready(app);
+    const dialog = await screen.findByRole('dialog', { name: 'New work' });
+    const editor = await within(dialog).findByRole('textbox', { name: 'Description' });
+    const paths = Array.from(
+      { length: 21 },
+      (_, index) => `/v1/blobs/11111111-1111-4111-8111-${String(index).padStart(12, '0')}`,
+    );
+    pasteInto(editor, { text: ['```', ...paths, '```'].join('\n') });
+    await waitFor(() => expect(editor.textContent).toContain(paths[20]!));
+    expectAbsent(within(dialog).queryByText('Use at most 20 images.'));
+
+    const png = (index: number) =>
+      new File([new Uint8Array([137, 80, 78, 71, index])], `shot-${index}.png`, { type: 'image/png' });
+    for (const [from, to] of [[0, 10], [10, 20], [20, 21]] as const) {
+      expectAbsent(within(dialog).queryByText('Use at most 20 images.'));
+      pasteInto(editor, { files: Array.from({ length: to - from }, (_, index) => png(from + index)) });
+      await waitFor(() => expect(within(dialog).getAllByAltText(/^shot-/)).toHaveLength(to), { timeout: 5000 });
+    }
+    expect(await within(dialog).findByText('Use at most 20 images.')).toBeTruthy();
+  }, 25000);
+
   it('does not send a Done notification when completing a blocked item in My work', async () => {
     const notifications: DemoNotifyDraft[] = [];
     const { app } = mountDemo((surface) => <MyWork {...surface} bucket="all" isPhone={false} />, {

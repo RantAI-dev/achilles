@@ -23,7 +23,7 @@ import { useGuestCollaboratorIds } from '../../chat/useGuestCollaboratorIds';
 import { canCreateInProjects } from '../connectedWork/itemRules';
 import { visibleWorkItems } from '../workShell/workVisibility';
 import { MAX_DESCRIPTION_LENGTH } from '../workDetail/WorkDescriptionField';
-import { extractBlobIdsFromMarkdown, MAX_CREATE_IMAGES } from '../workDetail/workImages';
+import { MAX_CREATE_IMAGES } from '../workDetail/workImages';
 import { isContentEditableElement } from '../workDetail/editableFocus';
 import { DescriptionCharNotice, WorkMarkdownEditor } from '../workDetail/WorkMarkdownEditor';
 import type { WorkSurface } from '../workSurface';
@@ -208,7 +208,7 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
       setError('Wait for image uploads to finish before creating.');
       return;
     }
-    if (extractBlobIdsFromMarkdown(draft.notes).length > MAX_CREATE_IMAGES) {
+    if (demoImages.blobIdsIn(draft.notes).length > MAX_CREATE_IMAGES) {
       setError(`Use at most ${MAX_CREATE_IMAGES} images.`);
       return;
     }
@@ -526,7 +526,7 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
                 />
               )}
               <DescriptionCharNotice length={draft.notes.length} maxLength={MAX_DESCRIPTION_LENGTH} />
-              {extractBlobIdsFromMarkdown(draft.notes).length > MAX_CREATE_IMAGES && (
+              {demoImages.blobIdsIn(draft.notes).length > MAX_CREATE_IMAGES && (
                 <span role="alert" className="text-[11px] font-normal text-destructive">
                   Use at most {MAX_CREATE_IMAGES} images.
                 </span>
