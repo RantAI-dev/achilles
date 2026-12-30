@@ -28,6 +28,7 @@ import {
   type CustomFieldsDraft,
 } from './customFields';
 import { WorkCustomFields } from './WorkCustomFields';
+import { useUnknownName } from '../unknownName';
 
 interface Draft {
   title: string;
@@ -116,6 +117,7 @@ export const WorkFieldsForm: React.FC<WorkFieldsFormProps> = ({
   const api = useWorkApi();
   const app = useAchilles();
   const isGuest = isGuestUser(app.currentUser.orgRole);
+  const unknownName = useUnknownName();
   const baseline = useMemo(() => draftFrom(detail), [detail]);
   const [draft, setDraft] = useState<Draft>(baseline);
   const baselineRef = useRef<Draft>(baseline);
@@ -313,7 +315,7 @@ export const WorkFieldsForm: React.FC<WorkFieldsFormProps> = ({
                   className={propInputClass}
                 >
                   {assigneeMissing && (
-                    <option value={draft.assigneeId}>{personName(people, draft.assigneeId)}</option>
+                    <option value={draft.assigneeId}>{personName(people, draft.assigneeId, unknownName)}</option>
                   )}
                   {people.map((person) => (
                     <option key={person.id} value={person.id}>

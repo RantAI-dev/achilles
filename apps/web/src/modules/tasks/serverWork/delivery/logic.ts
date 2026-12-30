@@ -11,6 +11,7 @@ import { randomUuid } from '../../../../lib/randomUuid';
 import { useActingCaller } from '../../../../store/useActingCaller';
 import { useAchilles } from '../../../../store/AchillesContext';
 import { useWorkQueryClient } from '../navigation';
+import { useUnknownName } from '../unknownName';
 
 export interface DeliveryActor {
   id: string;
@@ -59,10 +60,11 @@ export function useActiveDirectory(): DirectoryState {
   const entries = query.data ?? [];
   const active = entries.filter(entry => entry.role !== 'guest');
   const byId = new Map(entries.map(entry => [entry.id, entry]));
+  const unknown = useUnknownName();
   const nameOf = useCallback((id?: string | null) => {
     if (!id) return 'Not set';
-    return byId.get(id)?.displayName ?? id;
-  }, [entries]);
+    return byId.get(id)?.displayName ?? unknown;
+  }, [entries, unknown]);
   return {
     enabled,
     entries,

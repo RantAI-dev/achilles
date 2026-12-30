@@ -25,6 +25,7 @@ import {
   formatOn,
   formatTimestamp,
 } from '../ui';
+import { useNameLabel } from '../../unknownName';
 
 export function FeatureDetail({
   product,
@@ -46,6 +47,7 @@ export function FeatureDetail({
 }) {
   const { items, invalidate } = useCatalogApi();
   const { currentUser, users, isGuest } = useDirectoryIdentity();
+  const nameLabel = useNameLabel();
   const detailQuery = useFeatureDetailQuery(featureId);
   const detail = detailQuery.data;
   const [includeChildren, setIncludeChildren] = useState(true);
@@ -295,7 +297,7 @@ export function FeatureDetail({
                     </div>
                     <p className="mt-1 whitespace-pre-wrap text-xs text-fg-2">{decision.reason}</p>
                     <p className="mt-1 text-[11px] text-fg-3">
-                      {findUser(users, decision.actorId)?.name ?? 'Team member'} · {formatTimestamp(decision.createdAt)}
+                      {nameLabel(decision.actorId, findUser(users, decision.actorId)?.name)} · {formatTimestamp(decision.createdAt)}
                       {decision.supersedesId ? ` · Supersedes ${feature.decisions.find((entry) => entry.id === decision.supersedesId)?.title ?? 'earlier decision'}` : ''}
                     </p>
                   </li>
@@ -337,7 +339,7 @@ export function FeatureDetail({
           <section aria-label="Feature details" className="min-w-0 border-b border-border pb-5 last:border-b-0 last:pb-0">
             <h3 className="mb-2 text-sm font-semibold text-foreground">Feature details</h3>
             <dl className="divide-y divide-border/80">
-              <KeyValue label="Owner">{findUser(users, feature.ownerId)?.name ?? 'Unassigned'}</KeyValue>
+              <KeyValue label="Owner">{nameLabel(feature.ownerId, findUser(users, feature.ownerId)?.name)}</KeyValue>
               <KeyValue label="Area">{area?.name ?? 'Area'}</KeyValue>
               <KeyValue label="Parent">{parent?.name ?? 'Top level'}</KeyValue>
               <KeyValue label="Stage">{STAGE_LABEL[feature.stage] ?? feature.stage}</KeyValue>

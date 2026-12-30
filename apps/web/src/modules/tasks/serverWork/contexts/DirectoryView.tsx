@@ -10,6 +10,7 @@ import { useInvalidateDirectory, useWorkApi, useWorkTeamsQuery } from './data';
 import { findUser, useDirectoryIdentity } from './identity';
 import { EmptyState, ErrorState, InlineAlert, LoadingState } from './shared';
 import { TeamTile } from '../../workTeams/TeamIcon';
+import { useNameLabel } from '../unknownName';
 
 export const DirectoryView: React.FC<{
   open: (destination: ServerDestination) => void;
@@ -17,6 +18,7 @@ export const DirectoryView: React.FC<{
   const { client, queryClient } = useWorkApi();
   const invalidateDirectory = useInvalidateDirectory();
   const { currentUser, users, isGuest } = useDirectoryIdentity();
+  const nameLabel = useNameLabel();
   const [search, setSearch] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
   const [pinError, setPinError] = useState<string | null>(null);
@@ -139,7 +141,7 @@ export const DirectoryView: React.FC<{
                             <span className="block truncate text-sm font-semibold text-foreground">{team.name}</span>
                             <span className="mt-0.5 block truncate text-xs text-fg-3">
                               @{team.handle}
-                              {lead ? ` · Led by ${lead.name}` : ''}
+                              {team.leadId ? ` · Led by ${nameLabel(team.leadId, lead?.name)}` : ''}
                             </span>
                           </span>
                         </button>

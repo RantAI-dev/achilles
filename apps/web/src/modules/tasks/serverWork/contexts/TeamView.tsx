@@ -23,6 +23,7 @@ import {
   LoadingState,
 } from './shared';
 import { TeamTile } from '../../workTeams/TeamIcon';
+import { useNameLabel } from '../unknownName';
 
 type TeamTab = 'work' | 'members' | 'contexts' | 'intake' | 'calendar';
 
@@ -35,6 +36,7 @@ export const TeamView: React.FC<React.PropsWithChildren<ServerContextsProps>> = 
   const { setFocus } = useServerNavigation();
   const intake = useAccess().route('approvals') === 'api';
   const { currentUser, users, teams: directoryTeams } = useDirectoryIdentity();
+  const nameLabel = useNameLabel();
   const teamsQuery = useWorkTeamsQuery('');
   const [managing, setManaging] = useState(false);
   const invalidateWork = useInvalidateWork();
@@ -142,7 +144,7 @@ export const TeamView: React.FC<React.PropsWithChildren<ServerContextsProps>> = 
           <span className="font-mono text-[11px] text-fg-3">@{team.handle}</span>
           <span className="tabular-nums">
             {memberCount} {memberCount === 1 ? 'member' : 'members'}
-            {lead ? ` · Led by ${lead.name}` : ''}
+            {team.leadId ? ` · Led by ${nameLabel(team.leadId, lead?.name)}` : ''}
           </span>
           <span className="tabular-nums">
             {team.contextCount} {team.contextCount === 1 ? 'context' : 'contexts'} · {team.openCount} open

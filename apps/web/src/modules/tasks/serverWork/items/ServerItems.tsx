@@ -61,6 +61,7 @@ import { useItemMutations } from './useItemMutations';
 import { WorkDetailPanel } from './WorkDetailPanel';
 import { BulkEditDialog } from './BulkEditDialog';
 import { SavedViewsControls } from './SavedViewsControls';
+import { useUnknownName } from '../unknownName';
 
 /** Rows a list across projects loads on its own before it asks. */
 const TREE_FILL = 500;
@@ -132,6 +133,7 @@ function ServerItemsApi(props: ServerItemsProps) {
     () => mergePeople(directory.data ?? [], app.currentUser),
     [directory.data, app.currentUser],
   );
+  const unknownName = useUnknownName();
   const isGuest = isGuestUser(app.currentUser.orgRole);
   const canCreate = !isGuest;
   const canBulkEdit = !isGuest;
@@ -140,11 +142,11 @@ function ServerItemsApi(props: ServerItemsProps) {
     () =>
       buildQueryData(
         items,
-        { projects, products, teams, people },
+        { projects, products, teams, people, unknownName },
         app.currentUser.id,
         today,
       ),
-    [items, projects, products, teams, people, app.currentUser.id, today],
+    [items, projects, products, teams, people, unknownName, app.currentUser.id, today],
   );
   const queryRows = queryData.rows;
   const queryContext = queryData.context;

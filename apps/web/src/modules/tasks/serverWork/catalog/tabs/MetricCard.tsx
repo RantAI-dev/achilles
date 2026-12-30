@@ -11,6 +11,7 @@ import {
   formatTimestamp,
   type Tone,
 } from '../ui';
+import { useNameLabel } from '../../unknownName';
 
 const STATUS_META: Record<string, { label: string; tone: Tone }> = {
   pending: { label: 'Pending', tone: 'gray' },
@@ -53,6 +54,7 @@ export function MetricCard({
   onOpenFollowUp: (followUp: ObservationFollowup) => void;
 }) {
   const observationsQuery = useMetricObservationsQuery(metric.id);
+  const nameLabel = useNameLabel();
   const observations = observationsQuery.data ?? [];
   const ordered = useMemo(
     () =>
@@ -80,7 +82,7 @@ export function MetricCard({
           <h3 className="break-words text-sm font-semibold text-foreground">{metric.name}</h3>
           <p className="mt-0.5 text-[11px] text-fg-3">
             {resourceLabel} · {metric.direction === 'lower_is_better' ? 'Lower is better' : 'Higher is better'}
-            {owner ? ` · ${owner}` : ''}
+            {metric.ownerId ? ` · ${nameLabel(metric.ownerId, owner)}` : ''}
             {metric.windowLabel ? ` · ${metric.windowLabel}` : ''}
           </p>
         </div>
@@ -192,7 +194,7 @@ export function MetricCard({
                 </div>
                 {entry.learning && <p className="mt-1 whitespace-pre-wrap text-fg-2">{entry.learning}</p>}
                 <p className="mt-0.5 text-[11px] text-fg-3">
-                  {entry.sourceKind === 'base' ? 'From Base' : 'Entered by hand'} · {users.find((user) => user.id === entry.recordedBy)?.name ?? 'Team member'}
+                  {entry.sourceKind === 'base' ? 'From Base' : 'Entered by hand'} · {nameLabel(entry.recordedBy, users.find((user) => user.id === entry.recordedBy)?.name)}
                 </p>
               </li>
             ))}

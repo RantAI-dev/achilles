@@ -9,6 +9,7 @@ import { isWorkRefused } from './api';
 import { useWorkHistory } from './queries';
 import { personById, type PersonOption } from './people';
 import { formatDateTime, historyEventLabel } from './labels';
+import { useUnknownName } from '../unknownName';
 
 export interface WorkHistoryProps {
   detail: WorkItemDetail;
@@ -16,6 +17,7 @@ export interface WorkHistoryProps {
 }
 
 export const WorkHistory: React.FC<WorkHistoryProps> = ({ detail, people }) => {
+  const unknown = useUnknownName();
   const historyQuery = useWorkHistory(detail.id, true);
   const entries = useMemo(
     () => historyQuery.data?.pages.flatMap((page) => page.data) ?? [],
@@ -66,7 +68,7 @@ export const WorkHistory: React.FC<WorkHistoryProps> = ({ detail, people }) => {
                   </span>
                 )}
                 <span className="min-w-0 flex-1 break-words">
-                  <span className="font-medium text-foreground">{actor?.name ?? 'Unknown user'}</span>{' '}
+                  <span className="font-medium text-foreground">{actor?.name ?? unknown}</span>{' '}
                   {historyEventLabel(entry.event)}
                   {entry.reason ? <span className="text-fg-3"> · {entry.reason}</span> : null}
                 </span>

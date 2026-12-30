@@ -9,6 +9,7 @@ import { inputClass, labelClass } from '../../registryWork/formStyles';
 import { personById, type PersonOption } from './people';
 import { projectName, teamName } from './grouping';
 import type { WorkItemChanges } from './types';
+import { useNameLabel } from '../unknownName';
 
 const PRIORITIES = ['low', 'medium', 'high', 'urgent'] as const;
 
@@ -74,6 +75,7 @@ export const BulkEditDialog: React.FC<BulkEditDialogProps> = ({
   onApply,
 }) => {
   const [draft, setDraft] = useState<DraftState>(EMPTY_DRAFT);
+  const nameLabel = useNameLabel();
   const [error, setError] = useState('');
   const [pending, setPending] = useState(false);
 
@@ -243,7 +245,7 @@ export const BulkEditDialog: React.FC<BulkEditDialogProps> = ({
                         </button>
                         <span className="hidden shrink-0 text-xs text-fg-3 sm:inline">
                           {projectName({ projects }, item.projectId)} · {teamName({ teams }, item.teamId)} ·{' '}
-                          {person?.name ?? 'Unassigned'}
+                          {nameLabel(item.assigneeId, person?.name)}
                         </span>
                       </div>
                     );

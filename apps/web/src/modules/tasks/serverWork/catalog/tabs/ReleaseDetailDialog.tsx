@@ -27,6 +27,7 @@ import {
   formatOn,
   formatTimestamp,
 } from '../ui';
+import { useNameLabel } from '../../unknownName';
 
 export function ReleaseDetailDialog({
   product,
@@ -43,6 +44,7 @@ export function ReleaseDetailDialog({
 }) {
   const { catalog, invalidate } = useCatalogApi();
   const { currentUser, users, isGuest } = useDirectoryIdentity();
+  const nameLabel = useNameLabel();
   const workQuery = useProductWorkQuery(product.id);
   const reviewKeys = useIdempotencyKey();
   const confirmKeys = useIdempotencyKey();
@@ -176,7 +178,7 @@ export function ReleaseDetailDialog({
               ) : null}
               <dl className="rounded-lg border border-border px-3 py-1">
                 <KeyValue label="Product">{product.name}</KeyValue>
-                <KeyValue label="Release lead">{lead?.name ?? 'Unassigned'}</KeyValue>
+                <KeyValue label="Release lead">{nameLabel(current.ownerId, lead?.name)}</KeyValue>
                 <KeyValue label="Planned date">{formatOn(current.plannedOn)}</KeyValue>
                 {current.notes && <KeyValue label="Notes"><span className="whitespace-pre-wrap">{current.notes}</span></KeyValue>}
               </dl>
@@ -309,6 +311,7 @@ function ReleasedBody({
   users: readonly UserProfile[];
   open: ServerNavigation['open'];
 }) {
+  const nameLabel = useNameLabel();
   if (!snapshot) {
     return (
       <ReadOnlyNotice>
@@ -323,10 +326,10 @@ function ReleasedBody({
         <dl className="divide-y divide-border/80">
           <KeyValue label="Product">{snapshot.productName}</KeyValue>
           <KeyValue label="Release">{snapshot.releaseName}</KeyValue>
-          <KeyValue label="Lead">{findUser(users, snapshot.leadId)?.name ?? 'Unassigned'}</KeyValue>
+          <KeyValue label="Lead">{nameLabel(snapshot.leadId, findUser(users, snapshot.leadId)?.name)}</KeyValue>
           <KeyValue label="Planned date">{formatOn(snapshot.plannedOn)}</KeyValue>
           <KeyValue label="Released at">{formatTimestamp(snapshot.releasedAt)}</KeyValue>
-          <KeyValue label="Confirmed by">{findUser(users, snapshot.confirmedBy)?.name ?? 'Team member'}</KeyValue>
+          <KeyValue label="Confirmed by">{nameLabel(snapshot.confirmedBy, findUser(users, snapshot.confirmedBy)?.name)}</KeyValue>
           <KeyValue label="Release version">{snapshot.releaseVersion}</KeyValue>
           {snapshot.notes && <KeyValue label="Notes"><span className="whitespace-pre-wrap">{snapshot.notes}</span></KeyValue>}
         </dl>
@@ -384,7 +387,7 @@ function ReleasedBody({
               <li key={decision.decisionId} className="rounded-md border border-border px-2.5 py-2">
                 <p className="text-[13px] font-medium text-foreground">{decision.title}</p>
                 <p className="mt-0.5 whitespace-pre-wrap text-xs text-fg-2">{decision.reason}</p>
-                <p className="mt-0.5 text-[11px] text-fg-3">{findUser(users, decision.actorId)?.name ?? 'Team member'}</p>
+                <p className="mt-0.5 text-[11px] text-fg-3">{nameLabel(decision.actorId, findUser(users, decision.actorId)?.name)}</p>
               </li>
             ))}
           </ul>

@@ -12,6 +12,7 @@ import type {
 } from '../../workQuery/contract';
 import type { PersonOption } from './people';
 import { statusLabel, typeLabel } from './labels';
+import { NAME_UNAVAILABLE } from '../unknownName';
 
 export type SummaryWithFacets = WorkItemSummary & { facets?: WorkFacets | null };
 
@@ -20,6 +21,8 @@ export interface QueryLookups {
   products: readonly WorkProduct[];
   teams: readonly TeamResponse[];
   people: readonly PersonOption[];
+  /** What a choice says for a person the directory does not resolve, in place of the raw id. */
+  unknownName?: string;
 }
 
 const SOURCE_LABELS: Record<string, string> = {
@@ -231,6 +234,9 @@ export function buildQueryData(
     featureChoices.addAll(facetFeatures);
     sprintChoices.addAll(facetSprints);
     for (const source of facetSources) sourceChoices.add({ value: source, label: SOURCE_LABELS[source] ?? source });
+    const unknown = lookups.unknownName ?? NAME_UNAVAILABLE;
+    addObserved(assigneeChoices, item.assigneeId, unknown);
+    addObserved(reporterChoices, item.reporterId, unknown);
     addObserved(parentChoices, item.id, item.key);
     for (const label of item.labels) labelChoices.add({ value: label, label });
     const typeValue = item.typeKey.trim().toLowerCase();

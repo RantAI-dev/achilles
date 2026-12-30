@@ -19,9 +19,11 @@ import {
   formatOn,
   formatTimestamp,
 } from '../ui';
+import { useNameLabel } from '../../unknownName';
 
 export function ReleasesTab({ product, open }: { product: WorkProduct; open: ServerNavigation['open'] }) {
   const { currentUser, users, isGuest } = useDirectoryIdentity();
+  const nameLabel = useNameLabel();
   const releasesQuery = useReleasesQuery(product.id);
   const canManageProduct =
     !isGuest && !product.isArchived && canManageProductCandidate(currentUser, product);
@@ -64,7 +66,7 @@ export function ReleasesTab({ product, open }: { product: WorkProduct; open: Ser
               ? formatTimestamp(release.snapshot?.releasedAt ?? release.releasedAt)
               : formatOn(release.plannedOn)}{' '}
             · {countOf(release.itemIds.length, 'work item')}
-            {owner ? ` · ${owner.name}` : ''}
+            {release.ownerId ? ` · ${nameLabel(release.ownerId, owner?.name)}` : ''}
           </span>
         </span>
         <Badge tone={release.status === 'released' ? 'green' : 'purple'}>
