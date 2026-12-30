@@ -23,7 +23,7 @@ export interface AllWorkResultsProps {
   layout: Layout;
   onToggleSelect: (id: string, checked: boolean) => void;
   onOpen: (id: string) => void;
-  onMove: (id: string, status: TaskStatus) => void;
+  onMove: (id: string, status: TaskStatus) => boolean;
   fold: OutlineFold;
   filtered: boolean;
   /** The page is focused on one project. */

@@ -203,9 +203,7 @@ const ChatMessageWorkLinksView: React.FC<{
     <WorkBacklinks
       links={rows}
       onOpen={openItem}
-      onUnlink={(linkId) => {
-        void onUnlink(linkId);
-      }}
+      onUnlink={onUnlink}
       variant="chips"
       className={cn('mt-1 max-w-full', isSelf && 'justify-end')}
     />

@@ -276,7 +276,8 @@ export interface AchillesContextValue {
   createSprint: (projectId: string, name: string, goal?: string) => void;
   toggleTaskSubtask: (taskId: string, subtaskId: string) => void;
   addTaskSubtask: (taskId: string, title: string) => void;
-  addTaskComment: (taskId: string, content: string) => void;
+  /** False when the comment was refused. */
+  addTaskComment: (taskId: string, content: string) => boolean;
   taskScope: TaskScope;
   setTaskScope: (scope: TaskScope) => void;
   activeProjectId: string;

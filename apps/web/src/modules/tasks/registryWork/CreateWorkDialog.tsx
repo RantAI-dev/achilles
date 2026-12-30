@@ -122,6 +122,9 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
 
   const wasOpen = useRef(open);
   useEffect(() => {
+  const openerRef = useRef<Element | null>(null);
+  // Read while rendering: an effect here runs after the dialog has moved the focus into itself.
+  if (open && !wasOpen.current) openerRef.current = document.activeElement;
     const opening = open && !wasOpen.current;
     wasOpen.current = open;
     if (!opening) return;
@@ -227,6 +230,8 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
     onOpenChange(false);
     onCreated?.(id);
     surface.open({ kind: 'item', id });
+    // The shell gives the focus back to the control that opened the item, and this dialog is going away.
+    if (openerRef.current instanceof HTMLElement) openerRef.current.focus({ preventScroll: true });
     showToast('Work created', `${title} added to ${project ? project.name : 'Personal To-Do'}.`, 'success');
   };
 

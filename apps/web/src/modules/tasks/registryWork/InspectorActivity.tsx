@@ -2,6 +2,7 @@ import React, { useEffect, useRef } from 'react';
 import { ArrowUp } from 'lucide-react';
 import { UserAvatar } from '../../../components/ui/UserAvatar';
 import type { TaskItem, UserProfile } from '../../../types/achilles';
+import { focusLost } from '../../../lib/focusLost';
 import { isEnterToSend } from '../../../lib/enterToSend';
 import { Section } from '../taskDetailParts';
 import { useTaskDraft } from '../taskDrafts';
@@ -10,7 +11,8 @@ export interface InspectorActivityProps {
   item: TaskItem;
   getUser: (id: string) => UserProfile;
   readOnly: boolean;
-  onComment: (content: string) => void;
+  /** False when the comment was refused. */
+  onComment: (content: string) => boolean;
 }
 
 export const InspectorActivity: React.FC<InspectorActivityProps> = ({ item, getUser, readOnly, onComment }) => {
@@ -25,15 +27,15 @@ export const InspectorActivity: React.FC<InspectorActivityProps> = ({ item, getU
     postedFrom.current = null;
     setComment('');
     if (announcer.current) announcer.current.textContent = `Comment posted. ${commentCount} in all.`;
-    textareaRef.current?.focus({ preventScroll: true });
+    const form = textareaRef.current?.form;
+    if (focusLost() || form?.contains(document.activeElement)) textareaRef.current?.focus({ preventScroll: true });
   }, [commentCount, setComment]);
 
   const submit = (event: React.FormEvent) => {
     event.preventDefault();
     const trimmed = comment.trim();
     if (!trimmed || readOnly) return;
-    postedFrom.current = commentCount;
-    onComment(trimmed);
+    postedFrom.current = onComment(trimmed) ? commentCount : null;
   };
 
   return (

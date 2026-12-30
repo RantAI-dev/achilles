@@ -14,6 +14,7 @@ import { WorkShell } from '../../workShell/WorkShell';
 import { useWorkTeams } from '../../workTeams/useWorkTeams';
 import type { WorkDestination, WorkSurface } from '../../workSurface';
 import { AllWork, WorkInspector } from '../index';
+import { InspectorActivity } from '../InspectorActivity';
 
 type App = ReturnType<typeof useAchilles>;
 let app: App;
@@ -289,4 +290,156 @@ describe('focus restoration after Work actions', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Save view' }) === null).toBe(true));
     await waitFor(() => expect(document.activeElement === saveView).toBe(true));
   }, 20000);
+
+  it('returns focus to New work when the inspector of the created item closes', async () => {
+    render(
+      <Providers>
+        <Probe />
+        <WorkShell />
+      </Providers>,
+    );
+    await ready();
+    const newWork = await screen.findByRole('button', { name: 'New work' });
+    newWork.focus();
+    fireEvent.click(newWork);
+    const dialog = await screen.findByRole('dialog', { name: 'New work' });
+    fireEvent.change(within(dialog).getByLabelText('Title'), { target: { value: 'Created and closed' } });
+    const create = within(dialog).getByRole('button', { name: 'Create work' });
+    create.focus();
+    fireEvent.click(create);
+    const aside = await screen.findByRole('complementary', { name: / details$/ });
+    fireEvent.click(within(aside).getByRole('button', { name: 'Close details' }));
+    await waitFor(() => expect(document.activeElement === newWork).toBe(true));
+  }, 20000);
+});
+
+describe('focus the user has moved, or an action that was refused', () => {
+  const linked = (id: string): WorkBacklinkRow => ({
+    linkId: `l-${id}`, relation: 'link', canUnlink: true, item: { ...INSPECTOR_TASK, id, key: `Q4L-${id}` },
+  });
+  const blur = () => act(() => (document.activeElement as HTMLElement | null)?.blur());
+  const onBody = () => document.activeElement === document.body;
+
+  function mountBacklinks(onUnlink: () => Promise<string | null>) {
+    let setRows!: (rows: WorkBacklinkRow[]) => void;
+    function Host() {
+      const [rows, set] = useState([linked('1'), linked('2'), linked('3')]);
+      setRows = set;
+      return (
+        <div>
+          <input aria-label="Another field" />
+          <WorkBacklinks links={rows} onOpen={() => {}} onUnlink={onUnlink} />
+        </div>
+      );
+    }
+    render(<Host />);
+    const unlink = screen.getByRole('button', { name: 'Unlink Q4L-1' });
+    unlink.focus();
+    fireEvent.click(unlink);
+    return (rows: WorkBacklinkRow[]) => act(() => setRows(rows));
+  }
+
+  it('stays in the field the user went to while the unlink ran', async () => {
+    const setRows = mountBacklinks(() => new Promise(() => {}));
+    const field = screen.getByLabelText('Another field');
+    field.focus();
+    setRows([linked('2'), linked('3')]);
+    expect(document.activeElement === field).toBe(true);
+  });
+
+  it('is not taken later when the unlink was refused', async () => {
+    const setRows = mountBacklinks(async () => 'Not allowed.');
+    await act(async () => {});
+    blur();
+    setRows([linked('2'), linked('3')]);
+    expect(onBody()).toBe(true);
+  });
+
+  /** Work that cannot start yet, so every move of it is refused. */
+  function addBlocked() {
+    let prerequisiteId = '';
+    let blockedId = '';
+    act(() => {
+      const common = { projectId: Q4L.id, assigneeId: app.currentUser.id };
+      prerequisiteId = app.addTask({ title: 'Prerequisite', ...common });
+      blockedId = app.addTask({ title: 'Blocked item', ...common });
+    });
+    const keyOf = (id: string) => app.tasks.find((task) => task.id === id)!.key;
+    act(() => void app.updateTask(blockedId, { blockedByKey: keyOf(prerequisiteId) }));
+    return { blockedId, key: keyOf(blockedId) };
+  }
+  const unblock = (id: string) => act(() => void app.updateTask(id, { blockedByKey: undefined }));
+
+  it('is not taken later when a board move was refused', async () => {
+    mountAllWork();
+    await ready();
+    const { blockedId, key } = addBlocked();
+    fireEvent.click(screen.getByRole('button', { name: 'Board' }));
+    // Twice: the second refusal says the same, so nothing renders after it.
+    for (let i = 0; i < 2; i += 1) {
+      fireEvent.change(await screen.findByLabelText(`Move ${key}`), { target: { value: '1' } });
+      await screen.findByRole('alert');
+    }
+    blur();
+    unblock(blockedId);
+    expect(app.tasks.find((task) => task.id === blockedId)?.status).toBe('todo');
+    expect(onBody()).toBe(true);
+  }, 20000);
+
+  it('is not taken later when a status button was refused', async () => {
+    mountAllWork();
+    await ready();
+    const { blockedId } = addBlocked();
+    fireEvent.click(await screen.findByRole('button', { name: 'Blocked item' }));
+    const aside = await screen.findByRole('complementary');
+    fireEvent.click(within(aside).getByRole('button', { name: 'Set status to In progress' }));
+    await screen.findByRole('alert');
+    blur();
+    unblock(blockedId);
+    act(() => void app.updateTask(blockedId, { status: 'in_progress' }));
+    expect(app.tasks.find((task) => task.id === blockedId)?.status).toBe('in_progress');
+    expect(onBody()).toBe(true);
+  }, 20000);
+
+  function mountActivity(accepted: boolean) {
+    let arrive!: () => void;
+    function Host() {
+      const [count, setCount] = useState(0);
+      arrive = () => setCount((n) => n + 1);
+      const comments = Array.from({ length: count }, (_, index) => ({
+        id: `c-${index}`, userId: JORDAN.id, content: `Comment ${index}`, timestamp: 'now',
+      }));
+      return (
+        <div>
+          <input aria-label="Another field" />
+          <InspectorActivity
+            item={{ ...INSPECTOR_TASK, id: `activity-${accepted}`, comments: comments as never }}
+            getUser={() => JORDAN}
+            readOnly={false}
+            onComment={() => accepted}
+          />
+        </div>
+      );
+    }
+    render(<Providers><Host /></Providers>);
+    const box = screen.getByLabelText('Comment') as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: 'A thought' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Post comment' }));
+    const field = screen.getByLabelText('Another field');
+    field.focus();
+    act(() => arrive());
+    return { box, field };
+  }
+
+  it('stays in the field the user went to while a comment was posted', () => {
+    const { box, field } = mountActivity(true);
+    expect(box.value).toBe('');
+    expect(document.activeElement === field).toBe(true);
+  });
+
+  it('keeps a refused comment in the box when somebody else comments', () => {
+    const { box, field } = mountActivity(false);
+    expect(box.value).toBe('A thought');
+    expect(document.activeElement === field).toBe(true);
+  });
 });

@@ -86,13 +86,19 @@ export const ProjectWorkTab: React.FC<ProjectTabProps> = (tab) => {
   const nestable = rows.filter((row) => row.canAddChild && !(row.parentId && byId.get(row.parentId)?.issueType !== 'epic'));
 
   const open = (id: string) => props.open({ kind: 'item', id });
-  const run = (item: TaskItem, problem: string | null) => setError(problem ? `${item.key ?? item.title}: ${problem}` : '');
-  const move = (id: string, status: TaskStatus) => {
+  const run = (item: TaskItem, problem: string | null): boolean => {
+    setError(problem ? `${item.key ?? item.title}: ${problem}` : '');
+    return !problem;
+  };
+  const move = (id: string, status: TaskStatus): boolean => {
     const item = byId.get(id);
-    if (!item) return;
+    if (!item) return false;
     // Finished work goes back only with a reason, on the board as in the list.
-    if (isItemDone(item, delivery) && canEdit(item) && !getApproval(item, delivery)) setReopenItem(item);
-    else run(item, actions.advance(item, status));
+    if (isItemDone(item, delivery) && canEdit(item) && !getApproval(item, delivery)) {
+      setReopenItem(item);
+      return false;
+    }
+    return run(item, actions.advance(item, status));
   };
   const historyItem = historyId ? byId.get(historyId) ?? null : null;
   const add = (defaults: AddWorkDefaults = {}) => onAddWork(defaults);

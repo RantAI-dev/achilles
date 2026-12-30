@@ -175,31 +175,32 @@ export const AllWork: React.FC<WorkSurface> = (surface) => {
 
   const openItem = (id: string) => surface.open({ kind: 'item', id });
 
-  const moveWork = (id: string, status: TaskStatus) => {
+  const moveWork = (id: string, status: TaskStatus): boolean => {
     const task = baseItems.find((item) => item.id === id);
-    if (!task) return;
+    if (!task) return false;
     if (isTaskArchived(task, surface.projects)) {
       setMoveError(`${task.key ?? task.title}: Archived work is read-only.`);
-      return;
+      return false;
     }
     const locked = directMoveBlocked(task);
     if (locked) {
       setMoveError(`${task.key ?? task.title}: ${locked}`);
-      return;
+      return false;
     }
     const guard = workChangeError(baseItems, task, { status });
     if (guard) {
       setMoveError(`${task.key ?? task.title}: ${guard}`);
       setLiveMessage(`Move refused. ${guard}`);
-      return;
+      return false;
     }
     const ok = app.updateTask(id, { status });
     if (!ok) {
       setMoveError(`Could not move ${task.key ?? task.title}.`);
-      return;
+      return false;
     }
     setMoveError('');
     setLiveMessage(`Moved ${task.key ?? task.title} to ${stageLabel({ ...task, status }, customTypes)}.`);
+    return true;
   };
 
   const applyBulk = (patch: BulkPatch): string | null => {
