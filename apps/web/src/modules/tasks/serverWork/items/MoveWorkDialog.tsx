@@ -45,7 +45,7 @@ export const MoveWorkDialog: React.FC<MoveWorkDialogProps> = ({
     if (!open) return;
     setProjectId(detail.projectId ?? '');
     setTeamId(detail.teamId ?? '');
-  }, [open, detail.id, detail.projectId, detail.teamId]);
+  }, [open, detail.id]); // A refresh behind the dialog keeps the destination being chosen.
 
   const activeProjects = projects.filter((project) => project.state !== 'archived');
   const projectInList = activeProjects.some((project) => project.id === projectId);

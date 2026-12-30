@@ -17,7 +17,8 @@ import {
   propListClass,
 } from '../../workDetail/detailStyles';
 import { MissingTeamOption } from './MissingTeamOption';
-import { useWorkApi, isWorkConflict, isGuestUser } from './api';
+import { useWorkApi, isWorkConflict, isGuestUser, workKeys } from './api';
+import { rebaseDraft } from './draftRebase';
 import { projectName } from './grouping';
 import { personName, type PersonOption } from './people';
 import {
@@ -58,20 +59,8 @@ function draftFrom(detail: WorkItemDetail): Draft {
   };
 }
 
-function sameDraft(a: Draft, b: Draft): boolean {
-  return (
-    a.title === b.title &&
-    a.description === b.description &&
-    a.acceptance === b.acceptance &&
-    a.priority === b.priority &&
-    a.assigneeId === b.assigneeId &&
-    a.teamId === b.teamId &&
-    a.startOn === b.startOn &&
-    a.dueOn === b.dueOn &&
-    a.publishOn === b.publishOn &&
-    a.labels === b.labels &&
-    sameCustomFieldsDraft(a.custom, b.custom)
-  );
+function sameValue(a: Draft[keyof Draft], b: Draft[keyof Draft]): boolean {
+  return typeof a === 'object' ? sameCustomFieldsDraft(a, b as CustomFieldsDraft) : a === b;
 }
 
 function parseLabels(raw: string): string[] {
@@ -136,13 +125,25 @@ export const WorkFieldsForm: React.FC<WorkFieldsFormProps> = ({
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
+  const versionRef = useRef(detail.version);
+  // While set, a save names the older version, so the server refuses to overwrite the other change.
+  const heldRef = useRef<number | null>(null);
+  const follow = (latest: Draft, version: number) => {
+    const next = rebaseDraft(draftRef.current, baselineRef.current, latest, sameValue);
+    setDraft(next.draft);
+    if (next.clash) heldRef.current ??= versionRef.current;
+    else if (!next.edited) heldRef.current = null;
+    baselineRef.current = latest;
+    versionRef.current = version;
+  };
+
   useEffect(() => {
-    const previous = baselineRef.current;
-    if (detail.id !== itemRef.current || sameDraft(draftRef.current, previous)) {
-      setDraft(baseline);
-    }
+    if (detail.id === itemRef.current) return follow(baseline, detail.version);
     itemRef.current = detail.id;
+    heldRef.current = null;
     baselineRef.current = baseline;
+    versionRef.current = detail.version;
+    setDraft(baseline);
   }, [detail.id, detail.version]); // The newest server baseline for this item.
 
   const patchMutation = useMutation({
@@ -201,17 +202,23 @@ export const WorkFieldsForm: React.FC<WorkFieldsFormProps> = ({
     setNotice('');
     try {
       const updated = await patchMutation.mutateAsync({
-        expectedVersion: detail.version,
+        expectedVersion: heldRef.current ?? detail.version,
         changes: nextChanges,
       });
       api.putDetail(updated);
       await api.invalidate();
       setDraft(draftFrom(updated));
       baselineRef.current = draftFrom(updated);
+      versionRef.current = updated.version;
+      heldRef.current = null;
       setNotice('Changes saved.');
     } catch (caught) {
       if (isWorkConflict(caught)) {
         await api.invalidate();
+        const latest = api.queryClient.getQueryData<WorkItemDetail>(workKeys.detail(api.scope, detail.id));
+        if (latest) follow(draftFrom(latest), latest.version);
+        // The reader is asked to review the latest values, so the next save is theirs to make.
+        heldRef.current = null;
         setError(
           `${formatMutationError(caught)} Latest values were loaded; review your changes and save again.`,
         );
