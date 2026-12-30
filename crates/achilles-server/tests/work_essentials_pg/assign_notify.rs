@@ -5,7 +5,9 @@
 
 use achilles_auth::OrgRole;
 use achilles_tasks::catalog::followups::{NewObservationFollowup, create_followup};
-use achilles_tasks::catalog::metrics::{NewMetric, NewObservation, create_metric, record_observation};
+use achilles_tasks::catalog::metrics::{
+    NewMetric, NewObservation, create_metric, record_observation,
+};
 use achilles_tasks::delivery::request_decisions::{DecideWorkRequest, decide_work_request};
 use achilles_tasks::delivery::requests::{NewWorkRequest, create_work_request};
 use achilles_tasks::items::collab::{add_checklist_entry, promote_checklist_entry};
@@ -129,12 +131,8 @@ async fn promote_checklist_notifies_readable_other_assignee_only() {
 
     let member_rows = f.inbox(&member).await;
     assert!(
-        member_rows
-            .iter()
-            .any(|n| n.kind == "work_assigned"
-                && n.target
-                    .as_ref()
-                    .is_some_and(|t| t.id == child_other.id)),
+        member_rows.iter().any(|n| n.kind == "work_assigned"
+            && n.target.as_ref().is_some_and(|t| t.id == child_other.id)),
         "expected work_assigned notification for promoted child {}, got: {member_rows:?}",
         child_other.id
     );
@@ -243,10 +241,8 @@ async fn request_fulfillment_notifies_other_assignee_only() {
     f.drain().await;
     let member_rows = f.inbox(&member).await;
     assert!(
-        member_rows
-            .iter()
-            .any(|n| n.kind == "work_assigned"
-                && n.target.as_ref().is_some_and(|t| t.id == task_other_id)),
+        member_rows.iter().any(|n| n.kind == "work_assigned"
+            && n.target.as_ref().is_some_and(|t| t.id == task_other_id)),
         "expected work_assigned for fulfillment task {task_other_id}, got: {member_rows:?}"
     );
     assert!(
@@ -356,12 +352,8 @@ async fn observation_followup_notifies_other_assignee_only() {
     f.drain().await;
     let member_rows = f.inbox(&member).await;
     assert!(
-        member_rows
-            .iter()
-            .any(|n| n.kind == "work_assigned"
-                && n.target
-                    .as_ref()
-                    .is_some_and(|t| t.id == fu_other_item_id)),
+        member_rows.iter().any(|n| n.kind == "work_assigned"
+            && n.target.as_ref().is_some_and(|t| t.id == fu_other_item_id)),
         "expected work_assigned for follow-up {fu_other_item_id}, got: {member_rows:?}"
     );
     assert!(

@@ -612,7 +612,7 @@ async fn apply_validated_changes(
     Ok((new_version, newly_assigned))
 }
 
-async fn self_unassign_detail_snapshot(
+async fn given_up_detail_snapshot(
     conn: &mut PgConnection,
     org_id: Uuid,
     id: Uuid,
@@ -644,9 +644,6 @@ async fn self_unassign_detail_snapshot(
     if let Some(ref publish_on) = changes.publish_on {
         detail.publish_on = publish_on.clone();
     }
-    if let Some(ref published_at) = changes.published_at {
-        detail.published_at = published_at.clone();
-    }
     if let Some(ref labels) = changes.labels {
         detail.labels = labels.clone();
     }
@@ -656,7 +653,9 @@ async fn self_unassign_detail_snapshot(
     if let Some(is_archived) = changes.is_archived {
         detail.is_archived = is_archived;
     }
-    detail.assignee_id = None;
+    if let Some(assignee) = changes.assignee_id {
+        detail.assignee_id = assignee.map(|a| a.to_string());
+    }
     detail.version = new_version;
     detail.capabilities.can_edit = false;
     detail.capabilities.can_move = false;
@@ -665,8 +664,9 @@ async fn self_unassign_detail_snapshot(
     detail.capabilities.can_manage_links = false;
     detail.capabilities.can_comment = false;
     detail.capabilities.can_promote_checklist = false;
-    detail.updated_at = sqlx::query_scalar(
-        "SELECT to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')
+    (detail.updated_at, detail.published_at) = sqlx::query_as(
+        "SELECT to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'),
+                to_char(published_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')
          FROM tasks WHERE org_id = $1 AND id = $2",
     )
     .bind(org_id)
@@ -691,12 +691,14 @@ pub async fn patch_item(
     access::item(&mut tx, caller, id, true).await?;
     let changes = validate_changes(&mut tx, caller, input.changes, "/changes").await?;
     let locked = load_locked_item(&mut tx, caller.org_id, id).await?;
-    let self_unassign_no_project = locked.project_id.is_none()
+    let gives_up_no_project = locked.project_id.is_none()
         && locked.assignee_id == Some(caller.user_id)
-        && changes.assignee_id == Some(None);
-    // Capture the authorized snapshot before unassigning so a projectless assignee who loses
+        && changes
+            .assignee_id
+            .is_some_and(|next| next != Some(caller.user_id));
+    // Capture the authorized snapshot before the assignee changes so a projectless assignee who loses
     // read access on commit still gets the response instead of rolling back with 404.
-    let pre_detail = if self_unassign_no_project {
+    let pre_detail = if gives_up_no_project {
         Some(query::load_detail(&mut tx, caller, id).await?)
     } else {
         None
@@ -735,9 +737,9 @@ pub async fn patch_item(
 
     let detail = match query::load_detail(&mut tx, caller, id).await {
         Ok(detail) => detail,
-        Err(err) if self_unassign_no_project && err.code() == ErrorCode::NotFound => {
+        Err(err) if gives_up_no_project && err.code() == ErrorCode::NotFound => {
             let snapshot = pre_detail.ok_or(err)?;
-            self_unassign_detail_snapshot(&mut tx, caller.org_id, id, snapshot, &changes, new_version)
+            given_up_detail_snapshot(&mut tx, caller.org_id, id, snapshot, &changes, new_version)
                 .await?
         }
         Err(err) => return Err(err),
