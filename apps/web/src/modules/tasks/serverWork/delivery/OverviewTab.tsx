@@ -7,6 +7,7 @@ import { formatDate } from '../../deliveryWork/dates';
 import { sentenceCase, todayIsoLocal } from '../items/labels';
 import type { ServerDeliveryProps } from '../contract';
 import { useServerNavigation, useWorkQueryClient } from '../navigation';
+import { useLiveRefresh } from '../liveRefresh';
 import { collectWorkPages } from '../pages';
 import {
   formatMoney,
@@ -39,6 +40,7 @@ function attentionItems(rows: WorkItemSummary[], targetOn?: string | null) {
 export function OverviewTab({ project, open }: Pick<ServerDeliveryProps, 'project' | 'open'>) {
   const { scope } = useServerNavigation();
   const cache = useWorkQueryClient();
+  const live = useLiveRefresh('page', cache);
   const delivery = createWorkDeliveryClient(useFeatureTransport('tasks'));
   const itemsClient = createWorkItemsClient(useFeatureTransport('tasks'));
   const actor = useDeliveryActor(project);
@@ -46,6 +48,7 @@ export function OverviewTab({ project, open }: Pick<ServerDeliveryProps, 'projec
   const canReadBudget = !actor.isGuest && (project.budgetAccess === 'read' || project.budgetAccess === 'manage');
 
   const controls = useQuery({
+    ...live,
     queryKey: ['work', scope, 'controls', project.id],
     queryFn: ({ signal }) => delivery.getControls(project.id, signal),
     retry: false,
@@ -53,6 +56,7 @@ export function OverviewTab({ project, open }: Pick<ServerDeliveryProps, 'projec
   const reasons = controls.data?.healthReasons ?? [];
   const showItems = Boolean(controls.data && reasons.some(reason => ITEM_REASONS.has(reason)));
   const work = useQuery({
+    ...live,
     queryKey: ['work', scope, 'project', project.id, 'attentionItems'],
     queryFn: ({ signal }) => collectWorkPages(
       cursor => itemsClient.listWorkItems({ projectId: project.id, cursor }, signal),

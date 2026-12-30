@@ -14,6 +14,7 @@ import { Button } from '../../../../components/ui/button';
 import { formatDate, isValidDate } from '../../deliveryWork/dates';
 import type { ServerDestination } from '../contract';
 import { useServerNavigation, useWorkQueryClient } from '../navigation';
+import { useLiveRefresh } from '../liveRefresh';
 import { collectWorkPages } from '../pages';
 import { sentenceCase } from '../items/labels';
 import {
@@ -52,6 +53,7 @@ function statusTone(status: string): 'green' | 'orange' | 'gray' {
 export function ControlsMilestones({ project }: Props) {
   const { scope } = useServerNavigation();
   const cache = useWorkQueryClient();
+  const live = useLiveRefresh('page', cache);
   const client = createWorkDeliveryClient(useFeatureTransport('tasks'));
   const actor = useDeliveryActor(project);
   const directory = useActiveDirectory();
@@ -67,6 +69,7 @@ export function ControlsMilestones({ project }: Props) {
   const opKey = useOperationKey();
 
   const query = useQuery({
+    ...live,
     queryKey: ['work', scope, 'milestones', project.id],
     queryFn: ({ signal }) => collectWorkPages(
       cursor => client.listMilestones(project.id, { cursor }, signal),

@@ -12,6 +12,7 @@ import {
   useDirectoryIdentity,
 } from './contexts/identity';
 import { useServerNavigation, useWorkQueryClient } from './navigation';
+import { useLiveRefresh } from './liveRefresh';
 import { ServerAgenda, ServerDashboard, ServerDocs } from './ServerHub';
 
 const projectTabs = ['overview', 'work', 'sprints', 'controls', 'handover'];
@@ -32,13 +33,17 @@ export function ServerContextPage({ kind, id, tab, Contexts, Delivery, Catalog, 
   const { scope, open } = useServerNavigation();
   const { currentUser, teams } = useDirectoryIdentity();
   const client = createWorkContextsClient(useFeatureTransport('tasks'));
+  const cache = useWorkQueryClient();
+  const live = useLiveRefresh('page', cache);
   const query = useQuery({
+    // The settings and teams tabs hold forms that a newer header would reset.
+    ...(tab === 'settings' || tab === 'teams' ? {} : live),
     queryKey: ['work', scope, kind, id],
     queryFn: async ({ signal }) => kind === 'product'
       ? { product: await client.getProduct(id, signal) }
       : { project: await client.getProject(id, signal) },
     retry: false,
-  }, useWorkQueryClient());
+  }, cache);
   if (query.isPending) return <p role="status" className="p-4 text-sm">Loading {kind}…</p>;
   if (query.isError) return <div className="space-y-3 p-4 text-sm">
     <p role="alert">This {kind} is unavailable or you no longer have access.</p>

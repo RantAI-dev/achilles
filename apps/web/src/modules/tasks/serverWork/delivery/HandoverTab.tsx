@@ -14,6 +14,7 @@ import { Button } from '../../../../components/ui/button';
 import { formatDate, isValidDate } from '../../deliveryWork/dates';
 import type { ServerDeliveryProps } from '../contract';
 import { useServerNavigation, useWorkQueryClient } from '../navigation';
+import { useLiveRefresh } from '../liveRefresh';
 import { collectWorkPages } from '../pages';
 import { countOf, sentenceCase } from '../items/labels';
 import {
@@ -44,17 +45,20 @@ import {
 export function HandoverTab({ project }: Pick<ServerDeliveryProps, 'project' | 'open'>) {
   const { scope } = useServerNavigation();
   const cache = useWorkQueryClient();
+  const live = useLiveRefresh('page', cache);
   const client = createWorkDeliveryClient(useFeatureTransport('tasks'));
   const actor = useDeliveryActor(project);
   const directory = useActiveDirectory();
   const lifecycle = useLifecycleProject(project, scope);
 
   const controls = useQuery({
+    ...live,
     queryKey: ['work', scope, 'controls', project.id],
     queryFn: ({ signal }) => client.getControls(project.id, signal),
     retry: false,
   }, cache);
   const handovers = useQuery({
+    ...live,
     queryKey: ['work', scope, 'handovers', project.id],
     queryFn: ({ signal }) => collectWorkPages(
       cursor => client.listHandovers(project.id, { cursor }, signal),
@@ -63,6 +67,7 @@ export function HandoverTab({ project }: Pick<ServerDeliveryProps, 'project' | '
     retry: false,
   }, cache);
   const milestones = useQuery({
+    ...live,
     queryKey: ['work', scope, 'milestones', project.id],
     queryFn: ({ signal }) => collectWorkPages(
       cursor => client.listMilestones(project.id, { cursor }, signal),
@@ -71,6 +76,7 @@ export function HandoverTab({ project }: Pick<ServerDeliveryProps, 'project' | '
     retry: false,
   }, cache);
   const risks = useQuery({
+    ...live,
     queryKey: ['work', scope, 'risks', project.id],
     queryFn: ({ signal }) => collectWorkPages(
       cursor => client.listRisks(project.id, { cursor }, signal),

@@ -197,7 +197,12 @@ function ServerItemsApi(props: ServerItemsProps) {
         : null
     : null;
   const filling = fills && itemsQuery.hasNextPage && !itemsQuery.isFetchNextPageError;
-  const displayReady = !allPagesError && (needsAllPages ? allPagesComplete : !filling);
+  // Once shown complete, a refresh that adds a page fetches it without hiding the list.
+  const readyKey = `${needsAllPages}|${resetKey}`;
+  const complete = needsAllPages ? allPagesComplete : !filling;
+  const shownRef = useRef('');
+  if (complete && itemsQuery.data) shownRef.current = readyKey;
+  const displayReady = !allPagesError && (complete || shownRef.current === readyKey);
 
   const selectedCount = selectedIds.size;
   const advancedActive = hasCriteria(explorer);
