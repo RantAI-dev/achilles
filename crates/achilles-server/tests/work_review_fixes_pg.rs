@@ -6,6 +6,7 @@ mod work_review_fixes_pg {
     mod assets_and_docs;
     mod chat_and_approvals;
     pub(crate) mod common;
+    mod feature_docs;
     mod meeting_source;
     mod org_cascade;
     mod outcomes_and_delivery;

@@ -3,7 +3,8 @@ import { jsonResponse, parseUuid } from '../../http';
 import { conflictResponse, editFeature, notFoundResponse, readFeature } from './access';
 import { hydrateFeature } from './hydrate';
 import { newId, nowIso, type Schema } from './model';
-import { replayReceipt, requireIdempotencyKey, saveReceipt } from './receipt';
+import { resolveAssetByCaller } from '../resources/source';
+import { replayReceipt, peekReceipt, requireIdempotencyKey, saveReceipt } from './receipt';
 import { workContext, type WorkRoutes } from '../state';
 import {
   defStr,
@@ -54,7 +55,16 @@ async function handleListDocuments(ctx: RequestContext): Promise<Response> {
   if (!page.ok) return page.response;
   const access = readFeature(wc, ctx, path.value);
   if (!access.ok) return access.response;
-  const docs = access.value.feature.documents.map((doc) => ({ ...doc }));
+  const cache = new Map<string, string | null>();
+  const docs: Schema['FeatureDocument'][] = [];
+  for (const doc of access.value.feature.documents) {
+    let title = cache.get(doc.sourceId);
+    if (title === undefined) {
+      title = resolveAssetByCaller(wc.store, wc.caller, doc.sourceId)?.title ?? null;
+      cache.set(doc.sourceId, title);
+    }
+    if (title !== null) docs.push({ ...doc, title });
+  }
   return jsonResponse(pageOf(docs, (doc) => doc.id, page.page), 200, ctx.requestId);
 }
 
@@ -70,15 +80,20 @@ async function handleAddDocument(ctx: RequestContext): Promise<Response> {
   if (!key.ok) return key.response;
   const access = editFeature(wc, ctx, path.value);
   if (!access.ok) return access.response;
-  const route = `/features/${path.value}/documents`;
-  const replay = replayReceipt(wc, ctx, route, parsed.raw, key.value, 201);
-  if (replay) return replay;
   const sourceId = parseUuid(body.sourceId);
   if (!sourceId) return invalidFieldResponse(ctx, '/sourceId', 'Use a valid UUID.');
+  const resolved = resolveAssetByCaller(wc.store, wc.caller, sourceId);
+  if (!resolved) return notFoundResponse(ctx);
+  const route = `/features/${path.value}/documents`;
+  const existing = peekReceipt<Schema['FeatureDocument']>(wc, route, parsed.raw, key.value);
+  if (existing.status === 'conflict') return conflictResponse(ctx);
+  if (existing.status === 'hit') {
+    return jsonResponse({ ...existing.response, title: resolved.title }, 201, ctx.requestId);
+  }
   if (!lengthOk(body.revision, 120)) return invalidFieldResponse(ctx, '/revision');
   if (!lengthOk(body.title, 200)) return invalidFieldResponse(ctx, '/title');
   const revision = body.revision.trim();
-  const title = body.title.trim();
+  const title = resolved.title.trim().slice(0, 200);
   const feature = access.value.feature;
   if (feature.documents.some((doc) => doc.sourceId === sourceId && doc.revision === revision)) {
     return conflictResponse(ctx);
@@ -97,7 +112,7 @@ async function handleAddDocument(ctx: RequestContext): Promise<Response> {
     featureId: feature.id,
   });
   saveReceipt(wc, route, parsed.raw, key.value, doc);
-  return jsonResponse({ ...doc }, 201, ctx.requestId);
+  return jsonResponse({ ...doc, title: resolved.title }, 201, ctx.requestId);
 }
 
 async function handleListDecisions(ctx: RequestContext): Promise<Response> {

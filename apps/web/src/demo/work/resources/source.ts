@@ -11,12 +11,21 @@ export interface ResolvedSource {
 }
 
 /** Live asset metadata only when the caller may view the asset and it is not trashed. */
-export function resolveAsset(work: WorkScope, assetId: string): ResolvedSource | undefined {
+export function resolveAssetByCaller(
+  store: WorkScope['ctx']['store'],
+  caller: WorkScope['caller'],
+  assetId: string,
+): ResolvedSource | undefined {
   const id = parseUuid(assetId);
   if (!id) return undefined;
-  const asset = viewedAsset(work.ctx.store, work.caller, id);
+  const asset = viewedAsset(store, caller, id);
   if (!asset || asset.trashedAt !== null) return undefined;
   return { title: asset.title };
+}
+
+/** Live asset metadata only when the caller may view the asset and it is not trashed. */
+export function resolveAsset(work: WorkScope, assetId: string): ResolvedSource | undefined {
+  return resolveAssetByCaller(work.ctx.store, work.caller, assetId);
 }
 
 function chatTitle(work: WorkScope, conversationId: string): string {
