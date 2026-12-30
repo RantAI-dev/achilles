@@ -108,7 +108,14 @@ export const WorkShell: React.FC<WorkShellProps> = ({ renderTeamPage }) => {
       if (`${window.location.pathname}${window.location.search}` === url) return;
       try {
         if (options.push) window.history.pushState(null, '', url);
-        else window.history.replaceState(null, '', url);
+        else {
+          const prev = window.history.state as { workFocus?: string | null } | null;
+          const nextState =
+            prev && Object.prototype.hasOwnProperty.call(prev, 'workFocus')
+              ? { workFocus: prev.workFocus }
+              : null;
+          window.history.replaceState(nextState, '', url);
+        }
       } catch {
         // Non-browser tests can lack history; state remains authoritative.
       }
@@ -218,6 +225,17 @@ export const WorkShell: React.FC<WorkShellProps> = ({ renderTeamPage }) => {
     const onPop = () => {
       const path = window.location.pathname;
       if (!path.toLowerCase().startsWith('/tasks')) return;
+      const historyState = window.history.state as { workFocus?: string | null; phonePage?: string } | null;
+      if (historyState && Object.prototype.hasOwnProperty.call(historyState, 'workFocus')) {
+        const nextFocus = historyState.workFocus;
+        if (
+          nextFocus === null ||
+          (typeof nextFocus === 'string' &&
+            (nextFocus.startsWith('project:') || nextFocus.startsWith('product:')))
+        ) {
+          teams.setFocus(nextFocus as ContextKey | null);
+        }
+      }
       const parsed = parseWorkLocation(path, window.location.search);
       if (parsed.teamPage) teams.navigate(parsed.teamPage);
       else if (stateRef.current.view.kind === 'teams' && teams.page) teams.navigate(null);

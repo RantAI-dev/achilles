@@ -70,23 +70,37 @@ export function defaultWorkState(taskScope: string, tasksFilter: TasksFilter, ac
   return { view: { kind: 'my', bucket: tasksFilter }, itemId: null };
 }
 
-function replaceLocation(url: string, push: boolean) {
+function replaceLocation(url: string, push: boolean, state?: unknown) {
   if (typeof window === 'undefined') return;
   const next = `${url}`;
-  if (`${window.location.pathname}${window.location.search}` === next) return;
+  const hasState = state !== undefined;
+  if (`${window.location.pathname}${window.location.search}` === next && !hasState) return;
   try {
-    if (push) window.history.pushState(null, '', next);
-    else window.history.replaceState(null, '', next);
+    if (push) window.history.pushState(hasState ? state : null, '', next);
+    else {
+      const prev = window.history.state as { workFocus?: string | null } | null;
+      const fallback =
+        prev && Object.prototype.hasOwnProperty.call(prev, 'workFocus')
+          ? { workFocus: prev.workFocus }
+          : null;
+      window.history.replaceState(hasState ? state : fallback, '', next);
+    }
   } catch {
     // A non-browser test environment can lack history; the state still updates in memory.
   }
+}
+
+export interface WorkOpenOptions {
+  push?: boolean;
+  /** Stamps the history entry so Back/Forward restores focus chosen together with navigation. */
+  focus?: string | null;
 }
 
 export interface WorkNavigator {
   state: WorkNavState;
   stored: boolean;
   setState: (state: WorkNavState, options?: { url?: boolean; push?: boolean; teamPage?: TeamPage }) => void;
-  open: (destination: WorkDestination) => void;
+  open: (destination: WorkDestination, options?: WorkOpenOptions) => void;
   navigateView: (view: WorkView, options?: { push?: boolean; teamPage?: TeamPage }) => void;
   clearItem: (options?: { push?: boolean }) => void;
 }
@@ -122,7 +136,7 @@ export function useWorkNavigation(): WorkNavigator {
     replaceLocation(buildWorkUrl(next, options.teamPage ?? teams.page), options.push !== false);
   };
 
-  const open: WorkNavigator['open'] = (destination) => {
+  const open: WorkNavigator['open'] = (destination, options) => {
     if (destination.kind === 'requests') {
       app.setActiveModule('approvals');
       return;
@@ -140,7 +154,8 @@ export function useWorkNavigation(): WorkNavigator {
     } else if (app.selectedTaskId) {
       app.setSelectedTaskId(null);
     }
-    replaceLocation(buildWorkUrl(next, teams.page), true);
+    const historyState = options && 'focus' in options ? { workFocus: options.focus ?? null } : undefined;
+    replaceLocation(buildWorkUrl(next, teams.page), options?.push !== false, historyState);
   };
 
   const clearItem: WorkNavigator['clearItem'] = (options = {}) => {
