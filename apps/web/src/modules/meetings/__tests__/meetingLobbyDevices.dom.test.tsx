@@ -127,3 +127,52 @@ describe('the lobby switches are the call choice', () => {
     showsBothOff(leave.closest<HTMLElement>('[data-controls]')!);
   }, 20000);
 });
+
+describe('the lobby camera after a call', () => {
+  const settle = () => act(async () => void (await new Promise((r) => setTimeout(r, 50))));
+  const joinAndLeave = async () => {
+    await lobby();
+    await press('Join meeting');
+    const leave = await screen.findByRole('button', { name: 'Leave meeting' }, ASYNC_FIND_TIMEOUT);
+    // The call has opened its own camera by now, so a later count is the lobby's.
+    const inCall = camera.started;
+    await user.click(leave);
+    await lobby();
+    await settle();
+    return inCall;
+  };
+
+  it('stays off after Leave until the camera switch is pressed, and the switch keeps its choice', async () => {
+    await open('Stay Off', ALEX_ID);
+    const inCall = await joinAndLeave();
+    expect(camera.started).toBe(inCall);
+    expect(live()).toBe(0);
+    expect(screen.getByText('Your camera starts when you join')).toBeTruthy();
+
+    await press('Turn off camera');
+    expect(camera.started).toBe(inCall);
+    await press('Turn on camera');
+    await waitFor(() => expect(live()).toBe(1));
+  }, 20000);
+
+  it('starts again when another meeting is opened', async () => {
+    const { demo } = await open('First Room', ALEX_ID);
+    const other = await createMeetingViaApi(demo, ALEX_ID, { title: 'Second Room', kind: 'instant', participantIds: [JORDAN_ID], isLobbyEnabled: false });
+    await joinAndLeave();
+    expect(live()).toBe(0);
+    act(() => setActiveMeetingId(other.id));
+    await waitFor(() => expect(live()).toBe(1), ASYNC_FIND_TIMEOUT);
+  }, 20000);
+
+  it('stays off after being removed', async () => {
+    const { demo, id } = await open('Removed On', JORDAN_ID);
+    await lobby();
+    await press('Join meeting');
+    await screen.findByRole('button', { name: 'Leave meeting' }, ASYNC_FIND_TIMEOUT);
+    await postDemo(demo, ALEX_ID, `/v1/meetings/${id}/participants/${JORDAN_ID}/kick`);
+    await user.click(await screen.findByRole('button', { name: 'Back to room details' }, ASYNC_FIND_TIMEOUT));
+    await lobby();
+    await settle();
+    expect(live()).toBe(0);
+  }, 20000);
+});
