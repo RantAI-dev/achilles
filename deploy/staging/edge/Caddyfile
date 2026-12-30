@@ -28,7 +28,7 @@ https://{$ACHILLES_STAGING_HOST}:8443 {
 	header Referrer-Policy no-referrer
 
 	# Rules of this host alone: *.local files beside this one, which git ignores. A start, a reload and
-	# a deploy read them, and they come before the rules below. No file means no extra rule.
+	# a deploy read them, and their `handle` blocks come before those below. No file means no extra rule.
 	import *.local
 
 	@api path /v1/* /health /ready
