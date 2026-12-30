@@ -21,6 +21,7 @@ import {
   selectClass,
   textareaClass,
 } from './shared';
+import { GuestMark, GuestMemberNote, projectMemberCandidates } from './guestMembers';
 
 interface ProjectDraft {
   name: string;
@@ -54,7 +55,8 @@ export const ProjectSettings: React.FC<{ project: WorkProject }> = ({ project })
   const { client, queryClient } = useWorkApi();
   const { currentUser, users, teams, isGuest } = useDirectoryIdentity();
   const activeUsers = useMemo(() => activeUsersOf(users), [users]);
-  const visibleIds = useMemo(() => new Set(activeUsers.map((user) => user.id)), [activeUsers]);
+  const candidates = useMemo(() => projectMemberCandidates(users), [users]);
+  const visibleIds = useMemo(() => new Set(candidates.map((user) => user.id)), [candidates]);
   const [current, setCurrent] = useState(project);
   const [draft, setDraft] = useState<ProjectDraft>(() => draftFrom(project));
   const [extraMembers, setExtraMembers] = useState<string[]>(() =>
@@ -307,7 +309,7 @@ export const ProjectSettings: React.FC<{ project: WorkProject }> = ({ project })
             </p>
           )}
           <div className="max-h-48 space-y-0.5 overflow-y-auto rounded-lg border border-border p-1">
-            {activeUsers.map((user) => {
+            {candidates.map((user) => {
               const isSelf = user.id === currentUser.id;
               const checked = draft.memberIds.includes(user.id);
               return (
@@ -318,7 +320,7 @@ export const ProjectSettings: React.FC<{ project: WorkProject }> = ({ project })
                 >
                   <input
                     id={`settings-project-member-${user.id}`}
-                    aria-label={`${user.name}${isSelf ? ' (you)' : ''}`}
+                    aria-label={`${user.name}${isSelf ? ' (you)' : ''}${user.orgRole === 'guest' ? ', guest' : ''}`}
                     type="checkbox"
                     checked={checked}
                     disabled={disabled}
@@ -329,11 +331,13 @@ export const ProjectSettings: React.FC<{ project: WorkProject }> = ({ project })
                     {user.name}
                     {isSelf ? ' (you)' : ''}
                   </span>
+                  <GuestMark user={user} />
                   {user.role && <span className="shrink-0 truncate text-xs text-fg-3">{user.role}</span>}
                 </label>
               );
             })}
           </div>
+          <GuestMemberNote users={users} memberIds={draft.memberIds} visibility={draft.visibility} />
         </fieldset>
 
         <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border pt-3">

@@ -25,6 +25,7 @@ import {
   selectClass,
   textareaClass,
 } from './shared';
+import { GuestMark, GuestMemberNote, projectMemberCandidates } from './guestMembers';
 
 export const NewProjectDialog: React.FC<{
   open: boolean;
@@ -327,7 +328,7 @@ export const NewProjectDialog: React.FC<{
                 These people can see a private or team project. You are always included.
               </p>
               <div className="max-h-40 space-y-0.5 overflow-y-auto rounded-lg border border-border p-1">
-                {activeUsers.map((user) => {
+                {projectMemberCandidates(users).map((user) => {
                   const isSelf = user.id === currentUser.id;
                   return (
                     <label
@@ -337,7 +338,7 @@ export const NewProjectDialog: React.FC<{
                     >
                       <input
                         id={`new-project-member-${user.id}`}
-                        aria-label={`${user.name}${isSelf ? ' (you)' : ''}`}
+                        aria-label={`${user.name}${isSelf ? ' (you)' : ''}${user.orgRole === 'guest' ? ', guest' : ''}`}
                         type="checkbox"
                         checked={isSelf || memberIds.includes(user.id)}
                         disabled={isSelf || locked || pending}
@@ -348,11 +349,13 @@ export const NewProjectDialog: React.FC<{
                         {user.name}
                         {isSelf ? ' (you)' : ''}
                       </span>
+                      <GuestMark user={user} />
                       {user.role && <span className="shrink-0 truncate text-xs text-fg-3">{user.role}</span>}
                     </label>
                   );
                 })}
               </div>
+              <GuestMemberNote users={users} memberIds={memberIds} visibility={visibility} />
             </fieldset>
 
             <fieldset className="space-y-2">
