@@ -149,6 +149,7 @@ export const WorkCreateDialog: React.FC<WorkCreateDialogProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const busyRef = useRef(false);
+  const titleInputRef = useRef<HTMLInputElement>(null);
   const assignees = useMemo(
     () => peopleFor(draft.projectId),
     [draft.projectId, mode, people, demoEnv]
@@ -200,6 +201,7 @@ export const WorkCreateDialog: React.FC<WorkCreateDialogProps> = ({
       <DialogContent
         title="Create work"
         description="The source keeps its own permissions; linking does not grant access to either side."
+        initialFocus={titleInputRef}
       >
         {optionsLoading ? (
           <div className="space-y-3 p-4">
@@ -245,10 +247,10 @@ export const WorkCreateDialog: React.FC<WorkCreateDialogProps> = ({
             <label className="block text-xs font-medium text-muted-foreground">
               Title
               <input
+                ref={titleInputRef}
                 type="text"
                 value={draft.title}
                 maxLength={TITLE_MAX}
-                autoFocus
                 placeholder="What needs to happen?"
                 onChange={(event) => {
                   setDraft((current) => ({ ...current, title: event.target.value }));

@@ -1,6 +1,7 @@
 import { expectAbsent } from '../../../../test/expectAbsent';
 import { afterEach, beforeEach, describe, expect, it, setSystemTime } from 'bun:test';
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { useState } from 'react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { demoRuntime } from '../../../../api/demoRuntime';
 import { clearPersistedWorkspace } from '../../../../data/persistence';
@@ -8,6 +9,7 @@ import { SEED_PROJECTS, SEED_USERS } from '../../../../data/seedData';
 import { useAchilles } from '../../../../store/AchillesContext';
 import { resetAllStores } from '../../../../store/resetRegistry';
 import { MeetingNotesPanel } from '../../../meetings/MeetingNotesPanel';
+import { MeetingSidePanelDrawer, type MeetingPanel } from '../../../meetings/MeetingSidePanel';
 import type { MeetingActionItem } from '../../../../types/achilles';
 import { Providers } from '../../connectedWork/__tests__/harness';
 import type { MeetingNotes } from '../../../meetings/state/meetingNotes';
@@ -189,4 +191,73 @@ describe('Meetings action item Work bridge', () => {
       setSystemTime();
     }
   });
+
+  it('portals Create work and Link existing work into the notes sheet, closes only the dialog on Escape, and restores focus', async () => {
+    const user = userEvent.setup();
+    const action: MeetingActionItem = {
+      id: 'act-sheet',
+      title: 'Sheet action item',
+      assigneeId: JORDAN.id,
+      dueDate: '2026-12-05',
+    };
+    function SheetHarness() {
+      const app = useAchilles();
+      latestApp = app;
+      const [panel, setPanel] = useState<MeetingPanel | null>('notes');
+      return (
+        <MeetingSidePanelDrawer
+          panel={panel}
+          onClose={() => setPanel(null)}
+          participants={<div>People</div>}
+          chat={<div>Chat</div>}
+          notes={
+            <MeetingNotesPanel
+              meetingId="mtg-sheet"
+              meetingTitle="Sheet sync"
+              isIdle={false}
+              notes={notesWith(action, Q4L.id)}
+              isGuest={false}
+              getUserById={app.getUserById}
+            />
+          }
+        />
+      );
+    }
+    render(
+      <Providers>
+        <SheetHarness />
+      </Providers>
+    );
+
+    const createOpener = await screen.findByRole('button', { name: 'Create work' });
+    const drawer = createOpener.closest('[data-vaul-drawer]') as HTMLElement;
+    expect(drawer !== null).toBe(true);
+
+    createOpener.focus();
+    fireEvent.click(createOpener);
+    const createDialog = await screen.findByRole('dialog', { name: 'Create work' });
+    expect(drawer.contains(createDialog)).toBe(true);
+    const titleInput = within(createDialog).getByLabelText('Title') as HTMLInputElement;
+    await waitFor(() => expect(document.activeElement === titleInput).toBe(true));
+    await user.type(titleInput, ' updated');
+    expect(titleInput.value).toBe('Sheet action item updated');
+    fireEvent.keyDown(titleInput, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Create work' }) === null).toBe(true));
+    expect(screen.getByRole('button', { name: 'Close notes' })).toBeTruthy();
+    await waitFor(() => expect(document.activeElement === createOpener).toBe(true));
+
+    const linkOpener = screen.getByRole('button', { name: 'Link existing work' });
+    linkOpener.focus();
+    fireEvent.click(linkOpener);
+    const linkDialog = await screen.findByRole('dialog', { name: 'Link existing work' });
+    expect(drawer.contains(linkDialog)).toBe(true);
+    const searchInput = within(linkDialog).getByLabelText('Search work') as HTMLInputElement;
+    await user.click(searchInput);
+    await user.type(searchInput, 'Q4L');
+    expect(searchInput.value).toBe('Q4L');
+    fireEvent.keyDown(searchInput, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Link existing work' }) === null).toBe(true));
+    expect(screen.getByRole('button', { name: 'Close notes' })).toBeTruthy();
+    await waitFor(() => expect(document.activeElement === linkOpener).toBe(true));
+  }, 20000);
 });
