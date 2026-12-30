@@ -24,11 +24,14 @@ export function leaveOverlay(navigate: () => void): void {
   }
 }
 
-/** Adds a history entry for `url`, or takes over the entry of the overlay that is being left. */
-export function pushAddress(url: string): void {
+/**
+ * Adds a history entry for `url`, or takes over the entry of an overlay that is being left, or that the
+ * same commit closed: a module switch unmounts the overlay just before it adds its address.
+ */
+export function pushAddress(url: string, state: unknown = null): void {
   const top = currentPage();
-  if (leaving && top !== undefined && top === entries.at(-1)) window.history.replaceState(null, '', url);
-  else window.history.pushState(null, '', url);
+  if (top !== undefined && top === entries.at(-1) && (leaving || closed.has(top))) window.history.replaceState(state, '', url);
+  else window.history.pushState(state, '', url);
 }
 
 /** Overlays opened since the last flush; each takes `replace` when it can reuse a closed page's entry. */
