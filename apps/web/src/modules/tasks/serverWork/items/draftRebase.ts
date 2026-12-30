@@ -1,0 +1,28 @@
+/** Moves an edit onto a newer server copy: untouched fields follow the server, edited ones stay. */
+export function rebaseDraft<T extends object>(
+  draft: T,
+  before: T,
+  after: T,
+  same: (a: T[keyof T], b: T[keyof T]) => boolean,
+) {
+  const next = { ...after };
+  let edited = false;
+  /** Someone else changed a field that is also edited here. */
+  let clash = false;
+  for (const key of Object.keys(after) as (keyof T)[]) {
+    if (same(draft[key], before[key])) continue;
+    next[key] = draft[key];
+    if (same(draft[key], after[key])) continue;
+    edited = true;
+    if (!same(before[key], after[key])) clash = true;
+  }
+  return { draft: next, edited, clash };
+}
+
+/** The same for a chosen set: what was added or removed here is applied to the newer set. */
+export function rebaseIds(draft: readonly string[], before: readonly string[], after: readonly string[]): string[] {
+  return [
+    ...after.filter((id) => !before.includes(id) || draft.includes(id)),
+    ...draft.filter((id) => !before.includes(id) && !after.includes(id)),
+  ];
+}

@@ -7,6 +7,7 @@ import type { WorkItemDetail } from '../../../../api/clients/work/items';
 import { useAchilles } from '../../../../store/AchillesContext';
 import { Section } from '../../taskDetailParts';
 import { useWorkApi, isGuestUser, isWorkConflict } from './api';
+import { rebaseIds } from './draftRebase';
 import { workKeys } from './api';
 import type { PersonOption } from './people';
 
@@ -35,9 +36,9 @@ export const WorkWatchers: React.FC<WorkWatchersProps> = ({ detail, people }) =>
 
   useEffect(() => {
     const previous = baselineRef.current;
-    if (detail.id !== itemRef.current || sameIds(selectedRef.current, previous)) {
-      setSelected([...detail.watcherIds]);
-    }
+    setSelected(detail.id !== itemRef.current
+      ? [...detail.watcherIds]
+      : rebaseIds(selectedRef.current, previous, detail.watcherIds));
     itemRef.current = detail.id;
     baselineRef.current = [...detail.watcherIds];
   }, [detail.id, detail.version]);

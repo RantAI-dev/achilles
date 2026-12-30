@@ -10,6 +10,7 @@ import type { WorkProduct } from '../../../../api/clients/work/contexts';
 import { useAchilles } from '../../../../store/AchillesContext';
 import { Section } from '../../taskDetailParts';
 import { useWorkApi, useWorkScope, isWorkConflict, isGuestUser } from './api';
+import { rebaseIds } from './draftRebase';
 import { reasonLabel } from './labels';
 import { WorkRelationsFeatureLinks } from './WorkRelationsFeatureLinks';
 import {
@@ -59,9 +60,7 @@ export const WorkProductLinks: React.FC<WorkProductLinksProps> = ({
   useEffect(() => {
     const previous = baselineRef.current;
     const switched = detail.id !== itemRef.current || actorKey !== actorRef.current;
-    if (switched || sameIds(selectedRef.current, previous)) {
-      setSelected([...detail.productIds]);
-    }
+    setSelected(switched ? [...detail.productIds] : rebaseIds(selectedRef.current, previous, detail.productIds));
     if (switched) {
       setError('');
       setNotice('');
