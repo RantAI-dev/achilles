@@ -834,3 +834,45 @@ async fn projectless_assignee_can_unassign_self_and_others_cannot() {
 
     f.finish().await;
 }
+
+#[tokio::test]
+async fn projectless_assignee_can_hand_the_item_over() {
+    let f = Fixture::new().await;
+    let reporter = f.add_user("Reporter", OrgRole::Member).await;
+    let assignee = f.add_user("Assignee", OrgRole::Member).await;
+    let next = f.add_user("Next", OrgRole::Member).await;
+    let item = f
+        .new_item(&reporter, "Solo work", None, Some(assignee.user_id))
+        .await;
+    let item_id = Uuid::parse_str(&item.id).unwrap();
+
+    let updated = patch_item(
+        f.pool(),
+        &assignee,
+        item_id,
+        PatchWorkItem {
+            expected_version: item.version,
+            changes: WorkItemChanges {
+                assignee_id: Some(Some(next.user_id.to_string())),
+                published_at: Some(Some("2027-01-04T08:30:00Z".to_owned())),
+                ..WorkItemChanges::default()
+            },
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(updated.assignee_id, Some(next.user_id.to_string()));
+    assert_eq!(
+        updated.published_at.as_deref(),
+        Some("2027-01-04T08:30:00.000Z")
+    );
+    assert!(!updated.capabilities.can_edit);
+
+    let row = get_item(f.pool(), &next, item_id).await.unwrap();
+    assert_eq!(row.assignee_id, Some(next.user_id.to_string()));
+    assert_eq!(row.published_at, updated.published_at);
+    let after = get_item(f.pool(), &assignee, item_id).await.unwrap_err();
+    assert_eq!(after.code(), ErrorCode::NotFound);
+
+    f.finish().await;
+}
