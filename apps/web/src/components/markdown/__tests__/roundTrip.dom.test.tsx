@@ -1,4 +1,6 @@
 import { describe, expect, test } from 'bun:test';
+// Loaded with the file: the shared DOM reset would otherwise load it first inside a test, where it can not register its hooks.
+import '@testing-library/react';
 import type { Mark, Node as PmNode } from '@tiptap/pm/model';
 import { parseMarkdownToDoc } from '../parse';
 import { getMarkdownSchema } from '../schema';
