@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Button } from '../../../components/ui/button';
 import { Dialog, DialogContent } from '../../../components/ui/dialog';
 import { inputClass, labelClass } from './formStyles';
@@ -13,6 +13,7 @@ export interface SaveViewDialogProps {
 export const SaveViewDialog: React.FC<SaveViewDialogProps> = ({ open, onOpenChange, onSave, initialName = '' }) => {
   const [name, setName] = useState('');
   const [error, setError] = useState('');
+  const nameInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -22,7 +23,12 @@ export const SaveViewDialog: React.FC<SaveViewDialogProps> = ({ open, onOpenChan
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent title="Save view" description="Saves the current filters, grouping, sort, layout and columns." className="max-w-md p-0 overflow-hidden">
+      <DialogContent
+        title="Save view"
+        description="Saves the current filters, grouping, sort, layout and columns."
+        initialFocus={nameInputRef}
+        className="max-w-md p-0 overflow-hidden"
+      >
         <form
           onSubmit={(event) => {
             event.preventDefault();
@@ -38,7 +44,7 @@ export const SaveViewDialog: React.FC<SaveViewDialogProps> = ({ open, onOpenChan
           <div className="space-y-3 p-5">
             <label className={labelClass}>
               <span>View name</span>
-              <input autoFocus value={name} onChange={(event) => setName(event.target.value)} placeholder="e.g. Q4 blocked review" className={inputClass} />
+              <input ref={nameInputRef} value={name} onChange={(event) => setName(event.target.value)} placeholder="e.g. Q4 blocked review" className={inputClass} />
             </label>
             {error && (
               <p role="alert" className="cal-tone-red rounded-md bg-[var(--ce-bg)] px-2.5 py-2 text-xs text-[var(--ce-text)]">

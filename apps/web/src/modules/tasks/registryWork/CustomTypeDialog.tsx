@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Button } from '../../../components/ui/button';
 import { Dialog, DialogContent } from '../../../components/ui/dialog';
 import { useAchilles } from '../../../store/AchillesContext';
@@ -20,6 +20,7 @@ export const CustomTypeDialog: React.FC<CustomTypeDialogProps> = ({ open, onOpen
   const [fieldType, setFieldType] = useState<CustomFieldType>('text');
   const [stages, setStages] = useState<[string, string, string, string]>([...DEFAULT_STAGES]);
   const [error, setError] = useState('');
+  const nameInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -57,6 +58,7 @@ export const CustomTypeDialog: React.FC<CustomTypeDialogProps> = ({ open, onOpen
       <DialogContent
         title="New work type"
         description="Adds a type with one required field and four workflow stages."
+        initialFocus={nameInputRef}
         className="max-w-lg p-0 overflow-hidden"
       >
         <form onSubmit={submit} className="flex max-h-[80vh] flex-col">
@@ -64,7 +66,7 @@ export const CustomTypeDialog: React.FC<CustomTypeDialogProps> = ({ open, onOpen
             <label className={labelClass}>
               <span>Type name</span>
               <input
-                autoFocus
+                ref={nameInputRef}
                 value={name}
                 onChange={(event) => setName(event.target.value)}
                 placeholder="e.g. Partnership"

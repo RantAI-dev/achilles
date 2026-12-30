@@ -117,12 +117,15 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
     blankDraft(surface, defaultsRef.current, currentUser.id, customTypes, allowed),
   );
   const [error, setError] = useState('');
+  const titleInputRef = useRef<HTMLInputElement>(null);
+  const createdRef = useRef(false);
 
   const wasOpen = useRef(open);
   useEffect(() => {
     const opening = open && !wasOpen.current;
     wasOpen.current = open;
     if (!opening) return;
+    createdRef.current = false;
     setDraft(blankDraft(surface, defaultsRef.current, currentUser.id, customTypes, allowed));
     setError('');
   }, [open, surface, currentUser.id, customTypes, allowed]);
@@ -220,6 +223,7 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
       setError('Could not create work. Check the project and parent.');
       return;
     }
+    createdRef.current = true;
     onOpenChange(false);
     onCreated?.(id);
     surface.open({ kind: 'item', id });
@@ -231,6 +235,12 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
       <DialogContent
         title="New work"
         description="Only a title is required; add context and execution details as needed."
+        initialFocus={titleInputRef}
+        finalFocus={() =>
+          createdRef.current
+            ? (document.querySelector<HTMLElement>('aside[aria-label$="details"]') ?? false)
+            : true
+        }
         className="max-w-xl p-0 overflow-hidden"
       >
         <form onSubmit={submit} noValidate className="flex max-h-[84vh] flex-col">
@@ -238,7 +248,7 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
             <label className={labelClass}>
               <span>Title</span>
               <input
-                autoFocus
+                ref={titleInputRef}
                 required
                 value={draft.title}
                 onChange={(event) => set('title', event.target.value.replace(/\n/g, ' '))}
