@@ -294,7 +294,11 @@ export const InspectorFields: React.FC<InspectorFieldsProps> = ({
                     type="button"
                     variant="outline"
                     size="sm"
-                    onClick={() => patch({ assigneeId: currentUserId })}
+                    onClick={(event) => {
+                      // The button goes away once assigned, so focus moves to the field it fills.
+                      event.currentTarget.parentElement?.querySelector('select')?.focus();
+                      patch({ assigneeId: currentUserId });
+                    }}
                     className="h-7 px-2 text-xs max-md:h-11"
                   >
                     Assign to me

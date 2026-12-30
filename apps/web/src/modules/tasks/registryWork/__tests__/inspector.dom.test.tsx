@@ -295,6 +295,7 @@ describe('Work inspector', () => {
     expect(select.options[0]?.textContent).toBe('Unassigned');
     expect(select.value).toBe('');
     fireEvent.click(screen.getByRole('button', { name: 'Assign to me' }));
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('Assignee');
     await waitFor(() => expect(app().tasks.find((task) => task.id === id)?.assigneeId).toBe(app().currentUser.id));
     fireEvent.change(select, { target: { value: '' } });
     await waitFor(() => expect(app().tasks.find((task) => task.id === id)?.assigneeId).toBeNull());

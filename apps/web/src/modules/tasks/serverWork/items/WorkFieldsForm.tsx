@@ -419,7 +419,11 @@ export const WorkFieldsForm: React.FC<WorkFieldsFormProps> = ({
                       variant="outline"
                       size="sm"
                       disabled={patchMutation.isPending}
-                      onClick={() => void assignToMe()}
+                      onClick={(event) => {
+                        // The button goes away once assigned, so focus moves to the field it fills.
+                        event.currentTarget.parentElement?.querySelector('select')?.focus();
+                        void assignToMe();
+                      }}
                       className="h-7 px-2 text-xs max-md:h-11"
                     >
                       Assign to me
