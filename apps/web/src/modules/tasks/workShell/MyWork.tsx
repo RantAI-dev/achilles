@@ -7,6 +7,7 @@ import { getTaskDateBucket } from '../../../lib/taskDates';
 import { useAchilles } from '../../../store/AchillesContext';
 import type { TasksFilter } from '../../../store/types';
 import type { TaskItem } from '../../../types/achilles';
+import { canCreateInProjects } from '../connectedWork/itemRules';
 import { CreateWorkDialog } from '../registryWork/CreateWorkDialog';
 import { isTaskArchived } from '../registryWork/workRules';
 import type { WorkSurface } from '../workSurface';
@@ -81,7 +82,7 @@ export const MyWork: React.FC<MyWorkProps> = ({ bucket, isPhone, ...surface }) =
     event.preventDefault();
     const title = quickTitle.trim();
     if (!title) return;
-    const projectId = focusProjectId && !isTaskArchived({ projectId: focusProjectId } as TaskItem, surface.projects)
+    const projectId = focusProjectId && canCreateInProjects(currentUser) && !isTaskArchived({ projectId: focusProjectId } as TaskItem, surface.projects)
       ? focusProjectId
       : undefined;
     addTask({

@@ -7,7 +7,7 @@ import { isIsoDate } from '../../../lib/taskDates';
 import {
   WORK_PRIORITIES,
   audienceNote,
-  availableProjects,
+  creatableProjects,
   eligibleAssignees,
   TITLE_MAX,
   validateTaskDraft,
@@ -92,7 +92,7 @@ export const WorkCreateDialog: React.FC<WorkCreateDialogProps> = ({
   const app = useAchilles();
   const { currentUser, teams, users } = app;
   const demoProjects = useMemo(
-    () => availableProjects(currentUser, app.projects, teams),
+    () => creatableProjects(currentUser, app.projects, teams),
     [currentUser, app.projects, teams]
   );
   const projectList = useMemo<WorkProjectOption[]>(

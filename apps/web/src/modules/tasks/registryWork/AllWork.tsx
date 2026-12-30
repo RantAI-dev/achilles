@@ -297,7 +297,7 @@ export const AllWork: React.FC<WorkSurface> = (surface) => {
     setDialog('create');
   };
 
-  const tree = useWorkTree(baseItems, filtered, surface.projects, filters.archive === 'hide', app.currentUser.id, canEdit);
+  const tree = useWorkTree(baseItems, filtered, surface.projects, filters.archive === 'hide', app.currentUser, canEdit);
 
   const bulkCandidates = filtered.filter((task) => !isTaskArchived(task, surface.projects) && canEdit(task));
 

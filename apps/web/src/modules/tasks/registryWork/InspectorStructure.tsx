@@ -29,7 +29,8 @@ export interface InspectorStructureProps {
   readOnly: boolean;
   patch: (patch: Partial<TaskItem>) => boolean;
   onOpen: (id: string) => void;
-  onAddChild: () => void;
+  /** Left out where the viewer cannot create work. */
+  onAddChild?: () => void;
   onToggleStep: (id: string) => void;
   onAddStep: (title: string) => void;
   onPromoteStep: (id: string) => void;
@@ -111,7 +112,7 @@ export const InspectorStructure: React.FC<InspectorStructureProps> = ({
         )}
         <div className="mt-3 flex items-center justify-between gap-2">
           <h4 className="text-xs font-semibold text-fg-2">Child work</h4>
-          <Button
+          {onAddChild && <Button
             type="button"
             variant="outline"
             size="sm"
@@ -122,7 +123,7 @@ export const InspectorStructure: React.FC<InspectorStructureProps> = ({
           >
             <Plus className="h-3.5 w-3.5" />
             Add child
-          </Button>
+          </Button>}
         </div>
         {children.length > 0 ? (
           <>

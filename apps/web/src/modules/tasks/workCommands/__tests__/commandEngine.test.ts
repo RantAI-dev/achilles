@@ -329,4 +329,19 @@ describe('Work command parser and previews', () => {
     expect(guestMove.preview).toBeUndefined();
     expect(guestMove.error).toContain('Guests cannot move');
   });
+
+  it('offers a guest no project to create in and refuses one that is named', () => {
+    const pilot = SEED_PROJECTS.find((project) => project.key === 'ENT')!;
+    const guest = SEED_USERS.find((user) => user.orgRole === 'guest') as UserProfile;
+    const env = makeEnv({ actor: guest, tasks: [] });
+    expect(env.projects.find((project) => project.id === pilot.id)!.memberIds).toContain(guest.id);
+    const parsed = parseWorkCommand('Buat task Cek harga', env)!;
+    const preview = previewForParsed(env, parsed).preview!;
+    expect(preview.draft?.projectId ?? null).toBeNull();
+    const handlers = makeHandlers(env);
+    expect(confirmWorkPreview(env, preview, handlers.handlers as never).ok).toBe(true);
+    const inPilot = editPreviewDraft(env, preview, { projectId: pilot.id });
+    expect(inPilot.preview).toBeUndefined();
+    expect(inPilot.error).toContain('No project');
+  });
 });

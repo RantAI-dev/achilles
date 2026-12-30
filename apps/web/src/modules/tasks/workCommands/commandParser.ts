@@ -2,7 +2,7 @@ import { addDaysIso, parseTaskDate, WORKSPACE_TODAY_ISO } from '../../../lib/tas
 import type { TaskItem, TaskProject, UserProfile } from '../../../types/achilles';
 import { canChangeWorkItem, canViewWorkItem } from '../connectedWork/itemRules';
 import type { WorkCommandActionId, WorkCommandDraft, WorkCommandEnv } from './types';
-import { availableProjects, eligibleAssignees, TITLE_MAX } from './workRules';
+import { creatableProjects, eligibleAssignees, TITLE_MAX } from './workRules';
 
 export type ParsedWorkCommand =
   | { kind: 'refused'; reason: 'scheduled' | 'email' | 'approval' | 'delete'; message: string }
@@ -70,7 +70,7 @@ function resolveProjectMention(
   if (/^(?:no\s+project|tanpa\s+(?:project|proyek)|no\s+proyek)$/i.test(text)) {
     return { project: null, ambiguous: [], none: false };
   }
-  const projects = availableProjects(env.actor, env.projects, env.teams);
+  const projects = creatableProjects(env.actor, env.projects, env.teams);
   const scored = projects
     .map((project) => {
       const name = project.name.trim().toLowerCase();
@@ -276,7 +276,7 @@ function resolveTaskMention(
 
 function defaultProjectFromScope(env: WorkCommandEnv): string | null {
   if (!env.activeProjectScope) return null;
-  const project = availableProjects(env.actor, env.projects, env.teams).find(
+  const project = creatableProjects(env.actor, env.projects, env.teams).find(
     (row) => row.id === env.activeProjectScope
   );
   return project ? project.id : null;
