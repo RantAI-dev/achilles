@@ -61,15 +61,21 @@ pub async fn run_leftover_repair_every(
         if *shutdown.borrow() {
             return;
         }
-        match repair_leftover_meetings_with_batch(
+        let stop = shutdown.clone();
+        let pass = repair_leftover_meetings_with_batch(
             &pool,
             finder.as_ref(),
             reader.as_ref(),
             batch_limit,
-            Some(&shutdown),
-        )
-        .await
-        {
+            Some(&stop),
+        );
+        // One repair can wait 5 s for a locked meeting row. Dropping the pass rolls that repair
+        // back, and the next start finds the meeting again.
+        let result = tokio::select! {
+            result = pass => result,
+            () = stopped(&mut shutdown) => return,
+        };
+        match result {
             Ok(report) => {
                 if report.repaired > 0 {
                     if let Some(wake) = &outbox_wake {
@@ -94,6 +100,11 @@ pub async fn run_leftover_repair_every(
             }
         }
     }
+}
+
+/// Resolves once `shutdown` is set or its sender is gone.
+async fn stopped(shutdown: &mut watch::Receiver<bool>) {
+    let _ = shutdown.wait_for(|stop| *stop).await;
 }
 
 /// One pass across all batches; returns the meeting ids that failed. Public for tests.
