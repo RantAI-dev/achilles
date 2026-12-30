@@ -96,5 +96,52 @@ describe('work comment attachments (demo)', () => {
       expect(res.status).toBe(404);
       expect((res.body.error as { code: string }).code).toBe('not_found');
     }
+
+    // Replaying a comment with an attachment after the blob is removed returns 404.
+    const replayKey = `replay-${crypto.randomUUID()}`;
+    const replayBody = { body: 'Replay attachment', attachmentIds: [ownBlob] };
+    const postKeyed = async () => {
+      const res = await fetch(`/v1/work-items/${itemId}/comments`, {
+        method: 'POST',
+        headers: {
+          cookie: member.cookie,
+          'content-type': 'application/json',
+          'Idempotency-Key': replayKey,
+        },
+        body: JSON.stringify(replayBody),
+      });
+      return { status: res.status, body: (await res.json()) as Record<string, unknown> };
+    };
+    const firstReplay = await postKeyed();
+    expect(firstReplay.status).toBe(201);
+    store.chat.blobs.delete(ownBlob);
+    const secondReplay = await postKeyed();
+    expect(secondReplay.status).toBe(404);
+    expect((secondReplay.body.error as { code: string }).code).toBe('not_found');
+    // Pending own blob checks status after reply and archive validation.
+    const badReply = await post(member.cookie, `/v1/work-items/${itemId}/comments`, {
+      body: 'Bad reply',
+      replyToId: 'abc',
+      attachmentIds: [pendingBlob],
+    });
+    expect(badReply.status).toBe(400);
+    expect((badReply.body.error as { code: string }).code).toBe('invalid_request');
+
+    const archivedRes = await fetch(`/v1/work-items/${itemId}`, {
+      method: 'PATCH',
+      headers: {
+        cookie: owner.cookie,
+        'content-type': 'application/json',
+        'Idempotency-Key': `arch-${crypto.randomUUID()}`,
+      },
+      body: JSON.stringify({ expectedVersion: 1, changes: { isArchived: true } }),
+    });
+    expect(archivedRes.status).toBe(200);
+    const onArchived = await post(member.cookie, `/v1/work-items/${itemId}/comments`, {
+      body: 'On archived',
+      attachmentIds: [pendingBlob],
+    });
+    expect(onArchived.status).toBe(409);
+    expect((onArchived.body.error as { code: string }).code).toBe('conflict');
   });
 });
