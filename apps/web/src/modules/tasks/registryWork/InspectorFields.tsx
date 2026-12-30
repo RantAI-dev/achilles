@@ -309,6 +309,9 @@ export const InspectorFields: React.FC<InspectorFieldsProps> = ({
                 className={propInputClass}
               >
                 <option value="__none__">No team</option>
+                {item.teamId && !visibleTeams.some((team) => team.id === item.teamId) && (
+                  <option value={item.teamId}>Team not available</option>
+                )}
                 {visibleTeams.map((team) => (
                   <option key={team.id} value={team.id}>
                     {team.name}
