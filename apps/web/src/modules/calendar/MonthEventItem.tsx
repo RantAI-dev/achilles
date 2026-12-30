@@ -88,7 +88,7 @@ export const MonthEventItem: React.FC<MonthEventItemProps> = ({
         joinRight && 'z-[1] -mr-[7px] w-[calc(100%+7px)] rounded-r-none border-r-0',
         joinLeft && joinRight && 'w-[calc(100%+14px)]'
       )
-    : cn('@container flex h-[21px] w-full items-center rounded-[5px] text-left text-xs hover:bg-muted', PRESS);
+    : cn('@container flex h-5 w-full items-center rounded-[5px] text-left text-xs hover:bg-muted', PRESS);
 
   return (
     <Popover.Root
@@ -113,16 +113,3 @@ export const MonthEventItem: React.FC<MonthEventItemProps> = ({
     </Popover.Root>
   );
 };
-
-/** Events of one day in month order: all-day first (earliest start, then longest span), then timed by start. */
-export function sortDayEvents(events: readonly CalendarViewEvent[]): CalendarViewEvent[] {
-  const spanStart = (e: CalendarViewEvent) => e.startOn ?? e.date;
-  const spanEnd = (e: CalendarViewEvent) => e.endOn ?? spanStart(e);
-  return [...events].sort((a, b) => {
-    if (a.isAllDay !== b.isAllDay) return a.isAllDay ? -1 : 1;
-    if (a.isAllDay) {
-      return spanStart(a).localeCompare(spanStart(b)) || spanEnd(b).localeCompare(spanEnd(a)) || a.id.localeCompare(b.id);
-    }
-    return a.startHour - b.startHour;
-  });
-}
