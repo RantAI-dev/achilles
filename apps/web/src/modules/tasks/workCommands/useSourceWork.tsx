@@ -12,7 +12,8 @@ import {
   linkWorkToSource,
   workLocalAvailable,
 } from './sourceOperations';
-import { availableProjects, eligibleAssignees } from './workRules';
+import { canCreateInProjects } from '../connectedWork/itemRules';
+import { creatableProjects, eligibleAssignees } from './workRules';
 import { useApiSourceBacklinks, useApiSourceWork } from './useApiSourceWork';
 import type { SourceCreateResult, WorkBacklinkRow, WorkSource, WorkTaskDraft } from './types';
 import { isIsoDate } from '../../../lib/taskDates';
@@ -38,7 +39,7 @@ function normalizedDraft(
   app: ReturnType<typeof useAchilles>,
   options: SourceWorkOptions
 ): WorkTaskDraft {
-  const viewableProjects = availableProjects(app.currentUser, app.projects, app.teams);
+  const viewableProjects = creatableProjects(app.currentUser, app.projects, app.teams);
   const projectId =
     options.defaultProjectId &&
     viewableProjects.some((project) => project.id === options.defaultProjectId)
@@ -239,7 +240,7 @@ export function useSourceWorkController(options: SourceWorkOptions) {
           initial={initial}
           disabledReason={disabledReason}
           mode={apiRoute ? 'api' : 'demo'}
-          projects={apiRoute ? api.projectOptions : undefined}
+          projects={apiRoute ? (canCreateInProjects(app.currentUser) ? api.projectOptions : []) : undefined}
           people={apiRoute ? api.peopleOptions : undefined}
           optionsLoading={apiRoute ? api.optionsLoading : false}
           optionsError={apiRoute ? api.optionsError : null}

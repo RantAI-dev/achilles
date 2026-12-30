@@ -1,6 +1,7 @@
 import { canViewProject } from '../../../lib/permissions';
 import { isIsoDate } from '../../../lib/taskDates';
 import type { ModuleId, TaskItem, TaskPriority, TaskProject, TaskSourceType, Team, UserProfile } from '../../../types/achilles';
+import { canCreateInProjects } from '../connectedWork/itemRules';
 import type { ResourceRef } from '../connectedWork/types';
 import type { WorkCommandDraft, WorkCommandEnv, WorkTaskDraft } from './types';
 
@@ -16,6 +17,15 @@ export function availableProjects(
     (project) =>
       project.status !== 'archived' && canViewProject(user, project, [...teams])
   );
+}
+
+/** Projects the user may put new work in. */
+export function creatableProjects(
+  user: UserProfile,
+  projects: readonly TaskProject[],
+  teams: readonly Team[]
+): TaskProject[] {
+  return canCreateInProjects(user) ? availableProjects(user, projects, teams) : [];
 }
 
 export function eligibleAssignees(
@@ -45,7 +55,7 @@ export function validateTaskDraft(
   if (draft.projectId) {
     const project = env.projects.find((row) => row.id === draft.projectId);
     if (!project || project.status === 'archived') return 'Choose an active project you can read, or No project.';
-    if (!canViewProject(env.actor, project, [...env.teams])) {
+    if (!canCreateInProjects(env.actor) || !canViewProject(env.actor, project, [...env.teams])) {
       return 'Choose an active project you can read, or No project.';
     }
   }

@@ -1051,7 +1051,7 @@ export const AchillesProvider: React.FC<{
   const addTask = useCallback<AchillesContextValue['addTask']>(
     (input) => {
       const resolvedProjectId =
-        'projectId' in input ? input.projectId : (activeProjectScope ?? undefined);
+        'projectId' in input ? input.projectId : currentUser.orgRole === 'guest' ? undefined : (activeProjectScope ?? undefined);
       const id = createUniqueId('tsk');
       const status: TaskStatus = input.status ?? 'todo';
       const completed = status === 'done' || status === 'declined';
@@ -1097,7 +1097,7 @@ export const AchillesProvider: React.FC<{
       };
       const error = workChangeError(tasks, item, { parentId: item.parentId, title: item.title });
       if (input.teamId && !teams.some((team) => team.id === input.teamId)) return '';
-      if (error || (resolvedProjectId && (!targetProj || targetProj.status === 'archived' || !canViewProject(currentUser, targetProj, teams)))) {
+      if (error || (resolvedProjectId && (currentUser.orgRole === 'guest' || !targetProj || targetProj.status === 'archived' || !canViewProject(currentUser, targetProj, teams)))) {
         showToast('Cannot create work', error ?? 'Choose an active project you can access.', 'info');
         return '';
       }

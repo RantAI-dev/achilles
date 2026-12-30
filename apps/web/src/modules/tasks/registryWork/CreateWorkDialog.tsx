@@ -6,6 +6,7 @@ import { WORKSPACE_TODAY_ISO } from '../../../lib/taskDates';
 import { useAchilles } from '../../../store/AchillesContext';
 import type { TaskPriority, TaskStatus } from '../../../types/achilles';
 import { useGuestCollaboratorIds } from '../../chat/useGuestCollaboratorIds';
+import { canCreateInProjects } from '../connectedWork/itemRules';
 import type { WorkSurface } from '../workSurface';
 import { inputClass, labelClass, textareaClass } from './formStyles';
 import type { CreateDraft, CustomWorkType } from './types';
@@ -53,8 +54,8 @@ function blankDraft(
   return {
     title: '',
     typeName,
-    projectId: defaults.projectId !== undefined ? defaults.projectId : focusActive ? focusProject : '',
-    parentId: defaults.parentId ?? '',
+    projectId: allowed.isGuest ? '' : defaults.projectId ?? (focusActive ? focusProject : ''),
+    parentId: parent && allowed.isGuest && parent.projectId ? '' : defaults.parentId ?? '',
     teamId,
     assigneeId,
     priority: 'medium',
@@ -121,10 +122,10 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
   const createdRef = useRef(false);
 
   const wasOpen = useRef(open);
-  useEffect(() => {
   const openerRef = useRef<Element | null>(null);
   // Read while rendering: an effect here runs after the dialog has moved the focus into itself.
   if (open && !wasOpen.current) openerRef.current = document.activeElement;
+  useEffect(() => {
     const opening = open && !wasOpen.current;
     wasOpen.current = open;
     if (!opening) return;
@@ -136,8 +137,8 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
   const info = typeInfo(draft.typeName, customTypes);
   const kindShape = { issueType: info.issueType, workType: info.workType };
   const activeProjects = useMemo(
-    () => surface.projects.filter((project) => project.status !== 'archived'),
-    [surface.projects],
+    () => (canCreateInProjects(currentUser) ? surface.projects.filter((project) => project.status !== 'archived') : []),
+    [surface.projects, currentUser],
   );
   const parentTemp = useMemo(
     () => draftToTempTask({ ...draft, title: draft.title.trim() || 'Draft' }, customTypes),
@@ -176,7 +177,7 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
 
   const submit = (event: React.FormEvent) => {
     event.preventDefault();
-    const problem = validateCreateDraft(draft, surface.items, surface.projects, customTypes);
+    const problem = validateCreateDraft(draft, surface.items, activeProjects, customTypes);
     if (problem) {
       setError(problem);
       return;
@@ -229,9 +230,9 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
     createdRef.current = true;
     onOpenChange(false);
     onCreated?.(id);
-    surface.open({ kind: 'item', id });
     // The shell gives the focus back to the control that opened the item, and this dialog is going away.
     if (openerRef.current instanceof HTMLElement) openerRef.current.focus({ preventScroll: true });
+    surface.open({ kind: 'item', id });
     showToast('Work created', `${title} added to ${project ? project.name : 'Personal To-Do'}.`, 'success');
   };
 

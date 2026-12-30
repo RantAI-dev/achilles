@@ -69,6 +69,16 @@ export function canViewWorkItem(
   return canReadProjectless(user, item, teams);
 }
 
+/** The server refuses every create by a guest; the demo leaves them work of their own, in no project. */
+export function canCreateInProjects(user: UserProfile): boolean {
+  return user.orgRole !== 'guest';
+}
+
+/** A child is created in the project of its parent. */
+export function canAddChildTo(parent: TaskItem, user: UserProfile): boolean {
+  return !parent.projectId || canCreateInProjects(user);
+}
+
 /** Mirrors the Tasks edit rule: active readable project (guest only own item), or own personal item. */
 export function canChangeWorkItem(
   user: UserProfile,

@@ -25,6 +25,7 @@ import {
   stageLabel,
   statusForStage,
 } from './workflow';
+import { canAddChildTo } from '../connectedWork/itemRules';
 import { ensureItemIncluded, isTaskArchived, parentCycleError, parentOf } from './workRules';
 import { useWorkPrefs } from './useWorkPrefs';
 
@@ -127,9 +128,9 @@ export const WorkInspector: React.FC<WorkInspectorProps> = (props) => {
     }
     setError('');
     setLiveMessage(`Status changed to ${stageLabel({ ...item, status }, customTypes)}.`);
+    return true;
   };
 
-    return true;
   const changeTeam = (teamId: string | null) => {
     if (readOnly) {
       setError(readOnlyReason ?? 'This work is read-only.');
@@ -331,7 +332,7 @@ export const WorkInspector: React.FC<WorkInspectorProps> = (props) => {
             readOnly={readOnly}
             patch={patch}
             onOpen={(id) => open({ kind: 'item', id })}
-            onAddChild={() => setChildOpen(true)}
+            onAddChild={canAddChildTo(item, app.currentUser) ? () => setChildOpen(true) : undefined}
             onToggleStep={(id) => {
               if (readOnly) return setError(readOnlyReason ?? 'This work is read-only.');
               app.toggleTaskSubtask(item.id, id);

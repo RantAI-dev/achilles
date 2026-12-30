@@ -6,7 +6,7 @@ import type { ModuleId } from '../../../types/achilles';
 import { Button } from '../../../components/ui/button';
 import { openWorkItem, workItemPath } from './sourceRefs';
 import { useWorkCommands, type WorkCommandSurface } from './useWorkCommands';
-import { availableProjects, eligibleAssignees } from './workRules';
+import { creatableProjects, eligibleAssignees } from './workRules';
 import type { WorkCommandEntry, WorkCommandPreview } from './types';
 
 interface WorkCommandListProps {
@@ -40,7 +40,7 @@ const PreviewCard: React.FC<{
   const [localDraft, setLocalDraft] = useState(() => draft);
   const currentDraft = localDraft ?? draft;
   const viewableProjects = useMemo(
-    () => availableProjects(app.currentUser, app.projects, app.teams),
+    () => creatableProjects(app.currentUser, app.projects, app.teams),
     [app.currentUser, app.projects, app.teams]
   );
   const assignees = useMemo(() => {
