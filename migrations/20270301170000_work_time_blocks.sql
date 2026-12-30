@@ -1,6 +1,8 @@
 -- Work v7 Schedule time: one private Calendar event per explicit time block.
 -- No Work title or description is copied here; Calendar remains the source of truth for event
 -- time, title, cancellation and visibility. Rows are org-scoped with forced transaction-local RLS.
+SET LOCAL lock_timeout = '5s';
+
 CREATE TABLE work_time_blocks (
     id uuid PRIMARY KEY,
     org_id uuid NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,

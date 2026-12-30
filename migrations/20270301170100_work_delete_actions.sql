@@ -1,6 +1,11 @@
 -- Forward-only delete actions for Work references to Workspace assets and teams.
 -- Keeps org_id intact on SET NULL via PostgreSQL column lists so tenant scope is never cleared.
 
+SET LOCAL lock_timeout = '5s';
+
+-- Take table locks in the server's lock order: teams before workspace_assets.
+LOCK TABLE teams, workspace_assets IN ACCESS EXCLUSIVE MODE;
+
 DO $$
 DECLARE
     constraint_name text;
