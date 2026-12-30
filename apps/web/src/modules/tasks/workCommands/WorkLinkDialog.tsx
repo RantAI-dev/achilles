@@ -178,7 +178,7 @@ export const WorkLinkDialog: React.FC<WorkLinkDialogProps> = ({
                     No work matches your search.
                   </p>
                 ) : (
-                  <fieldset className="max-h-64 space-y-1 overflow-y-auto">
+                  <fieldset className="max-h-64 min-w-0 space-y-1 overflow-y-auto">
                     <legend className="sr-only">Available work</legend>
                     {filtered.map((row) => (
                       <label
