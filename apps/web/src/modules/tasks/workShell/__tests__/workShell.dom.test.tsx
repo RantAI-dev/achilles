@@ -421,4 +421,51 @@ describe('Work permissions and focus filtering', () => {
       'Draft only for first item',
     );
   }, 30000);
+
+  it('syncs the scope label on Back and Forward after Focus and open, while preserving full-detail focus', async () => {
+    const secondProject = SEED_PROJECTS.find((project) => project.id !== Q4L.id && project.status !== 'archived')!;
+    mount('/tasks?view=all');
+    await ready();
+
+    // Focus and open project A, then project B.
+    fireEvent.click(screen.getByRole('button', { name: 'All products & projects' }));
+    fireEvent.click(await screen.findByRole('button', { name: `Focus and open ${Q4L.name}` }));
+    expect(await screen.findByRole('heading', { name: Q4L.name })).toBeTruthy();
+    const stateA = window.history.state;
+    const urlA = window.location.pathname + window.location.search;
+
+    fireEvent.click(screen.getByRole('button', { name: Q4L.name }));
+    fireEvent.click(await screen.findByRole('button', { name: `Focus and open ${secondProject.name}` }));
+    expect(await screen.findByRole('heading', { name: secondProject.name })).toBeTruthy();
+    const stateB = window.history.state;
+    const urlB = window.location.pathname + window.location.search;
+
+    // Back returns to project A with header scope label A.
+    act(() => {
+      window.history.replaceState(stateA, '', urlA);
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    expect(await screen.findByRole('heading', { name: Q4L.name })).toBeTruthy();
+    await waitFor(() => expect(app.activeProjectScope).toBe(Q4L.id));
+    expect(screen.getByRole('button', { name: Q4L.name })).toBeTruthy();
+    expectAbsent(screen.queryByText(/Full detail · Focus remains/));
+
+    // Forward returns to project B with header scope label B.
+    act(() => {
+      window.history.replaceState(stateB, '', urlB);
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    expect(await screen.findByRole('heading', { name: secondProject.name })).toBeTruthy();
+    await waitFor(() => expect(app.activeProjectScope).toBe(secondProject.id));
+    expect(screen.getByRole('button', { name: secondProject.name })).toBeTruthy();
+
+    // Opening A in full detail without changing focus leaves the scope label on B.
+    act(() => {
+      window.history.pushState(null, '', urlA);
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    expect(await screen.findByRole('heading', { name: Q4L.name })).toBeTruthy();
+    expect(app.activeProjectScope).toBe(secondProject.id);
+    expect(screen.getByText(`Full detail · Focus remains ${secondProject.name}`)).toBeTruthy();
+  }, 30000);
 });

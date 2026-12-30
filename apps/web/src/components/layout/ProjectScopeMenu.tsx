@@ -174,6 +174,17 @@ export const ProjectScopeMenu: React.FC = () => {
     setFocus(key as `product:${string}` | `project:${string}` | null);
   };
 
+  const openWithFocus = (destination: WorkDestination, key: string) => {
+    if (server.enabled) {
+      nav.open(destination);
+      return;
+    }
+    const replace =
+      typeof window !== 'undefined' &&
+      Boolean((window.history.state as { phonePage?: string } | null)?.phonePage);
+    localNav.open(destination, { push: !replace, focus: key });
+  };
+
   const selectFocus = (key: string | null) => {
     applyFocus(key);
     setOpen(false);
@@ -185,15 +196,15 @@ export const ProjectScopeMenu: React.FC = () => {
       return;
     }
     if (currentView.kind === 'product' && kind === 'product' && currentView.id !== id) {
-      nav.open({ kind: 'product', id, tab: 'catalog' });
+      openWithFocus({ kind: 'product', id, tab: 'catalog' }, key);
       return;
     }
     if (currentView.kind === 'project' && kind === 'project') {
-      nav.open({ kind: 'project', id, tab: 'overview' });
+      openWithFocus({ kind: 'project', id, tab: 'overview' }, key);
       return;
     }
     if (currentView.kind === 'project' && kind === 'product') {
-      nav.open({ kind: 'product', id, tab: 'catalog' });
+      openWithFocus({ kind: 'product', id, tab: 'catalog' }, key);
     }
   };
 
@@ -201,10 +212,11 @@ export const ProjectScopeMenu: React.FC = () => {
     applyFocus(key);
     setOpen(false);
     const [kind, id] = key.split(':') as ['product' | 'project', string];
-    nav.open(
+    openWithFocus(
       kind === 'product'
         ? { kind: 'product', id, tab: 'catalog' }
         : { kind: 'project', id, tab: 'overview' },
+      key,
     );
   };
 
