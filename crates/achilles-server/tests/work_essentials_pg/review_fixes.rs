@@ -758,3 +758,79 @@ async fn item7_item_link_meta_reflects_archived_state() {
     );
     f.finish().await;
 }
+
+#[tokio::test]
+async fn projectless_assignee_can_unassign_self_and_others_cannot() {
+    let f = Fixture::new().await;
+    let reporter = f.add_user("Reporter", OrgRole::Member).await;
+    let assignee = f.add_user("Assignee", OrgRole::Member).await;
+    let bystander = f.add_user("Bystander", OrgRole::Member).await;
+
+    let item = f
+        .new_item(&reporter, "Solo work", None, Some(assignee.user_id))
+        .await;
+    let item_id = Uuid::parse_str(&item.id).unwrap();
+
+    // A member who is not the assignee cannot unassign or read the projectless item.
+    let err = patch_item(
+        f.pool(),
+        &bystander,
+        item_id,
+        PatchWorkItem {
+            expected_version: item.version,
+            changes: WorkItemChanges {
+                assignee_id: Some(None),
+                ..WorkItemChanges::default()
+            },
+        },
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::NotFound);
+
+    // The assignee can unassign themselves from the projectless item.
+    let updated = patch_item(
+        f.pool(),
+        &assignee,
+        item_id,
+        PatchWorkItem {
+            expected_version: item.version,
+            changes: WorkItemChanges {
+                assignee_id: Some(None),
+                ..WorkItemChanges::default()
+            },
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(updated.assignee_id, None);
+    assert_eq!(updated.version, item.version + 1);
+    assert!(!updated.capabilities.can_edit);
+    assert!(!updated.capabilities.can_comment);
+    assert!(!updated.capabilities.can_transition);
+
+    // DB persisted the unassignment.
+    let row = get_item(f.pool(), &reporter, item_id).await.unwrap();
+    assert_eq!(row.assignee_id, None);
+
+    // Former assignee gains no read or write right after unassigning.
+    let read_after = get_item(f.pool(), &assignee, item_id).await.unwrap_err();
+    assert_eq!(read_after.code(), ErrorCode::NotFound);
+    let patch_after = patch_item(
+        f.pool(),
+        &assignee,
+        item_id,
+        PatchWorkItem {
+            expected_version: updated.version,
+            changes: WorkItemChanges {
+                title: Some("Should fail".to_owned()),
+                ..WorkItemChanges::default()
+            },
+        },
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(patch_after.code(), ErrorCode::NotFound);
+
+    f.finish().await;
+}
