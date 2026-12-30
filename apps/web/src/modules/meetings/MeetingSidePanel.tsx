@@ -1,8 +1,8 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Drawer } from 'vaul';
 import { X } from 'lucide-react';
 import { Button } from '../../components/ui/button';
-import { usePortalContainer } from '../../components/ui/portalContainer';
+import { PortalContainerContext, usePortalContainer } from '../../components/ui/portalContainer';
 import { cn } from '../../lib/cn';
 
 export type MeetingPanel = 'participants' | 'notes' | 'chat' | 'recordings';
@@ -119,6 +119,7 @@ export interface MeetingSidePanelDrawerProps {
  */
 export const MeetingSidePanelDrawer: React.FC<MeetingSidePanelDrawerProps> = (props) => {
   const container = usePortalContainer();
+  const [notesDialogHost, setNotesDialogHost] = useState<HTMLDivElement | null>(null);
   // The panel that was open, kept for the close animation and its focus return after `panel`
   // has already flipped to null.
   const lastPanelRef = useRef<MeetingPanel | null>(null);
@@ -137,6 +138,9 @@ export const MeetingSidePanelDrawer: React.FC<MeetingSidePanelDrawerProps> = (pr
         <Drawer.Overlay className="fixed inset-0 z-50 bg-black/45" />
         <Drawer.Content
           tabIndex={-1}
+          onEscapeKeyDown={(event) => {
+            if (notesDialogHost?.querySelector('[role="dialog"]')) event.preventDefault();
+          }}
           onOpenAutoFocus={(event) => {
             event.preventDefault();
             const content = event.currentTarget as HTMLElement | null;
@@ -157,26 +161,46 @@ export const MeetingSidePanelDrawer: React.FC<MeetingSidePanelDrawerProps> = (pr
             if (panel) focusMeetingPanelButton(panel);
           }}
           className={cn(
-            'fixed inset-x-0 bottom-0 z-50 flex flex-col overflow-hidden rounded-t-2xl border-t border-border bg-card text-foreground shadow-lg outline-none',
+            'fixed inset-x-0 bottom-0 z-50 flex flex-col rounded-t-2xl border-t border-border bg-card text-foreground shadow-lg outline-none',
+            // Let a Base UI dialog portaled into the notes sheet escape vaul's transform containing block.
+            '[&:has([data-meeting-sheet-portal]_[role=dialog])]:!transform-none [&:has([data-meeting-sheet-portal]_[role=dialog])]:!will-change-auto',
             // Chat keeps a fixed height so the sheet does not jump with each message; vaul's own
             // `fixed` option is avoided (it collapses the height and strands an inline height).
             effectivePanel === 'chat' ? 'h-[80dvh]' : 'max-h-[80%]'
           )}
         >
           {effectivePanel && (
-            <>
+            <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-t-2xl">
               <Drawer.Title className="sr-only">{PANEL_TITLE[effectivePanel]}</Drawer.Title>
               <Drawer.Description className="sr-only">Meeting side panel</Drawer.Description>
               <MeetingSidePanelContent
                 panel={effectivePanel}
                 onClose={props.onClose}
                 participants={props.participants}
-                notes={props.notes}
+                notes={
+                  <PortalContainerContext.Provider value={notesDialogHost}>
+                    <div
+                      className="contents"
+                      onPointerDown={(event) => {
+                        if (notesDialogHost?.contains(event.target as Node)) event.stopPropagation();
+                      }}
+                      onPointerMove={(event) => {
+                        if (notesDialogHost?.contains(event.target as Node)) event.stopPropagation();
+                      }}
+                      onPointerUp={(event) => {
+                        if (notesDialogHost?.contains(event.target as Node)) event.stopPropagation();
+                      }}
+                    >
+                      {props.notes}
+                    </div>
+                  </PortalContainerContext.Provider>
+                }
                 chat={props.chat}
                 recordings={props.recordings}
               />
-            </>
+            </div>
           )}
+          <div ref={setNotesDialogHost} data-meeting-sheet-portal="" data-vaul-no-drag="" />
         </Drawer.Content>
       </Drawer.Portal>
     </Drawer.Root>
