@@ -4,6 +4,7 @@ import { Dialog, DialogContent } from '../../../../../components/ui/dialog';
 import { formatUserFacingError, isApiError } from '../../../../../api/errors';
 import { randomUuid } from '../../../../../lib/randomUuid';
 import type { ProductArea } from '../client';
+import { collectWorkPages } from '../../pages';
 import { useCatalogApi, useIdempotencyKey } from '../data';
 import {
   Field,
@@ -48,6 +49,18 @@ export function AreaDialog({
 
   const mergeTargets = areas.filter((area) => area.id !== editing?.id && !area.isArchived);
 
+  // After a refusal the next try names the latest version; what was typed stays.
+  const takeLatest = async () => {
+    try {
+      const latest = await collectWorkPages<ProductArea>((cursor) => catalog.listAreas(productId, { cursor }));
+      const found = latest.find((area) => area.id === editing?.id);
+      if (found) setVersion(found.version);
+    } catch {
+      // The old version stays: the next try is refused and reads again.
+    }
+    void invalidate();
+  };
+
   const save = async (event: React.FormEvent) => {
     event.preventDefault();
     if (pending) return;
@@ -78,10 +91,10 @@ export function AreaDialog({
     } catch (err) {
       setError(
         isApiError(err, 'conflict')
-          ? 'This area changed or the name already exists. Reload the catalog and try again.'
+          ? 'This area changed or the name already exists. Review your changes and save again.'
           : formatUserFacingError(err, 'The area could not be saved. Try again.'),
       );
-      if (isApiError(err, 'conflict')) void invalidate();
+      if (isApiError(err, 'conflict')) await takeLatest();
     } finally {
       setPending(false);
     }
@@ -101,7 +114,7 @@ export function AreaDialog({
           ? 'Only an empty non-default area can be removed. Move or retire its features first.'
           : formatUserFacingError(err, 'The area could not be removed. Try again.'),
       );
-      if (isApiError(err, 'conflict')) void invalidate();
+      if (isApiError(err, 'conflict')) await takeLatest();
     } finally {
       setPending(false);
     }
@@ -128,7 +141,7 @@ export function AreaDialog({
           ? 'The area changed or features have conflicting names in the target area.'
           : formatUserFacingError(err, 'The area could not be merged. Try again.'),
       );
-      if (isApiError(err, 'conflict')) void invalidate();
+      if (isApiError(err, 'conflict')) await takeLatest();
     } finally {
       setPending(false);
     }

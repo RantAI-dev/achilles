@@ -387,7 +387,7 @@ function ProjectScopeDialog({
     } catch (err) {
       if (isApiError(err, 'conflict')) {
         setError('This project changed. Review its latest scope and save again.');
-        void contexts.getProject(entry.project.id).then((latest) => setVersion(latest.version), () => {});
+        await contexts.getProject(entry.project.id).then((latest) => setVersion(latest.version), () => {});
         void invalidate();
       } else {
         setError(formatUserFacingError(err, 'The project scope could not be saved. Try again.'));
