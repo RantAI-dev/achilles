@@ -1079,6 +1079,14 @@ deploy recreates Egress once (through the same media deferral). Running `install
 the new checkout first installs the profile-aware scripts, after which deploys behave as
 described above.
 
+Staging can add local rules to the web server: a file named `*.local` in `repo/deploy/staging/edge/`,
+readable by Caddy's uid, holds directives for the app site and comes before the rules of `Caddyfile`. Git
+ignores it, so a deploy keeps it, and a restart of `caddy` reads it again. Load a change with
+`docker exec achilles-staging-caddy-1 caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile`. A file
+with an error fails that reload and the next deploy, the rules that run stay, and a restart of `caddy`
+does not come up until the file is mended or removed. `deploy/local/tests/edge_local_rules_check.sh` checks this
+with a real Caddy.
+
 ## Changing the network
 
 Compose cannot change the IPAM settings (subnet, `ip_range`, `gateway`, a static `ipv4_address`) of
