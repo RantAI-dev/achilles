@@ -52,7 +52,8 @@ export const EventFormRoom: React.FC<{
   useEffect(() => {
     const target = focusNext.current;
     focusNext.current = null;
-    if (target === 'list') list.current?.querySelector<HTMLElement>('[aria-pressed="true"], button')?.focus();
+    // A selector list returns the first match in the document, so ask for the chosen room first.
+    if (target === 'list') (list.current?.querySelector<HTMLElement>('[aria-pressed="true"]') ?? list.current?.querySelector<HTMLElement>('button'))?.focus();
     if (target === 'row') anchor.current?.focus();
   });
 

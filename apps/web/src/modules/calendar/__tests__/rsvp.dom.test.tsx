@@ -644,6 +644,54 @@ describe('Achilles Meeting on the event form', () => {
     expect(callsTo(calls, 'PATCH', EVENT_PATH)[0].body).not.toHaveProperty('conference');
   });
 
+  it('a new event saved with the switch off never calls the conference endpoint', async () => {
+    const { calls } = await setupRsvp({});
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: /New Event/i }));
+    await user.type(await screen.findByLabelText('Title'), 'Weekly product sync');
+    expect(screen.getByRole('switch', { name: 'Add Achilles Meeting' }).getAttribute('aria-checked')).toBe('false');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => expect(callsTo(calls, 'POST', '/v1/calendar/events').length).toBe(1));
+    expect(calls.filter((c) => c.path.includes('/conference'))).toEqual([]);
+  });
+
+  it('turning the switch on for an event without a meeting adds it with one POST', async () => {
+    const { calls } = await setupRsvp({
+      events: [eventRow({})],
+      handlers: {
+        [`PATCH ${EVENT_PATH}`]: () => Response.json(eventRow({})),
+        [`POST ${EVENT_PATH}/conference`]: () => Response.json(eventRow({ conference: CONFERENCE })),
+      },
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByText('Weekly product sync'));
+    await user.click(await screen.findByRole('button', { name: 'Edit' }));
+    await user.click(screen.getByRole('switch', { name: 'Add Achilles Meeting' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => expect(callsTo(calls, 'POST', `${EVENT_PATH}/conference`).length).toBe(1));
+    expect(callsTo(calls, 'DELETE', `${EVENT_PATH}/conference`)).toEqual([]);
+  });
+
+  it('an edit that leaves the switch alone keeps the meeting without a conference call', async () => {
+    const { calls } = await setupRsvp({
+      events: [eventRow({ conference: CONFERENCE })],
+      handlers: { [`PATCH ${EVENT_PATH}`]: () => Response.json(eventRow({ title: 'Product sync', conference: CONFERENCE })) },
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByText('Weekly product sync'));
+    await user.click(await screen.findByRole('button', { name: 'Edit' }));
+    const title = await screen.findByLabelText('Title');
+    await user.clear(title);
+    await user.type(title, 'Product sync');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => expect(callsTo(calls, 'PATCH', EVENT_PATH).length).toBe(1));
+    expect(callsTo(calls, 'PATCH', EVENT_PATH)[0].body).not.toHaveProperty('conference');
+    expect(calls.filter((c) => c.path.includes('/conference'))).toEqual([]);
+  });
+
   it('a 503 keeps the event saved, closes the form, and shows the toast', async () => {
     const { calls } = await setupRsvp({
       handlers: {
