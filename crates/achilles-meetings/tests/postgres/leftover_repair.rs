@@ -552,6 +552,83 @@ async fn run_leftover_repair_stops_promptly_on_shutdown() {
 }
 
 /// Inserts the calendar event row naming `meeting_id`, so the meeting starts linked.
+#[tokio::test]
+async fn run_leftover_repair_stops_promptly_while_it_waits_for_a_locked_meeting() {
+    let db = TestDb::new().await;
+    let org = insert_org(&db.pool, "Org").await;
+    let host = insert_member(&db.pool, org, "Host", OrgRole::Member).await;
+    let attendee = insert_member(&db.pool, org, "Att", OrgRole::Member).await;
+    let meeting_id = insert_scheduled_meeting_with_event_id(
+        &db.pool,
+        org,
+        host,
+        attendee,
+        Uuid::now_v7(),
+        "Locked",
+    )
+    .await;
+
+    let mut hold_tx = db.pool.begin().await.unwrap();
+    sqlx::query("SELECT id FROM meetings WHERE id = $1 FOR UPDATE")
+        .bind(meeting_id)
+        .execute(&mut *hold_tx)
+        .await
+        .unwrap();
+
+    let finder = Arc::new(PgTestFinder {
+        pool: db.pool.clone(),
+    });
+    let reader: Arc<dyn LinkedMeetingReader<PgConnection>> = Arc::new(PgLinkedMeetingReader::new());
+    let (tx, rx) = watch::channel(false);
+    let handle = tokio::spawn(run_leftover_repair_every(
+        db.pool.clone(),
+        finder,
+        reader,
+        None,
+        Duration::from_secs(30),
+        50,
+        rx,
+    ));
+    wait_for_lock_waiter(&db.pool).await;
+    tx.send(true).unwrap();
+
+    tokio::time::timeout(Duration::from_secs(2), handle)
+        .await
+        .expect("repair task stops on shutdown without waiting out the 5 s lock timeout")
+        .unwrap();
+
+    hold_tx.rollback().await.unwrap();
+    assert_eq!(
+        meeting_status_stamp(&db.pool, meeting_id).await,
+        ("idle".to_owned(), false),
+        "the interrupted repair is rolled back"
+    );
+    db.finish().await;
+}
+
+/// Returns once a backend of this database waits for a lock. Fails after 4 s, before the
+/// repair's own 5 s lock timeout can end the wait.
+async fn wait_for_lock_waiter(pool: &PgPool) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(4);
+    loop {
+        let is_waiting: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM pg_stat_activity \
+             WHERE datname = current_database() AND wait_event_type = 'Lock')",
+        )
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        if is_waiting {
+            return;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the repair never waited for the locked meeting"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
 async fn insert_linking_event(
     pool: &PgPool,
     org_id: Uuid,
