@@ -9,6 +9,7 @@ import { useAchilles } from '../../../../store/AchillesContext';
 import { resetAllStores } from '../../../../store/resetRegistry';
 import { installBrowserHistory, type BrowserHistory } from '../../../../test/browserHistory';
 import { MeetingNotesPanel } from '../../../meetings/MeetingNotesPanel';
+import { FilePreviewDialog } from '../../attachments/FilePreviewDialog';
 import { Providers } from '../../connectedWork/__tests__/harness';
 import { WorkShell } from '../WorkShell';
 
@@ -120,6 +121,7 @@ describe('browser Back closes only the open overlay', () => {
 
     const cases: Array<{ opener: string; title: string; choice?: string }> = [
       { opener: 'Attach', title: `Attach to ${INSPECTOR_TASK.key}`, choice: 'From Drive' },
+      { opener: 'Attach', title: `Upload files to ${INSPECTOR_TASK.key}`, choice: 'Upload' },
       { opener: 'Schedule time', title: 'Schedule time' },
       { opener: 'Edit links', title: 'Work links' },
       { opener: 'Add child', title: 'New work' },
@@ -184,5 +186,56 @@ describe('browser Back closes only the open overlay', () => {
       expect(screen.getByText('Back action')).toBeTruthy();
       expect(window.location.pathname + window.location.search).toBe(startUrl);
     }
+  }, 20000);
+
+  it('closes FilePreviewDialog on browser Back without leaving the current page', async () => {
+    const startUrl = `/tasks?item=${INSPECTOR_TASK.id}`;
+    browser = installBrowserHistory('/', startUrl);
+    const asset = {
+      id: 'asset-preview-back',
+      kind: 'file' as const,
+      title: 'spec.txt',
+      owner: { id: JORDAN.id, displayName: JORDAN.name },
+      space: null,
+      spaceScope: 'my_drive' as const,
+      isStarred: false,
+      aiExcluded: false,
+      trashedAt: null,
+      purgeAt: null,
+      createdAt: '2026-12-01T00:00:00.000Z',
+      updatedAt: '2026-12-01T00:00:00.000Z',
+      access: { canShare: true, canRename: true, canMove: true, canDuplicate: true, role: 'owner' as const },
+      fileSummary: { contentType: 'text/plain', sizeBytes: 12, currentVersionId: 'v-1', hasThumbnail: false },
+      currentVersion: { id: 'v-1', filename: 'spec.txt', contentType: 'text/plain', sizeBytes: 12, versionNumber: 1, hasThumbnail: false },
+    };
+    function PreviewHost() {
+      const [open, setOpen] = React.useState(false);
+      return (
+        <>
+          <button type="button" onClick={() => setOpen(true)}>
+            Open preview
+          </button>
+          <FilePreviewDialog
+            asset={open ? asset : null}
+            onClose={() => setOpen(false)}
+            onOpenInDrive={() => {}}
+          />
+        </>
+      );
+    }
+    render(
+      <Providers>
+        <PreviewHost />
+      </Providers>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open preview' }));
+    await screen.findByRole('dialog', { name: 'spec.txt' });
+    await waitFor(() => expect(Boolean(phonePage())).toBe(true));
+
+    await browser.back();
+    expect(browser.depth()).toBe(1);
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'spec.txt' }) === null).toBe(true));
+    expect(window.location.pathname + window.location.search).toBe(startUrl);
   }, 20000);
 });

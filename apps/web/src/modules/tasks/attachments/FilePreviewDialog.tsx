@@ -4,6 +4,7 @@ import type { AssetResponse } from '../../../api/clients/workspace';
 import { formatMutationError } from '../../../api/errors';
 import { Button } from '../../../components/ui/button';
 import { Dialog, DialogContent } from '../../../components/ui/dialog';
+import { leaveOverlay, usePhoneBack } from '../../../lib/usePhoneBack';
 import { FilePreview } from '../../workspace/drive/FilePreview';
 import { fileSummaryLabel } from '../../workspace/drive/driveCells';
 import { useAssetDownload, useMintFileDownload } from '../../workspace/drive/useAssetDownload';
@@ -54,8 +55,10 @@ const PreviewBody: React.FC<{
             size="sm"
             className="h-8 max-md:h-11"
             onClick={() => {
-              onClose();
-              onOpenInDrive(asset.id);
+              leaveOverlay(() => {
+                onClose();
+                onOpenInDrive(asset.id);
+              });
             }}
           >
             <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
@@ -103,18 +106,21 @@ export const FilePreviewDialog: React.FC<FilePreviewDialogProps> = ({
   asset,
   onClose,
   onOpenInDrive,
-}) => (
-  <Dialog
-    open={asset !== null}
-    onOpenChange={(open) => {
-      if (!open) onClose();
-    }}
-  >
-    <DialogContent
-      title={asset?.currentVersion?.filename ?? asset?.title ?? 'File preview'}
-      className="max-w-3xl"
+}) => {
+  usePhoneBack(asset !== null, onClose);
+  return (
+    <Dialog
+      open={asset !== null}
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
     >
-      {asset && <PreviewBody asset={asset} onOpenInDrive={onOpenInDrive} onClose={onClose} />}
-    </DialogContent>
-  </Dialog>
-);
+      <DialogContent
+        title={asset?.currentVersion?.filename ?? asset?.title ?? 'File preview'}
+        className="max-w-3xl"
+      >
+        {asset && <PreviewBody asset={asset} onOpenInDrive={onOpenInDrive} onClose={onClose} />}
+      </DialogContent>
+    </Dialog>
+  );
+};

@@ -7,6 +7,7 @@ import { Button } from '../../../components/ui/button';
 import { Checkbox } from '../../../components/ui/checkbox';
 import { Dialog, DialogContent } from '../../../components/ui/dialog';
 import { formatBytes } from '../../../lib/formatBytes';
+import { usePhoneBack } from '../../../lib/usePhoneBack';
 import { useAchilles } from '../../../store/AchillesContext';
 import { driveUploadSession } from '../../workspace/uploads/driveUploadStore';
 import { useDriveUploads } from '../../workspace/uploads/driveUploadsHook';
@@ -205,6 +206,7 @@ export const ItemUploadDialog: React.FC<ItemUploadDialogProps> = ({
   const inputRef = useRef<HTMLInputElement>(null);
   const [shareChecked, setShareChecked] = useState(true);
   const [dragging, setDragging] = useState(false);
+  usePhoneBack(open, () => onOpenChange(false));
 
   useEffect(() => {
     if (!open) return;
