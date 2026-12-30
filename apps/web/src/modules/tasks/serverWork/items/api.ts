@@ -82,7 +82,10 @@ export function useWorkApi() {
   );
   const putDetail = useCallback(
     (detail: WorkItemDetail) => {
-      queryClient.setQueryData(workKeys.detail(scope, detail.id), detail);
+      // A late answer must not replace a newer copy that was read meanwhile.
+      queryClient.setQueryData<WorkItemDetail>(workKeys.detail(scope, detail.id), (old) =>
+        old && old.version > detail.version ? old : detail,
+      );
     },
     [queryClient, scope],
   );
