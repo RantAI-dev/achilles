@@ -218,7 +218,9 @@ function serializeInlineContent(parent: PmNode, ctx: InlineContext): string {
   const children: PmNode[] = [];
   parent.forEach((child) => children.push(child));
   // Markdown has no line break at the end of a block: it would show as a literal backslash.
-  while (children.at(-1)?.type.name === 'hardBreak') children.pop();
+  if (!ctx.inTableCell) {
+    while (children.at(-1)?.type.name === 'hardBreak') children.pop();
+  }
   const raw = serializeMarkedChildren(children, [], ctx);
   if (ctx.inTableCell) return raw;
   // Escape line-start Markdown block triggers on EVERY visual line (including lines after a
@@ -308,17 +310,14 @@ function serializeBlock(
 ): string {
   switch (node.type.name) {
     case 'paragraph': {
-      if (node.childCount === 0) {
-        return isSoleDocChild ? '' : '&nbsp;';
-      }
-      return serializeInlineContent(node, { inTableCell: false, inLink: false, inHeading: false });
+      const text = serializeInlineContent(node, { inTableCell: false, inLink: false, inHeading: false });
+      return text || (isSoleDocChild ? '' : '&nbsp;');
     }
     case 'heading': {
       const level = Math.min(6, Math.max(1, Number(node.attrs.level) || 1));
       const hashes = '#'.repeat(level);
-      if (node.childCount === 0) return `${hashes} &nbsp;`;
       const text = serializeInlineContent(node, { inTableCell: false, inLink: false, inHeading: true });
-      return `${hashes} ${text}`;
+      return `${hashes} ${text || '&nbsp;'}`;
     }
     case 'blockquote': {
       const inner = serializeBlockChildren(node, false);

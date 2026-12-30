@@ -467,4 +467,26 @@ describe('Markdown parse/serialize round-trip', () => {
       serializeDocToMarkdown(d(p(txt('Bold', [bold()]), hardBreak.create(null, null, [bold()]), br()), p(txt('Next')))),
     ).toBe('**Bold**\n\nNext');
   });
+
+  test('a paragraph holding only a line break is written like an empty one', () => {
+    const only = (inner: PmNode) =>
+      d(
+        taskList.create(null, [
+          taskItem.create({ checked: false }, [p(txt('todo'))]),
+          taskItem.create({ checked: false }, [inner, p(txt('second'))]),
+          taskItem.create({ checked: true }, [inner]),
+        ]),
+        inner,
+        p(txt('after')),
+      );
+    const md = serializeDocToMarkdown(only(p(br())));
+    expect(md).toBe(serializeDocToMarkdown(only(p())));
+    expect(parseMarkdownToDoc(md, schema).eq(only(p()))).toBe(true);
+    expect(serializeDocToMarkdown(d(p(br())))).toBe('');
+  });
+
+  test('a line break at the end of a table cell is kept', () => {
+    const cells = d(table.create(null, [tableRow.create(null, [th([txt('a'), br()]), th([txt('b')])])]));
+    expect(serializeDocToMarkdown(cells)).toContain('| a<br> | b |');
+  });
 });
