@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { EventResponse } from '../../../api/clients/calendar';
 import type { MeetingResponse } from '../../../api/clients/meetings';
-import { achillesConferenceOf, useCalendarEvents } from '../../../api/queries/useCalendar';
+import { achillesConferenceOf, useCalendarEvents, type CalendarWindow } from '../../../api/queries/useCalendar';
 import { addDays, formatShortDate, getTimezoneIana } from '../../../lib/schedule';
 import { instantToWallClock, startOfDayInstant, toWireInstant } from '../../../lib/zonedTime';
 import { useCalendarUiStore } from '../../../store/calendarUiStore';
@@ -112,11 +112,13 @@ export function nextChangeAt(meetings: readonly MeetingResponse[], events: reado
   return next;
 }
 
-/** The events window the list reads: five weeks back, so Past keeps expired links, the rest of the server's limit ahead. */
-export function scheduleWindow(todayIso: string, timeZone: string): { fromAt: string; toAt: string } {
-  const from = startOfDayInstant(addDays(todayIso, -35), timeZone) ?? new Date();
-  const to = startOfDayInstant(addDays(todayIso, 57), timeZone) ?? new Date();
-  return { fromAt: toWireInstant(from), toAt: toWireInstant(to) };
+/**
+ * The events windows the list reads. The server allows 93 days a query, so the list asks twice: two
+ * weeks back to the rest of that limit ahead, and the three weeks before for Past and expired links.
+ */
+export function scheduleWindows(todayIso: string, timeZone: string): { ahead: CalendarWindow; back: CalendarWindow } {
+  const at = (days: number) => toWireInstant(startOfDayInstant(addDays(todayIso, days), timeZone) ?? new Date());
+  return { ahead: { fromAt: at(-14), toAt: at(78) }, back: { fromAt: at(-35), toAt: at(-14) } };
 }
 
 /** Counts the starts and ends of occurrences as they pass, so a memo keyed on it regroups then. */
@@ -135,8 +137,19 @@ export function useOccurrenceBoundary(meetings: readonly MeetingResponse[], even
 export function useMeetingGroups(meetings: readonly MeetingResponse[], enabled: boolean): MeetingGroup[] {
   const timeZone = getTimezoneIana(useCalendarUiStore((s) => s.primaryTimezone));
   const todayIso = useCalendarTodayIso(timeZone);
-  const window = useMemo(() => scheduleWindow(todayIso, timeZone), [todayIso, timeZone]);
-  const { data: events = [] } = useCalendarEvents(window, { enabled });
+  const windows = useMemo(() => scheduleWindows(todayIso, timeZone), [todayIso, timeZone]);
+  const { data: ahead } = useCalendarEvents(windows.ahead, { enabled });
+  const { data: back } = useCalendarEvents(windows.back, { enabled });
+  // An event across the -14 day line comes back in both; keep one copy.
+  const events = useMemo(() => {
+    const seen = new Set<string>();
+    return [...(back ?? []), ...(ahead ?? [])].filter((ev) => {
+      const key = `${ev.id} ${ev.startAt}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }, [ahead, back]);
   // Regrouped when the list, the events or the day change, and when an occurrence starts or ends.
   const boundary = useOccurrenceBoundary(meetings, events);
   return useMemo(

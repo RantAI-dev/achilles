@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import type { EventResponse } from '../../../api/clients/calendar';
 import type { MeetingResponse } from '../../../api/clients/meetings';
-import { groupMeetings, nextChangeAt } from '../state/meetingSchedule';
+import { groupMeetings, nextChangeAt, scheduleWindows } from '../state/meetingSchedule';
 
 const TZ = 'Asia/Jakarta';
 // Sunday 27 Dec 2026, 10:00 in Jakarta.
@@ -136,5 +136,19 @@ describe('groupMeetings', () => {
       TZ
     );
     expect(shape(groups)).toEqual([['Past', ['recent', 'old']]]);
+  });
+});
+
+describe('scheduleWindows', () => {
+  const DAY = 24 * HOUR;
+  const LIMIT = 93 * DAY;
+
+  it('reaches 78 days ahead and 35 days back, each query inside the 93-day limit', () => {
+    const { ahead, back } = scheduleWindows('2026-12-28', 'UTC');
+    const today = Date.parse('2026-12-28T00:00:00.000Z');
+    expect(Date.parse(ahead.toAt) - today).toBe(78 * DAY);
+    expect(today - Date.parse(back.fromAt)).toBe(35 * DAY);
+    expect(back.toAt).toBe(ahead.fromAt);
+    for (const w of [ahead, back]) expect(Date.parse(w.toAt) - Date.parse(w.fromAt) <= LIMIT).toBe(true);
   });
 });
