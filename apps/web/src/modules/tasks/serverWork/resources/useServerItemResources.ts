@@ -79,6 +79,7 @@ export function createServerItemLinker(options: ServerItemLinkerOptions) {
     assetId: string,
     share: boolean,
     prefetchedAsset?: Pick<AssetResponse, 'id' | 'kind' | 'owner'>,
+    allowedRecipientIds?: readonly string[],
   ): Promise<LinkShareResult> => {
     let ownerId: string = prefetchedAsset?.owner.id ?? options.actorId;
     let kind = prefetchedAsset?.kind ?? 'file';
@@ -119,6 +120,7 @@ export function createServerItemLinker(options: ServerItemLinkerOptions) {
         target: options.target,
         people: options.people,
         excludeIds: [options.actorId, ownerId],
+        allowedRecipientIds,
       });
       const formatted = formatShareOutcome(outcome);
       return {

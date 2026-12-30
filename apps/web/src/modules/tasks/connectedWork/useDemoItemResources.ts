@@ -96,6 +96,7 @@ export function createDemoItemLinker(options: DemoItemLinkerOptions) {
     assetId: string,
     share: boolean,
     prefetchedAsset?: Pick<AssetResponse, 'id' | 'kind' | 'owner'>,
+    allowedRecipientIds?: readonly string[],
   ): Promise<LinkShareResult> => {
     let ownerId: string = prefetchedAsset?.owner.id ?? options.actorId;
     let kind = prefetchedAsset?.kind ?? 'file';
@@ -129,7 +130,10 @@ export function createDemoItemLinker(options: DemoItemLinkerOptions) {
     connectedStore.patch(outcome.state);
     void invalidateAssetReads(options.workspaceQueryClient, options.epoch);
     if (!share) return { error: null };
-    const recipients = options.getReadableRecipients().filter((person) => person.id !== ownerId);
+    const allowed = allowedRecipientIds ? new Set(allowedRecipientIds) : null;
+    const recipients = options
+      .getReadableRecipients()
+      .filter((person) => person.id !== ownerId && (!allowed || allowed.has(person.id)));
     const shareResult = await shareAssetWithWorkPeople(
       options.workspaceTransport,
       assetId,

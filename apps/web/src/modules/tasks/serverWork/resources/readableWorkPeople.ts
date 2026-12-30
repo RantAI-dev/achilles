@@ -82,8 +82,13 @@ export async function shareWithReadableWorkPeople(options: {
   target: WorkPeopleTarget;
   people: readonly WorkPerson[];
   excludeIds: readonly string[];
+  allowedRecipientIds?: readonly string[];
 }): Promise<ShareOutcome> {
-  const onItem = resolveWorkRecipients(options.target, options.people, options.excludeIds);
+  const allowed = options.allowedRecipientIds ? new Set(options.allowedRecipientIds) : null;
+  const onItem = resolveWorkRecipients(options.target, options.people, options.excludeIds).filter(
+    (person) => !allowed || allowed.has(person.id),
+  );
+  if (onItem.length === 0) return { shared: [], keptExisting: [], failed: [] };
   let recipients: WorkPerson[];
   try {
     recipients = await readableWorkPeople(options.tasksTransport, options.itemId, onItem);

@@ -121,7 +121,7 @@ export function useServerCreateAttachments() {
             assetId: asset.id,
             fileName,
             share: entry.shareWithWorkPeople,
-            linkFn: (assetId, share) => runLink(assetId, share, asset),
+            linkFn: (assetId, share) => runLink(assetId, share, asset, entry.shareRecipientIds),
             onFailure,
           });
         }
