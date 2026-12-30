@@ -67,7 +67,8 @@ export function useRankQueue({
         try {
           await api.items.rankWorkItem(next.itemId, next.anchor);
         } catch (caught) {
-          queueRef.current = [];
+          // Moves made in a later list view do not build on the refused one, so they are still sent.
+          queueRef.current = queueRef.current.filter((move) => move.generation !== next.generation);
           if (next.generation === generationRef.current) {
             optimisticRef.current = null;
             setOptimisticIds(null);

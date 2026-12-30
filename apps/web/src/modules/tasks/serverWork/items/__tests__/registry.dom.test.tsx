@@ -533,6 +533,51 @@ describe('API-mode Work registry', () => {
     server.setIntercept(null);
   });
 
+  it('still sends a move made after a sort change when the older move is refused', async () => {
+    const server = createMockServer();
+    const user = userEvent.setup();
+    renderServerItems(server, { props: { backlog: true } });
+    await screen.findByText('Review onboarding copy');
+    const sortBy = async (value: string) => {
+      fireEvent.click(screen.getByRole('button', { name: 'Display options' }));
+      const dialog = await screen.findByRole('dialog');
+      fireEvent.change(within(dialog).getByLabelText('Sort by'), { target: { value } });
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Done' }));
+    };
+    const rankPaths = () =>
+      calls(server, 'POST', '/v1/work-items/').map((req) => req.pathname).filter((path) => path.endsWith('/rank'));
+
+    let refuseFirst!: () => void;
+    let firstHeld = true;
+    server.setIntercept(async (req) => {
+      if (req.method === 'POST' && req.pathname.endsWith('/rank') && firstHeld) {
+        firstHeld = false;
+        await new Promise<void>((resolve) => {
+          refuseFirst = resolve;
+        });
+        return Response.json(
+          { error: { code: 'conflict', message: 'Changed elsewhere.', requestId: 'req-rank' } },
+          { status: 409 },
+        );
+      }
+      return null;
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Order actions for WRK-3' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Move up' }));
+    await sortBy('Due date');
+    await waitFor(() => expectAbsent(screen.queryByRole('button', { name: 'Order actions for WRK-3' })));
+    await sortBy('Manual order');
+    await user.click(await screen.findByRole('button', { name: 'Order actions for WRK-2' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Move down' }));
+    expect(rankPaths()).toHaveLength(1);
+
+    refuseFirst();
+    await waitFor(() => expect(rankPaths()).toHaveLength(2));
+    expect(rankPaths()[1]).toContain('0193b2c4-6666-7666-8666-666666666662');
+    server.setIntercept(null);
+  });
+
   it('offers closed-by-default Acceptance criteria and row-based Checklist for every work type, enforces limits, and resets between items', async () => {
     const server = createMockServer();
     const user = userEvent.setup();
