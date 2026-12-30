@@ -59,6 +59,8 @@ export const CreateWorkTeamDialog: React.FC<CreateWorkTeamDialogProps> = ({
   const [pending, setPending] = useState<{ teamId: string; context: ContextKey | null; leadId: string; name: string } | null>(null);
   const [linkFailure, setLinkFailure] = useState<{ teamId: string; message: string } | null>(null);
   const assignee = assignTask ? activeUsers.find((u) => u.id === assignTask.assigneeId) : undefined;
+  // Not autoFocus: it would take the focus before the dialog notes the button to give it back to.
+  const nameInputRef = useRef<HTMLInputElement>(null);
   const linkHandledRef = useRef<string | null>(null);
   const busy = createTeam.isPending || pending !== null;
 
@@ -184,7 +186,7 @@ export const CreateWorkTeamDialog: React.FC<CreateWorkTeamDialogProps> = ({
 
   return (
     <Dialog open={open && allowed && workTeams.enabled} onOpenChange={handleOpenChange}>
-      <DialogContent className="max-w-lg p-0 overflow-hidden max-h-[88vh] flex flex-col" showCloseButton={false}>
+      <DialogContent initialFocus={nameInputRef} className="max-w-lg p-0 overflow-hidden max-h-[88vh] flex flex-col" showCloseButton={false}>
         <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col overflow-hidden">
           <div className="flex shrink-0 items-start justify-between gap-3 border-b border-border px-5 py-4">
             <div className="flex min-w-0 items-start gap-3">
@@ -206,8 +208,8 @@ export const CreateWorkTeamDialog: React.FC<CreateWorkTeamDialogProps> = ({
               <label className="block space-y-1.5">
                 <span className="block text-xs font-medium text-foreground">Team name</span>
                 <input
+                  ref={nameInputRef}
                   type="text"
-                  autoFocus
                   required
                   value={name}
                   disabled={busy}
