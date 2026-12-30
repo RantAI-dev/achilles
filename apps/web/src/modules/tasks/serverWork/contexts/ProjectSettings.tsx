@@ -66,12 +66,20 @@ export const ProjectSettings: React.FC<{ project: WorkProject }> = ({ project })
   const [status, setStatus] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
 
+  // A newer read replaces the form only while nothing is edited; an edit keeps its version, so
+  // the save is refused and reviewed instead of overwriting.
+  const untouched = JSON.stringify(draft) === JSON.stringify(draftFrom(current));
   useEffect(() => {
+    if (project.id === current.id && (project.version <= current.version || !untouched)) return;
     setCurrent(project);
     setDraft(draftFrom(project));
     setExtraMembers(project.memberIds.filter((id) => !visibleIds.has(id)));
     setError(null);
-  }, [project.id, project.version, visibleIds]);
+  }, [project.id, project.version, untouched]);
+
+  useEffect(() => {
+    setExtraMembers(current.memberIds.filter((id) => !visibleIds.has(id)));
+  }, [visibleIds]);
 
   const archived = current.state === 'archived';
   const canManage = canManageProjectCandidate(currentUser, current, teams);

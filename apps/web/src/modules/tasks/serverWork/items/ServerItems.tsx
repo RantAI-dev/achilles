@@ -309,6 +309,7 @@ function ServerItemsApi(props: ServerItemsProps) {
     selectedIds,
     clearSelection: () => setSelectedIds(new Set()),
     announce: setLiveMessage,
+    bulkOpen,
   });
 
   const refusedList = Boolean(itemsQuery.error && isWorkRefused(itemsQuery.error));

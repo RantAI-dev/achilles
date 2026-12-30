@@ -1,3 +1,4 @@
+import { useVersionAtOpen } from '../heldVersion';
 import { useState, type FormEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { History } from 'lucide-react';
@@ -48,6 +49,7 @@ export function ControlsTarget({
   const editable = actor.isManager && project.state === 'active';
   const version = useLatestVersion(project, controls);
   const [openForm, setOpenForm] = useState(false);
+  const [openedVersion, retakeVersion] = useVersionAtOpen(openForm, version);
   const [newTargetOn, setNewTargetOn] = useState(project.targetOn ?? '');
   const [reason, setReason] = useState('');
   const [formError, setFormError] = useState('');
@@ -66,6 +68,9 @@ export function ControlsTarget({
     (vars: { body: NewTargetChange; key: string }) =>
       client.recordTargetChange(project.id, vars.body, vars.key),
     {
+      onConflict() {
+        retakeVersion();
+      },
       onSuccess() {
         opKey.clear();
         setOpenForm(false);
@@ -90,7 +95,7 @@ export function ControlsTarget({
     const trimmed = reason.trim();
     if (!trimmed) { setFormError('A reason is required for a target change.'); return; }
     const body: NewTargetChange = {
-      expectedVersion: version,
+      expectedVersion: openedVersion,
       newTargetOn,
       reason: trimmed,
     };

@@ -7,8 +7,15 @@ export const LIVE_REFRESH_MS = { item: 15_000, page: 30_000 } as const;
 export type LiveKind = keyof typeof LIVE_REFRESH_MS;
 
 const TICK_MS = 1_000;
+/** One return to the tab fires both `visibilitychange` and `focus`, and they are one read. */
+const RETURN_GAP_MS = 5_000;
 /** A dialog keeps the versions it opened with, so a change made meanwhile is refused, not overwritten. */
 const OPEN_DIALOG = '[role="dialog"], [role="alertdialog"]';
+
+/** What may still be shown: nothing once access was refused; any other failed read keeps it. */
+export function readable<T>(query: { isError: boolean; error: unknown; data: T | undefined }): T | undefined {
+  return query.isError && isRefused(query.error) ? undefined : query.data;
+}
 
 const attempted = new WeakMap<Query, number>();
 const reading = new Set<Query>();
@@ -49,7 +56,7 @@ export function refreshLiveWork(client: QueryClient, { now = Date.now(), returne
     if (!kind || query.state.data === undefined || query.state.fetchStatus !== 'idle' || query.isDisabled()) continue;
     const periods = periodsFor(query.state.data) - (returned ? 1 : 0);
     const last = Math.max(query.state.dataUpdatedAt, attempted.get(query) ?? 0);
-    if (now - last < periods * LIVE_REFRESH_MS[kind]) continue;
+    if (now - last < Math.max(periods * LIVE_REFRESH_MS[kind], RETURN_GAP_MS)) continue;
     attempted.set(query, now);
     void reread(client, query);
   }

@@ -346,6 +346,8 @@ function ProjectScopeDialog({
 }) {
   const { contexts, invalidate } = useCatalogApi();
   const itemsQuery = useProjectItemsQuery(entry.project.id);
+  // The version behind what the dialog shows; a refused save takes the newer one for the next try.
+  const [version, setVersion] = useState(entry.project.version);
   const [mode, setMode] = useState(entry.mode === 'selected' ? 'selected' : 'all');
   const [itemIds, setItemIds] = useState<string[]>([...entry.itemIds]);
   const [error, setError] = useState<string | null>(null);
@@ -364,7 +366,6 @@ function ProjectScopeDialog({
     setError(null);
     setPending(true);
     try {
-      const latest = await contexts.getProject(entry.project.id);
       const currentLinks = await collectWorkPages((cursor) =>
         contexts.listProjectProductLinks(entry.project.id, { cursor }),
       );
@@ -378,7 +379,7 @@ function ProjectScopeDialog({
       if (target) Object.assign(target, value);
       else next.push(value);
       await contexts.replaceProjectLinks(entry.project.id, {
-        expectedVersion: latest.version,
+        expectedVersion: version,
         links: next,
       });
       void invalidate();
@@ -386,6 +387,7 @@ function ProjectScopeDialog({
     } catch (err) {
       if (isApiError(err, 'conflict')) {
         setError('This project changed. Review its latest scope and save again.');
+        void contexts.getProject(entry.project.id).then((latest) => setVersion(latest.version), () => {});
         void invalidate();
       } else {
         setError(formatUserFacingError(err, 'The project scope could not be saved. Try again.'));

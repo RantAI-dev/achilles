@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { useVersionAtOpen } from '../heldVersion';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { CalendarClock, ExternalLink } from 'lucide-react';
 import { useAccess } from '../../../../api/AccessProvider';
@@ -69,6 +70,7 @@ export function ServerScheduleTime({ item }: ServerScheduleTimeProps) {
   const blocks = blocksQuery.data ?? [];
 
   const [open, setOpen] = useState(false);
+  const [openedVersion, retakeVersion] = useVersionAtOpen(open, item.version, item.id);
   const [title, setTitle] = useState('');
   const [date, setDate] = useState('');
   const [startTime, setStartTime] = useState('09:00');
@@ -164,7 +166,7 @@ export function ServerScheduleTime({ item }: ServerScheduleTimeProps) {
       return;
     }
     const body: NewTimeBlock = {
-      expectedVersion: item.version,
+      expectedVersion: openedVersion,
       startsAt: new Date(plannedStartMs).toISOString(),
       endsAt: new Date(plannedEndMs).toISOString(),
       timeZone: zoneIana,
@@ -186,6 +188,7 @@ export function ServerScheduleTime({ item }: ServerScheduleTimeProps) {
     } catch (caught) {
       if (isApiError(caught, 'conflict')) {
         await queryClient.invalidateQueries({ queryKey: ['work'] });
+        retakeVersion();
         setError(
           `${formatMutationError(caught)} Latest work values were loaded; review and try again.`,
         );

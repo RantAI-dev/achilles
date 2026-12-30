@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useVersionAtOpen } from '../heldVersion';
 import { Plus } from 'lucide-react';
 import { Button } from '../../../../components/ui/button';
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from '../../../../components/ui/dialog';
@@ -52,6 +53,7 @@ export const LinkTeamDialog: React.FC<{
 }) => {
   const { client, queryClient } = useWorkApi();
   const editing = Boolean(existing);
+  const [openedVersion, retakeVersion] = useVersionAtOpen(open, existing?.version ?? 0, existing?.teamId);
   const [teamId, setTeamId] = useState(existing?.teamId ?? '');
   const [responsibility, setResponsibility] = useState(existing?.responsibility ?? '');
   const [contactId, setContactId] = useState(existing?.contactId ?? '');
@@ -195,7 +197,7 @@ export const LinkTeamDialog: React.FC<{
           responsibility: draft.responsibility,
           contactId: draft.contactId,
           participants: draft.participants,
-          expectedVersion: existing.version,
+          expectedVersion: openedVersion,
         };
         if (target.kind === 'project') {
           await client.updateProjectTeam(target.id, existing.teamId, body);
@@ -221,6 +223,7 @@ export const LinkTeamDialog: React.FC<{
     } catch (err) {
       if (isApiError(err, 'conflict')) {
         await queryClient.invalidateQueries({ queryKey: ['work'] });
+        retakeVersion();
         setError('This participation changed. The latest values are loaded; review your draft and save again.');
       } else {
         setError(formatUserFacingError(err, 'The team participation could not be saved. Try again.'));
@@ -239,9 +242,9 @@ export const LinkTeamDialog: React.FC<{
     setError(null);
     try {
       if (target.kind === 'project') {
-        await client.unlinkProjectTeam(target.id, existing.teamId, existing.version);
+        await client.unlinkProjectTeam(target.id, existing.teamId, openedVersion);
       } else {
-        await client.unlinkProductTeam(target.id, existing.teamId, existing.version);
+        await client.unlinkProductTeam(target.id, existing.teamId, openedVersion);
       }
       await queryClient.invalidateQueries({ queryKey: ['work'] });
       setPending(false);
@@ -249,6 +252,7 @@ export const LinkTeamDialog: React.FC<{
     } catch (err) {
       if (isApiError(err, 'conflict')) {
         await queryClient.invalidateQueries({ queryKey: ['work'] });
+        retakeVersion();
         setError('This participation changed. The latest values are loaded; review and try again.');
       } else {
         setError(formatUserFacingError(err, 'The team could not be removed from this context. Try again.'));

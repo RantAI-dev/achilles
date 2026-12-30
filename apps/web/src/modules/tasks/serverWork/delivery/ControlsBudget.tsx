@@ -1,3 +1,4 @@
+import { useVersionAtOpen } from '../heldVersion';
 import { useState, type FormEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Wallet } from 'lucide-react';
@@ -11,7 +12,7 @@ import type { WorkProject } from '../../../../api/clients/work/contexts';
 import { formatMutationError, isApiError } from '../../../../api/errors';
 import { Button } from '../../../../components/ui/button';
 import { useServerNavigation, useWorkQueryClient } from '../navigation';
-import { useLiveRefresh } from '../liveRefresh';
+import { readable, useLiveRefresh } from '../liveRefresh';
 import {
   formatMoney,
   moneyFromInput,
@@ -67,9 +68,15 @@ export function ControlsBudget({ project }: { project: WorkProject }) {
   const budgetKey = useOperationKey();
   const paymentKey = useOperationKey();
 
+  const readVersion = budgetQuery.data?.version ?? 0;
+  const [editVersion, retakeEdit] = useVersionAtOpen(editOpen, readVersion);
+  const [payVersion, retakePay] = useVersionAtOpen(payOpen, readVersion);
   const budgetMutation = useServerMutation(
     (body: UpsertBudget) => client.upsertBudget(project.id, body),
     {
+      onConflict() {
+        retakeEdit();
+      },
       onSuccess() {
         budgetKey.clear();
         setEditOpen(false);
@@ -81,6 +88,9 @@ export function ControlsBudget({ project }: { project: WorkProject }) {
     (vars: { body: RecordBudgetPayment; key: string }) =>
       client.recordBudgetPayment(project.id, vars.body, vars.key),
     {
+      onConflict() {
+        retakePay();
+      },
       onSuccess() {
         paymentKey.clear();
         setPayOpen(false);
@@ -100,8 +110,9 @@ export function ControlsBudget({ project }: { project: WorkProject }) {
     );
   }
 
-  const missing = isApiError(budgetQuery.error, 'not_found');
-  const budget = budgetQuery.data ?? null;
+  // A 404 on a budget already read is access taken away, not a budget never set.
+  const missing = isApiError(budgetQuery.error, 'not_found') && budgetQuery.data === undefined;
+  const budget = readable(budgetQuery) ?? null;
   const overrun = budget?.isOverrun ?? false;
 
   function startEdit() {
@@ -125,7 +136,7 @@ export function ControlsBudget({ project }: { project: WorkProject }) {
     if (committedMoney.error) { setBudgetError(`Committed: ${committedMoney.error}`); return; }
     if (!/^[A-Z]{3}$/.test(currency)) { setBudgetError('Choose a three-letter currency code.'); return; }
     const body: UpsertBudget = {
-      expectedVersion: budget ? budget.version : 0,
+      expectedVersion: editVersion,
       budget: toMoney(approvedMoney.amount!, currency),
       spent: toMoney(spentMoney.amount!, currency),
       committed: toMoney(committedMoney.amount!, currency),
@@ -151,7 +162,7 @@ export function ControlsBudget({ project }: { project: WorkProject }) {
       return;
     }
     const body: RecordBudgetPayment = {
-      expectedVersion: budget.version,
+      expectedVersion: payVersion,
       payment: toMoney(parsed.amount, budget.committed.currency),
     };
     void paymentMutation.run({ body, key: paymentKey.keyFor(JSON.stringify(body)) });

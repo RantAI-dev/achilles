@@ -1,3 +1,4 @@
+import { useVersionAtOpen } from '../heldVersion';
 import { useEffect, useState, type FormEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { CalendarDays, CircleCheck, Play } from 'lucide-react';
@@ -16,7 +17,7 @@ import { addDays } from '../../../../lib/schedule';
 import { Button } from '../../../../components/ui/button';
 import { formatDate, isValidDate } from '../../deliveryWork/dates';
 import { useServerNavigation, useWorkQueryClient } from '../navigation';
-import { useLiveRefresh } from '../liveRefresh';
+import { readable, useLiveRefresh } from '../liveRefresh';
 import { collectWorkPages } from '../pages';
 import { sentenceCase, statusLabel, todayIsoLocal } from '../items/labels';
 import {
@@ -133,7 +134,7 @@ export function SprintsTab({ project }: { project: WorkProject }) {
     retry: false,
   }, cache);
 
-  const rows = sprints.data ?? [];
+  const rows = readable(sprints) ?? [];
   useEffect(() => {
     if (!sprints.isSuccess) return;
     if (selectedId && rows.some(row => row.id === selectedId)) return;
@@ -141,6 +142,7 @@ export function SprintsTab({ project }: { project: WorkProject }) {
   }, [sprints.isSuccess, sprints.data, selectedId]);
 
   const selected = rows.find(row => row.id === selectedId) ?? null;
+  const [editVersion, retakeEdit] = useVersionAtOpen(editOpen, selected?.version ?? 0, selected?.id);
   const detail = useQuery({
     ...live,
     queryKey: ['work', scope, 'sprint', project.id, selectedId],
@@ -172,6 +174,9 @@ export function SprintsTab({ project }: { project: WorkProject }) {
     async (vars: { sprintId: string; body: ReplaceSprintItems }): Promise<WorkSprintDetail> =>
       client.replaceSprintItems(vars.sprintId, vars.body),
     {
+      onConflict() {
+        retakeEdit();
+      },
       onSuccess(data) {
         cache.setQueryData(['work', scope, 'sprint', project.id, data.sprint.id], data);
         setEditOpen(false);
@@ -246,7 +251,7 @@ export function SprintsTab({ project }: { project: WorkProject }) {
   function submitMembership(event: FormEvent, sprint: WorkSprint) {
     event.preventDefault();
     if (editMutation.mutation.isPending) return;
-    const body: ReplaceSprintItems = { expectedVersion: sprint.version, itemIds: editItems };
+    const body: ReplaceSprintItems = { expectedVersion: editVersion, itemIds: editItems };
     void editMutation.run({ sprintId: sprint.id, body });
   }
 
@@ -273,7 +278,7 @@ export function SprintsTab({ project }: { project: WorkProject }) {
     });
   }
 
-  const currentDetail = detail.data?.sprint.id === selectedId ? detail.data : null;
+  const currentDetail = readable(detail)?.sprint.id === selectedId ? readable(detail) ?? null : null;
 
   return (
     <div className="grid min-w-0 gap-x-6 gap-y-1 px-4 pb-6 md:px-6 lg:grid-cols-[minmax(0,1fr)_340px]">

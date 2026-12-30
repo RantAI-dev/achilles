@@ -1,3 +1,4 @@
+import { useVersionAtOpen } from '../heldVersion';
 import { useState, type FormEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Pencil, Plus } from 'lucide-react';
@@ -78,6 +79,10 @@ export function ControlsMilestones({ project }: Props) {
     retry: false,
   }, cache);
 
+  const editing = mode?.kind === 'edit' ? mode.milestone : null;
+  const editRow = query.data?.find(row => row.id === editing?.id) ?? editing;
+  const [editVersion, retakeEdit] = useVersionAtOpen(!!editing, editRow?.version ?? 0, editing?.id);
+
   const { mutation, run } = useServerMutation(
     async (vars:
       | { kind: 'create'; body: NewMilestone; key: string }
@@ -85,6 +90,9 @@ export function ControlsMilestones({ project }: Props) {
       ? client.createMilestone(project.id, vars.body, vars.key)
       : client.updateMilestone(project.id, vars.id, vars.body),
     {
+      onConflict() {
+        retakeEdit();
+      },
       onSuccess() {
         opKey.clear();
         setMode(null);
@@ -134,9 +142,8 @@ export function ControlsMilestones({ project }: Props) {
       };
       void run({ kind: 'create', body, key: opKey.keyFor(JSON.stringify(body)) });
     } else {
-      const current = query.data?.find(row => row.id === mode.milestone.id) ?? mode.milestone;
       const body: PatchMilestone = {
-        expectedVersion: current.version,
+        expectedVersion: editVersion,
         title: cleanTitle,
         ownerId,
         targetOn,

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useVersionsAtOpen } from '../heldVersion';
 import { formatMutationError } from '../../../../api/errors';
 import type { WorkItemSummary } from '../../../../api/clients/work/items';
 import { isWorkConflict, useIdempotencyKey, useWorkApi } from './api';
@@ -12,10 +13,12 @@ export interface ItemMutationsInput {
   selectedIds: ReadonlySet<string>;
   clearSelection: () => void;
   announce: (message: string) => void;
+  bulkOpen: boolean;
 }
 
 /** Board moves and bulk edits: the changes made from the list itself, not from one open item. */
-export function useItemMutations({ isGuest, items, selectedIds, clearSelection, announce }: ItemMutationsInput) {
+export function useItemMutations({ isGuest, items, selectedIds, clearSelection, announce, bulkOpen }: ItemMutationsInput) {
+  const { versionOf, retake } = useVersionsAtOpen(bulkOpen, items);
   const api = useWorkApi();
   const keys = useIdempotencyKey();
   const [boardError, setBoardError] = useState('');
@@ -70,7 +73,7 @@ export function useItemMutations({ isGuest, items, selectedIds, clearSelection, 
       return 'Bulk edit accepts up to 100 items at a time. Deselect items to continue.';
     }
     const body = {
-      targets: selectedItems.map((item) => ({ id: item.id, expectedVersion: item.version })),
+      targets: selectedItems.map((item) => ({ id: item.id, expectedVersion: versionOf(item) })),
       changes,
     };
     try {
@@ -83,6 +86,7 @@ export function useItemMutations({ isGuest, items, selectedIds, clearSelection, 
     } catch (caught) {
       if (isWorkConflict(caught)) {
         await api.invalidate();
+        retake();
         return `${formatMutationError(caught)} Latest versions were loaded; your selection and changes were kept. Review and apply again.`;
       }
       return formatMutationError(caught);

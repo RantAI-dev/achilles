@@ -7,7 +7,7 @@ import { formatDate } from '../../deliveryWork/dates';
 import { sentenceCase, todayIsoLocal } from '../items/labels';
 import type { ServerDeliveryProps } from '../contract';
 import { useServerNavigation, useWorkQueryClient } from '../navigation';
-import { useLiveRefresh } from '../liveRefresh';
+import { readable, useLiveRefresh } from '../liveRefresh';
 import { collectWorkPages } from '../pages';
 import {
   formatMoney,
@@ -79,7 +79,7 @@ export function OverviewTab({ project, open }: Pick<ServerDeliveryProps, 'projec
   const targetOn = data.targetOn ?? project.targetOn ?? null;
   const baseline = data.baselineTargetOn ?? project.baselineTargetOn ?? null;
   const visibleReasons = reasons.filter(reason => reason !== 'budget_overrun' || canReadBudget);
-  const attention = work.data ? attentionItems(work.data, targetOn) : [];
+  const attention = attentionItems(readable(work) ?? [], targetOn);
   const leadName = directory.nameOf(project.leadId);
 
   return (

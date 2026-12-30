@@ -9,6 +9,8 @@ export interface GroupLookups {
   products: readonly WorkProduct[];
   teams: readonly TeamResponse[];
   people: readonly PersonOption[];
+  /** What to write for an id `people` lacks, such as the text while the directory loads. */
+  unknownName?: string;
 }
 
 export interface WorkGroupRows {
@@ -42,7 +44,7 @@ export function groupLabel(
     case 'Team':
       return teamName(lookups, item.teamId);
     case 'Assignee':
-      return personName(lookups.people, item.assigneeId);
+      return personName(lookups.people, item.assigneeId, lookups.unknownName);
     case 'Type':
       return item.typeKey;
     case 'Status':
