@@ -378,7 +378,8 @@ async fn capture_and_link_canonicalize_meeting_uuid_case() {
     assert_eq!(st, StatusCode::CREATED);
     let proj_id = proj["id"].as_str().unwrap();
 
-    // Capturing the same action with uppercase and lowercase meeting ids produces one item.
+    // Capturing the same action with uppercase and lowercase meeting and action ids produces one item.
+    let action_id = Uuid::now_v7();
     let (st1, first) = env
         .post(
             &env.owner,
@@ -390,7 +391,7 @@ async fn capture_and_link_canonicalize_meeting_uuid_case() {
                     "resourceType": "meeting",
                     "resourceId": upper_id,
                     "partType": "action_item",
-                    "partId": "case-action"
+                    "partId": action_id.to_string().to_uppercase()
                 },
                 "targetKind": "work_item",
                 "draft": {
@@ -416,7 +417,7 @@ async fn capture_and_link_canonicalize_meeting_uuid_case() {
                     "resourceType": "meeting",
                     "resourceId": lower_id,
                     "partType": "action_item",
-                    "partId": "case-action"
+                    "partId": action_id.to_string().to_lowercase()
                 },
                 "targetKind": "work_item",
                 "draft": {
