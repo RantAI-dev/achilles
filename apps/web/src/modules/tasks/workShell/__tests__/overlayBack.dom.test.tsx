@@ -1,12 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import React from 'react';
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { demoRuntime } from '../../../../api/demoRuntime';
 import { ProjectScopeMenu } from '../../../../components/layout/ProjectScopeMenu';
 import { clearPersistedWorkspace } from '../../../../data/persistence';
 import { SEED_PROJECTS, SEED_TASKS, SEED_USERS } from '../../../../data/seedData';
 import { useAchilles } from '../../../../store/AchillesContext';
 import { resetAllStores } from '../../../../store/resetRegistry';
+import { installBrowserHistory, type BrowserHistory } from '../../../../test/browserHistory';
 import { MeetingNotesPanel } from '../../../meetings/MeetingNotesPanel';
 import { Providers } from '../../connectedWork/__tests__/harness';
 import { WorkShell } from '../WorkShell';
@@ -29,15 +30,10 @@ const ready = async () => {
 
 const phonePage = () => (window.history.state as { phonePage?: string } | null)?.phonePage;
 
-function popBack(prevState: unknown, prevUrl: string) {
-  act(() => {
-    window.history.replaceState(prevState, '', prevUrl);
-    window.dispatchEvent(new PopStateEvent('popstate'));
-  });
-}
+let browser: BrowserHistory;
 
 function mountShell(path: string) {
-  window.history.replaceState(null, '', path);
+  browser = installBrowserHistory('/', path);
   return render(
     <Providers>
       <Probe />
@@ -57,6 +53,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  browser.restore();
 });
 
 describe('browser Back closes only the open overlay', () => {
@@ -78,21 +75,24 @@ describe('browser Back closes only the open overlay', () => {
       await screen.findByRole('dialog', { name: dialogTitle });
       await waitFor(() => expect(Boolean(phonePage())).toBe(true));
 
-      popBack(null, startUrl);
+      await browser.back();
+      expect(browser.depth()).toBe(1);
       await waitFor(() => expect(screen.queryByRole('dialog', { name: dialogTitle }) === null).toBe(true));
       expect(screen.getAllByRole('button', { name: 'Add person' }).length).toBeGreaterThan(0);
       expect(window.location.pathname + window.location.search).toBe(startUrl);
     }
 
-    // Closing via Cancel removes the history entry via history.go(-1).
-    const beforeLen = window.history.length;
+    // Cancel gives the entry back too, so the next Back leaves the page.
     fireEvent.click(screen.getAllByRole('button', { name: 'Add person' })[0]!);
     const dlg = await screen.findByRole('dialog', { name: 'Add person' });
     await waitFor(() => expect(Boolean(phonePage())).toBe(true));
     fireEvent.click(within(dlg).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Add person' }) === null).toBe(true));
     await waitFor(() => expect(phonePage() === undefined).toBe(true));
-    expect(window.history.length).toBeLessThanOrEqual(beforeLen + 1);
+    await browser.settle();
+    expect(browser.depth()).toBe(1);
+    await browser.back();
+    expect(browser.address()).toBe('/');
   }, 25000);
 
   it('closes the top bar project scope menu without changing the page behind', async () => {
@@ -105,7 +105,8 @@ describe('browser Back closes only the open overlay', () => {
     await screen.findByLabelText('Find a product or project');
     await waitFor(() => expect(Boolean(phonePage())).toBe(true));
 
-    popBack(null, startUrl);
+    await browser.back();
+    expect(browser.depth()).toBe(1);
     await waitFor(() => expect(screen.queryByLabelText('Find a product or project') === null).toBe(true));
     expect(screen.getByRole('heading', { name: Q4L.name })).toBeTruthy();
     expect(window.location.pathname + window.location.search).toBe(startUrl);
@@ -128,7 +129,8 @@ describe('browser Back closes only the open overlay', () => {
       await screen.findByRole('dialog', { name: title });
       await waitFor(() => expect(Boolean(phonePage())).toBe(true));
 
-      popBack(null, startUrl);
+      await browser.back();
+      expect(browser.depth()).toBe(1);
       await waitFor(() => expect(screen.queryByRole('dialog', { name: title }) === null).toBe(true));
       expect(screen.getByRole('complementary', { name: `${INSPECTOR_TASK.key} details` })).toBeTruthy();
       expect(window.location.pathname + window.location.search).toBe(startUrl);
@@ -137,7 +139,7 @@ describe('browser Back closes only the open overlay', () => {
 
   it('closes meeting Create work and Link existing work on Back without leaving the notes panel', async () => {
     const startUrl = '/meetings';
-    window.history.replaceState(null, '', startUrl);
+    browser = installBrowserHistory('/', startUrl);
     function MeetingHost() {
       const current = useAchilles();
       app = current;
@@ -175,7 +177,8 @@ describe('browser Back closes only the open overlay', () => {
       await screen.findByRole('dialog', { name: title });
       await waitFor(() => expect(Boolean(phonePage())).toBe(true));
 
-      popBack(null, startUrl);
+      await browser.back();
+      expect(browser.depth()).toBe(1);
       await waitFor(() => expect(screen.queryByRole('dialog', { name: title }) === null).toBe(true));
       expect(screen.getByText('Back action')).toBeTruthy();
       expect(window.location.pathname + window.location.search).toBe(startUrl);

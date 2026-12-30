@@ -1,13 +1,37 @@
 import { useEffect, useRef } from 'react';
 
 let opened = 0;
-/** Entries of the open pages, bottom first. Pages nest: You, then Bottom bar over it. */
+/** Entries of the open overlays, bottom first. They nest: You, then Bottom bar over it. */
 let entries: string[] = [];
 const closed = new Set<string>();
 
-const currentPage = () => (window.history.state as { phonePage?: string } | null)?.phonePage;
+/** `page` is the mark of the address under the overlay (see `useWorkPageHistory`), which the overlay shares. */
+const currentState = () => window.history.state as { phonePage?: string; page?: unknown } | null;
+const currentPage = () => currentState()?.phonePage;
 
-/** Pages opened since the last flush; each takes `replace` when it can reuse a closed page's entry. */
+let leaving = false;
+
+/**
+ * For a click or submit that closes the overlay it is in and opens another address: the address takes
+ * over the overlay's entry, so one Back returns to the page the overlay was opened on.
+ */
+export function leaveOverlay(navigate: () => void): void {
+  leaving = true;
+  try {
+    navigate();
+  } finally {
+    leaving = false;
+  }
+}
+
+/** Adds a history entry for `url`, or takes over the entry of the overlay that is being left. */
+export function pushAddress(url: string): void {
+  const top = currentPage();
+  if (leaving && top !== undefined && top === entries.at(-1)) window.history.replaceState(null, '', url);
+  else window.history.pushState(null, '', url);
+}
+
+/** Overlays opened since the last flush; each takes `replace` when it can reuse a closed page's entry. */
 let opening: Array<(replace: boolean) => boolean> = [];
 let flushQueued = false;
 
@@ -40,35 +64,28 @@ function scheduleFlush(): void {
 }
 
 /**
- * Lets browser back (and Android's back gesture) close a full-screen phone page instead of leaving
- * the module. An open page owns one history entry at the same URL; closing it from the page itself
- * takes that entry away again. `onBack` may return false to stay, e.g. to ask about a draft first.
+ * Lets browser back (and Android's back gesture) close an overlay instead of leaving the page under it:
+ * a full-screen phone page, or a dialog or menu at any width. An open overlay owns one history entry at
+ * the same URL; closing it from the overlay itself, or unmounting it while open, takes that entry away
+ * again. `onBack` may return false to stay, e.g. to ask about a draft first or while a request runs.
  */
 export function usePhoneBack(open: boolean, onBack: () => boolean | void): void {
   const back = useRef(onBack);
   useEffect(() => {
     back.current = onBack;
   });
-  const entry = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!open) {
-      const mine = entry.current;
-      entry.current = null;
-      // After the route's own effect too: a link that closes the page and opens another has added its
-      // entry by then, and going back would undo it.
-      if (mine) {
-        closed.add(mine);
-        scheduleFlush();
-      }
-      return;
-    }
+    if (!open) return;
+    let entry: string | null = null;
     let cancelled = false;
     const push = (replace = false) => {
-      entry.current = `${Date.now()}-${++opened}`;
-      entries.push(entry.current);
-      if (replace) window.history.replaceState({ phonePage: entry.current }, '');
-      else window.history.pushState({ phonePage: entry.current }, '');
+      entry = `${Date.now()}-${++opened}`;
+      entries.push(entry);
+      const page = currentState()?.page;
+      const state = page === undefined ? { phonePage: entry } : { phonePage: entry, page };
+      if (replace) window.history.replaceState(state, '');
+      else window.history.pushState(state, '');
     };
     // After the route's own effect: opened together with a module switch, this entry must sit on top.
     opening.push((replace) => {
@@ -78,16 +95,21 @@ export function usePhoneBack(open: boolean, onBack: () => boolean | void): void 
     });
     scheduleFlush();
     const onPop = () => {
-      if (!entry.current || currentPage() === entry.current) return;
-      entries = entries.filter((id) => id !== entry.current);
-      entry.current = null;
+      if (!entry || currentPage() === entry) return;
+      entries = entries.filter((id) => id !== entry);
+      entry = null;
       if (back.current() === false) push();
     };
     window.addEventListener('popstate', onPop);
-    // No history.back() on unmount: the module switch that caused it adds its entry right after.
     return () => {
       cancelled = true;
       window.removeEventListener('popstate', onPop);
+      // After the route's own effect too: a link or module switch that closes the overlay has added its
+      // entry by then, and going back would undo it. The flush sees that entry on top and stays.
+      if (entry) {
+        closed.add(entry);
+        scheduleFlush();
+      }
     };
   }, [open]);
 }

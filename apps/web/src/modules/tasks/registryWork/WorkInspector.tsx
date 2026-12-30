@@ -3,7 +3,7 @@ import { Circle, CircleCheck, CircleDot } from 'lucide-react';
 import { Button } from '../../../components/ui/button';
 import { cn } from '../../../lib/cn';
 import { focusLost } from '../../../lib/focusLost';
-import { usePhoneBack } from '../../../lib/usePhoneBack';
+import { leaveOverlay, usePhoneBack } from '../../../lib/usePhoneBack';
 import { workChangeError, workParent } from '../../../lib/workHierarchy';
 import { useAchilles } from '../../../store/AchillesContext';
 import type { TaskItem, TaskStatus } from '../../../types/achilles';
@@ -364,7 +364,7 @@ export const WorkInspector: React.FC<WorkInspectorProps> = (props) => {
       <CreateWorkDialog
         open={childOpen}
         onOpenChange={setChildOpen}
-        surface={props}
+        surface={{ ...props, open: (destination) => leaveOverlay(() => open(destination)) }}
         defaults={{
           parentId: item.id,
           projectId: item.projectId ?? '',

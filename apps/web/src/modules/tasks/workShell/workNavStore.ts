@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { useSessionEpoch } from '../../../api/RuntimeProvider';
+import { pushAddress } from '../../../lib/usePhoneBack';
 import { useAchilles } from '../../../store/AchillesContext';
 import { registerStoreReset } from '../../../store/resetRegistry';
 import type { TasksFilter } from '../../../store/types';
@@ -70,37 +71,22 @@ export function defaultWorkState(taskScope: string, tasksFilter: TasksFilter, ac
   return { view: { kind: 'my', bucket: tasksFilter }, itemId: null };
 }
 
-function replaceLocation(url: string, push: boolean, state?: unknown) {
+function writeLocation(url: string, push: boolean) {
   if (typeof window === 'undefined') return;
-  const next = `${url}`;
-  const hasState = state !== undefined;
-  if (`${window.location.pathname}${window.location.search}` === next && !hasState) return;
+  if (`${window.location.pathname}${window.location.search}` === url) return;
   try {
-    if (push) window.history.pushState(hasState ? state : null, '', next);
-    else {
-      const prev = window.history.state as { workFocus?: string | null } | null;
-      const fallback =
-        prev && Object.prototype.hasOwnProperty.call(prev, 'workFocus')
-          ? { workFocus: prev.workFocus }
-          : null;
-      window.history.replaceState(hasState ? state : fallback, '', next);
-    }
+    if (push) pushAddress(url);
+    else window.history.replaceState(null, '', url);
   } catch {
     // A non-browser test environment can lack history; the state still updates in memory.
   }
-}
-
-export interface WorkOpenOptions {
-  push?: boolean;
-  /** Stamps the history entry so Back/Forward restores focus chosen together with navigation. */
-  focus?: string | null;
 }
 
 export interface WorkNavigator {
   state: WorkNavState;
   stored: boolean;
   setState: (state: WorkNavState, options?: { url?: boolean; push?: boolean; teamPage?: TeamPage }) => void;
-  open: (destination: WorkDestination, options?: WorkOpenOptions) => void;
+  open: (destination: WorkDestination) => void;
   navigateView: (view: WorkView, options?: { push?: boolean; teamPage?: TeamPage }) => void;
   clearItem: (options?: { push?: boolean }) => void;
 }
@@ -117,7 +103,7 @@ export function useWorkNavigation(): WorkNavigator {
   const setState: WorkNavigator['setState'] = (next, options = {}) => {
     writeWorkNav(scope, next);
     if (options.url === false) return;
-    replaceLocation(buildWorkUrl(next, options.teamPage), options.push !== false);
+    writeLocation(buildWorkUrl(next, options.teamPage), options.push !== false);
   };
 
   const navigateView: WorkNavigator['navigateView'] = (view, options = {}) => {
@@ -133,10 +119,10 @@ export function useWorkNavigation(): WorkNavigator {
     if (app.activeModule !== 'tasks') app.setActiveModule('tasks');
     const next: WorkNavState = { view, itemId: null };
     writeWorkNav(scope, next);
-    replaceLocation(buildWorkUrl(next, options.teamPage ?? teams.page), options.push !== false);
+    writeLocation(buildWorkUrl(next, options.teamPage ?? teams.page), options.push !== false);
   };
 
-  const open: WorkNavigator['open'] = (destination, options) => {
+  const open: WorkNavigator['open'] = (destination) => {
     if (destination.kind === 'requests') {
       app.setActiveModule('approvals');
       return;
@@ -154,15 +140,14 @@ export function useWorkNavigation(): WorkNavigator {
     } else if (app.selectedTaskId) {
       app.setSelectedTaskId(null);
     }
-    const historyState = options && 'focus' in options ? { workFocus: options.focus ?? null } : undefined;
-    replaceLocation(buildWorkUrl(next, teams.page), options?.push !== false, historyState);
+    writeLocation(buildWorkUrl(next, teams.page), true);
   };
 
   const clearItem: WorkNavigator['clearItem'] = (options = {}) => {
     const next: WorkNavState = { ...state, itemId: null };
     writeWorkNav(scope, next);
     if (app.selectedTaskId) app.setSelectedTaskId(null);
-    replaceLocation(buildWorkUrl(next, teams.page), options.push === true);
+    writeLocation(buildWorkUrl(next, teams.page), options.push === true);
   };
 
   return { state, stored, setState, open, navigateView, clearItem };

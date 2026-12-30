@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import { pushAddress } from '../../../lib/usePhoneBack';
 import { useAchilles } from '../../../store/AchillesContext';
 import { resolveVisibleProjectScope } from '../../../store/resolveProjectScope';
 import { registerStoreReset } from '../../../store/resetRegistry';
@@ -58,7 +59,7 @@ export function useServerNavigation() {
     const url = buildWorkUrl(next, next.teamPage);
     if (app.activeModule !== 'tasks') app.setActiveModule('tasks');
     writeWorkNav(scope, next);
-    if (window.location.pathname + window.location.search !== url) window.history.pushState(null, '', url);
+    if (window.location.pathname + window.location.search !== url) pushAddress(url);
   }
 
   function open(destination: ServerDestination) {
