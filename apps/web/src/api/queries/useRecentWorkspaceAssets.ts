@@ -30,7 +30,7 @@ export interface RecentAssetsQuery {
  */
 export function useRecentWorkspaceAssets(
   query: RecentAssetsQuery,
-  options?: { enabled?: boolean }
+  options?: { enabled?: boolean; spaceLimit?: number }
 ) {
   const transport = useFeatureTransport('workspace');
   const { canAccess } = useAccess();
@@ -39,7 +39,8 @@ export function useRecentWorkspaceAssets(
 
   const active = (options?.enabled ?? true) && canAccess('workspace');
   const spacesQuery = useWorkspaceSpaces({ enabled: options?.enabled });
-  const spaceIds = (spacesQuery.data ?? []).slice(0, RECENT_SPACES).map((s) => s.id);
+  const spaceCount = Math.min(spacesQuery.data?.length ?? 0, RECENT_SPACES);
+  const spaceIds = (spacesQuery.data ?? []).slice(0, options?.spaceLimit ?? RECENT_SPACES).map((s) => s.id);
 
   const parts = recentParts(query, spaceIds);
 
@@ -77,6 +78,7 @@ export function useRecentWorkspaceAssets(
   );
 
   return {
+    spaceCount,
     assets,
     isPending: active && (spacesQuery.isPending || results.some((r) => r.isPending)),
     isFetching:

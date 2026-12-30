@@ -132,3 +132,37 @@ describe('Feature specifications', () => {
     expect(calls.some((call) => call.key.includes('/v1/workspace/'))).toBe(false);
   });
 });
+
+describe('Feature specification search', () => {
+  it('searches a handful of spaces for each pause, and more only when asked', async () => {
+    const spaces = Array.from({ length: 6 }, (_, index) => ({ id: `s${index}`, name: `Space ${index}` }));
+    const listing = (view: string) => `GET /v1/workspace/assets?view=${view}&limit=10&kind=doc&sort=-updatedAt`;
+    const spaceRoutes = Object.fromEntries(
+      spaces.map((space) => [
+        `GET /v1/workspace/assets?view=space&limit=10&spaceId=${space.id}&kind=doc&sort=-updatedAt`,
+        () => page([]),
+      ]),
+    );
+    const { runtime, calls } = runtimeWith(
+      {
+        ...FEATURE_ROUTES,
+        ...documentRoutes([]),
+        ...spaceRoutes,
+        'GET /v1/workspace/spaces?limit=100': () => page(spaces),
+        [listing('shared_with_me')]: () => page([]),
+      },
+      { capabilities: WITH_DOCS },
+    );
+    mountCatalog(PRODUCT, 'catalog', runtime, WITH_DOCS);
+    await openFeature();
+    const form = openSpecificationForm();
+    const searched = () => calls.filter((call) => call.key.includes('view=space&')).length;
+
+    expect(await within(form).findByText('Searched 4 of 6 spaces.')).toBeTruthy();
+    expect(await within(form).findByText('No matching documents.')).toBeTruthy();
+    expect(searched()).toBe(4);
+    fireEvent.click(within(form).getByRole('button', { name: 'Search more spaces' }));
+    await waitFor(() => expect(searched()).toBe(6));
+    expect(within(form).queryByRole('button', { name: 'Search more spaces' }) === null).toBe(true);
+  });
+});

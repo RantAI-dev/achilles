@@ -9,6 +9,8 @@ export interface PickedDocument {
 }
 
 const SEARCH_DELAY_MS = 200;
+/** Each space costs one request per search, so they join a handful at a time. */
+const SPACE_STEP = 4;
 
 /** Chooses one Docs document the viewer may open, by title. Radios carry the keyboard behaviour. */
 export function DocumentPicker({
@@ -28,7 +30,8 @@ export function DocumentPicker({
     const timer = setTimeout(() => setQ(text.trim()), SEARCH_DELAY_MS);
     return () => clearTimeout(timer);
   }, [text]);
-  const search = useRecentWorkspaceAssets({ q: q || undefined, kind: ['doc'] });
+  const [spaceLimit, setSpaceLimit] = useState(SPACE_STEP);
+  const search = useRecentWorkspaceAssets({ q: q || undefined, kind: ['doc'] }, { spaceLimit });
   const documents = search.assets.filter(
     (asset) => !asset.trashedAt && asset.kind === 'doc' && !linkedIds.includes(asset.id),
   );
@@ -84,6 +87,16 @@ export function DocumentPicker({
             </label>
           ))}
         </fieldset>
+      )}
+      {search.spaceCount > spaceLimit && (
+        <div className="flex flex-wrap items-center gap-2">
+          <p className="text-xs text-fg-3">
+            Searched {spaceLimit} of {search.spaceCount} spaces.
+          </p>
+          <Button type="button" size="sm" variant="outline" disabled={disabled} onClick={() => setSpaceLimit(spaceLimit + SPACE_STEP)}>
+            Search more spaces
+          </Button>
+        </div>
       )}
       {selected && <p className="break-words text-xs text-fg-2">Selected: {selected.title}</p>}
     </div>
