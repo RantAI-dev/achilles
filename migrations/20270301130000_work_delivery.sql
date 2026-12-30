@@ -1,6 +1,8 @@
 -- Work v7 delivery: Requests/decisions/fulfillment, project controls, handovers, and sprints.
 -- Every table is org-scoped with composite foreign keys and forced transaction-local RLS.
 
+SET LOCAL lock_timeout = '5s';
+
 CREATE TABLE work_requests (
     id uuid PRIMARY KEY,
     org_id uuid NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,

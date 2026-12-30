@@ -2,6 +2,8 @@
 -- team workflow settings, personal pins, and roster history.
 -- People (`teams`, `team_members`) remains the canonical directory; linking never alters ACLs.
 
+SET LOCAL lock_timeout = '5s';
+
 CREATE TABLE work_team_links (
     id uuid PRIMARY KEY,
     org_id uuid NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
