@@ -20,7 +20,7 @@ ALTER TABLE work_comments ADD COLUMN mention_ids uuid[] NOT NULL DEFAULT '{}';
 -- A description or a comment names an image as /v1/blobs/<id>; only one registered here is handed
 -- out, to the people who can read the item.
 CREATE TABLE work_item_images (
-    org_id uuid NOT NULL,
+    org_id uuid NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
     item_id uuid NOT NULL,
     blob_id uuid NOT NULL,
     width int NOT NULL CHECK (width BETWEEN 1 AND 16384),

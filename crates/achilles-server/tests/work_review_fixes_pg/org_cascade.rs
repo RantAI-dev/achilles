@@ -60,6 +60,7 @@ const WORK_TABLES: &[&str] = &[
     "work_contributors",
     "work_features",
     "work_history",
+    "work_item_images",
     "work_key_counters",
     "work_products",
     "work_relations",
@@ -133,6 +134,7 @@ async fn seed_all_work_tables(conn: &mut PgConnection, org_id: Uuid, owner: Uuid
         Uuid::now_v7(),
     );
     let hash64 = "a".repeat(64);
+    let blob = Uuid::now_v7();
 
     let sql = format!(
         "SELECT set_config('achilles.work_org', '{org_id}', true);
@@ -158,6 +160,8 @@ async fn seed_all_work_tables(conn: &mut PgConnection, org_id: Uuid, owner: Uuid
          INSERT INTO work_watchers (id, org_id, item_id, user_id) VALUES (gen_random_uuid(), '{org_id}', '{item1}', '{member}');
          INSERT INTO work_comments (id, org_id, item_id, actor_id, body) VALUES ('{comment}', '{org_id}', '{item1}', '{member}', 'Hello');
          INSERT INTO work_history (id, org_id, item_id, actor_id, event, version, comment_id) VALUES (gen_random_uuid(), '{org_id}', '{item1}', '{member}', 'commented', 1, '{comment}');
+         INSERT INTO blobs (id, org_id, sha256, size, content_type, filename, uploaded_by, status, storage_key, expires_at, uploaded_at) VALUES ('{blob}', '{org_id}', decode('{hash64}', 'hex'), 4, 'image/png', 'a.png', '{owner}', 'ready', 'blobs/{org_id}/{blob}/1', now() + interval '1 day', now());
+         INSERT INTO work_item_images (org_id, item_id, blob_id, width, height, added_by) VALUES ('{org_id}', '{item1}', '{blob}', 10, 10, '{owner}');
          INSERT INTO saved_work_views (id, org_id, owner_id, name) VALUES (gen_random_uuid(), '{org_id}', '{owner}', 'V');
 
          INSERT INTO product_areas (id, org_id, product_id, name, is_default) VALUES ('{area}', '{org_id}', '{prod}', 'General', true);
