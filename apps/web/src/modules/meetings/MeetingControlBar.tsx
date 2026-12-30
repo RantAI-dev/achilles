@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import NumberFlow from '@number-flow/react';
+import { barFits, contentWidth } from './controlBarFit';
 import { ChevronUp, CircleDot, Film, Hand, LogIn, Maximize2, MessageSquare, Minimize2, MonitorUp, NotebookText, PhoneOff, Square, Users } from 'lucide-react';
 import type { MeetingDetail } from '../../api/clients/meetings';
 import type { MeetingReaction } from '../../api/media/mediaSession';
@@ -97,8 +98,15 @@ export const MeetingControlBar: React.FC<MeetingControlBarProps> = ({
   // into More, so nothing is cut off.
   const bar = useElementSize<HTMLDivElement>();
   const wide = bar.size.width > 0 ? bar.size.width >= 960 : wideViewport;
-  // On a phone the right zone (participants, host menu) takes a second row instead of overflowing.
-  const narrow = bar.size.width > 0 && bar.size.width < 480;
+  // The right zone (participants, host menu) takes a second row whenever one row cannot hold it.
+  const center = useRef<HTMLDivElement>(null);
+  const right = useRef<HTMLDivElement>(null);
+  const [zones, setZones] = useState({ center: 0, side: 0 });
+  useLayoutEffect(() => {
+    const next = { center: contentWidth(center.current), side: contentWidth(right.current) };
+    setZones((prev) => (prev.center === next.center && prev.side === next.side ? prev : next));
+  });
+  const narrow = bar.size.width > 0 && (bar.size.width < 480 || !barFits(bar.size.width, zones.center, zones.side));
   const { deviceChoice } = sessionState;
   const { micOn: preMicOn, cameraOn: preCamOn } = useDeviceChoice(deviceChoice);
   const [deviceError, setDeviceError] = useState<string | null>(null);
@@ -245,7 +253,7 @@ export const MeetingControlBar: React.FC<MeetingControlBarProps> = ({
         <MeetingBarTitle count={participantCount} />
       </div>
 
-      <div className="flex shrink-0 items-center justify-center gap-2">
+      <div ref={center} className="flex shrink-0 items-center justify-center gap-2">
         {showMedia && (
           <DeviceToggleButton
             kind="microphone"
@@ -352,7 +360,7 @@ export const MeetingControlBar: React.FC<MeetingControlBarProps> = ({
       </div>
 
       {/* No min-w-0: the right zone never shrinks under its buttons, so it cannot cover Leave. */}
-      <div className={cn('flex items-center gap-2', narrow ? 'basis-full justify-center' : 'flex-1 basis-0 justify-end')}>
+      <div ref={right} className={cn('flex items-center gap-2', narrow ? 'basis-full justify-center' : 'flex-1 basis-0 justify-end')}>
         {onPanelChange && (
           <button
             type="button"

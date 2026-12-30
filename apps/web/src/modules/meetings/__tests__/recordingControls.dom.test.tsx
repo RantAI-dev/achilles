@@ -490,6 +490,40 @@ describe('REC indicator', () => {
     expect(badge.textContent).toContain('01:05');
     expect(within(stageBox).getByText('Sharing screen')).toBeTruthy();
   });
+
+  it('puts REC and the meeting doc in a row above the tiles, clear of their corner badges', async () => {
+    function StageHarness() {
+      const { getUserById } = useAchilles();
+      return (
+        <MeetingStage
+          meeting={makeMeeting()}
+          sessionState={connectedState({ snapshot: makeSnapshot(true), session: makeSession() })}
+          linkedAsset={{ id: 'doc-1', title: 'Sprint notes' }}
+          canViewLinkedAsset
+          onOpenAsset={() => {}}
+          getUserById={getUserById}
+          view={{ mode: 'auto', pinnedIdentity: null, hideSelf: false }}
+          onViewChange={() => {}}
+          effectiveRecording={effective({ startedAt: new Date().toISOString() })}
+        />
+      );
+    }
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <TooltipProvider>
+          <AchillesProvider dataSource={dataSourceForUser(ALEX_ID)}>
+            <StageHarness />
+          </AchillesProvider>
+        </TooltipProvider>
+      </QueryClientProvider>
+    );
+    const pill = await screen.findByRole('button', { name: 'Sprint notes' });
+    const badge = screen.getByLabelText('Recording in progress');
+    const row = pill.closest('[data-stage-status]');
+    expect(row !== null && row.contains(badge)).toBe(true);
+    expect(screen.getByRole('region', { name: 'Stage' }).contains(row)).toBe(false);
+  });
 });
 
 describe('refused start and unexpected end toasts', () => {
