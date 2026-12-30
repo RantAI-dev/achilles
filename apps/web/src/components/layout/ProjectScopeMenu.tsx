@@ -15,7 +15,7 @@ import {
 import { useAccess } from '../../api/AccessProvider';
 import { useAchilles } from '../../store/AchillesContext';
 import { canManageProject, canViewProject } from '../../lib/permissions';
-import { usePhoneBack } from '../../lib/usePhoneBack';
+import { leaveOverlay, usePhoneBack } from '../../lib/usePhoneBack';
 import type { ModuleId } from '../../types/achilles';
 import type { WorkDestination } from '../../modules/tasks/workSurface';
 import { NewProjectDialog } from '../../modules/tasks/deliveryWork/ui/NewProjectDialog';
@@ -174,17 +174,6 @@ export const ProjectScopeMenu: React.FC = () => {
     setFocus(key as `product:${string}` | `project:${string}` | null);
   };
 
-  const openWithFocus = (destination: WorkDestination, key: string) => {
-    if (server.enabled) {
-      nav.open(destination);
-      return;
-    }
-    const replace =
-      typeof window !== 'undefined' &&
-      Boolean((window.history.state as { phonePage?: string } | null)?.phonePage);
-    localNav.open(destination, { push: !replace, focus: key });
-  };
-
   const selectFocus = (key: string | null) => {
     applyFocus(key);
     setOpen(false);
@@ -196,15 +185,15 @@ export const ProjectScopeMenu: React.FC = () => {
       return;
     }
     if (currentView.kind === 'product' && kind === 'product' && currentView.id !== id) {
-      openWithFocus({ kind: 'product', id, tab: 'catalog' }, key);
+      leaveOverlay(() => nav.open({ kind: 'product', id, tab: 'catalog' }));
       return;
     }
     if (currentView.kind === 'project' && kind === 'project') {
-      openWithFocus({ kind: 'project', id, tab: 'overview' }, key);
+      leaveOverlay(() => nav.open({ kind: 'project', id, tab: 'overview' }));
       return;
     }
     if (currentView.kind === 'project' && kind === 'product') {
-      openWithFocus({ kind: 'product', id, tab: 'catalog' }, key);
+      leaveOverlay(() => nav.open({ kind: 'product', id, tab: 'catalog' }));
     }
   };
 
@@ -212,12 +201,11 @@ export const ProjectScopeMenu: React.FC = () => {
     applyFocus(key);
     setOpen(false);
     const [kind, id] = key.split(':') as ['product' | 'project', string];
-    openWithFocus(
+    leaveOverlay(() => nav.open(
       kind === 'product'
         ? { kind: 'product', id, tab: 'catalog' }
         : { kind: 'project', id, tab: 'overview' },
-      key,
-    );
+    ));
   };
 
   const clearFocus = () => {
@@ -228,7 +216,7 @@ export const ProjectScopeMenu: React.FC = () => {
   const editProject = (row: PickerRow) => {
     setOpen(false);
     if (server.enabled) {
-      server.nav.open({ kind: 'project', id: row.id, tab: 'settings' });
+      leaveOverlay(() => server.nav.open({ kind: 'project', id: row.id, tab: 'settings' }));
     } else {
       app.openEditProjectDialog(row.id);
     }

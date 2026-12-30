@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Layers, Lock } from 'lucide-react';
 import { useOrgCalendarSettings } from '../../../api/queries/useCalendar';
 import { useIsPhone } from '../../../lib/phone';
+import { pushAddress } from '../../../lib/usePhoneBack';
 import { useAchilles } from '../../../store/AchillesContext';
 import type { SelectOption } from '../../../components/ui/select';
 import type { TaskItem } from '../../../types/achilles';
@@ -30,6 +31,7 @@ import {
   type WorkView,
 } from './nav';
 // parseWorkLocation is also used for the startup route form and browser history.
+import { useWorkPageHistory } from './useWorkPageHistory';
 import { useWorkSurface } from './useWorkSurface';
 import { WorkItemInspector, visibleSelectedItem } from './WorkItemInspector';
 import { WorkTeamSlot, type WorkTeamPageRenderer } from './WorkTeamSlot';
@@ -108,15 +110,8 @@ export const WorkShell: React.FC<WorkShellProps> = ({ renderTeamPage }) => {
       const url = buildWorkUrl(next, teams.page);
       if (`${window.location.pathname}${window.location.search}` === url) return;
       try {
-        if (options.push) window.history.pushState(null, '', url);
-        else {
-          const prev = window.history.state as { workFocus?: string | null } | null;
-          const nextState =
-            prev && Object.prototype.hasOwnProperty.call(prev, 'workFocus')
-              ? { workFocus: prev.workFocus }
-              : null;
-          window.history.replaceState(nextState, '', url);
-        }
+        if (options.push) pushAddress(url);
+        else window.history.replaceState(null, '', url);
       } catch {
         // Non-browser tests can lack history; state remains authoritative.
       }
@@ -221,46 +216,39 @@ export const WorkShell: React.FC<WorkShellProps> = ({ renderTeamPage }) => {
   }, [app.taskScope, app.tasksFilter, app.activeProjectId, writeState]);
 
   // Browser back/forward: parse the current `/tasks` URL and update state without pushing.
+  const onPop = () => {
+    const path = window.location.pathname;
+    if (!path.toLowerCase().startsWith('/tasks')) return;
+    const parsed = parseWorkLocation(path, window.location.search);
+    if (parsed.teamPage) teams.navigate(parsed.teamPage);
+    else if (stateRef.current.view.kind === 'teams' && teams.page) teams.navigate(null);
+    const current = stateRef.current;
+    if (parsed.explicitView || parsed.itemId) {
+      const view = parsed.view ?? (parsed.teamPage ? { kind: 'teams' as const } : current.view);
+      const itemId = parsed.itemId ?? (parsed.view ? null : current.itemId);
+      writeState({ view, itemId }, { url: false });
+    } else if (parsed.teamPage) {
+      writeState({ view: { kind: 'teams' }, itemId: null }, { url: false });
+    } else if (
+      (window.history.state as { phonePage?: string } | null)?.phonePage &&
+      current.view.kind === 'my' &&
+      current.itemId
+    ) {
+      // Closing an overlay pushed over a phone My Work inspector pops back to the inspector's entry.
+      return;
+    } else {
+      writeState(defaultWorkState(app.taskScope, app.tasksFilter, app.activeProjectId), { url: false });
+    }
+  };
+  const latestOnPop = useRef(onPop);
+  latestOnPop.current = onPop;
+  // Added once: another popstate listener can render the shell in the middle of the event, and the
+  // browser does not call a listener that was swapped in then.
   useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const onPop = () => {
-      const path = window.location.pathname;
-      if (!path.toLowerCase().startsWith('/tasks')) return;
-      const historyState = window.history.state as { workFocus?: string | null; phonePage?: string } | null;
-      if (historyState && Object.prototype.hasOwnProperty.call(historyState, 'workFocus')) {
-        const nextFocus = historyState.workFocus;
-        if (
-          nextFocus === null ||
-          (typeof nextFocus === 'string' &&
-            (nextFocus.startsWith('project:') || nextFocus.startsWith('product:')))
-        ) {
-          teams.setFocus(nextFocus as ContextKey | null);
-        }
-      }
-      const parsed = parseWorkLocation(path, window.location.search);
-      if (parsed.teamPage) teams.navigate(parsed.teamPage);
-      else if (stateRef.current.view.kind === 'teams' && teams.page) teams.navigate(null);
-      const current = stateRef.current;
-      if (parsed.explicitView || parsed.itemId) {
-        const view = parsed.view ?? (parsed.teamPage ? { kind: 'teams' as const } : current.view);
-        const itemId = parsed.itemId ?? (parsed.view ? null : current.itemId);
-        writeState({ view, itemId }, { url: false });
-      } else if (parsed.teamPage) {
-        writeState({ view: { kind: 'teams' }, itemId: null }, { url: false });
-      } else if (
-        (window.history.state as { phonePage?: string } | null)?.phonePage &&
-        current.view.kind === 'my' &&
-        current.itemId
-      ) {
-        // Closing an overlay pushed over a phone My Work inspector pops back to the inspector's entry.
-        return;
-      } else {
-        writeState(defaultWorkState(app.taskScope, app.tasksFilter, app.activeProjectId), { url: false });
-      }
-    };
-    window.addEventListener('popstate', onPop);
-    return () => window.removeEventListener('popstate', onPop);
-  }, [teams, app.taskScope, app.tasksFilter, app.activeProjectId, writeState]);
+    const restore = () => latestOnPop.current();
+    window.addEventListener('popstate', restore);
+    return () => window.removeEventListener('popstate', restore);
+  }, []);
 
   const closeItem = useCallback(() => {
     const next = { ...stateRef.current, itemId: null };
@@ -326,6 +314,7 @@ export const WorkShell: React.FC<WorkShellProps> = ({ renderTeamPage }) => {
   );
 
   const surface: WorkSurface = useWorkSurface(open);
+  useWorkPageHistory(surface.teams.focus, surface.teams.setFocus, app.currentUser.id);
   const productContexts = useMemo(
     () => surface.teams.contexts.filter((context) => context.key.startsWith('product:')),
     [surface.teams.contexts],

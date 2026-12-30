@@ -7,6 +7,8 @@ import { Button } from '../../../components/ui/button';
 import { useFeatureTransport } from '../../../api/RuntimeProvider';
 import { createWorkItemsClient } from '../../../api/clients/work/items';
 import { ServerRequests } from '../../approvals/serverRequests';
+import { useAchilles } from '../../../store/AchillesContext';
+import { useWorkPageHistory } from '../workShell/useWorkPageHistory';
 import { writeWorkNav } from '../workShell/workNavStore';
 import { ServerContexts } from './contexts';
 import { TeamView } from './contexts/TeamView';
@@ -66,7 +68,8 @@ export function ServerWork() {
 }
 
 function WorkRoutes() {
-  const { state, scope, open, navigate, projectId, productId } = useServerNavigation();
+  const { state, scope, open, navigate, focusKey, setFocus, projectId, productId } = useServerNavigation();
+  useWorkPageHistory(focusKey, setFocus, useAchilles().currentUser.id);
   const { view, teamPage, itemId } = state;
   const access = useAccess();
   useEffect(() => {
