@@ -101,6 +101,9 @@ describe('a phone task page in the Tasks module', () => {
     fireEvent.click(row());
     const page = taskPage()!;
     expect(page.parentElement === document.body).toBe(true);
+    // Under the watermark and the call, which stay reachable, so the page is not modal.
+    expect(page.className).toContain('z-20');
+    expect(page.hasAttribute('aria-modal')).toBe(false);
     expect(within(page).getByRole('button', { name: 'Edit' })).toBeTruthy();
     expect(commentBox().placeholder).toContain('@ to mention');
 
