@@ -146,14 +146,14 @@ export const ProjectSurface: React.FC<ProjectSurfaceProps> = (props) => {
     <div className="flex h-full min-h-0 flex-col overflow-hidden bg-background">
       <div className="shrink-0 border-b border-border px-4 pt-4 md:px-6">
         <div className="flex min-h-9 flex-wrap items-center gap-3">
-          <div className="flex min-w-0 flex-1 items-center gap-2.5 max-lg:items-start max-md:basis-full">
+          <div className="flex min-w-0 flex-1 items-center gap-2.5 max-lg:basis-full max-lg:items-start">
             <span
               className="h-2.5 w-2.5 shrink-0 rounded-full max-lg:mt-2.5"
               style={{ backgroundColor: project.color }}
               aria-hidden="true"
             />
-            <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
-              <div className="flex min-w-0 items-center gap-2">
+            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-1">
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
                 <h1 className="truncate text-xl font-semibold tracking-[-0.02em] text-foreground">
                   {project.name}
                 </h1>
