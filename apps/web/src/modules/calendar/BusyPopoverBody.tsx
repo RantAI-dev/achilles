@@ -1,5 +1,5 @@
 import React from 'react';
-import { Popover } from '@base-ui/react/popover';
+import { SurfaceClose } from './surfaceClose';
 import { Lock, MessageCircle, Plus, X } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { Tooltip } from '../../components/ui/tooltip';
@@ -51,12 +51,12 @@ export const BusyPopoverBody: React.FC<BusyPopoverBodyProps> = ({ busy, viewerTi
       <div className="-mr-2 -mt-2 flex items-center gap-1.5">
         {/* Close comes first so focus lands on it, and sits last on screen. */}
         <Tooltip content="Close">
-          <Popover.Close
+          <SurfaceClose
             aria-label="Close availability details"
             className="order-last h-7 w-7 shrink-0 inline-flex items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer active:scale-[0.94]"
           >
             <X className="h-4 w-4" />
-          </Popover.Close>
+          </SurfaceClose>
         </Tooltip>
         <span className="flex min-w-0 flex-1 items-center gap-1.5 text-xs text-muted-foreground">
           <Lock className="h-3.5 w-3.5 shrink-0" />
