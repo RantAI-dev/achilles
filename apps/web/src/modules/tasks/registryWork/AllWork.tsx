@@ -71,6 +71,13 @@ import { legacyFilterLookup } from './workQueryAdapter';
 
 type DialogName = 'filter' | 'display' | 'bulk' | 'save' | 'create' | 'type' | null;
 
+/** How many are active, as wide as the icon it stands in for. */
+const ActiveCount: React.FC<{ value: number }> = ({ value }) => (
+  <span className="-mx-0.5 grid h-[18px] min-w-[18px] place-items-center rounded-full bg-primary/12 px-0.5 text-[11px] tabular-nums text-primary">
+    {value}
+  </span>
+);
+
 export const AllWork: React.FC<WorkSurface> = (surface) => {
   const app = useAchilles();
   const { state: prefs, store } = useWorkPrefs();
@@ -344,7 +351,8 @@ export const AllWork: React.FC<WorkSurface> = (surface) => {
         </div>
       )}
 
-      <div className="flex flex-wrap items-center gap-1.5">
+      {/* One row at 1280 px, whatever is active: a count takes the place of its icon, a view name is cut. */}
+      <div className="flex flex-wrap items-center gap-1.5 md:gap-1 md:[&_button]:px-2.5">
         <label className="relative min-w-36 flex-1 sm:max-w-xs">
           <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-fg-3" aria-hidden="true" />
           <input
@@ -364,11 +372,8 @@ export const AllWork: React.FC<WorkSurface> = (surface) => {
           onClick={() => setDialog('filter')}
           className="max-md:h-11"
         >
-          <Filter className="h-3.5 w-3.5" />
+          {captions.length > 0 ? <ActiveCount value={captions.length} /> : <Filter className="h-3.5 w-3.5" />}
           Filter
-          {captions.length > 0 && (
-            <span className="rounded-full bg-primary/12 px-1.5 text-[11px] tabular-nums text-primary">{captions.length}</span>
-          )}
         </Button>
         <Button type="button" variant="outline" size="sm" aria-label="Display options" onClick={() => setDialog('display')} className="max-md:h-11">
           <SlidersHorizontal className="h-3.5 w-3.5" />
@@ -376,11 +381,8 @@ export const AllWork: React.FC<WorkSurface> = (surface) => {
         </Button>
         <div className="contents max-md:flex max-md:w-full max-md:items-center max-md:gap-1.5 max-md:overflow-x-auto max-md:[&>*]:shrink-0">
         <Button type="button" variant="outline" size="sm" aria-label="Bulk edit" onClick={() => setDialog('bulk')} className="max-md:h-11">
-          <ListChecks className="h-3.5 w-3.5" />
+          {visibleSelected.size > 0 ? <ActiveCount value={visibleSelected.size} /> : <ListChecks className="h-3.5 w-3.5" />}
           <span className="max-sm:sr-only">Bulk edit</span>
-          {visibleSelected.size > 0 && (
-            <span className="rounded-full bg-primary/12 px-1.5 text-[11px] tabular-nums text-primary">{visibleSelected.size}</span>
-          )}
         </Button>
         <Button type="button" variant="outline" size="sm" aria-label="Save view" onClick={() => setDialog('save')} className="max-md:h-11">
           <Pin className="h-3.5 w-3.5" />
@@ -391,8 +393,9 @@ export const AllWork: React.FC<WorkSurface> = (surface) => {
           <select
             aria-label="Saved views"
             value={activeSaved}
+            title={views.find((view) => view.id === activeSaved)?.name}
             onChange={(event) => restoreView(event.target.value)}
-            className={cn(inputClass, 'h-8 w-auto max-w-[180px] max-md:h-11')}
+            className={cn(inputClass, 'h-8 w-[122px] text-ellipsis max-md:h-11')}
           >
             <option value="">Saved views</option>
             {views.map((view) => (
@@ -406,11 +409,6 @@ export const AllWork: React.FC<WorkSurface> = (surface) => {
           <Button type="button" variant="ghost" size="iconSm" aria-label="Remove saved view" onClick={removeSaved} className="max-md:h-11 max-md:w-11">
             <X className="h-3.5 w-3.5" />
           </Button>
-        )}
-        {activeSaved && savedDirty && (
-          <span className="inline-flex h-5 items-center rounded-full bg-muted px-1.5 text-[10px] font-medium text-fg-2" data-saved-view-dirty>
-            Modified
-          </span>
         )}
         <span className="hidden md:flex-1 md:block" />
         <div className="contents max-md:order-first max-md:block">
@@ -442,6 +440,11 @@ export const AllWork: React.FC<WorkSurface> = (surface) => {
         <span className="tabular-nums" role="status" aria-label="Matching work" data-work-count>
           {filtered.length} {filtered.length === 1 ? 'item' : 'items'}
         </span>
+        {activeSaved && savedDirty && (
+          <span className="inline-flex h-5 items-center rounded-full bg-muted px-1.5 text-[10px] font-medium text-fg-2" data-saved-view-dirty>
+            Modified
+          </span>
+        )}
         {captions.map(({ key, caption }) => (
           <span key={key} className="inline-flex h-6 items-center gap-1 rounded-full border border-border bg-muted/40 pl-2 pr-1 text-[11px] text-fg-2">
             {caption}
