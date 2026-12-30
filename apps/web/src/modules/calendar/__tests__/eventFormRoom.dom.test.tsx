@@ -15,14 +15,15 @@ import { roomRow } from './calendarFullDay.harness';
 afterEach(cleanup);
 
 const BOARDROOM = roomRow() as unknown as RoomResponse;
+const ATRIUM = roomRow({ id: 'room-atrium', name: 'Atrium' }) as unknown as RoomResponse;
 
-function RoomInForm({ initial, onDialogChange }: { initial: string; onDialogChange: (open: boolean) => void }) {
+function RoomInForm({ initial, onDialogChange, rooms = [BOARDROOM] }: { initial: string; onDialogChange: (open: boolean) => void; rooms?: RoomResponse[] }) {
   const [roomId, setRoomId] = useState(initial);
   return (
     <Dialog open onOpenChange={onDialogChange}>
       <DialogContent>
         <DialogTitle>New Event</DialogTitle>
-        <EventFormRoom rooms={[BOARDROOM]} roomId={roomId} onChange={setRoomId} required={false} conflicts={[]} timeZone="UTC" />
+        <EventFormRoom rooms={rooms} roomId={roomId} onChange={setRoomId} required={false} conflicts={[]} timeZone="UTC" />
       </DialogContent>
     </Dialog>
   );
@@ -59,6 +60,13 @@ describe('event form room', () => {
 
     await user.click(screen.getByRole('button', { name: 'Remove room' }));
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Add room' })));
+  });
+
+  it('puts the keyboard on the chosen room when the list opens again', async () => {
+    render(<RoomInForm initial="room-atrium" rooms={[BOARDROOM, ATRIUM]} onDialogChange={() => {}} />);
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Room: Atrium' }));
+    const chosen = within(screen.getByRole('group', { name: 'Rooms' })).getByRole('button', { name: /Atrium/ });
+    await waitFor(() => expect(document.activeElement === chosen).toBe(true));
   });
 });
 
