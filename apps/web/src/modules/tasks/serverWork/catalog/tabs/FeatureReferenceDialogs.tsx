@@ -1,10 +1,12 @@
 import { useState } from 'react';
+import { useAccess } from '../../../../../api/AccessProvider';
 import { Button } from '../../../../../components/ui/button';
 import { Dialog, DialogContent } from '../../../../../components/ui/dialog';
 import { formatUserFacingError, isApiError } from '../../../../../api/errors';
 import type { FeatureDecision } from '../client';
 import { useCatalogApi, useIdempotencyKey } from '../data';
 import { Field, InlineAlert, dialogContentClass, inputClass, selectClass, textareaClass } from '../ui';
+import { DocumentPicker, type PickedDocument } from './DocumentPicker';
 
 export function AddDecisionDialog({
   featureId,
@@ -91,31 +93,29 @@ export function AddDecisionDialog({
 
 export function AddDocumentDialog({
   featureId,
+  linkedIds,
   onClose,
 }: {
   featureId: string;
+  linkedIds: readonly string[];
   onClose: () => void;
 }) {
   const { catalog, invalidate } = useCatalogApi();
   const keys = useIdempotencyKey();
-  const [sourceId, setSourceId] = useState('');
-  const [title, setTitle] = useState('');
-  const [revision, setRevision] = useState('');
+  const canSearch = useAccess().canAccess('workspace');
+  const [selected, setSelected] = useState<PickedDocument | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
     if (pending) return;
-    if (!sourceId.trim()) {
-      setError('Enter the specification source ID.');
+    if (!selected) {
+      setError('Choose a document.');
       return;
     }
-    const body = {
-      sourceId: sourceId.trim(),
-      ...(title.trim() ? { title: title.trim() } : {}),
-      ...(revision.trim() ? { revision: revision.trim() } : {}),
-    };
+    // The server takes the title from the document itself.
+    const body = { sourceId: selected.id };
     setError(null);
     setPending(true);
     try {
@@ -126,7 +126,7 @@ export function AddDocumentDialog({
     } catch (err) {
       setError(
         isApiError(err, 'conflict')
-          ? 'This specification is already linked at that revision.'
+          ? 'This specification is already linked.'
           : formatUserFacingError(err, 'The specification could not be linked. Try again.'),
       );
     } finally {
@@ -138,25 +138,21 @@ export function AddDocumentDialog({
     <Dialog open onOpenChange={(next) => !next && !pending && onClose()}>
       <DialogContent
         title="Add specification"
-        description="Reference a document by stable source ID and optional revision. Its ACL stays in the source module."
+        description="Choose a document you can open. Who may read it is still decided by the document."
         className={dialogContentClass}
       >
         <form aria-label="Add specification" onSubmit={submit} className="flex min-h-0 flex-1 flex-col overflow-hidden">
           <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
             <InlineAlert>{error}</InlineAlert>
-            <Field label="Document source ID" htmlFor="doc-source-id">
-              <input id="doc-source-id" value={sourceId} disabled={pending} onChange={(e) => setSourceId(e.target.value)} className={inputClass} />
-            </Field>
-            <Field label="Title" htmlFor="doc-title">
-              <input id="doc-title" value={title} disabled={pending} onChange={(e) => setTitle(e.target.value)} className={inputClass} />
-            </Field>
-            <Field label="Revision" htmlFor="doc-revision" hint="Optional immutable revision reference.">
-              <input id="doc-revision" value={revision} disabled={pending} onChange={(e) => setRevision(e.target.value)} className={inputClass} />
-            </Field>
+            {canSearch ? (
+              <DocumentPicker selected={selected} linkedIds={linkedIds} disabled={pending} onSelect={(document) => { setSelected(document); setError(null); }} />
+            ) : (
+              <p className="text-sm text-fg-2">Documents are not available to you.</p>
+            )}
           </div>
           <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border px-5 py-3">
             <Button type="button" variant="ghost" size="sm" disabled={pending} onClick={onClose}>Cancel</Button>
-            <Button type="submit" size="sm" disabled={pending}>{pending ? 'Linking…' : 'Link specification'}</Button>
+            <Button type="submit" size="sm" disabled={pending || !canSearch}>{pending ? 'Linking…' : 'Link specification'}</Button>
           </div>
         </form>
       </DialogContent>

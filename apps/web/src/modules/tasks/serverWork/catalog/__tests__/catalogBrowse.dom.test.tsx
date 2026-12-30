@@ -12,10 +12,12 @@ import {
   WORK_ITEM,
   WORK_ITEM_2,
   conflict,
+  documentRoutes,
   mountCatalog,
   ok,
   page,
   runtimeWith,
+  WITH_DOCS,
   workDetail,
 } from './harness';
 
@@ -39,6 +41,7 @@ describe('ServerCatalog catalog', () => {
     let areaCreateAttempts = 0;
 
     const { runtime, calls } = runtimeWith({
+      ...documentRoutes([{ id: 'asset-1', title: 'RFC-1' }]),
       'GET /v1/products/p1/areas': () => page([AREA]),
       'POST /v1/products/p1/areas': (body) => {
         areaCreateAttempts += 1;
@@ -92,6 +95,9 @@ describe('ServerCatalog catalog', () => {
           featureId: ROOT_FEATURE.id,
           createdBy: ROOT_FEATURE.ownerId,
           createdAt: '2026-12-05T08:00:00.000Z',
+          // The server takes the title from the document.
+          title: 'RFC-1',
+          revision: '',
           ...(body as object),
         };
         documents.push(doc);
@@ -114,9 +120,9 @@ describe('ServerCatalog catalog', () => {
         workDetails.set(WORK_ITEM.id, updated);
         return ok(updated);
       },
-    });
+    }, { capabilities: WITH_DOCS });
 
-    mountCatalog(PRODUCT, 'catalog', runtime);
+    mountCatalog(PRODUCT, 'catalog', runtime, WITH_DOCS);
 
     expect(await screen.findByText('Task Management')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Collapse Work' }));
@@ -141,15 +147,11 @@ describe('ServerCatalog catalog', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Add specification' }));
     const docForm = screen.getByRole('form', { name: 'Add specification' });
-    fireEvent.change(within(docForm).getByLabelText('Document source ID'), { target: { value: 'asset-1' } });
-    fireEvent.change(within(docForm).getByLabelText('Title'), { target: { value: 'RFC-1' } });
-    fireEvent.change(within(docForm).getByLabelText('Revision'), { target: { value: 'r1' } });
+    fireEvent.click(await within(docForm).findByRole('radio', { name: 'RFC-1' }));
     fireEvent.click(within(docForm).getByRole('button', { name: 'Link specification' }));
     expect(await screen.findByText('RFC-1')).toBeTruthy();
     expect(calls.find((call) => call.key === 'POST /v1/features/f1/documents')?.body).toEqual({
       sourceId: 'asset-1',
-      title: 'RFC-1',
-      revision: 'r1',
     });
 
     // Feature attribution preserves other links.

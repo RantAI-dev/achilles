@@ -11,6 +11,7 @@ import { CreateFeatureDialog } from './CreateFeatureDialog';
 import { FeatureEditDialog } from './FeatureEditDialog';
 import { FeatureLinkWorkDialog } from './FeatureLinkWorkDialog';
 import { AddDecisionDialog, AddDocumentDialog } from './FeatureReferenceDialogs';
+import { FeatureDocumentList } from './FeatureDocumentList';
 import {
   Badge,
   ErrorState,
@@ -321,16 +322,7 @@ export function FeatureDetail({
             {feature.documents.length === 0 ? (
               <p className="text-[13px] text-fg-3">No specifications linked yet.</p>
             ) : (
-              <ul className="divide-y divide-border">
-                {feature.documents.map((doc) => (
-                  <li key={doc.id} className="flex min-w-0 flex-wrap items-center gap-2 py-2">
-                    <span className="min-w-0 flex-1 truncate text-[13px] text-foreground">{doc.title || doc.sourceId}</span>
-                    <span className="text-[11px] text-fg-3">
-                      {doc.sourceId}{doc.revision ? ` · ${doc.revision}` : ''}
-                    </span>
-                  </li>
-                ))}
-              </ul>
+              <FeatureDocumentList documents={feature.documents} />
             )}
           </section>
         </div>
@@ -459,6 +451,7 @@ export function FeatureDetail({
       )}
       {documentOpen && (
         <AddDocumentDialog
+          linkedIds={feature.documents.map((doc) => doc.sourceId)}
           featureId={feature.id}
           onClose={() => {
             setDocumentOpen(false);
