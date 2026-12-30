@@ -22,6 +22,7 @@ import {
 } from '../../attachments/draftAttachments';
 import { resolveWorkRecipients, type WorkPerson } from '../../attachments/workPeople';
 import { MAX_DESCRIPTION_LENGTH } from '../../workDetail/WorkDescriptionField';
+import { MAX_CREATE_IMAGES } from '../../workDetail/workImages';
 import { isContentEditableElement } from '../../workDetail/editableFocus';
 import { DescriptionCharNotice, WorkMarkdownEditor } from '../../workDetail/WorkMarkdownEditor';
 import { useServerCreateAttachments } from '../resources/useServerCreateAttachments';
@@ -488,6 +489,11 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
                 />
               )}
               <DescriptionCharNotice length={draft.description.length} maxLength={MAX_DESCRIPTION_LENGTH} />
+              {createImages.blobIdsIn(draft.description).length > MAX_CREATE_IMAGES && (
+                <span role="alert" className="text-[11px] font-normal text-destructive">
+                  Use at most {MAX_CREATE_IMAGES} images.
+                </span>
+              )}
               {descriptionUploading && (
                 <span role="status" className="text-[11px] font-normal text-fg-2">
                   Uploading image… Creating is available once uploads finish.

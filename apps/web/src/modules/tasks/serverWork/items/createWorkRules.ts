@@ -6,6 +6,7 @@ import {
   type ChecklistRow,
 } from '../../ChecklistEditor';
 import { MAX_DESCRIPTION_LENGTH } from '../../workDetail/WorkDescriptionField';
+import { MAX_CREATE_IMAGES } from '../../workDetail/workImages';
 import {
   emptyCustomFieldsDraft,
   validateCustomFields,
@@ -100,6 +101,9 @@ export function buildCreateWorkBody(
   }
   if (draft.description.length > MAX_DESCRIPTION_LENGTH) {
     return { ok: false, error: 'Keep the description under 20,000 characters.' };
+  }
+  if (imageBlobIds.length > MAX_CREATE_IMAGES) {
+    return { ok: false, error: `Use at most ${MAX_CREATE_IMAGES} images.` };
   }
   if (draft.typeKey === 'epic' && draft.parentId) {
     return { ok: false, error: 'An epic must stay at the top level.' };

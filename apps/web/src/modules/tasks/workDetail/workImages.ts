@@ -13,6 +13,7 @@ import type { FetchLike, Transport } from '../../../api/http';
 import { isBlobImageSrc } from '../../../components/markdown/urlPolicy';
 
 export const BLOB_SRC_PREFIX = '/v1/blobs/';
+export const MAX_CREATE_IMAGES = 20;
 
 const BLOB_SRC_SCAN_RE = /\/v1\/blobs\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/gi;
 
