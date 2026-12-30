@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Popover } from '@base-ui/react/popover';
+import { SurfaceClose } from './surfaceClose';
 import { AlignLeft, Building2, CalendarX, Eye, FileText, MapPin, Pencil, Repeat, Trash2, Video, X } from 'lucide-react';
 import type { RoomResponse } from '../../api/clients/calendar';
 import { formatMutationError, isRefused } from '../../api/errors';
@@ -140,12 +140,12 @@ export const EventPopoverBody: React.FC<EventPopoverBodyProps> = ({
         </span>
         {/* First in the DOM, so the popover opens with focus on Close, not on Edit and its tooltip. */}
         <Tooltip content="Close">
-          <Popover.Close
+          <SurfaceClose
             aria-label="Close event details"
             className="order-last h-7 w-7 shrink-0 inline-flex items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer active:scale-[0.94]"
           >
             <X className="h-4 w-4" />
-          </Popover.Close>
+          </SurfaceClose>
         </Tooltip>
         {isOrganizer && !cancelled && (
           <>
@@ -310,12 +310,12 @@ export const RoomEventPopoverBody: React.FC<RoomEventPopoverBodyProps> = ({
         <div className="space-y-2">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-foreground">Event unavailable</span>
-            <Popover.Close
+            <SurfaceClose
               aria-label="Close event details"
               className="h-7 w-7 inline-flex items-center justify-center rounded-md text-muted-foreground hover:bg-accent"
             >
               <X className="h-4 w-4" />
-            </Popover.Close>
+            </SurfaceClose>
           </div>
           <p className="text-xs text-muted-foreground">{formatMutationError(eventQuery.error)}</p>
         </div>
