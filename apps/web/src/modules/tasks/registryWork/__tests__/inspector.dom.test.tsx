@@ -3,6 +3,7 @@ import React, { useState } from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { AccessProvider } from '../../../../api/AccessProvider';
+import { demoRuntime } from '../../../../api/demoRuntime';
 import type { DemoNotifyDraft } from '../../../../api/demoRuntimeTypes';
 import { RuntimeProvider, useRuntime } from '../../../../api/RuntimeProvider';
 import { seedWorkspaceDataSource } from '../../../../demo/seedDataSource';
@@ -100,6 +101,9 @@ function mountInspector(options: { onNotify?: (draft: DemoNotifyDraft) => void }
 const ready = async (app: () => App) => {
   await waitFor(() => expect(app().tasks.length).toBeGreaterThan(0), { timeout: 4000 });
 };
+
+// The demo session is shared by every file in the process: a test that acts as a guest must hand it back.
+afterEach(() => demoRuntime!.fetch.reset());
 
 describe('Work inspector', () => {
   it('edits identity, details, watchers, recurrence, checklist promotion, comments and child work', async () => {

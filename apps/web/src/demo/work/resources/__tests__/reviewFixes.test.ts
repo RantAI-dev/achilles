@@ -2,6 +2,9 @@ import { describe, expect, test } from 'bun:test';
 import { DemoStore, type OrgRole } from '../../../store';
 import { createDemoFetchWithStore } from '../../../transport';
 import { getResourceExtras } from '../state';
+import { parseResourceRef } from '../ref';
+import { resolveSource } from '../source';
+import type { WorkScope } from '../../items/access';
 
 type Person = { userId: string; orgId: string; role: OrgRole; email: string; cookie: string };
 type JsonResponse = { status: number; body: unknown };
@@ -428,6 +431,29 @@ describe('work resources demo: review fixes (items 1 and 5)', () => {
     pRow.admissionState = 'pending';
     const resetList = (await memberApi('GET', `/v1/work-items/${item.id}/resource-links`)).body as { data: Array<{ title: string }> };
     expect(resetList.data).toHaveLength(1);
+
+    // Deactivated member and inactive user are both rejected by resolveSource.
+    const scope = {
+      ctx: { store },
+      caller: { orgId: member.orgId, userId: member.userId },
+    } as unknown as WorkScope;
+    const membership = store.findMembership(member.orgId, member.userId)!;
+    const prevDeactivated = membership.deactivatedAt;
+    try {
+      membership.deactivatedAt = store.nowIso();
+      expect(resolveSource(scope, meetingSource)).toBeUndefined();
+    } finally {
+      membership.deactivatedAt = prevDeactivated;
+    }
+    const user = store.users.get(member.userId)!;
+    const prevStatus = user.status;
+    try {
+      user.status = 'deactivated';
+      expect(resolveSource(scope, meetingSource)).toBeUndefined();
+    } finally {
+      user.status = prevStatus;
+    }
+    expect(resolveSource(scope, meetingSource)?.title).toBe('Planning');
   });
 
   test('captures return 404 for hidden project, scope dedupe to readable items, and canonicalize uuid case', async () => {
@@ -486,12 +512,13 @@ describe('work resources demo: review fixes (items 1 and 5)', () => {
       labels: [],
       fieldValues: {},
     });
-    const actionSource = (resourceId: string) => ({
+    const actionPartId = crypto.randomUUID();
+    const actionSource = (resourceId: string, partId: string = actionPartId) => ({
       sourceModule: 'meetings',
       resourceType: 'meeting',
       resourceId,
       partType: 'action_item',
-      partId: 'act-1',
+      partId,
       revisionId: null,
     });
 
@@ -527,14 +554,37 @@ describe('work resources demo: review fixes (items 1 and 5)', () => {
     expect(second.status).toBe(201);
     expect((second.body as { targetId: string }).targetId).not.toBe(firstId);
 
-    // Admin who can read owner's item gets it back with lowercase UUID (canonicalized).
+    // Admin who can read owner's item gets it back with canonical UUIDs.
     const repeat = await adminApi('POST', '/v1/work-captures', {
       captureId: crypto.randomUUID(),
-      source: actionSource(meetingId.toLowerCase()),
+      source: actionSource(meetingId.toLowerCase(), actionPartId.toUpperCase()),
       targetKind: 'work_item',
       draft: draft(privateProj.id, 'Repeat'),
     });
     expect(repeat.status).toBe(200);
     expect((repeat.body as { targetId: string }).targetId).toBe(firstId);
+
+    // Canonicalize UUID partId for chat; leave mail and base unchanged.
+    const chatPart = crypto.randomUUID();
+    const chatRef = parseResourceRef(
+      { sourceModule: 'chat', resourceType: 'channel', resourceId: crypto.randomUUID(), partType: 'message', partId: chatPart.toUpperCase() },
+      '/source',
+      'req-chat',
+    );
+    expect(chatRef.ok && chatRef.value.partId).toBe(chatPart);
+    const mailPart = crypto.randomUUID().toUpperCase();
+    const mailRef = parseResourceRef(
+      { sourceModule: 'mail', resourceType: 'thread', resourceId: 'thr-1', partType: 'message', partId: mailPart },
+      '/source',
+      'req-mail',
+    );
+    expect(mailRef.ok && mailRef.value.partId).toBe(mailPart);
+    const basePart = crypto.randomUUID().toUpperCase();
+    const baseRef = parseResourceRef(
+      { sourceModule: 'base', resourceType: 'table', resourceId: 'tbl-1', partType: 'record', partId: basePart },
+      '/source',
+      'req-base',
+    );
+    expect(baseRef.ok && baseRef.value.partId).toBe(basePart);
   });
 });

@@ -271,9 +271,56 @@ async fn capture_meeting_action_concurrent_requests_create_one_item() {
         })
     };
 
-    let ((st1, body1), (st2, body2)) = tokio::join!(
+    // Hold the organization write lock in a separate connection so both requests overlap on it.
+    let lock_pool = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(2)
+        .connect_with((*env.pool.connect_options()).clone())
+        .await
+        .unwrap();
+    let mut lock_tx = lock_pool.begin().await.unwrap();
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 7))")
+        .bind(env.org_id.to_string())
+        .execute(&mut *lock_tx)
+        .await
+        .unwrap();
+
+    let org_key = env.org_id.to_string();
+    let releaser = async {
+        let mut waiting = 0i64;
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(4);
+        while tokio::time::Instant::now() < deadline {
+            waiting = sqlx::query_scalar(
+                "WITH k AS (SELECT hashtextextended($1, 7) AS v)
+                 SELECT count(*)
+                 FROM pg_locks, k
+                 WHERE locktype = 'advisory'
+                   AND objsubid = 1
+                   AND NOT granted
+                   AND classid = (((k.v >> 32) & 4294967295)::bigint)::oid
+                   AND objid = ((k.v & 4294967295)::bigint)::oid",
+            )
+            .bind(&org_key)
+            .fetch_one(&lock_pool)
+            .await
+            .unwrap();
+            if waiting == 2 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        lock_tx.commit().await.unwrap();
+        lock_pool.close().await;
+        waiting
+    };
+
+    let ((st1, body1), (st2, body2), waiting) = tokio::join!(
         env.post(&env.owner, "/v1/work-captures", payload("First")),
         env.post(&peer, "/v1/work-captures", payload("Second")),
+        releaser,
+    );
+    assert_eq!(
+        waiting, 2,
+        "expected both requests waiting on the organization lock"
     );
 
     let mut statuses = [st1, st2];
@@ -331,7 +378,8 @@ async fn capture_and_link_canonicalize_meeting_uuid_case() {
     assert_eq!(st, StatusCode::CREATED);
     let proj_id = proj["id"].as_str().unwrap();
 
-    // Capturing the same action with uppercase and lowercase meeting ids produces one item.
+    // Capturing the same action with uppercase and lowercase meeting and action ids produces one item.
+    let action_id = Uuid::now_v7();
     let (st1, first) = env
         .post(
             &env.owner,
@@ -343,7 +391,7 @@ async fn capture_and_link_canonicalize_meeting_uuid_case() {
                     "resourceType": "meeting",
                     "resourceId": upper_id,
                     "partType": "action_item",
-                    "partId": "case-action"
+                    "partId": action_id.to_string().to_uppercase()
                 },
                 "targetKind": "work_item",
                 "draft": {
@@ -369,7 +417,7 @@ async fn capture_and_link_canonicalize_meeting_uuid_case() {
                     "resourceType": "meeting",
                     "resourceId": lower_id,
                     "partType": "action_item",
-                    "partId": "case-action"
+                    "partId": action_id.to_string().to_lowercase()
                 },
                 "targetKind": "work_item",
                 "draft": {

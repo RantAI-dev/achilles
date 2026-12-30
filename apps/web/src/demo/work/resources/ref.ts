@@ -146,7 +146,7 @@ export function parseResourceRef(
   } else if (partType !== null && !ALLOWED_PART_TYPES.has(partType)) {
     errors.push(fieldError(`${prefix}/partType`, 'invalid_value', 'Check the value of this field.'));
   }
-  if (sourceModule === 'chat' && partId !== null) {
+  if ((sourceModule === 'chat' || sourceModule === 'meetings') && partId !== null) {
     const canonicalPart = parseUuid(partId);
     if (canonicalPart !== null) partId = canonicalPart;
   }
