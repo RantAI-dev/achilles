@@ -81,6 +81,12 @@ pub async fn list_comments(
     ))
 }
 
+/// Verifies that the caller can read the work item before checking attachment access.
+pub async fn check_item_readable(pool: &PgPool, caller: &Caller, item_id: Uuid) -> Result<()> {
+    let mut tx = begin(pool, caller, false).await?;
+    access::item(&mut tx, caller, item_id, false).await
+}
+
 /// Posts a threaded comment on an authorized work item.
 pub async fn create_comment(
     pool: &PgPool,
@@ -148,7 +154,10 @@ pub async fn create_comment(
         let aid = parse_id(raw, "/attachmentIds")?;
         if !attachments.contains(&aid) {
             let exists: bool = sqlx::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM blobs WHERE org_id = $1 AND id = $2)",
+                "SELECT EXISTS (
+                     SELECT 1 FROM blobs
+                     WHERE org_id = $1 AND id = $2 AND status = 'ready'
+                 )",
             )
             .bind(caller.org_id)
             .bind(aid)
