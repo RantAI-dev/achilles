@@ -95,6 +95,8 @@ beforeEach(() => {
 afterEach(() => {
   toast.error = origToastError;
   cleanup();
+  // The demo session is shared by every file in the process: a test that acts as a guest must hand it back.
+  demoRuntime?.fetch.reset();
 });
 
 const PEOPLE: PersonOption[] = [
