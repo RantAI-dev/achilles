@@ -34,6 +34,8 @@ const LinkForm: React.FC<LinkFormProps> = ({ editor, disabled, initialHref, onCl
 
   const handleSubmit = (event: React.FormEvent) => {
     event.preventDefault();
+    // React bubbles submit through the portal, so a surrounding form would submit too.
+    event.stopPropagation();
     if (disabled || !editor.isEditable) return;
     const trimmed = value.trim();
     if (!trimmed) {

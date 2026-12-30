@@ -431,6 +431,22 @@ describe('MarkdownEditor', () => {
     expect(unsafeMd).not.toContain('](javascript:');
   });
 
+  test('applying a link inside a form adds the link and does not submit that form', async () => {
+    const onSubmit = mock((event: React.FormEvent) => event.preventDefault());
+    const emitted: string[] = [];
+    render(
+      <form onSubmit={onSubmit}>
+        <MarkdownEditor value="" onChange={(v) => emitted.push(v)} ariaLabel="Links" />
+      </form>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Link' }));
+    const input = await screen.findByRole('textbox', { name: 'Link address' });
+    fireEvent.change(input, { target: { value: 'https://example.com' } });
+    fireEvent.submit(input.closest('form')!);
+    expect(emitted.at(-1)).toContain('https://example.com');
+    expect(onSubmit).toHaveBeenCalledTimes(0);
+  });
+
   test('schema itself rejects <div data-md-img> remote URLs and disallowed <a> links directly', async () => {
     const { Editor } = await import('@tiptap/core');
     const { createMarkdownExtensions, getMarkdownSchema } = await import('../schema');
