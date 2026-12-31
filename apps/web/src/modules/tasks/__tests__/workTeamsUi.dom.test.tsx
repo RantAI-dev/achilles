@@ -94,9 +94,9 @@ describe('WorkTeams sidebar and focus surfaces', () => {
     expect(screen.getByRole('button', { name: 'Pin Engineering' }).getAttribute('aria-pressed')).toBe('false');
 
     await user.click(engineering);
-    expect(await screen.findByRole('tablist', { name: 'Team views' })).toBeTruthy();
+    expect(await screen.findByRole('tablist', { name: 'Views' })).toBeTruthy();
     expect(state().dataset.page).toStartWith('team:');
-    expect(screen.getByRole('tab', { name: /Work/ })).toBeTruthy();
+    expect(screen.getByRole('tab', { name: 'Table' })).toBeTruthy();
     // Intake, members and projects are no longer tabs: Intake is in the sidebar, the rest in the details panel.
     expectAbsent(screen.queryByRole('tab', { name: 'Intake' }));
     expectAbsent(screen.queryByRole('tab', { name: /Members/ }));
@@ -114,10 +114,11 @@ describe('WorkTeams sidebar and focus surfaces', () => {
     expect(within(unfolded).getByRole('button', { name: /^Work/ }).getAttribute('aria-current')).toBe('page');
     await user.click(within(unfolded).getByRole('button', { name: /^Intake/ }));
     expect(await screen.findByRole('region', { name: 'Engineering team inbox' })).toBeTruthy();
+    expectAbsent(screen.queryByRole('tablist', { name: 'Views' }));
     expect(within(unfolded).getByRole('button', { name: /^Intake/ }).getAttribute('aria-current')).toBe('page');
 
     await user.click(screen.getByRole('button', { name: /^Today/ }));
-    await waitFor(() => expectAbsent(screen.queryByRole('tablist', { name: 'Team views' })));
+    await waitFor(() => expectAbsent(screen.queryByRole('heading', { level: 1, name: 'Engineering' })));
     expect(state().dataset.page).toBe('');
     expect(screen.getByTestId('task-view')).toBeTruthy();
 

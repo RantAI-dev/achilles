@@ -36,7 +36,13 @@ export const usePhoneTaskGrouping = () => {
 };
 
 /** The ⋯ menu in the phone header. Group by Status is the phone's Board. */
-export const PhoneTaskGroupMenu: React.FC<{ value: PhoneTaskGrouping; onChange: (v: PhoneTaskGrouping) => void }> = ({ value, onChange }) => {
+const GROUP_NAME: Record<PhoneTaskGrouping, string> = { due: 'Due date', status: 'Status', project: 'Project', assignee: 'Assignee' };
+
+export const PhoneTaskGroupMenu: React.FC<{ value: PhoneTaskGrouping; onChange: (v: PhoneTaskGrouping) => void; groups?: PhoneTaskGrouping[] }> = ({
+  value,
+  onChange,
+  groups = ['due', 'status', 'project'],
+}) => {
   const [open, setOpen] = useState(false);
   return (
   <MenuRoot open={open} onOpenChange={setOpen}>
@@ -56,9 +62,11 @@ export const PhoneTaskGroupMenu: React.FC<{ value: PhoneTaskGrouping; onChange: 
             setOpen(false);
           }}
         >
-          <MenuRadioItem value="due">Due date</MenuRadioItem>
-          <MenuRadioItem value="status">Status</MenuRadioItem>
-          <MenuRadioItem value="project">Project</MenuRadioItem>
+          {groups.map((g) => (
+            <MenuRadioItem key={g} value={g}>
+              {GROUP_NAME[g]}
+            </MenuRadioItem>
+          ))}
         </MenuRadioGroup>
       </MenuGroup>
     </MenuContent>
