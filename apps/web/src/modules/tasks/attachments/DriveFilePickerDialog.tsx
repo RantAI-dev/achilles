@@ -109,12 +109,16 @@ export const DriveFilePickerDialog: React.FC<DriveFilePickerDialogProps> = ({
     return people.filter((person) => person.id !== selectedAsset.owner.id);
   }, [selectedAsset, people]);
 
+  // The people can load again while the dialog is open. Until they are back, nobody is shown here, so
+  // an earlier tick must not share the file.
+  const willShare = canShareSelected && shareChecked && recipients.length > 0;
+
   const submit = async () => {
     if (!selectedAsset || submitting) return;
     setError(null);
     setSubmitting(true);
     try {
-      const failure = await onAttach(selectedAsset, canShareSelected && shareChecked);
+      const failure = await onAttach(selectedAsset, willShare);
       if (failure) {
         setError(failure);
         return;
@@ -218,7 +222,7 @@ export const DriveFilePickerDialog: React.FC<DriveFilePickerDialogProps> = ({
             <div className="space-y-1 border-t border-border pt-3">
               <label className="flex min-h-8 cursor-pointer items-center gap-2 text-xs font-medium text-foreground max-md:min-h-11">
                 <Checkbox
-                  checked={shareChecked}
+                  checked={willShare}
                   onCheckedChange={setShareChecked}
                   disabled={submitting || recipients.length === 0}
                   aria-label="Let people on this work open the file"
