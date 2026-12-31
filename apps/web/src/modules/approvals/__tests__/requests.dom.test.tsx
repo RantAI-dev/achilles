@@ -465,7 +465,7 @@ describe('Requests approvals and fulfillment', () => {
 describe('TeamIntake scope', () => {
   it('renders only that team queue and respects triage permission', async () => {
     mountTeamIntake('Engineering');
-    expect(screen.getByText('Team inbox')).toBeTruthy();
+    expect(screen.getByRole('heading', { level: 1, name: 'Intake' })).toBeTruthy();
     expect((await screen.findAllByText('Track webinar conversions')).length).toBeGreaterThan(0);
     expectAbsent(screen.queryByText('Create a comparison sheet'));
     act(() => shell.switchCurrentUser(userId('David Kim')));
@@ -474,6 +474,17 @@ describe('TeamIntake scope', () => {
         'Only the Engineering lead or an organization admin can triage this queue.'
       )
     ).toBeTruthy();
+  }, LONG);
+
+  it('moves an accepted request from Waiting to Resolved', async () => {
+    const user = userEvent.setup();
+    mountTeamIntake('Engineering');
+    const waiting = await screen.findByRole('region', { name: 'Waiting' });
+    expect(within(waiting).getByText('Track webinar conversions')).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Accept' }));
+    const resolved = await screen.findByRole('region', { name: 'Resolved' });
+    expect(within(resolved).getByText('Track webinar conversions')).toBeTruthy();
+    expectAbsent(screen.queryByRole('region', { name: 'Waiting' }));
   }, LONG);
 
   it('refuses guests in demo Requests without showing New request or workflow tabs', async () => {

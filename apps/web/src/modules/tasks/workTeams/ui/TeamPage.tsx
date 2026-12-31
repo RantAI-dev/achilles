@@ -154,10 +154,17 @@ export const TeamPage: React.FC<TeamPageProps> = ({ workTeams, onCreateWork, onO
     requestAnimationFrame(() => detailsButton.current?.focus({ preventScroll: true }));
   };
   const openPeople = () => openPeopleTeamsDirectory(setActiveModule, setContactsTab);
+  const newWork = (
+    <Button size="sm" className="h-8" onClick={() => onCreateWork({ teamId: team.id, projectId: projectDefault, context: workTeams.focus ?? undefined })}>
+      <Plus className="h-4 w-4" aria-hidden="true" />
+      <span className="max-sm:sr-only">New work</span>
+    </Button>
+  );
 
   return (
     <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
     <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+      {tab !== 'intake' && (
       <div className="shrink-0 px-6 pt-4 max-md:px-4">
         <div className="flex items-center gap-2">
           <div className="flex min-w-0 flex-1 items-center gap-1.5">
@@ -182,7 +189,7 @@ export const TeamPage: React.FC<TeamPageProps> = ({ workTeams, onCreateWork, onO
               <AvatarStack ids={memberIds} users={users} />
             </button>
           </div>
-          {tab !== 'intake' && !isPhone && <ExpandingSearch value={query} onChange={setQuery} label={`Search ${team.name}`} />}
+          {!isPhone && <ExpandingSearch value={query} onChange={setQuery} label={`Search ${team.name}`} />}
           <TeamMoreMenu
             pinned={pinned}
             detailsOpen={detailsOpen}
@@ -190,15 +197,12 @@ export const TeamPage: React.FC<TeamPageProps> = ({ workTeams, onCreateWork, onO
             onPin={() => workTeams.togglePin(team.id)}
             onPeople={openPeople}
           />
-          {isPhone && tab !== 'intake' && (view.type === 'table' || view.type === 'list') && (
+          {isPhone && (view.type === 'table' || view.type === 'list') && (
             <PhoneTaskGroupMenu value={view.group} groups={TEAM_GROUPS} onChange={(group) => views.update(view.id, { group })} />
           )}
-          <Button size="sm" className="h-8" onClick={() => onCreateWork({ teamId: team.id, projectId: projectDefault, context: workTeams.focus ?? undefined })}>
-            <Plus className="h-4 w-4" aria-hidden="true" />
-            <span className="max-sm:sr-only">New work</span>
-          </Button>
+          {newWork}
         </div>
-        {tab === 'intake' ? null : isPhone ? (
+        {isPhone ? (
           <PhoneViewChips views={phoneViews(views.views)} current={view} onSelect={views.select} project={viewProject} />
         ) : (
           <ViewRow
@@ -219,11 +223,10 @@ export const TeamPage: React.FC<TeamPageProps> = ({ workTeams, onCreateWork, onO
           />
         )}
       </div>
+      )}
 
       {tab === 'intake' ? (
-        <div className="min-h-0 flex-1 overflow-y-auto scroll-fade-y">
-          <TeamIntake key={team.id} teamId={team.id} />
-        </div>
+        <TeamIntake key={team.id} teamId={team.id} actions={newWork} />
       ) : (
         <div className={`flex min-h-0 flex-1 flex-col overflow-y-auto ${isPhone ? 'px-4 py-4 pb-24' : 'px-6 pb-6'}`}>
           {(focusContext || page.openOnly) && (
