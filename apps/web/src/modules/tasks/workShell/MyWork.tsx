@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
-import { CheckCircle2, List, Kanban, Plus, Search } from 'lucide-react';
+import { CheckCircle2, Plus, Search } from 'lucide-react';
 import { Button } from '../../../components/ui/button';
-import { SegmentedControl } from '../../../components/ui/SegmentedControl';
+import type { DataGroup } from '../../../components/ui/data-table';
 import { cn } from '../../../lib/cn';
 import { getTaskDateBucket } from '../../../lib/taskDates';
 import { useAchilles } from '../../../store/AchillesContext';
@@ -12,10 +12,12 @@ import { CreateWorkDialog } from '../registryWork/CreateWorkDialog';
 import { useDemoWorkNotifier } from '../registryWork/demoWorkNotify';
 import { isTaskArchived } from '../registryWork/workRules';
 import type { WorkSurface } from '../workSurface';
-import { PhoneTaskGroupMenu, PhoneTaskList, usePhoneTaskGrouping } from '../PhoneTaskList';
+import { groupTasks, PhoneTaskGroupMenu, PhoneTaskList, usePhoneTaskGrouping } from '../PhoneTaskList';
 import { TaskBoard } from '../TaskBoard';
 import { TaskListTable } from '../TaskListTable';
 import { useWorkPrefs } from '../registryWork/useWorkPrefs';
+import { MyWorkHeader } from './MyWorkHeader';
+import { useMyWorkViews } from './myWorkViews';
 
 const BUCKET_LABEL: Record<TasksFilter, string> = {
   all: 'My work',
@@ -36,7 +38,8 @@ export const MyWork: React.FC<MyWorkProps> = ({ bucket, isPhone, ...surface }) =
   const { currentUser, updateTask, addTask, getUserById, showToast, selectedTaskId } = useAchilles();
   const notifier = useDemoWorkNotifier();
   const [query, setQuery] = useState('');
-  const [view, setView] = useState<'list' | 'board'>('list');
+  const views = useMyWorkViews(currentUser.id);
+  const view = views.current;
   const [phoneGrouping, setPhoneGrouping] = usePhoneTaskGrouping();
   const [quickTitle, setQuickTitle] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
@@ -56,7 +59,8 @@ export const MyWork: React.FC<MyWorkProps> = ({ bucket, isPhone, ...surface }) =
   const tasks = useMemo(() => {
     const q = query.trim().toLowerCase();
     const done = (task: TaskItem) => task.completed || task.status === 'done';
-    return mine.filter((task) => {
+    const inView = isPhone || !view.projectId ? mine : mine.filter((task) => task.projectId === view.projectId);
+    return inView.filter((task) => {
       if (q) {
         const haystack = [task.key ?? '', task.title, task.notes ?? '', ...(task.labels ?? [])].join(' ').toLowerCase();
         if (!haystack.includes(q)) return false;
@@ -66,7 +70,20 @@ export const MyWork: React.FC<MyWorkProps> = ({ bucket, isPhone, ...surface }) =
       if (done(task)) return false;
       return getTaskDateBucket(task.dueDate, task.completed, task.status) === bucket;
     });
-  }, [mine, query, bucket]);
+  }, [mine, query, bucket, isPhone, view.projectId]);
+
+  const isDone = (task: TaskItem) => task.completed || task.status === 'done';
+  const openCount = bucket === 'completed' ? tasks.length : tasks.filter((task) => !isDone(task)).length;
+
+  // Sections of the table; work already done folds into Completed at the end.
+  const groups = useMemo<DataGroup<TaskItem>[]>(() => {
+    const split = bucket !== 'completed';
+    const open = split ? tasks.filter((task) => !isDone(task)) : tasks;
+    const sections: DataGroup<TaskItem>[] = groupTasks(open, view.group, surface.projects).map((g) => ({ key: g.id, label: g.label, rows: g.tasks }));
+    const done = split ? tasks.filter(isDone) : [];
+    if (done.length > 0) sections.push({ key: '__done__', label: 'Completed', rows: done, folded: true });
+    return sections;
+  }, [tasks, bucket, view.group, surface.projects]);
 
   const epicsById = useMemo(() => {
     const map = new Map<string, TaskItem>();
@@ -139,49 +156,54 @@ export const MyWork: React.FC<MyWorkProps> = ({ bucket, isPhone, ...surface }) =
     </span>
   );
 
+  const phoneHeader = (
+    <div className="shrink-0 px-4 pt-4">
+      <div className="flex flex-wrap items-center gap-2">
+        <h1 className="min-w-0 flex-1 truncate text-lg font-semibold tracking-[-0.02em] text-foreground">{BUCKET_LABEL[bucket]}</h1>
+        <span className="text-xs tabular-nums text-fg-3">{tasks.length}</span>
+        <PhoneTaskGroupMenu value={phoneGrouping} onChange={setPhoneGrouping} />
+        <Button type="button" size="sm" aria-label="New task" onClick={() => setCreateOpen(true)} className="h-11">
+          <Plus className="h-4 w-4" />
+          <span className="max-sm:sr-only">New task</span>
+        </Button>
+      </div>
+      <label className="relative mt-3 block max-w-sm">
+        <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-fg-3" aria-hidden="true" />
+        <input
+          type="search"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder="Search my work"
+          aria-label="Search my work"
+          className={cn(
+            'h-11 w-full rounded-md border border-input bg-background pl-8 pr-3 text-sm text-foreground placeholder:text-fg-3',
+            'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40',
+          )}
+        />
+      </label>
+    </div>
+  );
+
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-background">
-      <div className="shrink-0 px-4 pt-4 md:px-6">
-        <div className="flex flex-wrap items-center gap-2">
-          <h1 className="min-w-0 flex-1 truncate text-lg font-semibold tracking-[-0.02em] text-foreground">
-            {BUCKET_LABEL[bucket]}
-          </h1>
-          <span className="text-xs tabular-nums text-fg-3">{tasks.length}</span>
-          {!isPhone && (
-            <SegmentedControl<'list' | 'board'>
-              size="sm"
-              value={view}
-              onValueChange={setView}
-              ariaLabel="My work view"
-              options={[
-                { value: 'list', label: 'List', icon: <List className="h-3.5 w-3.5" /> },
-                { value: 'board', label: 'Board', icon: <Kanban className="h-3.5 w-3.5" /> },
-              ]}
-            />
-          )}
-          {isPhone && <PhoneTaskGroupMenu value={phoneGrouping} onChange={setPhoneGrouping} />}
-          <Button type="button" size="sm" aria-label="New task" onClick={() => setCreateOpen(true)} className="h-8 max-md:h-11">
-            <Plus className="h-4 w-4" />
-            <span className="max-sm:sr-only">New task</span>
-          </Button>
-        </div>
-        <label className="relative mt-3 block max-w-sm">
-          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-fg-3" aria-hidden="true" />
-          <input
-            type="search"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder="Search my work"
-            aria-label="Search my work"
-            className={cn(
-              'h-9 w-full rounded-md border border-input bg-background pl-8 pr-3 text-sm text-foreground placeholder:text-fg-3',
-              'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 max-md:h-11',
-            )}
-          />
-        </label>
-      </div>
+      {isPhone ? (
+        phoneHeader
+      ) : (
+        <MyWorkHeader
+          title={BUCKET_LABEL[bucket]}
+          count={openCount}
+          query={query}
+          onQuery={setQuery}
+          onCreate={() => setCreateOpen(true)}
+          views={views.views}
+          current={view}
+          onSelect={views.select}
+          onChangeView={(patch) => views.update(view.id, patch)}
+          projects={surface.projects}
+        />
+      )}
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 pb-24 md:px-6">
+      <div className={cn('min-h-0 flex-1 overflow-y-auto pb-24', isPhone ? 'px-4 py-4' : 'px-6 pb-6')}>
         {isPhone ? (
           <>
             <PhoneTaskList
@@ -206,27 +228,30 @@ export const MyWork: React.FC<MyWorkProps> = ({ bucket, isPhone, ...surface }) =
             />
             {quickAdd}
           </>
-        ) : view === 'board' ? (
-          <TaskBoard
-            tasks={tasks}
-            getUser={getUserById}
-            epicsById={epicsById}
-            selectedId={selectedTaskId}
-            onOpen={openItem}
-            onMove={(id, status) => {
-              const target = tasks.find((item) => item.id === id);
-              if (updateTask(id, { status }) && target && status !== target.status) {
-                notifier.notifyStatusChanged(target, status);
-              }
-            }}
-            backlogInTodo
-          />
+        ) : view.type === 'board' ? (
+          <div className="pt-4">
+            <TaskBoard
+              tasks={tasks}
+              getUser={getUserById}
+              epicsById={epicsById}
+              selectedId={selectedTaskId}
+              onOpen={openItem}
+              onMove={(id, status) => {
+                const target = tasks.find((item) => item.id === id);
+                if (updateTask(id, { status }) && target && status !== target.status) {
+                  notifier.notifyStatusChanged(target, status);
+                }
+              }}
+              backlogInTodo
+            />
+          </div>
         ) : (
           <>
             <TaskListTable
               customTypes={customTypes}
               omitColumns={['assignee']}
               tasks={tasks}
+              groups={groups}
               projects={surface.projects}
               getUser={getUserById}
               selectedId={selectedTaskId}
