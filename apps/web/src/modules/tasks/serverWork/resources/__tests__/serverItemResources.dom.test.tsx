@@ -550,7 +550,7 @@ describe('Server Work item resources', () => {
     expect(screen.getByRole('button', { name: 'Download' })).toBeTruthy();
   }, 20000);
 
-  it('keeps the lasting-access notice visible once when checking who can open the work fails', async () => {
+  it('keeps the lasting-access notice where files can still be shared when checking who can open the work fails', async () => {
     const user = userEvent.setup();
     const aliceId = '0193b2c4-1111-7111-8111-111111111111';
     const fileId = '0193b2c4-2222-7222-8222-222222222222';
@@ -609,11 +609,9 @@ describe('Server Work item resources', () => {
     await user.click(await screen.findByRole('menuitem', { name: 'From Drive' }));
     await user.click(await screen.findByRole('radio', { name: /spec\.pdf/ }));
     expect(await screen.findByText(/Could not check who can open this work\./)).toBeTruthy();
-    expect(
-      screen.getAllByText(
-        /They keep access after they leave the project, until it is removed in Drive\./,
-      ),
-    ).toHaveLength(1);
+    // Nobody can be picked here, so there is nobody to warn about.
+    expect(screen.getByRole('checkbox', { name: 'Let people on this work open the file' }).hasAttribute('data-disabled')).toBe(true);
+    expect(screen.queryAllByText(/They keep access after they leave the project/)).toHaveLength(0);
   }, 20000);
 
   it('uploads files, retries link without re-uploading when linking fails, and surfaces storage-full errors', async () => {

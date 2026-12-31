@@ -95,6 +95,7 @@ export function describeShareRecipients(recipients: readonly WorkPerson[]): stri
   return `Viewer access for ${formatNameList(recipients.map((person) => person.name))}. ${KEEP_DRIVE_ACCESS_NOTICE} People who already have access keep what they have.`;
 }
 
+/** For a form that can still share while `peopleNote` stands in for the names. */
 export function formatSharePeopleNote(
   recipients: readonly WorkPerson[],
   peopleNote?: string,
