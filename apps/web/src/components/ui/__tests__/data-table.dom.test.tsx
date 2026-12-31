@@ -89,4 +89,35 @@ describe('DataTable', () => {
     expect(screen.getByText('Nothing here')).toBeTruthy();
     expectAbsent(screen.queryByRole('table'));
   });
+
+  it('shows sections under one header, folds them from their row and sorts inside each', async () => {
+    const user = userEvent.setup();
+    render(
+      <DataTable
+        ariaLabel="Things"
+        rows={[]}
+        columns={columns}
+        rowKey={(r) => r.id}
+        groups={[
+          { key: 'big', label: 'Big', rows: [rows[1], rows[0]] },
+          { key: 'none', label: 'Empty', rows: [] },
+          { key: 'small', label: 'Small', rows: [rows[2]], folded: true },
+        ]}
+      />
+    );
+    const cells = () => screen.getAllByRole('cell').filter((c) => c.textContent !== 'x').map((c) => c.textContent).filter((t) => !/^\d+$/.test(t ?? ''));
+    expect(cells()).toEqual(['Alpha', 'Beta']);
+    expectAbsent(screen.queryByRole('button', { name: /Empty/ }));
+
+    const small = screen.getByRole('button', { name: /Small/ });
+    expect(small.getAttribute('aria-expanded')).toBe('false');
+    await user.click(small);
+    expect(small.getAttribute('aria-expanded')).toBe('true');
+    expect(cells()).toEqual(['Alpha', 'Beta', 'Gamma']);
+
+    await user.click(screen.getByRole('button', { name: /^Name/ }));
+    expect(cells()).toEqual(['Alpha', 'Beta', 'Gamma']);
+    await user.click(screen.getByRole('button', { name: /^Name/ }));
+    expect(cells()).toEqual(['Beta', 'Alpha', 'Gamma']);
+  });
 });

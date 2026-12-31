@@ -91,14 +91,15 @@ const dueGroupOf = (t: TaskItem): DueGroup => {
   return 'later';
 };
 
-interface Group {
+export interface Group {
   id: string;
   label: string;
   tasks: TaskItem[];
   tone?: 'danger';
 }
 
-const groupTasks = (unsorted: TaskItem[], by: PhoneTaskGrouping, projects: TaskProject[]): Group[] => {
+/** Shared with the desktop table, so both group work the same way. */
+export const groupTasks = (unsorted: TaskItem[], by: PhoneTaskGrouping, projects: TaskProject[]): Group[] => {
   const tasks = [...unsorted].sort(compareByDueDate);
   if (by === 'status') {
     return STATUS_GROUPS.map((s) => ({ id: s, label: STATUS_TEXT[s], tasks: tasks.filter((t) => t.status === s) }));

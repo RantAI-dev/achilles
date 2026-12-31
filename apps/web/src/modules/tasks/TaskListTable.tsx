@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { GripVertical, User } from 'lucide-react';
 import { CompleteCheck } from '../../components/ui/CompleteCheck';
-import { DataTable, type DataColumn } from '../../components/ui/data-table';
+import { DataTable, type DataColumn, type DataGroup } from '../../components/ui/data-table';
 import { Tooltip } from '../../components/ui/tooltip';
 import { UserAvatar } from '../../components/ui/UserAvatar';
 import { cn } from '../../lib/cn';
@@ -45,6 +45,8 @@ export interface TaskListTableProps {
   /** Leave out the done checkbox, for lists of other people's work (reported by me). */
   showDone?: boolean;
   reorder?: OutlineReorder;
+  /** Rows in folding sections under one header, such as My work by due date. */
+  groups?: DataGroup<TaskItem>[];
 }
 
 /** Status as its icon alone, in the tone colour, with the word in a tooltip. */
@@ -81,7 +83,7 @@ const TitleButton: React.FC<{ task: TaskItem; onOpen: (id: string) => void }> = 
 };
 
 /** Tasks as one-line rows on the shared table: Key · Title · Project · Type · Status · Priority · Assignee · Due · Points. */
-export const TaskListTable: React.FC<TaskListTableProps> = ({ tasks, projects, getUser, selectedId, onOpen, onToggle, empty, showProject = true, extraColumns = [], omitColumns = [], customTypes, headerless, ariaLabel = 'Tasks', showDone = true, reorder }) => {
+export const TaskListTable: React.FC<TaskListTableProps> = ({ tasks, projects, getUser, selectedId, onOpen, onToggle, empty, showProject = true, extraColumns = [], omitColumns = [], customTypes, headerless, ariaLabel = 'Tasks', showDone = true, reorder, groups }) => {
   const [box, width] = useElementWidth<HTMLDivElement>();
   const [dragId, setDragId] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<{ id: string; place: 'before' | 'after' } | null>(null);
@@ -380,6 +382,7 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({ tasks, projects, g
         onRowClick={(t) => onOpen(t.id)}
         empty={empty}
         headerless={headerless}
+        groups={groups}
       />
     </div>
   );
