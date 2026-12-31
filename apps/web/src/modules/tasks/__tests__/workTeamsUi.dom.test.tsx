@@ -100,16 +100,51 @@ describe('WorkTeams sidebar and focus surfaces', () => {
     await user.click(screen.getByRole('tab', { name: 'Intake' }));
     expect(await screen.findByRole('region', { name: 'Engineering team inbox' })).toBeTruthy();
 
+    // The open team unfolds in the sidebar into Work and Intake.
+    const unfolded = screen.getByRole('group', { name: 'Engineering' });
+    expect(engineering.getAttribute('aria-expanded')).toBe('true');
+    await user.click(within(unfolded).getByRole('button', { name: /^Work/ }));
+    expect(within(unfolded).getByRole('button', { name: /^Work/ }).getAttribute('aria-current')).toBe('page');
+    await user.click(within(unfolded).getByRole('button', { name: /^Intake/ }));
+    expect(await screen.findByRole('region', { name: 'Engineering team inbox' })).toBeTruthy();
+    expect(within(unfolded).getByRole('button', { name: /^Intake/ }).getAttribute('aria-current')).toBe('page');
+
     await user.click(screen.getByRole('button', { name: /^Today/ }));
     await waitFor(() => expectAbsent(screen.queryByRole('tablist', { name: 'Team views' })));
     expect(state().dataset.page).toBe('');
     expect(screen.getByTestId('task-view')).toBeTruthy();
 
-    await user.click(screen.getByRole('button', { name: 'Browse all teams' }));
+    await user.click(screen.getByRole('button', { name: 'Browse teams' }));
     expect(state().dataset.module).toBe('contacts');
     expect(state().dataset.contactsTab).toBe('teams');
     expect(state().dataset.teamsDirectory).toBe('true');
   }, 20000);
+
+  it('folds and unfolds each team on its own, without folding the others', async () => {
+    localStorage.removeItem('achilles.work.teamsUnfolded');
+    const user = userEvent.setup();
+    render(
+      <DemoProvider>
+        <WorkSurface />
+      </DemoProvider>
+    );
+    const engineering = screen.getByRole('button', { name: 'Engineering' });
+    const leadership = screen.getByRole('button', { name: 'Leadership' });
+    await user.click(engineering);
+    expect(await screen.findByRole('group', { name: 'Engineering' })).toBeTruthy();
+    await user.click(leadership);
+    expect(await screen.findByRole('group', { name: 'Leadership' })).toBeTruthy();
+    expect(engineering.getAttribute('aria-expanded')).toBe('true');
+    expect(within(screen.getByRole('group', { name: 'Engineering' })).getByRole('button', { name: /^Work/ }).getAttribute('aria-current')).toBeNull();
+
+    // An unfolded team folds on click and the page stays where it is.
+    await user.click(engineering);
+    expectAbsent(screen.queryByRole('group', { name: 'Engineering' }));
+    expect(engineering.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.getByRole('group', { name: 'Leadership' })).toBeTruthy();
+    expect(within(screen.getByRole('group', { name: 'Leadership' })).getByRole('button', { name: /^Work/ }).getAttribute('aria-current')).toBe('page');
+    localStorage.removeItem('achilles.work.teamsUnfolded');
+  });
 
   it('opens a roster from focus, manages participation with validation and confirmed removal, and keeps read-only scopes read-only', async () => {
     const user = userEvent.setup();

@@ -35,7 +35,7 @@ export function ServerSidebar() {
         <Icon size={16} />{title}
       </button>
     ))}
-    <h3 className="mt-4 px-2 pb-1 text-xs font-medium text-fg-3">Workspace</h3>
+    <h3 className="mt-4 px-2 pb-1 text-xs font-medium text-fg-3">Across teams</h3>
     {([
       ['all', 'All Work', Layers], ['portfolio', 'Portfolio', LayoutDashboard],
     ] as const).map(([kind, title, Icon]) => (
@@ -60,6 +60,6 @@ export function ServerSidebar() {
         <span className="ml-auto text-xs tabular-nums text-fg-3">{team.openCount}</span>
       </button>)}
     {!teams.isError && rows?.length === 0 && <p className="p-2 text-xs text-fg-3">{filter === 'all' ? 'No teams' : 'No pinned teams'}</p>}
-    <button className={button} onClick={() => open({ kind: 'directory' })}><Users size={16} />Browse all teams</button>
+    <button className={button} onClick={() => open({ kind: 'directory' })}><Users size={16} />Browse teams</button>
   </nav>;
 }

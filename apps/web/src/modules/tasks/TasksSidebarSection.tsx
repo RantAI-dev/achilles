@@ -1,5 +1,5 @@
 import { ServerSidebar } from './serverWork/ServerSidebar';
-import { TeamIcon } from './workTeams/TeamIcon';
+import { TeamsSidebarList } from './workShell/TeamsSidebarList';
 import { openPeopleTeamsDirectory } from './workTeams/ui/WorkTeamBits';
 import React, { useMemo } from 'react';
 import NumberFlow from '@number-flow/react';
@@ -10,11 +10,9 @@ import {
   CalendarClock,
   CheckCircle2,
   FolderKanban,
-  Inbox,
   Layers,
   LayoutDashboard,
   List,
-  Pin,
   Sun,
 } from 'lucide-react';
 import { Select } from '../../components/ui/select';
@@ -114,8 +112,8 @@ const LocalSidebar: React.FC = () => {
     app.setSelectedTaskId(null);
   };
 
-  const openTeam = (teamId: string) => {
-    const page = { kind: 'team' as const, teamId, tab: 'work' as const };
+  const openTeam = (teamId: string, tab: 'work' | 'intake' = 'work') => {
+    const page = { kind: 'team' as const, teamId, tab };
     surface.teams.navigate(page);
     nav.navigateView({ kind: 'teams' }, { teamPage: page });
     app.setSelectedTaskId(null);
@@ -182,7 +180,7 @@ const LocalSidebar: React.FC = () => {
           })}
         </div>
 
-        <Heading>Workspace</Heading>
+        <Heading>Across teams</Heading>
         <div className="mb-5 space-y-0.5">
           {globalWorkTabs.map(({ key, label, Icon, count, active, onClick }) => (
             <button
@@ -217,7 +215,7 @@ const LocalSidebar: React.FC = () => {
 
         {(surface.teams.myTeams.length > 0 || canAccess('contacts')) && (
           <section aria-label="My teams">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between pr-2">
               <Heading>My teams</Heading>
               <Select variant="property" aria-label="Filter my teams" value={teamFilter}
                 onValueChange={setTeamFilter} className="h-6 text-xs text-fg-3"
@@ -226,36 +224,17 @@ const LocalSidebar: React.FC = () => {
             {teamFilter === 'pinned' && !surface.teams.myTeams.some(t => surface.teams.pinnedIds.includes(t.id)) && (
               <p className="px-2 py-1 text-xs text-fg-3">No pinned teams</p>
             )}
-            <div className="mb-5 space-y-0.5">
-              {surface.teams.myTeams.filter(t => teamFilter === 'all' || surface.teams.pinnedIds.includes(t.id)).map((team) => {
-                const active = surface.teams.page?.kind === 'team' && surface.teams.page.teamId === team.id;
-                const pinned = surface.teams.pinnedIds.includes(team.id);
-                return (
-                  <div key={team.id} className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    aria-current={active ? 'page' : undefined}
-                    onClick={() => openTeam(team.id)}
-                    className={itemClass(active)}
-                  >
-                    <TeamIcon name={team.name} id={team.id} />
-                    <span className="truncate">{team.name}</span>
-                  </button>
-                  <button type="button" onClick={() => surface.teams.togglePin(team.id)}
-                    aria-label={`${pinned ? 'Unpin' : 'Pin'} ${team.name}`} aria-pressed={pinned}
-                    className="rounded p-2 text-fg-3 hover:bg-muted aria-pressed:text-primary">
-                    <Pin className="h-3.5 w-3.5" aria-hidden="true" />
-                  </button>
-                  </div>
-                );
-              })}
-              {canAccess('contacts') && (
-                <button type="button" onClick={browseTeams} className={itemClass(false)}>
-                  <Inbox className="h-4 w-4 shrink-0 opacity-80" />
-                  <span className="truncate">Browse all teams</span>
-                </button>
-              )}
-            </div>
+            <TeamsSidebarList
+              teams={surface.teams.myTeams.filter((t) => teamFilter === 'all' || surface.teams.pinnedIds.includes(t.id))}
+              page={surface.teams.page}
+              pinnedIds={surface.teams.pinnedIds}
+              openWork={(teamId) => surface.teams.work(teamId, surface.teams.focus, true).length}
+              intakeEnabled={canAccess('approvals')}
+              itemClass={itemClass}
+              onOpen={openTeam}
+              onTogglePin={surface.teams.togglePin}
+              onBrowse={canAccess('contacts') ? browseTeams : undefined}
+            />
           </section>
         )}
         {focusContext?.archived && (
