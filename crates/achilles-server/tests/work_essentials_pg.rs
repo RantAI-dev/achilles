@@ -9,6 +9,8 @@
 mod assign_notify;
 #[path = "work_essentials_pg/image_cleanup.rs"]
 mod image_cleanup;
+#[path = "work_essentials_pg/image_cleanup_review.rs"]
+mod image_cleanup_review;
 #[path = "work_essentials_pg/images_notify.rs"]
 mod images_notify;
 #[path = "work_essentials_pg/review_fixes.rs"]
