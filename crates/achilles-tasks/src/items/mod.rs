@@ -7,6 +7,7 @@ pub mod detail;
 pub mod events;
 mod explorer;
 pub mod facets;
+pub mod image_cleanup;
 pub mod images;
 pub mod links;
 pub mod mentions;

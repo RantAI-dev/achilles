@@ -14,7 +14,10 @@ use serde_json::json;
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
-use crate::{Caller, Result, access, begin, conflict, db, invalid, missing};
+use crate::{
+    Caller, Result, access, begin, conflict, db, invalid,
+    items::image_cleanup::schedule_work_image_cleanup, missing,
+};
 
 /// Maximum number of images one work item may hold.
 pub const MAX_ITEM_IMAGES: i64 = 100;
@@ -248,6 +251,9 @@ pub async fn register_image(
                 json!({ "blobId": blob_id, "sizeBytes": ready.size_bytes }),
             )
             .await?;
+        schedule_work_image_cleanup(&mut tx, caller.org_id, item_id, blob_id)
+            .await
+            .map_err(db)?;
     }
 
     tx.commit().await.map_err(db)?;
@@ -337,7 +343,7 @@ pub(crate) async fn register_images_in_create(
         if has_res {
             let _ = consume_reservation(conn, caller.org_id, blob_id).await?;
         }
-        sqlx::query(
+        let inserted = sqlx::query(
             "INSERT INTO work_item_images (org_id, item_id, blob_id, width, height, added_by)
              VALUES ($1, $2, $3, $4, $5, $6)
              ON CONFLICT (org_id, item_id, blob_id) DO NOTHING",
@@ -351,15 +357,20 @@ pub(crate) async fn register_images_in_create(
         .execute(&mut *conn)
         .await
         .map_err(db)?;
-        caller
-            .audit(
-                conn,
-                "work.item_image_added",
-                "work_item",
-                item_id,
-                json!({ "blobId": blob_id, "sizeBytes": size_bytes }),
-            )
-            .await?;
+        if inserted.rows_affected() == 1 {
+            caller
+                .audit(
+                    conn,
+                    "work.item_image_added",
+                    "work_item",
+                    item_id,
+                    json!({ "blobId": blob_id, "sizeBytes": size_bytes }),
+                )
+                .await?;
+            schedule_work_image_cleanup(conn, caller.org_id, item_id, blob_id)
+                .await
+                .map_err(db)?;
+        }
     }
 
     Ok(())
