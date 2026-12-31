@@ -95,6 +95,14 @@ export function describeShareRecipients(recipients: readonly WorkPerson[]): stri
   return `Viewer access for ${formatNameList(recipients.map((person) => person.name))}. ${KEEP_DRIVE_ACCESS_NOTICE} People who already have access keep what they have.`;
 }
 
+export function formatSharePeopleNote(
+  recipients: readonly WorkPerson[],
+  peopleNote?: string,
+): string {
+  if (peopleNote) return `${peopleNote} ${KEEP_DRIVE_ACCESS_NOTICE}`;
+  return describeShareRecipients(recipients);
+}
+
 async function listAllGrantSubjects(
   transport: Transport,
   assetId: string,

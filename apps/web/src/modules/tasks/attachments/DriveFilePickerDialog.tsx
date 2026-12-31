@@ -10,7 +10,7 @@ import { usePhoneBack } from '../../../lib/usePhoneBack';
 import { AssetKindIcon, fileSummaryLabel, placeLabel } from '../../workspace/drive/driveCells';
 import { useDebouncedSearch } from '../../workspace/drive/useDebouncedSearch';
 import {
-  describeShareRecipients,
+  formatSharePeopleNote,
   type WorkPerson,
 } from './workPeople';
 
@@ -226,7 +226,7 @@ export const DriveFilePickerDialog: React.FC<DriveFilePickerDialogProps> = ({
                 <span>Let people on this work open the file</span>
               </label>
               <p className="pl-6 text-xs text-muted-foreground">
-                {peopleNote ?? describeShareRecipients(recipients)}
+                {formatSharePeopleNote(recipients, peopleNote)}
               </p>
             </div>
           )}

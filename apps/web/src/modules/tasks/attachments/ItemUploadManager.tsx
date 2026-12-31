@@ -19,7 +19,7 @@ import {
   type ShareWarningItem,
   type TrackedItemUpload,
 } from './itemUploadStore';
-import { describeShareRecipients, formatNameList, type WorkPerson } from './workPeople';
+import { formatNameList, formatSharePeopleNote, type WorkPerson } from './workPeople';
 
 export type { LinkPhase, LinkShareResult, ShareWarningItem, TrackedItemUpload } from './itemUploadStore';
 
@@ -286,7 +286,7 @@ export const ItemUploadDialog: React.FC<ItemUploadDialogProps> = ({
                 <span>Let people on this work open the file</span>
               </label>
               <p className="pl-6 text-xs text-muted-foreground">
-                {peopleNote ?? describeShareRecipients(people)}
+                {formatSharePeopleNote(people, peopleNote)}
               </p>
             </div>
           )}
