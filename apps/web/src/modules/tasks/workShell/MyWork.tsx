@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { toast } from 'sonner';
 import { CheckCircle2, Plus, Search } from 'lucide-react';
 import { Button } from '../../../components/ui/button';
 import type { DataGroup } from '../../../components/ui/data-table';
@@ -212,6 +213,14 @@ export const MyWork: React.FC<MyWorkProps> = ({ bucket, isPhone, ...surface }) =
           views={views.views}
           current={shownView}
           onSelect={views.select}
+          onAdd={views.add}
+          onRename={(id, name) => views.update(id, { name })}
+          onDuplicate={views.duplicate}
+          onDelete={(id) => {
+            const name = views.views.find((v) => v.id === id)?.name ?? 'View';
+            const undo = views.remove(id);
+            toast(`Deleted ${name}`, { action: { label: 'Undo', onClick: undo } });
+          }}
           onChangeView={(patch) => views.update(view.id, patch)}
           projects={surface.projects}
         />
@@ -242,6 +251,11 @@ export const MyWork: React.FC<MyWorkProps> = ({ bucket, isPhone, ...surface }) =
             />
             {quickAdd}
           </>
+        ) : view.type === 'list' ? (
+          <div className="mx-auto max-w-3xl pt-2">
+            <PhoneTaskList tasks={tasks} projects={surface.projects} grouping={view.group} onOpen={openItem} onUpdate={updateTask} empty={empty} />
+            {quickAdd}
+          </div>
         ) : timeline ? (
           <div className="isolate flex h-full min-h-0 flex-col pt-2">
             <TaskTimeline

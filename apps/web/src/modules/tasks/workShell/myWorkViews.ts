@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { randomUuid } from '../../../lib/randomUuid';
 import type { PhoneTaskGrouping } from '../PhoneTaskList';
 
 export type WorkViewType = 'table' | 'board' | 'list' | 'calendar' | 'timeline';
@@ -87,5 +88,39 @@ export function useMyWorkViews(userId: string) {
   const update = (id: string, patch: Partial<Omit<WorkView, 'id'>>) =>
     write((prev) => ({ ...prev, views: prev.views.map((v) => (v.id === id ? { ...v, ...patch } : v)) }));
 
-  return { views: saved.views, current, select, update, write };
+  /** A new view of this type, opened at once; the name follows the type ("Board 2"). */
+  const add = (type: WorkViewType) => {
+    const id = randomUuid();
+    write((prev) => {
+      const base = VIEW_TYPE_NAME[type];
+      const taken = new Set(prev.views.map((v) => v.name));
+      let name = base;
+      for (let n = 2; taken.has(name); n += 1) name = `${base} ${n}`;
+      const view: WorkView = { id, name, type, projectId: null, group: type === 'board' ? 'status' : type === 'timeline' ? 'project' : 'due' };
+      return { views: [...prev.views, view], current: id };
+    });
+    return id;
+  };
+  const duplicate = (id: string) =>
+    write((prev) => {
+      const at = prev.views.findIndex((v) => v.id === id);
+      if (at < 0) return prev;
+      const copy = { ...prev.views[at], id: randomUuid(), name: `${prev.views[at].name} copy` };
+      return { views: [...prev.views.slice(0, at + 1), copy, ...prev.views.slice(at + 1)], current: copy.id };
+    });
+  /** Removes a view, never the last one, and returns what puts it back. */
+  const remove = (id: string) => {
+    const at = saved.views.findIndex((v) => v.id === id);
+    if (at < 0 || saved.views.length === 1) return () => {};
+    const removed = saved.views[at];
+    write((prev) => {
+      const views = prev.views.filter((v) => v.id !== id);
+      if (views.length === 0) return prev;
+      return { views, current: prev.current === id ? views[Math.max(0, at - 1)].id : prev.current };
+    });
+    return () =>
+      write((now) => ({ views: [...now.views.slice(0, at), removed, ...now.views.slice(at)], current: removed.id }));
+  };
+
+  return { views: saved.views, current, select, update, add, duplicate, remove };
 }

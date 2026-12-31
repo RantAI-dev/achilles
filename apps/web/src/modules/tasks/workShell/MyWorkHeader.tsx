@@ -1,20 +1,13 @@
 import React, { useState } from 'react';
-import { CalendarDays, ChartGantt, ChevronDown, CircleDashed, FolderKanban, Kanban, List, Plus, Table2 } from 'lucide-react';
+import { CalendarDays, ChevronDown, CircleDashed, FolderKanban, Plus } from 'lucide-react';
 import { Button } from '../../../components/ui/button';
 import { ExpandingSearch } from '../../../components/ui/ExpandingSearch';
 import { MenuContent, MenuRadioGroup, MenuRadioItem, MenuRoot, MenuTrigger } from '../../../components/ui/menu';
 import { cn } from '../../../lib/cn';
 import type { TaskProject } from '../../../types/achilles';
 import type { PhoneTaskGrouping } from '../PhoneTaskList';
-import type { WorkView, WorkViewType } from './myWorkViews';
-
-export const VIEW_ICON: Record<WorkViewType, React.FC<{ className?: string }>> = {
-  table: Table2,
-  board: Kanban,
-  list: List,
-  calendar: CalendarDays,
-  timeline: ChartGantt,
-};
+import type { WorkView } from './myWorkViews';
+import { ViewTabs, type ViewTabsProps } from './ViewTabs';
 
 const GROUP_TEXT: Record<PhoneTaskGrouping, string> = { due: 'Due date', status: 'Status', project: 'Project' };
 const GROUP_ICON: Record<PhoneTaskGrouping, React.FC<{ className?: string }>> = {
@@ -118,34 +111,18 @@ const FilterSentence: React.FC<{ view: WorkView; projects: TaskProject[]; onChan
   );
 };
 
-export interface MyWorkHeaderProps {
+export interface MyWorkHeaderProps extends ViewTabsProps {
   title: string;
   count: number;
   query: string;
   onQuery: (q: string) => void;
   onCreate: () => void;
-  views: WorkView[];
-  current: WorkView;
-  onSelect: (id: string) => void;
   onChangeView: (patch: Partial<WorkView>) => void;
   projects: TaskProject[];
 }
 
-/** Left, Right, Home and End move between the view tabs, as in any tab list. */
-const moveBetweenTabs = (event: React.KeyboardEvent<HTMLElement>) => {
-  const tabs = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('[role="tab"]'));
-  const at = tabs.indexOf(document.activeElement as HTMLElement);
-  if (at < 0) return;
-  const next = { ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: tabs.length - 1 }[event.key];
-  if (next === undefined) return;
-  event.preventDefault();
-  const tab = tabs[(next + tabs.length) % tabs.length];
-  tab.focus();
-  tab.click();
-};
-
 /** Title, search and New work on one row; the view tabs and the view's filter sentence under it. */
-export const MyWorkHeader: React.FC<MyWorkHeaderProps> = ({ title, count, query, onQuery, onCreate, views, current, onSelect, onChangeView, projects }) => (
+export const MyWorkHeader: React.FC<MyWorkHeaderProps> = ({ title, count, query, onQuery, onCreate, onChangeView, projects, ...tabs }) => (
   <div className="shrink-0 px-6 pt-4 @container/head">
     <div className="flex items-center gap-2">
       <div className="flex min-w-0 flex-1 items-baseline gap-2">
@@ -159,31 +136,9 @@ export const MyWorkHeader: React.FC<MyWorkHeaderProps> = ({ title, count, query,
       </Button>
     </div>
     <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2 shadow-[inset_0_-1px_0_var(--border)]">
-      <div role="tablist" aria-label="Views" onKeyDown={moveBetweenTabs} className="flex min-w-0 items-center gap-1">
-        {views.map((v) => {
-          const Icon = VIEW_ICON[v.type];
-          const on = v.id === current.id;
-          return (
-            <button
-              key={v.id}
-              type="button"
-              role="tab"
-              aria-selected={on}
-              tabIndex={on ? 0 : -1}
-              onClick={() => onSelect(v.id)}
-              className={cn(
-                'relative inline-flex h-10 items-center gap-1.5 whitespace-nowrap rounded-md px-2 text-[13px] font-medium transition-colors duration-150 cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring/40',
-                on ? 'text-foreground after:absolute after:inset-x-1 after:bottom-0 after:h-0.5 after:rounded-full after:bg-foreground' : 'text-fg-3 hover:text-foreground'
-              )}
-            >
-              <Icon className="h-4 w-4" />
-              {v.name}
-            </button>
-          );
-        })}
-      </div>
+      <ViewTabs {...tabs} />
       <div className="ml-auto flex h-10 items-center">
-        <FilterSentence view={current} projects={projects} onChange={onChangeView} />
+        <FilterSentence view={tabs.current} projects={projects} onChange={onChangeView} />
       </div>
     </div>
   </div>
