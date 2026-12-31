@@ -3,7 +3,7 @@ import { CheckCircle2, Plus, Search } from 'lucide-react';
 import { Button } from '../../../components/ui/button';
 import type { DataGroup } from '../../../components/ui/data-table';
 import { cn } from '../../../lib/cn';
-import { getTaskDateBucket } from '../../../lib/taskDates';
+import { computeTimelineWindow, getTaskDateBucket } from '../../../lib/taskDates';
 import { useAchilles } from '../../../store/AchillesContext';
 import type { TasksFilter } from '../../../store/types';
 import type { TaskItem } from '../../../types/achilles';
@@ -15,6 +15,7 @@ import type { WorkSurface } from '../workSurface';
 import { groupTasks, PhoneTaskGroupMenu, PhoneTaskList, usePhoneTaskGrouping } from '../PhoneTaskList';
 import { TaskBoard } from '../TaskBoard';
 import { TaskListTable } from '../TaskListTable';
+import { TaskTimeline } from '../TaskTimeline';
 import { WorkMonthCalendar } from '../WorkMonthCalendar';
 import { useWorkPrefs } from '../registryWork/useWorkPrefs';
 import { MyWorkHeader } from './MyWorkHeader';
@@ -87,6 +88,15 @@ export const MyWork: React.FC<MyWorkProps> = ({ bucket, isPhone, ...surface }) =
     if (done.length > 0) sections.push({ key: '__done__', label: 'Completed', rows: done, folded: true });
     return sections;
   }, [tasks, bucket, view.group, surface.projects]);
+
+  const timeline = useMemo(() => {
+    if (view.type !== 'timeline') return null;
+    const dated = tasks.filter((task) => task.startDate || task.dueDate);
+    return {
+      window: computeTimelineWindow(dated.map((task) => ({ startDate: task.startDate, endDate: task.dueDate }))),
+      sections: groupTasks(dated, 'project', surface.projects).map((g) => ({ key: g.id, label: g.label, tasks: g.tasks })),
+    };
+  }, [view.type, tasks, surface.projects]);
 
   const epicsById = useMemo(() => {
     const map = new Map<string, TaskItem>();
@@ -232,6 +242,19 @@ export const MyWork: React.FC<MyWorkProps> = ({ bucket, isPhone, ...surface }) =
             />
             {quickAdd}
           </>
+        ) : timeline ? (
+          <div className="isolate flex h-full min-h-0 flex-col pt-2">
+            <TaskTimeline
+              groups={[]}
+              unlinked={[]}
+              sections={timeline.sections}
+              window={timeline.window}
+              selectedId={selectedTaskId}
+              onOpen={openItem}
+              emptyText="No work with dates in this view."
+              fit
+            />
+          </div>
         ) : view.type === 'calendar' ? (
           <WorkMonthCalendar tasks={tasks} selectedId={selectedTaskId} onOpen={openItem} />
         ) : view.type === 'board' ? (
