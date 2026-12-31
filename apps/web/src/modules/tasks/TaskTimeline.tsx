@@ -19,6 +19,11 @@ export interface TaskTimelineProps {
   window: TimelineWindow;
   selectedId: string | null;
   onOpen: (id: string) => void;
+  /** Labelled sections of plain rows after the epics, such as My work by project. */
+  sections?: { key: string; label: React.ReactNode; tasks: TaskItem[] }[];
+  /** Narrow the days to the panel instead of scrolling sideways; day numbers thin out to Mondays. */
+  fit?: boolean;
+  emptyText?: string;
 }
 
 const DAY_MIN = 32;
@@ -70,7 +75,7 @@ const Bar: React.FC<{ task: TaskItem; window: TimelineWindow; chartWidth: number
  * stay pinned on the left while the days scroll, weekends are faintly shaded and today is the red
  * day with a red line, as in Calendar.
  */
-export const TaskTimeline: React.FC<TaskTimelineProps> = ({ groups, unlinked, window, selectedId, onOpen }) => {
+export const TaskTimeline: React.FC<TaskTimelineProps> = ({ groups, unlinked, window, selectedId, onOpen, sections = [], fit, emptyText }) => {
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [chartRef, chartWidth] = useElementWidth<HTMLDivElement>();
   const months = useMemo(() => {
@@ -84,8 +89,23 @@ export const TaskTimeline: React.FC<TaskTimelineProps> = ({ groups, unlinked, wi
   }, [window]);
   const dayPct = 100 / window.totalDays;
 
-  if (groups.length === 0 && unlinked.length === 0)
-    return <p className="py-12 text-center text-[13px] text-fg-3">No epics or tasks with dates match this view.</p>;
+  // Below about 22 px a day has no room for its number, so only Mondays and today keep theirs.
+  const roomy = !fit || chartWidth / window.totalDays >= 22;
+
+  if (groups.length === 0 && unlinked.length === 0 && sections.every((s) => s.tasks.length === 0))
+    return <p className="py-12 text-center text-[13px] text-fg-3">{emptyText ?? 'No epics or tasks with dates match this view.'}</p>;
+
+  const label = (key: string, text: React.ReactNode, tasks: TaskItem[]) => (
+    <div key={key} role="rowgroup">
+      <div role="row" className="flex h-9">
+        {/* Full row height, or the day grid behind shows through above the label once scrolled sideways. */}
+        <div role="rowheader" className="sticky left-0 z-20 flex shrink-0 items-end bg-background pb-1.5 pl-1 text-xs font-medium text-fg-3 shadow-[inset_-1px_0_0_var(--border)]" style={{ width: NAME_COL }}>
+          {text}
+        </div>
+      </div>
+      {tasks.map((c) => row(c, 12))}
+    </div>
+  );
 
   const row = (task: TaskItem, indent: number, extra?: React.ReactNode, trailing?: React.ReactNode) => {
     const selected = selectedId === task.id;
@@ -133,7 +153,7 @@ export const TaskTimeline: React.FC<TaskTimelineProps> = ({ groups, unlinked, wi
 
   return (
     <div role="table" aria-label="Timeline" className="relative min-h-0 flex-1 overflow-auto">
-      <div className="relative" style={{ minWidth: NAME_COL + window.totalDays * DAY_MIN }}>
+      <div className={cn('relative', fit && 'flex min-h-full flex-col')} style={{ minWidth: fit ? undefined : NAME_COL + window.totalDays * DAY_MIN }}>
         {/* Header: months over days, pinned above the rows. */}
         <div role="row" className="sticky top-0 z-30 flex bg-background shadow-[inset_0_-1px_0_var(--border)]">
           <div className="sticky left-0 z-10 flex shrink-0 items-end bg-background pb-2 text-[13px] tabular-nums text-fg-3 shadow-[inset_-1px_0_0_var(--border)]" style={{ width: NAME_COL }}>
@@ -156,7 +176,7 @@ export const TaskTimeline: React.FC<TaskTimelineProps> = ({ groups, unlinked, wi
                       d.isToday ? 'cal-tone-red bg-[var(--ce-bar)] font-semibold text-white' : d.isWeekend ? 'text-fg-3/70' : 'text-fg-3'
                     )}
                   >
-                    {d.dayNum}
+                    {roomy || d.isToday || new Date(`${d.iso}T00:00:00`).getDay() === 1 ? d.dayNum : ''}
                   </span>
                 </span>
               ))}
@@ -164,9 +184,9 @@ export const TaskTimeline: React.FC<TaskTimelineProps> = ({ groups, unlinked, wi
           </div>
         </div>
 
-        <div className="relative">
+        <div className={cn('relative', fit && 'flex-1')}>
           {/* Day grid: weekend shading, month edges and today's line, drawn once behind every row. */}
-          <div ref={chartRef} aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-0 flex" style={{ left: NAME_COL }}>
+          <div ref={chartRef} aria-hidden="true" className={cn('pointer-events-none absolute inset-y-0 right-0 flex', fit && 'shadow-[inset_1px_0_0_var(--border)]')} style={{ left: NAME_COL }}>
             {window.days.map((d, i) => (
               <span
                 key={d.iso}
@@ -205,17 +225,8 @@ export const TaskTimeline: React.FC<TaskTimelineProps> = ({ groups, unlinked, wi
             );
           })}
 
-          {unlinked.length > 0 && (
-            <div role="rowgroup">
-              <div role="row" className="flex h-9">
-                {/* Full row height, or the day grid behind shows through above the label once scrolled sideways. */}
-                <div role="rowheader" className="sticky left-0 z-20 flex shrink-0 items-end bg-background pb-1.5 pl-1 text-xs font-medium text-fg-3 shadow-[inset_-1px_0_0_var(--border)]" style={{ width: NAME_COL }}>
-                  No epic
-                </div>
-              </div>
-              {unlinked.map((c) => row(c, 12))}
-            </div>
-          )}
+          {unlinked.length > 0 && label('__unlinked__', 'No epic', unlinked)}
+          {sections.filter((sec) => sec.tasks.length > 0).map((sec) => label(sec.key, sec.label, sec.tasks))}
         </div>
       </div>
     </div>
