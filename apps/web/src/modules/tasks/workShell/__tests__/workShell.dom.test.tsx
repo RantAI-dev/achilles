@@ -237,7 +237,7 @@ describe('Work item inspector, routes and phone', () => {
     const teamSection = await screen.findByRole('region', { name: 'My teams' });
     const teamButton = within(teamSection)
       .getAllByRole('button')
-      .find((button) => button.textContent !== 'Browse all teams')!;
+      .find((button) => button.textContent !== 'Browse teams')!;
     fireEvent.click(teamButton);
     fireEvent.click(await screen.findByRole('tab', { name: 'Intake' }));
     expect(await screen.findByRole('heading', { name: /Team inbox/ })).toBeTruthy();
@@ -299,7 +299,7 @@ describe('Work slots and disabled boundary', () => {
     const teamSection = await screen.findByRole('region', { name: 'My teams' });
     const teamButton = within(teamSection)
       .getAllByRole('button')
-      .find((button) => button.textContent !== 'Browse all teams')!;
+      .find((button) => button.textContent !== 'Browse teams')!;
     fireEvent.click(teamButton);
     expect(await screen.findByRole('heading', { name: 'Dedicated Teams UI · team' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Leave team page' }));
