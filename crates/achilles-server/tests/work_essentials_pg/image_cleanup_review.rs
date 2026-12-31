@@ -127,6 +127,76 @@ async fn first_job_id(pool: &PgPool, org_id: Uuid, item_id: Uuid, blob_id: Uuid)
 }
 
 #[tokio::test]
+async fn grace_period_counts_from_the_save_not_from_the_wait_before_it() {
+    let f = Fixture::new().await;
+    let owner = f.add_user("Owner", OrgRole::Owner).await;
+    let proj = f.create_project(&owner, "WAIT", "company").await;
+    let item = f.new_item(&owner, "Waits", Some(proj), None).await;
+    let item_id = Uuid::parse_str(&item.id).unwrap();
+    let blob = f.seed_ready_png(owner.user_id, 64).await;
+
+    let mut holder = f.pool().begin().await.unwrap();
+    sqlx::query("SELECT set_config('achilles.work_org', $1, true)")
+        .bind(f.org_id.to_string())
+        .execute(&mut *holder)
+        .await
+        .unwrap();
+    let held = sqlx::query("SELECT id FROM tasks WHERE org_id = $1 AND id = $2 FOR UPDATE")
+        .bind(f.org_id)
+        .bind(item_id)
+        .execute(&mut *holder)
+        .await
+        .unwrap();
+    assert_eq!(held.rows_affected(), 1);
+
+    let contributors = quota_contributors();
+    let size = ImageSize {
+        width: 10,
+        height: 10,
+    };
+    let release = async {
+        tokio::time::sleep(std::time::Duration::from_millis(1_500)).await;
+        let released_ms: i64 = sqlx::query_scalar(
+            "SELECT trunc(extract(epoch FROM clock_timestamp()) * 1000)::bigint",
+        )
+        .fetch_one(&mut *holder)
+        .await
+        .unwrap();
+        holder.commit().await.unwrap();
+        released_ms
+    };
+    let (registered, released_ms) = tokio::join!(
+        register_image(
+            f.pool(),
+            &owner,
+            item_id,
+            blob,
+            size,
+            10_000_000,
+            u64::MAX,
+            &contributors,
+        ),
+        release
+    );
+    registered.unwrap();
+
+    let job = first_job_id(f.pool(), f.org_id, item_id, blob).await;
+    let run_at_ms: i64 = sqlx::query_scalar(
+        "SELECT trunc(extract(epoch FROM run_at) * 1000)::bigint FROM scheduled_jobs WHERE id = $1",
+    )
+    .bind(job)
+    .fetch_one(f.pool())
+    .await
+    .unwrap();
+    assert!(
+        run_at_ms >= released_ms + WORK_IMAGE_CLEANUP_GRACE_SECS * 1_000,
+        "the wait for the item lock must not count toward the grace period"
+    );
+
+    f.finish().await;
+}
+
+#[tokio::test]
 async fn removal_just_before_day_7_supersedes_registration_job() {
     let f = Fixture::new().await;
     let owner = f.add_user("Owner", OrgRole::Owner).await;
