@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { CalendarDays, ChevronDown, CircleDashed, FolderKanban, Kanban, List, Plus, Table2 } from 'lucide-react';
+import { CalendarDays, ChartGantt, ChevronDown, CircleDashed, FolderKanban, Kanban, List, Plus, Table2 } from 'lucide-react';
 import { Button } from '../../../components/ui/button';
 import { ExpandingSearch } from '../../../components/ui/ExpandingSearch';
 import { MenuContent, MenuRadioGroup, MenuRadioItem, MenuRoot, MenuTrigger } from '../../../components/ui/menu';
@@ -13,7 +13,7 @@ export const VIEW_ICON: Record<WorkViewType, React.FC<{ className?: string }>> =
   board: Kanban,
   list: List,
   calendar: CalendarDays,
-  timeline: CalendarDays,
+  timeline: ChartGantt,
 };
 
 const GROUP_TEXT: Record<PhoneTaskGrouping, string> = { due: 'Due date', status: 'Status', project: 'Project' };
@@ -111,7 +111,9 @@ const FilterSentence: React.FC<{ view: WorkView; projects: TaskProject[]; onChan
         </>
       ) : view.type === 'calendar' ? (
         <span>on due date</span>
-      ) : null}
+      ) : (
+        <span>from start to due date</span>
+      )}
     </div>
   );
 };

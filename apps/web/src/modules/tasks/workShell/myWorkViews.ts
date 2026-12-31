@@ -26,6 +26,7 @@ export const DEFAULT_VIEWS: WorkView[] = [
   { id: 'table', name: 'Table', type: 'table', projectId: null, group: 'due' },
   { id: 'board', name: 'Board', type: 'board', projectId: null, group: 'status' },
   { id: 'calendar', name: 'Calendar', type: 'calendar', projectId: null, group: 'due' },
+  { id: 'timeline', name: 'Timeline', type: 'timeline', projectId: null, group: 'project' },
 ];
 
 interface Saved {
