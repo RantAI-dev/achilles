@@ -25,6 +25,7 @@ export const VIEW_TYPE_NAME: Record<WorkViewType, string> = {
 export const DEFAULT_VIEWS: WorkView[] = [
   { id: 'table', name: 'Table', type: 'table', projectId: null, group: 'due' },
   { id: 'board', name: 'Board', type: 'board', projectId: null, group: 'status' },
+  { id: 'calendar', name: 'Calendar', type: 'calendar', projectId: null, group: 'due' },
 ];
 
 interface Saved {

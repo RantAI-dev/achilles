@@ -15,6 +15,7 @@ import type { WorkSurface } from '../workSurface';
 import { groupTasks, PhoneTaskGroupMenu, PhoneTaskList, usePhoneTaskGrouping } from '../PhoneTaskList';
 import { TaskBoard } from '../TaskBoard';
 import { TaskListTable } from '../TaskListTable';
+import { WorkMonthCalendar } from '../WorkMonthCalendar';
 import { useWorkPrefs } from '../registryWork/useWorkPrefs';
 import { MyWorkHeader } from './MyWorkHeader';
 import { useMyWorkViews } from './myWorkViews';
@@ -231,6 +232,8 @@ export const MyWork: React.FC<MyWorkProps> = ({ bucket, isPhone, ...surface }) =
             />
             {quickAdd}
           </>
+        ) : view.type === 'calendar' ? (
+          <WorkMonthCalendar tasks={tasks} selectedId={selectedTaskId} onOpen={openItem} />
         ) : view.type === 'board' ? (
           <div className="pt-4">
             <TaskBoard
