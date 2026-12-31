@@ -13,7 +13,8 @@ import { CreateWorkDialog } from '../registryWork/CreateWorkDialog';
 import { useDemoWorkNotifier } from '../registryWork/demoWorkNotify';
 import { isTaskArchived } from '../registryWork/workRules';
 import type { WorkSurface } from '../workSurface';
-import { groupTasks, PhoneTaskGroupMenu, PhoneTaskList, usePhoneTaskGrouping } from '../PhoneTaskList';
+import { groupTasks, PhoneTaskList } from '../PhoneTaskList';
+import { phoneGrouping, PhoneViewChips, phoneViews } from './PhoneViewChips';
 import { TaskBoard } from '../TaskBoard';
 import { TaskListTable } from '../TaskListTable';
 import { TaskTimeline } from '../TaskTimeline';
@@ -42,8 +43,9 @@ export const MyWork: React.FC<MyWorkProps> = ({ bucket, isPhone, ...surface }) =
   const notifier = useDemoWorkNotifier();
   const [query, setQuery] = useState('');
   const views = useMyWorkViews(currentUser.id);
-  const view = views.current;
-  const [phoneGrouping, setPhoneGrouping] = usePhoneTaskGrouping();
+  const forPhone = phoneViews(views.views);
+  // A phone has no timeline, so a timeline view opens there as the first view a phone can show.
+  const view = isPhone && views.current.type === 'timeline' ? forPhone[0] ?? views.current : views.current;
   const [quickTitle, setQuickTitle] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
   const focus = surface.teams.focus;
@@ -187,13 +189,13 @@ export const MyWork: React.FC<MyWorkProps> = ({ bucket, isPhone, ...surface }) =
     <div className="shrink-0 px-4 pt-4">
       <div className="flex flex-wrap items-center gap-2">
         <h1 className="min-w-0 flex-1 truncate text-lg font-semibold tracking-[-0.02em] text-foreground">{BUCKET_LABEL[bucket]}</h1>
-        <span className="text-xs tabular-nums text-fg-3">{tasks.length}</span>
-        <PhoneTaskGroupMenu value={phoneGrouping} onChange={setPhoneGrouping} />
+        <span className="text-xs tabular-nums text-fg-3">{openCount}</span>
         <Button type="button" size="sm" aria-label="New task" onClick={() => setCreateOpen(true)} className="h-11">
           <Plus className="h-4 w-4" />
           <span className="max-sm:sr-only">New task</span>
         </Button>
       </div>
+      <PhoneViewChips views={forPhone} current={view} onSelect={views.select} />
       <label className="relative mt-3 block max-w-sm">
         <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-fg-3" aria-hidden="true" />
         <input
@@ -253,7 +255,7 @@ export const MyWork: React.FC<MyWorkProps> = ({ bucket, isPhone, ...surface }) =
             <PhoneTaskList
               tasks={tasks}
               projects={surface.projects}
-              grouping={phoneGrouping}
+              grouping={phoneGrouping(view)}
               onOpen={openItem}
               onUpdate={updateAndNotify}
               empty={empty}
