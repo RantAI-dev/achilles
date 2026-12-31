@@ -26,7 +26,8 @@ const NAME_COL = 280;
 // Below this a bar keeps only its colour and the title sits beside it.
 const LABEL_INSIDE_MIN = 120;
 
-const toneOf = (t: TaskItem) =>
+/** The block tone for a work item: epics purple, late work red, the rest in its status tone. */
+export const workTone = (t: TaskItem) =>
   t.issueType === 'epic' ? 'cal-tone-purple' : isTaskOverdue(t.dueDate, t.completed, t.status) ? 'cal-tone-red' : STATUS_TONE_CLASS[t.status];
 
 /** A Notion Calendar block: pastel fill, a thick bar on the left, the title in the deep shade. */
@@ -39,7 +40,7 @@ const Bar: React.FC<{ task: TaskItem; window: TimelineWindow; chartWidth: number
 }) => {
   const m = window.getBarMetrics(task.startDate, task.dueDate);
   if (!m) return null;
-  const tone = toneOf(task);
+  const tone = workTone(task);
   if (m.isMilestone) {
     return (
       <span className={cn(tone, 'absolute inset-y-0 flex -translate-x-1/2 items-center gap-1.5')} style={{ left: `${m.leftPercent}%` }} title={hint}>

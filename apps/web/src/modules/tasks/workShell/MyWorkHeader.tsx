@@ -109,6 +109,8 @@ const FilterSentence: React.FC<{ view: WorkView; projects: TaskProject[]; onChan
             onChange={(v) => onChange({ group: v as PhoneTaskGrouping })}
           />
         </>
+      ) : view.type === 'calendar' ? (
+        <span>on due date</span>
       ) : null}
     </div>
   );
