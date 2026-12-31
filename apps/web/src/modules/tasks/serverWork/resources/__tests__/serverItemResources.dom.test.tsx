@@ -550,6 +550,72 @@ describe('Server Work item resources', () => {
     expect(screen.getByRole('button', { name: 'Download' })).toBeTruthy();
   }, 20000);
 
+  it('keeps the lasting-access notice visible once when checking who can open the work fails', async () => {
+    const user = userEvent.setup();
+    const aliceId = '0193b2c4-1111-7111-8111-111111111111';
+    const fileId = '0193b2c4-2222-7222-8222-222222222222';
+    const item = detailOf(ITEM_ID, 'WRK-11', {
+      title: 'Check fails',
+      assigneeId: aliceId,
+      reporterId: ME.user.id,
+      version: 1,
+    });
+    const shareableAsset = {
+      id: fileId,
+      kind: 'file',
+      title: 'spec.pdf',
+      owner: { id: ME.user.id, displayName: ME.user.displayName },
+      space: null,
+      spaceScope: 'my_drive',
+      isStarred: false,
+      aiExcluded: false,
+      trashedAt: null,
+      updatedAt: T0,
+      createdAt: T0,
+      access: { role: 'owner', canEdit: true, canShare: true, canDelete: true, canTrash: true, canRestore: false },
+      fileSummary: { contentType: 'application/pdf', sizeBytes: 1024, currentVersionId: 'v-1', hasThumbnail: false },
+      currentVersion: { id: 'v-1', filename: 'spec.pdf', contentType: 'application/pdf', sizeBytes: 1024, versionNumber: 1, hasThumbnail: false },
+    };
+    const routes: Record<string, Route> = {
+      [`GET /v1/work-items/${ITEM_ID}/resource-links`]: () => ok({ data: [], nextCursor: null }),
+      [`GET /v1/work-items/${ITEM_ID}/mention-candidates?q=Alice+Chen&limit=100`]: () =>
+        envelope(500, 'internal', { message: 'Temporary failure.' }),
+      'GET /v1/workspace/spaces?limit=100': () => ok({ data: [], nextCursor: null }),
+      'GET /v1/workspace/assets?view=my_drive&limit=10&sort=-updatedAt': () =>
+        ok({ data: [shareableAsset], nextCursor: null }),
+      'GET /v1/workspace/assets?view=shared_with_me&limit=10&sort=-updatedAt': () =>
+        ok({ data: [], nextCursor: null }),
+    };
+
+    mountResources(null, routes, {
+      item,
+      people: [
+        { id: aliceId, name: 'Alice Chen', email: 'alice@example.com', orgRole: 'member', jobTitle: 'Eng', teamIds: [] },
+      ],
+    });
+    expect(await screen.findByText('No linked resources.')).toBeTruthy();
+
+    await user.click(screen.getByRole('button', { name: 'Attach' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Upload' }));
+    expect(await screen.findByText(/Could not check who can open this work\./)).toBeTruthy();
+    expect(
+      screen.getAllByText(
+        /They keep access after they leave the project, until it is removed in Drive\./,
+      ),
+    ).toHaveLength(1);
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+
+    await user.click(screen.getByRole('button', { name: 'Attach' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'From Drive' }));
+    await user.click(await screen.findByRole('radio', { name: /spec\.pdf/ }));
+    expect(await screen.findByText(/Could not check who can open this work\./)).toBeTruthy();
+    expect(
+      screen.getAllByText(
+        /They keep access after they leave the project, until it is removed in Drive\./,
+      ),
+    ).toHaveLength(1);
+  }, 20000);
+
   it('uploads files, retries link without re-uploading when linking fails, and surfaces storage-full errors', async () => {
     const user = userEvent.setup();
     const UPLOADED_ASSET_ID = '0193b2c4-cccc-7ccc-8ccc-ccccccccccc1';
