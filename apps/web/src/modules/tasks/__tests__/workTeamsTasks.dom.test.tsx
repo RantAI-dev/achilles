@@ -63,6 +63,20 @@ async function openTeamsRoster(user: ReturnType<typeof userEvent.setup>) {
 }
 
 describe('WorkTeams tasks integration', () => {
+  it('opens team work in the peek mode picked from the team menu, back to the team', async () => {
+    const user = userEvent.setup();
+    mountTasks();
+    await user.click(await screen.findByRole('button', { name: /^Engineering/ }));
+    expect(await screen.findByRole('tablist', { name: 'Views' })).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Team options' }));
+    await user.click(await screen.findByRole('menuitemradio', { name: 'Full page' }));
+    const table = await screen.findByRole('table', { name: 'Engineering work' });
+    await user.click(within(table).getAllByRole('button')[1]);
+    await user.click(await screen.findByRole('button', { name: 'Engineering' }));
+    expect(screen.getByRole('table', { name: 'Engineering work' })).toBeTruthy();
+    localStorage.removeItem('achilles.work.peek');
+  }, 20000);
+
   it('creates work with project and team defaults, assigns via details, and opens the filtered open work', async () => {
     const user = userEvent.setup();
     mountTasks();

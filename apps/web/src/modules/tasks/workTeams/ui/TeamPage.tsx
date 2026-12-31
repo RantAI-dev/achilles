@@ -7,13 +7,13 @@ import { useAchilles } from '../../../../store/AchillesContext';
 import { canManageTeam } from '../../../../lib/permissions';
 import { useIsPhone } from '../../../../lib/phone';
 import { Button } from '../../../../components/ui/button';
-import { MenuContent, MenuItem, MenuRoot, MenuTrigger } from '../../../../components/ui/menu';
+import { MenuContent, MenuItem, MenuRoot, MenuSeparator, MenuTrigger } from '../../../../components/ui/menu';
 import { Tooltip } from '../../../../components/ui/tooltip';
 import { ManageTeamDialog } from '../../../../components/overlays/ManageTeamDialog';
 import { teamMemberIds } from '../../../contacts/teamMembers';
 import { ExpandingSearch } from '../../../../components/ui/ExpandingSearch';
 import { PhoneTaskGroupMenu, type PhoneTaskGrouping } from '../../PhoneTaskList';
-import { ViewRow } from '../../workShell/MyWorkHeader';
+import { PeekModeGroup, ViewRow } from '../../workShell/MyWorkHeader';
 import { PhoneViewChips, phoneViews } from '../../workShell/PhoneViewChips';
 import { useTeamWorkViews } from '../../workShell/myWorkViews';
 import type { ContextKey, WorkTeams } from '../contract';
@@ -294,8 +294,10 @@ const TeamMoreMenu: React.FC<{
   onDetails: () => void;
   onPin: () => void;
   onPeople: () => void;
-}> = ({ pinned, detailsOpen, onDetails, onPin, onPeople }) => (
-  <MenuRoot>
+}> = ({ pinned, detailsOpen, onDetails, onPin, onPeople }) => {
+  const [open, setOpen] = useState(false);
+  return (
+  <MenuRoot open={open} onOpenChange={setOpen}>
     <Tooltip content="Team options" side="bottom">
       <MenuTrigger
         aria-label="Team options"
@@ -317,6 +319,9 @@ const TeamMoreMenu: React.FC<{
         <UsersRound className="h-4 w-4 text-fg-2" />
         Open in People
       </MenuItem>
+      <MenuSeparator />
+      <PeekModeGroup onPicked={() => setOpen(false)} />
     </MenuContent>
   </MenuRoot>
-);
+  );
+};
