@@ -437,6 +437,7 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
         Arc::new(achilles_workspace::PgTeamSpaceProvisioner::new()),
     )?;
     let job_registry = achilles_workspace::assets::register_job_handlers(job_registry)?;
+    let job_registry = achilles_tasks::items::image_cleanup::register_job_handlers(job_registry)?;
     // Without object storage there are no blobs to reclaim, so the job is not registered.
     let job_registry = match blob_store.clone() {
         Some(store) => achilles_blobs::register_job_handlers_with_quota_guard(

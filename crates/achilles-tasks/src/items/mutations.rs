@@ -7,6 +7,7 @@ use crate::{
     Caller, Result, access, begin, conflict, db, denied, invalid,
     items::{
         assignee_checked, events, feature_checked,
+        image_cleanup::schedule_removed_image_cleanups,
         images::{ImageSize, register_images_in_create},
         item_depth, next_key, product_checked, project_key_checked, query, recompute_epic_category,
         record_history, team_exists,
@@ -577,6 +578,17 @@ async fn apply_validated_changes(
     .map_err(db)?;
     if updated.rows_affected() != 1 {
         return Err(conflict());
+    }
+    if next_desc != item.description || next_acc != item.acceptance {
+        schedule_removed_image_cleanups(
+            conn,
+            caller.org_id,
+            item.id,
+            &[item.description.as_str(), item.acceptance.as_str()],
+            &[next_desc, next_acc],
+        )
+        .await
+        .map_err(db)?;
     }
     let new_version = expected_version + 1;
 
