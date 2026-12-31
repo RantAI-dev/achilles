@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ArrowDown, ArrowUp, ArrowUpDown } from 'lucide-react';
+import { ArrowDown, ArrowUp, ArrowUpDown, ChevronDown } from 'lucide-react';
 import { cn } from '../../lib/cn';
 import { Tooltip } from './tooltip';
 
@@ -41,6 +41,17 @@ export interface DataTableProps<T> {
   /** Called when column sorting turns on or off. */
   onSortChange?: (active: boolean) => void;
   className?: string;
+  /** Rows in labelled sections under the one header. Each section folds from its own header row,
+   * and sorting a column sorts inside each section. `rows` is then ignored. */
+  groups?: DataGroup<T>[];
+}
+
+export interface DataGroup<T> {
+  key: string;
+  label: string;
+  rows: T[];
+  /** Starts folded, such as work already done. */
+  folded?: boolean;
 }
 
 type Sort = { id: string; dir: 1 | -1 } | null;
@@ -53,30 +64,44 @@ const compareValues = (a: string | number, b: string | number) =>
  * sort on click (ascending, descending, off). Rows keep the order they were given until a column
  * is sorted, so a page's own ordering stays the default.
  */
-export function DataTable<T>({ rows, columns, rowKey, ariaLabel, onRowClick, selectedKey, rowClassName, rowProps, empty, headerless, onSortChange, className }: DataTableProps<T>) {
+export function DataTable<T>({ rows, columns, rowKey, ariaLabel, onRowClick, selectedKey, rowClassName, rowProps, empty, headerless, onSortChange, className, groups }: DataTableProps<T>) {
   const [sort, setSort] = useState<Sort>(null);
+  // Sections the user folded or unfolded, against each section's own starting state.
+  const [flipped, setFlipped] = useState<Set<string>>(() => new Set());
 
   useEffect(() => {
     onSortChange?.(sort !== null);
   }, [sort, onSortChange]);
 
-  const sorted = useMemo(() => {
+  const sections = useMemo(() => {
     const col = sort && columns.find((c) => c.id === sort.id);
-    if (!col?.sortValue || !sort) return rows;
-    const { sortValue, sortLast, sortThen } = col;
-    return [...rows].sort((a, b) => {
-      const lastA = sortLast?.(a) ?? false;
-      const lastB = sortLast?.(b) ?? false;
-      if (lastA !== lastB) return lastA ? 1 : -1;
-      const cmp = compareValues(sortValue(a), sortValue(b)) * sort.dir;
-      return cmp !== 0 || !sortThen ? cmp : compareValues(sortThen(a), sortThen(b));
+    const order = (list: T[]) => {
+      if (!col?.sortValue || !sort) return list;
+      const { sortValue, sortLast, sortThen } = col;
+      return [...list].sort((a, b) => {
+        const lastA = sortLast?.(a) ?? false;
+        const lastB = sortLast?.(b) ?? false;
+        if (lastA !== lastB) return lastA ? 1 : -1;
+        const cmp = compareValues(sortValue(a), sortValue(b)) * sort.dir;
+        return cmp !== 0 || !sortThen ? cmp : compareValues(sortThen(a), sortThen(b));
+      });
+    };
+    if (!groups) return [{ key: '', label: '', rows: order(rows), folded: false }];
+    return groups.filter((g) => g.rows.length > 0).map((g) => ({ ...g, rows: order(g.rows) }));
+  }, [rows, groups, columns, sort]);
+  const total = groups ? sections.reduce((n, g) => n + g.rows.length, 0) : rows.length;
+
+  const fold = (key: string) =>
+    setFlipped((prev) => {
+      const next = new Set(prev);
+      if (!next.delete(key)) next.add(key);
+      return next;
     });
-  }, [rows, columns, sort]);
 
   const cycle = (id: string) =>
     setSort((s) => (s?.id !== id ? { id, dir: 1 } : s.dir === 1 ? { id, dir: -1 } : null));
 
-  if (rows.length === 0 && empty) return <div className="py-12 text-center text-[13px] text-muted-foreground">{empty}</div>;
+  if (total === 0 && empty) return <div className="py-12 text-center text-[13px] text-muted-foreground">{empty}</div>;
 
   return (
     <table aria-label={ariaLabel} className={cn('w-full table-fixed border-separate border-spacing-0 text-left', className)}>
@@ -137,8 +162,30 @@ export function DataTable<T>({ rows, columns, rowKey, ariaLabel, onRowClick, sel
           })}
         </tr>
       </thead>
-      <tbody>
-        {sorted.map((row) => {
+      {sections.map((section) => {
+        const folded = !!section.folded !== flipped.has(section.key);
+        return (
+      <tbody key={section.key}>
+        {groups && (
+          <tr>
+            <th scope="rowgroup" colSpan={columns.length} className="h-10 px-1 pt-2 text-left font-normal">
+              <button
+                type="button"
+                aria-expanded={!folded}
+                onClick={() => fold(section.key)}
+                className="inline-flex h-7 items-center gap-1.5 rounded-md px-1 text-[13px] font-semibold text-foreground transition-colors duration-150 hover:bg-hover cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+              >
+                <ChevronDown
+                  className={cn('h-3.5 w-3.5 text-fg-3 transition-transform duration-200 motion-reduce:transition-none', folded && '-rotate-90')}
+                  aria-hidden="true"
+                />
+                {section.label}
+                <span className="text-xs font-normal tabular-nums text-fg-3">{section.rows.length}</span>
+              </button>
+            </th>
+          </tr>
+        )}
+        {!folded && section.rows.map((row) => {
           const key = rowKey(row);
           const selected = selectedKey === key;
           const extraRow = rowProps?.(row);
@@ -167,6 +214,8 @@ export function DataTable<T>({ rows, columns, rowKey, ariaLabel, onRowClick, sel
           );
         })}
       </tbody>
+        );
+      })}
     </table>
   );
 }
