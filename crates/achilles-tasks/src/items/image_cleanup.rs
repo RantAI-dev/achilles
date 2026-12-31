@@ -30,7 +30,7 @@ use std::time::Duration;
 use achilles_audit::{Actor, AuditError, AuditEvent, Outcome};
 use achilles_db::BoxFuture;
 use achilles_db::jobs::{
-    DueJob, JobContext, JobError, JobRegistry, JobRegistryError, NewScheduledJob,
+    DueJob, JobContext, JobError, JobRegistry, JobRegistryError, NewScheduledJob, RecoveryPolicy,
     ScheduledJobHandler, schedule_job, schedule_jobs,
 };
 use serde_json::{Value, json};
@@ -45,6 +45,10 @@ pub const WORK_IMAGE_CLEANUP_JOB: &str = "work.image_cleanup";
 pub const WORK_IMAGE_CLEANUP_GRACE_SECS: i64 = 7 * 86_400;
 
 const HANDLER_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How long a failed cleanup is run again. The age counts from the row's `created_at`, a whole
+/// grace period before the job is due, so this must stay well above that period.
+const RECOVERY_MAX_AGE: Duration = Duration::from_secs(30 * 86_400);
 
 /// Registers [`WorkImageCleanupHandler`] on `registry`.
 pub fn register_job_handlers(registry: JobRegistry) -> Result<JobRegistry, JobRegistryError> {
@@ -211,6 +215,14 @@ impl ScheduledJobHandler for WorkImageCleanupHandler {
 
     fn timeout(&self) -> Duration {
         HANDLER_TIMEOUT
+    }
+
+    /// An older server marks this kind `failed` as unknown while it runs after a rollback. Without
+    /// recovery the image would stay for good.
+    fn recovery(&self) -> Option<RecoveryPolicy> {
+        Some(RecoveryPolicy {
+            max_age: RECOVERY_MAX_AGE,
+        })
     }
 
     fn run<'a>(
