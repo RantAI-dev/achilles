@@ -92,7 +92,7 @@ export function describeShareRecipients(recipients: readonly WorkPerson[]): stri
   if (recipients.length === 0) {
     return 'No other people are assigned, reporting, or watching this work yet.';
   }
-  return `Viewer access for ${formatNameList(recipients.map((person) => person.name))}. People who already have access keep what they have. ${KEEP_DRIVE_ACCESS_NOTICE}`;
+  return `Viewer access for ${formatNameList(recipients.map((person) => person.name))}. ${KEEP_DRIVE_ACCESS_NOTICE} People who already have access keep what they have.`;
 }
 
 async function listAllGrantSubjects(
