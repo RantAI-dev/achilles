@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { AppWindow, CalendarDays, ChevronDown, CircleDashed, FolderKanban, Maximize, MoreHorizontal, PanelRight, Plus } from 'lucide-react';
+import { AppWindow, CalendarDays, ChevronDown, CircleDashed, FolderKanban, Maximize, Megaphone, MoreHorizontal, PanelRight, Plus, UserRound } from 'lucide-react';
 import { Button } from '../../../components/ui/button';
 import { ExpandingSearch } from '../../../components/ui/ExpandingSearch';
 import { MenuContent, MenuGroup, MenuLabel, MenuRadioGroup, MenuRadioItem, MenuRoot, MenuTrigger } from '../../../components/ui/menu';
@@ -11,12 +11,14 @@ import type { PhoneTaskGrouping } from '../PhoneTaskList';
 import type { WorkView } from './myWorkViews';
 import { ViewTabs, type ViewTabsProps } from './ViewTabs';
 
-const GROUP_TEXT: Record<PhoneTaskGrouping, string> = { due: 'Due date', status: 'Status', project: 'Project' };
+const GROUP_TEXT: Record<PhoneTaskGrouping, string> = { due: 'Due date', status: 'Status', project: 'Project', assignee: 'Assignee' };
 const GROUP_ICON: Record<PhoneTaskGrouping, React.FC<{ className?: string }>> = {
   due: CalendarDays,
   status: CircleDashed,
   project: FolderKanban,
+  assignee: UserRound,
 };
+const MY_GROUPS: PhoneTaskGrouping[] = ['due', 'status', 'project'];
 
 const pickClass =
   'inline-flex h-7 max-w-48 items-center gap-1.5 rounded-md px-2 text-[13px] font-medium text-foreground transition-colors duration-150 cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring/40';
@@ -64,11 +66,12 @@ const ProjectDot: React.FC<{ color: string }> = ({ color }) => (
 );
 
 /** "Work in [project] by [grouping]": the current view's filters, written as a sentence. */
-const FilterSentence: React.FC<{ view: WorkView; projects: TaskProject[]; onChange: (patch: Partial<WorkView>) => void }> = ({
-  view,
-  projects,
-  onChange,
-}) => {
+const FilterSentence: React.FC<{
+  view: WorkView;
+  projects: TaskProject[];
+  groupings: PhoneTaskGrouping[];
+  onChange: (patch: Partial<WorkView>) => void;
+}> = ({ view, projects, groupings, onChange }) => {
   const project = projects.find((p) => p.id === view.projectId);
   const folder = <FolderKanban className="h-3.5 w-3.5" />;
   const GroupIcon = GROUP_ICON[view.group];
@@ -97,11 +100,26 @@ const FilterSentence: React.FC<{ view: WorkView; projects: TaskProject[]; onChan
             label={GROUP_TEXT[view.group]}
             icon={<GroupIcon className="h-3.5 w-3.5" />}
             value={view.group}
-            options={(Object.keys(GROUP_TEXT) as PhoneTaskGrouping[]).map((g) => {
+            options={groupings.map((g) => {
               const Icon = GROUP_ICON[g];
               return { value: g, label: GROUP_TEXT[g], icon: <Icon className="h-3.5 w-3.5" /> };
             })}
             onChange={(v) => onChange({ group: v as PhoneTaskGrouping })}
+          />
+        </>
+      ) : view.type === 'calendar' && view.dateField ? (
+        <>
+          <span>on</span>
+          <SentencePick
+            ariaLabel="Calendar date"
+            label={view.dateField === 'publish' ? 'Publish date' : 'Due date'}
+            icon={view.dateField === 'publish' ? <Megaphone className="h-3.5 w-3.5" /> : <CalendarDays className="h-3.5 w-3.5" />}
+            value={view.dateField}
+            options={[
+              { value: 'publish', label: 'Publish date', icon: <Megaphone className="h-3.5 w-3.5" /> },
+              { value: 'due', label: 'Due date', icon: <CalendarDays className="h-3.5 w-3.5" /> },
+            ]}
+            onChange={(v) => onChange({ dateField: v as 'due' | 'publish' })}
           />
         </>
       ) : view.type === 'calendar' ? (
@@ -184,11 +202,23 @@ export const MyWorkHeader: React.FC<MyWorkHeaderProps> = ({ title, count, query,
         New work
       </Button>
     </div>
-    <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2 shadow-[inset_0_-1px_0_var(--border)]">
-      <ViewTabs {...tabs} />
-      <div className="ml-auto flex h-10 items-center">
-        <FilterSentence view={tabs.current} projects={projects} onChange={onChangeView} />
-      </div>
+    <ViewRow {...tabs} projects={projects} onChangeView={onChangeView} groupings={MY_GROUPS} />
+  </div>
+);
+
+export interface ViewRowProps extends ViewTabsProps {
+  projects: TaskProject[];
+  onChangeView: (patch: Partial<WorkView>) => void;
+  /** The groupings a table or list may offer here. */
+  groupings: PhoneTaskGrouping[];
+}
+
+/** The view tabs, with the open view's filter sentence on the right; shared by My work and team pages. */
+export const ViewRow: React.FC<ViewRowProps> = ({ projects, onChangeView, groupings, ...tabs }) => (
+  <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2 shadow-[inset_0_-1px_0_var(--border)]">
+    <ViewTabs {...tabs} />
+    <div className="ml-auto flex h-10 items-center">
+      <FilterSentence view={tabs.current} projects={projects} groupings={groupings} onChange={onChangeView} />
     </div>
   </div>
 );
