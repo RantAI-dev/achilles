@@ -8,7 +8,8 @@ use std::time::Duration;
 use achilles_auth::OrgRole;
 use achilles_blobs::{BLOB_RECLAIM_GRACE_SECS, BLOB_RECLAIM_JOB, BlobReclaimHandler};
 use achilles_db::jobs::{
-    JobOutcome, JobRegistry, NewScheduledJob, run_due_job, run_due_jobs_for_org, schedule_job,
+    JobOutcome, JobRegistry, NewScheduledJob, recover_failed_jobs, run_due_job,
+    run_due_jobs_for_org, schedule_job,
 };
 use achilles_perm::{PermissionService, PgPermissionService};
 use achilles_server::storage_boot::{quota_contributors, workspace_hooks};
@@ -25,6 +26,7 @@ use achilles_workspace::storage::PgBlobQuotaGuard;
 use achilles_workspace::{WorkspaceCaller, WorkspaceService};
 use serde_json::{Map, json};
 use sqlx::PgPool;
+use tokio::sync::watch;
 use uuid::Uuid;
 
 use crate::support::Fixture;
@@ -222,6 +224,67 @@ async fn registered_but_never_saved_is_removed_and_quota_falls_after_reclaim() {
     assert_eq!(reclaim.succeeded, 1);
     assert!(!has_blob_row(f.pool(), f.org_id, blob).await);
     assert_eq!(ws.get_storage(&ws_caller).await.unwrap().used_bytes, 0);
+
+    f.finish().await;
+}
+
+#[tokio::test]
+async fn cleanup_failed_as_unknown_kind_runs_again_after_the_grace_period() {
+    let f = Fixture::new().await;
+    let owner = f.add_user("Owner", OrgRole::Owner).await;
+    let proj = f.create_project(&owner, "RCV", "company").await;
+    let item = f.new_item(&owner, "Draft", Some(proj), None).await;
+    let item_id = Uuid::parse_str(&item.id).unwrap();
+    let blob = f.seed_ready_png(owner.user_id, 1_000).await;
+    register_image(
+        f.pool(),
+        &owner,
+        item_id,
+        blob,
+        ImageSize {
+            width: 32,
+            height: 24,
+        },
+        10_000_000,
+        100_000,
+        &quota_contributors(),
+    )
+    .await
+    .unwrap();
+
+    // A server that does not know the kind runs the due job.
+    move_jobs_due_now(f.pool(), f.org_id, WORK_IMAGE_CLEANUP_JOB).await;
+    let unknown = run_due_jobs_for_org(
+        f.pool(),
+        &JobRegistry::new(),
+        f.org_id,
+        Some(WORK_IMAGE_CLEANUP_JOB),
+        0,
+        10,
+    )
+    .await
+    .unwrap();
+    assert_eq!(unknown.processed, 1);
+    let aged = sqlx::query(
+        "UPDATE scheduled_jobs
+         SET created_at = now() - interval '8 days', updated_at = now() - interval '1 day'
+         WHERE org_id = $1 AND kind = $2 AND status = 'failed'
+           AND last_error LIKE 'unknown job kind: %'",
+    )
+    .bind(f.org_id)
+    .bind(WORK_IMAGE_CLEANUP_JOB)
+    .execute(f.pool())
+    .await
+    .unwrap();
+    assert_eq!(aged.rows_affected(), 1);
+    assert!(has_image_row(f.pool(), f.org_id, item_id, blob).await);
+
+    let (_shutdown, rx) = watch::channel(false);
+    let recovered = recover_failed_jobs(f.pool(), &cleanup_and_reclaim_registry(100_000), &rx)
+        .await
+        .unwrap();
+    assert_eq!(recovered.succeeded, 1);
+    assert!(!has_image_row(f.pool(), f.org_id, item_id, blob).await);
 
     f.finish().await;
 }
