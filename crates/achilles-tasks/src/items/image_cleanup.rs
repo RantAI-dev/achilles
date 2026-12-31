@@ -8,9 +8,12 @@
 //!
 //! It never takes the Work org advisory lock (`hashtextextended(org_id, 7)`), `teams`,
 //! `organizations` (`FOR UPDATE`), `workspace_org_storage`, or `blobs` (deleting a child row in
-//! `work_item_images` does not lock the referenced `blobs` row). Every scheduler (`register_image`,
-//! `register_images_in_create`, `patch_item`, `bulk_edit_items`) inserts `work.image_cleanup` with
-//! `dedupe_key: None`, so none of them waits on a runner-held job row:
+//! `work_item_images` does not lock the referenced `blobs` row). Inserting `blob.reclaim` into
+//! `scheduled_jobs` takes `FOR KEY SHARE` on `organizations` through its `org_id` foreign key;
+//! deleting an organization may therefore wait or deadlock with this handler, and the job retry
+//! handles that. Every scheduler (`register_image`, `register_images_in_create`, `patch_item`,
+//! `bulk_edit_items`) inserts `work.image_cleanup` with `dedupe_key: None`, so none of them waits
+//! on a runner-held job row:
 //! - `patch_item` / `bulk_edit_items`: `advisory(7)` -> `tasks FOR UPDATE` -> `INSERT scheduled_jobs`
 //! - `register_image`: `advisory(7)` -> `tasks FOR SHARE` -> `organizations FOR KEY SHARE` ->
 //!   `workspace_org_storage FOR UPDATE` -> `blobs FOR SHARE` -> `INSERT scheduled_jobs`
@@ -20,7 +23,7 @@
 //!
 //! Because `FOR UPDATE` on `tasks` conflicts with `FOR UPDATE`, `FOR SHARE`, and `FOR KEY SHARE`,
 //! no concurrent patch, registration, or comment insert can add an image address unseen while
-//! this handler checks and deletes, and no lock cycle can form.
+//! this handler checks and deletes.
 //! Audit events are written to `audit_logs`, which has no foreign key to `organizations` or `tasks`.
 
 use std::collections::BTreeSet;
@@ -49,6 +52,8 @@ const HANDLER_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long a failed cleanup is run again. The age counts from the row's `created_at`, a whole
 /// grace period before the job is due, so this must stay well above that period.
 const RECOVERY_MAX_AGE: Duration = Duration::from_secs(30 * 86_400);
+
+const COMMENT_PAGE_SIZE: i64 = 100;
 
 /// Registers [`WorkImageCleanupHandler`] on `registry`.
 pub fn register_job_handlers(registry: JobRegistry) -> Result<JobRegistry, JobRegistryError> {
@@ -82,14 +87,14 @@ pub(crate) async fn schedule_removed_image_cleanups(
 ) -> Result<(), sqlx::Error> {
     let mut old_ids = BTreeSet::new();
     for text in old_texts {
-        collect_uuids(text, &mut old_ids);
+        collect_uuids_normalized(text, &mut old_ids);
     }
     if old_ids.is_empty() {
         return Ok(());
     }
     let mut new_ids = BTreeSet::new();
     for text in new_texts {
-        collect_uuids(text, &mut new_ids);
+        collect_uuids_normalized(text, &mut new_ids);
     }
     let removed: Vec<Uuid> = old_ids.difference(&new_ids).copied().collect();
     if removed.is_empty() {
@@ -158,6 +163,81 @@ fn collect_uuids(text: &str, out: &mut BTreeSet<Uuid>) {
     }
 }
 
+fn collect_uuids_normalized(text: &str, out: &mut BTreeSet<Uuid>) {
+    if text.as_bytes().contains(&b'\\') || text.as_bytes().contains(&b'&') {
+        let normalized = normalize_for_blob_match(text);
+        collect_uuids(&normalized, out);
+    } else {
+        collect_uuids(text, out);
+    }
+}
+
+/// Decodes a numeric (`&#45;`, `&#x2d;`, `&#X2D;`) or hyphen/slash named character reference
+/// starting at `rest` (the bytes immediately after `&`). Returns the decoded char and the
+/// number of bytes consumed including the trailing `;`.
+fn decode_char_ref(rest: &[u8]) -> Option<(char, usize)> {
+    const MAX_REF_BYTES: usize = 16;
+    let limit = rest.len().min(MAX_REF_BYTES);
+    let semi = rest.get(..limit)?.iter().position(|&b| b == b';')?;
+    let entity = std::str::from_utf8(rest.get(..semi)?).ok()?;
+    let ch = if let Some(num) = entity.strip_prefix('#') {
+        let code = if let Some(hex) = num.strip_prefix(['x', 'X']) {
+            if hex.is_empty() || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return None;
+            }
+            u32::from_str_radix(hex, 16).ok()?
+        } else {
+            if num.is_empty() || !num.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            num.parse::<u32>().ok()?
+        };
+        char::from_u32(code)?
+    } else {
+        match entity {
+            "hyphen" | "dash" => '-',
+            "sol" => '/',
+            _ => return None,
+        }
+    };
+    Some((ch, semi + 1))
+}
+
+/// Removes Markdown backslash escapes and decodes numeric / hyphen / slash character references
+/// in a single O(n) pass. Other named references such as `&nbsp;` or `&amp;` are kept literal
+/// so unrelated text never keeps an unused image alive.
+fn normalize_for_blob_match(text: &str) -> String {
+    // Strip backslashes first so `\&#45;` becomes `&#45;` before entity decoding.
+    let stripped = if text.as_bytes().contains(&b'\\') {
+        std::borrow::Cow::Owned(text.replace('\\', ""))
+    } else {
+        std::borrow::Cow::Borrowed(text)
+    };
+    if !stripped.as_bytes().contains(&b'&') {
+        return stripped.into_owned();
+    }
+    let bytes = stripped.as_bytes();
+    let mut out = String::with_capacity(bytes.len());
+    let mut i = 0;
+    while let Some(&b) = bytes.get(i) {
+        if b == b'&'
+            && let Some(rest) = bytes.get(i + 1..)
+            && let Some((ch, consumed)) = decode_char_ref(rest)
+        {
+            out.push(ch);
+            i += 1 + consumed;
+            continue;
+        }
+        let ch = stripped
+            .get(i..)
+            .and_then(|s| s.chars().next())
+            .unwrap_or('\u{FFFD}');
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
 fn contains_uuid_ci(text: &str, needle_lower: &str) -> bool {
     let haystack = text.as_bytes();
     let needle = needle_lower.as_bytes();
@@ -167,6 +247,88 @@ fn contains_uuid_ci(text: &str, needle_lower: &str) -> bool {
     haystack
         .windows(needle.len())
         .any(|window| window.eq_ignore_ascii_case(needle))
+}
+
+/// Single matcher used for item texts and comment bodies.
+fn text_names_blob(text: &str, needle_lower: &str) -> bool {
+    if contains_uuid_ci(text, needle_lower) {
+        return true;
+    }
+    if !text.as_bytes().contains(&b'\\') && !text.as_bytes().contains(&b'&') {
+        return false;
+    }
+    let normalized = normalize_for_blob_match(text);
+    contains_uuid_ci(&normalized, needle_lower)
+}
+
+/// Whether another pending `work.image_cleanup` for the same org, item, and blob is due later
+/// than `now_ms`. Compares against `now_ms` (not this job's `run_at`) so a recovered job defers
+/// to a newer pending one and two already-due jobs never skip each other for good. Takes no row
+/// locks, so it never waits on another runner-held job row.
+async fn superseded_by_later_job(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    job_id: Uuid,
+    item_id: Uuid,
+    blob_id: Uuid,
+    now_ms: i64,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (
+             SELECT 1 FROM scheduled_jobs
+             WHERE org_id = $1
+               AND kind = $2
+               AND status = 'pending'
+               AND id <> $3
+               AND lower(payload->>'itemId') = $4
+               AND lower(payload->>'blobId') = $5
+               AND trunc(extract(epoch FROM run_at) * 1000)::bigint > $6
+         )",
+    )
+    .bind(org_id)
+    .bind(WORK_IMAGE_CLEANUP_JOB)
+    .bind(job_id)
+    .bind(item_id.to_string())
+    .bind(blob_id.to_string())
+    .bind(now_ms)
+    .fetch_one(&mut *conn)
+    .await
+}
+
+/// Scans comment bodies containing `\` or `&` on `item_id` in bounded pages after the fast SQL
+/// check has ruled out plain matches.
+async fn comments_name_blob_escaped(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    item_id: Uuid,
+    needle_lower: &str,
+) -> Result<bool, sqlx::Error> {
+    let mut cursor = Uuid::nil();
+    loop {
+        let rows: Vec<(Uuid, String)> = sqlx::query_as(
+            "SELECT id, body FROM work_comments
+             WHERE org_id = $1 AND item_id = $2 AND id > $3
+               AND (strpos(body, '\\') > 0 OR strpos(body, '&') > 0)
+             ORDER BY id
+             LIMIT $4",
+        )
+        .bind(org_id)
+        .bind(item_id)
+        .bind(cursor)
+        .bind(COMMENT_PAGE_SIZE)
+        .fetch_all(&mut *conn)
+        .await?;
+        let fetched = rows.len();
+        for (id, body) in rows {
+            if text_names_blob(&body, needle_lower) {
+                return Ok(true);
+            }
+            cursor = id;
+        }
+        if i64::try_from(fetched).unwrap_or(0) < COMMENT_PAGE_SIZE {
+            return Ok(false);
+        }
+    }
 }
 
 fn parse_payload(payload: &Value) -> Result<(Uuid, Uuid), JobError> {
@@ -229,7 +391,7 @@ impl ScheduledJobHandler for WorkImageCleanupHandler {
         &'a self,
         conn: &'a mut PgConnection,
         job: &'a DueJob,
-        _ctx: &'a JobContext,
+        ctx: &'a JobContext,
     ) -> BoxFuture<'a, Result<(), JobError>> {
         Box::pin(async move {
             let (item_id, blob_id) = parse_payload(&job.payload)?;
@@ -259,8 +421,8 @@ impl ScheduledJobHandler for WorkImageCleanupHandler {
                 ));
             }
 
-            let row: Option<(bool, String, String)> = sqlx::query_as(
-                "SELECT is_archived, description, acceptance
+            let row: Option<(String, String)> = sqlx::query_as(
+                "SELECT description, acceptance
                  FROM tasks
                  WHERE org_id = $1 AND id = $2
                  FOR UPDATE",
@@ -270,29 +432,39 @@ impl ScheduledJobHandler for WorkImageCleanupHandler {
             .fetch_optional(&mut *conn)
             .await
             .map_err(retry)?;
-            let Some((is_archived, description, acceptance)) = row else {
+            let Some((description, acceptance)) = row else {
                 restore_work_org(conn, previous.as_deref()).await?;
                 return Ok(());
             };
-            if is_archived {
+
+            let superseded =
+                superseded_by_later_job(&mut *conn, org_id, job.id, item_id, blob_id, ctx.now_ms)
+                    .await
+                    .map_err(retry)?;
+            if superseded {
                 restore_work_org(conn, previous.as_deref()).await?;
                 return Ok(());
             }
 
             let needle = blob_id.to_string();
             let in_item_text =
-                contains_uuid_ci(&description, &needle) || contains_uuid_ci(&acceptance, &needle);
+                text_names_blob(&description, &needle) || text_names_blob(&acceptance, &needle);
             if in_item_text {
                 restore_work_org(conn, previous.as_deref()).await?;
                 return Ok(());
             }
 
             // `work_comments` has no soft-delete column, so every row is a live comment.
-            let in_comments: bool = sqlx::query_scalar(
+            // `attachment_ids` has no foreign key and can reference a blob from any item in the org;
+            // comment bodies are checked only for this item.
+            let in_comments_sql: bool = sqlx::query_scalar(
                 "SELECT EXISTS (
                      SELECT 1 FROM work_comments
-                     WHERE org_id = $1 AND item_id = $2
-                       AND (strpos(lower(body), $3) > 0 OR $4 = ANY(attachment_ids))
+                     WHERE org_id = $1
+                       AND (
+                           $4 = ANY(attachment_ids)
+                           OR (item_id = $2 AND strpos(lower(body), $3) > 0)
+                       )
                  )",
             )
             .bind(org_id)
@@ -302,7 +474,11 @@ impl ScheduledJobHandler for WorkImageCleanupHandler {
             .fetch_one(&mut *conn)
             .await
             .map_err(retry)?;
-            if in_comments {
+            if in_comments_sql
+                || comments_name_blob_escaped(&mut *conn, org_id, item_id, &needle)
+                    .await
+                    .map_err(retry)?
+            {
                 restore_work_org(conn, previous.as_deref()).await?;
                 return Ok(());
             }

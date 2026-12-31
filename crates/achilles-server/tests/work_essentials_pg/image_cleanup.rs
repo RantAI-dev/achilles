@@ -748,14 +748,15 @@ async fn shared_blob_other_org_archived_missing_and_repeated_jobs_are_safe() {
     .unwrap();
     assert_eq!(report.failed, 0);
 
-    // Only item2's row goes; item1 keeps shared_blob, blobs row survives reclaim, archived and other org stay.
+    // Only item2's row and the archived item's unused row go; item1 keeps shared_blob,
+    // blobs row survives reclaim, and other org stays.
     assert!(has_image_row(f.pool(), f.org_id, item1_id, shared_blob).await);
     assert!(!has_image_row(f.pool(), f.org_id, item2_id, shared_blob).await);
     assert_eq!(
         count_removed_audits(f.pool(), f.org_id, item2_id, shared_blob).await,
         1
     );
-    assert!(has_image_row(f.pool(), f.org_id, archived_id, archived_blob).await);
+    assert!(!has_image_row(f.pool(), f.org_id, archived_id, archived_blob).await);
     assert!(has_image_row(f.pool(), other_org, other_item_id, other_blob).await);
 
     run_due_jobs_for_org(
