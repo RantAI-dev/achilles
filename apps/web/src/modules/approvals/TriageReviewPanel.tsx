@@ -1,8 +1,12 @@
 import React, { useState } from 'react';
-import { CircleAlert, Lock } from 'lucide-react';
+import { Check, CircleAlert, CopyCheck, Lock, MessageSquareText, MoreHorizontal, Send } from 'lucide-react';
 import { canViewProject } from '../../lib/permissions';
 import { useAchilles } from '../../store/AchillesContext';
 import { Button } from '../../components/ui/button';
+import { MenuContent, MenuItem, MenuRoot, MenuTrigger } from '../../components/ui/menu';
+import { Tooltip } from '../../components/ui/tooltip';
+import { UserAvatar } from '../../components/ui/UserAvatar';
+import { PriorityIcon } from '../tasks/taskVisuals';
 import { Select, type SelectOption } from '../../components/ui/select';
 import type { TaskPriority } from '../../types/achilles';
 import { accessibleTasksForAssignment } from './requestsModel';
@@ -12,13 +16,33 @@ import { RequestOutcome } from './RequestOutcome';
 
 type TriageAction = 'accept' | 'decline' | 'duplicate' | 'reassign' | 'request_info';
 
-const ACTIONS: Array<{ id: TriageAction; label: string }> = [
-  { id: 'accept', label: 'Accept' },
-  { id: 'decline', label: 'Decline' },
-  { id: 'duplicate', label: 'Duplicate' },
-  { id: 'reassign', label: 'Move queue' },
-  { id: 'request_info', label: 'Request revision' },
+// Accept and Decline sit on the box; the rarer decisions wait behind ⋯.
+const MORE: Array<{ id: TriageAction; label: string; icon: React.FC<{ className?: string }> }> = [
+  { id: 'duplicate', label: 'Mark as duplicate', icon: CopyCheck },
+  { id: 'reassign', label: 'Move to another team', icon: Send },
+  { id: 'request_info', label: 'Request revision', icon: MessageSquareText },
 ];
+
+const TITLE: Record<TriageAction, string> = {
+  accept: 'Accept as work',
+  decline: 'Decline request',
+  duplicate: 'Mark as duplicate',
+  reassign: 'Move to another team',
+  request_info: 'Request revision',
+};
+
+const fieldClass =
+  'w-full rounded-md border border-input bg-background px-3 text-sm text-foreground placeholder:text-fg-3 focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/10';
+
+/** One labelled row of the decision box: the label on the left, its value as a borderless pick. */
+const Row: React.FC<{ label: string; htmlFor: string; children: React.ReactNode }> = ({ label, htmlFor, children }) => (
+  <div className="flex min-h-9 items-center gap-3">
+    <label htmlFor={htmlFor} className="w-24 shrink-0 text-[13px] text-fg-3">
+      {label}
+    </label>
+    <div className="min-w-0 flex-1">{children}</div>
+  </div>
+);
 
 const PRIORITY_OPTIONS: SelectOption<TaskPriority>[] = [
   { value: 'urgent', label: 'Urgent' },
@@ -205,7 +229,7 @@ export const TriageReviewPanel: React.FC<{ request: RequestView }> = ({
           : 'Note (optional)';
   const submitLabel =
     action === 'accept'
-      ? 'Accept & create work'
+      ? 'Accept'
       : action === 'decline'
         ? 'Decline request'
         : action === 'duplicate'
@@ -214,175 +238,187 @@ export const TriageReviewPanel: React.FC<{ request: RequestView }> = ({
             ? 'Move to team'
             : 'Send revision request';
 
+  const choose = (next: TriageAction) => {
+    setAction(next);
+    setError('');
+  };
+  const project = (id: string) => projects.find((p) => p.id === id);
+
   return (
-    <section aria-label="Triage decision" className="space-y-4">
+    <section aria-label="Triage decision" className="space-y-3">
       {request.decision === 'needs_info' && request.reason && (
         <div className="rounded-md bg-muted/40 px-3.5 py-3 text-sm text-fg-2">
           <p className="font-medium text-foreground">Revision requested</p>
           <p className="mt-1 leading-relaxed">{request.reason}</p>
         </div>
       )}
-      <div role="group" aria-label="Triage decision" className="flex flex-wrap gap-1.5">
-        {ACTIONS.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            aria-pressed={action === item.id}
-            onClick={() => {
-              setAction(item.id);
-              setError('');
-            }}
-            className={`rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 ${
-              action === item.id
-                ? 'bg-brand-soft text-brand-text'
-                : 'text-fg-2 hover:bg-hover hover:text-foreground'
-            }`}
+      <div className="rounded-xl bg-muted/50 p-4">
+        <div className="mb-2 flex h-7 items-center gap-2">
+          <h3 className="flex-1 text-[13px] font-semibold text-foreground">{TITLE[action]}</h3>
+          <MenuRoot>
+            <Tooltip content="More decisions" side="bottom">
+              <MenuTrigger
+                aria-label="More decisions"
+                className="grid h-7 w-7 place-items-center rounded-md text-fg-2 transition-colors duration-150 hover:bg-hover hover:text-foreground cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+              >
+                <MoreHorizontal className="h-4 w-4" />
+              </MenuTrigger>
+            </Tooltip>
+            <MenuContent side="bottom" align="end" className="min-w-52">
+              {MORE.map((item) => (
+                <MenuItem key={item.id} onClick={() => choose(item.id)}>
+                  <item.icon className="h-4 w-4 text-fg-2" />
+                  {item.label}
+                </MenuItem>
+              ))}
+            </MenuContent>
+          </MenuRoot>
+        </div>
+
+        {action === 'accept' && (
+          <div className="space-y-0.5">
+            <Row label="Project" htmlFor="triage-project">
+              <Select
+                id="triage-project"
+                variant="property"
+                value={projectId}
+                onValueChange={(next) => setProjectId(next)}
+                options={[{ value: '', label: 'No project' }, ...visibleProjects.map((p) => ({ value: p.id, label: p.name }))]}
+                renderValue={(o) => (
+                  <span className="inline-flex min-w-0 items-center gap-2">
+                    {projectId && <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: project(projectId)?.color }} aria-hidden="true" />}
+                    <span className="truncate">{o?.label ?? 'No project'}</span>
+                  </span>
+                )}
+                aria-label="Project"
+                className="w-full"
+              />
+            </Row>
+            <Row label="Assignee" htmlFor="triage-assignee">
+              <Select
+                id="triage-assignee"
+                variant="property"
+                value={effectiveAssigneeId}
+                onValueChange={(next) => setAssigneeId(next)}
+                options={assigneeOptions}
+                renderValue={(o) => {
+                  const user = users.find((u) => u.id === o?.value);
+                  return (
+                    <span className="inline-flex min-w-0 items-center gap-2">
+                      {user && <UserAvatar user={user} size="xs" />}
+                      <span className="truncate">{o?.label}</span>
+                    </span>
+                  );
+                }}
+                aria-label="Assignee"
+                className="w-full"
+              />
+            </Row>
+            <Row label="Priority" htmlFor="triage-priority">
+              <Select
+                id="triage-priority"
+                variant="property"
+                value={priority}
+                onValueChange={(next) => setPriority(next)}
+                options={PRIORITY_OPTIONS}
+                renderValue={(o) => (
+                  <span className="inline-flex items-center gap-2">
+                    <PriorityIcon priority={priority} className="h-3.5 w-3.5" />
+                    {o?.label}
+                  </span>
+                )}
+                aria-label="Priority"
+                className="w-full"
+              />
+            </Row>
+          </div>
+        )}
+
+        {action === 'duplicate' && (
+          <Row label="Same as" htmlFor="triage-duplicate">
+            {duplicateOptions.length > 0 ? (
+              <Select
+                id="triage-duplicate"
+                variant="property"
+                value={effectiveDuplicateId}
+                onValueChange={(next) => setDuplicateOfId(next)}
+                options={duplicateOptions}
+                aria-label="Existing work item"
+                className="w-full"
+              />
+            ) : (
+              <p className="text-xs text-fg-3">No accessible work items are available to link.</p>
+            )}
+          </Row>
+        )}
+
+        {action === 'reassign' && (
+          <Row label="Team" htmlFor="triage-team">
+            {teamOptions.length > 0 ? (
+              <Select
+                id="triage-team"
+                variant="property"
+                value={effectiveTeamId}
+                onValueChange={(next) => setTeamId(next)}
+                options={teamOptions}
+                aria-label="Destination team"
+                className="w-full"
+              />
+            ) : (
+              <p className="text-xs text-fg-3">No other teams are available.</p>
+            )}
+          </Row>
+        )}
+
+        {action !== 'accept' && (
+          <div className="mt-2">
+            <label htmlFor={`triage-reason-${request.id}`} className="sr-only">
+              {reasonLabel}
+            </label>
+            <textarea
+              id={`triage-reason-${request.id}`}
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              rows={2}
+              placeholder={
+                action === 'reassign'
+                  ? 'Why is another team better placed?'
+                  : action === 'duplicate'
+                    ? 'Note (optional)'
+                    : action === 'decline'
+                      ? 'Why is this declined?'
+                      : 'What should the reporter revise?'
+              }
+              className={`${fieldClass} resize-none py-2`}
+            />
+          </div>
+        )}
+
+        {error && (
+          <p role="alert" className="mt-2 flex items-start gap-1.5 text-xs text-rose-700 dark:text-rose-300">
+            <CircleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            {error}
+          </p>
+        )}
+        <div className="mt-3 flex justify-end gap-1.5">
+          {action === 'accept' ? (
+            <Button variant="ghost" size="sm" onClick={() => choose('decline')}>
+              Decline
+            </Button>
+          ) : (
+            <Button variant="ghost" size="sm" onClick={() => choose('accept')}>
+              Cancel
+            </Button>
+          )}
+          <Button
+            size="sm"
+            onClick={run}
+            disabled={(action === 'duplicate' && duplicateOptions.length === 0) || (action === 'reassign' && teamOptions.length === 0)}
           >
-            {item.label}
-          </button>
-        ))}
-      </div>
-
-      {action === 'accept' && (
-        <div className="grid gap-3 sm:grid-cols-2">
-          <div className="space-y-1.5">
-            <label htmlFor="triage-project" className="block text-xs font-medium text-foreground">
-              Project
-            </label>
-            <Select
-              id="triage-project"
-              value={projectId}
-              onValueChange={(next) => setProjectId(next)}
-              options={[
-                { value: '', label: 'No project' },
-                ...visibleProjects.map((project) => ({
-                  value: project.id,
-                  label: project.name,
-                })),
-              ]}
-              aria-label="Project"
-              className="w-full"
-            />
-          </div>
-          <div className="space-y-1.5">
-            <label htmlFor="triage-assignee" className="block text-xs font-medium text-foreground">
-              Assignee
-            </label>
-            <Select
-              id="triage-assignee"
-              value={effectiveAssigneeId}
-              onValueChange={(next) => setAssigneeId(next)}
-              options={assigneeOptions}
-              aria-label="Assignee"
-              className="w-full"
-            />
-          </div>
-          <div className="space-y-1.5">
-            <label htmlFor="triage-priority" className="block text-xs font-medium text-foreground">
-              Priority
-            </label>
-            <Select
-              id="triage-priority"
-              value={priority}
-              onValueChange={(next) => setPriority(next)}
-              options={PRIORITY_OPTIONS}
-              aria-label="Priority"
-              className="w-full"
-            />
-          </div>
+            {action === 'accept' && <Check className="h-4 w-4" aria-hidden="true" />}
+            {submitLabel}
+          </Button>
         </div>
-      )}
-
-      {action === 'duplicate' && (
-        <div className="space-y-1.5">
-          <label htmlFor="triage-duplicate" className="block text-xs font-medium text-foreground">
-            Existing work item
-          </label>
-          {duplicateOptions.length > 0 ? (
-            <Select
-              id="triage-duplicate"
-              value={effectiveDuplicateId}
-              onValueChange={(next) => setDuplicateOfId(next)}
-              options={duplicateOptions}
-              aria-label="Existing work item"
-              className="w-full"
-            />
-          ) : (
-            <p className="text-xs text-fg-3">No accessible work items are available to link.</p>
-          )}
-        </div>
-      )}
-
-      {action === 'reassign' && (
-        <div className="space-y-1.5">
-          <label htmlFor="triage-team" className="block text-xs font-medium text-foreground">
-            Destination team
-          </label>
-          {teamOptions.length > 0 ? (
-            <Select
-              id="triage-team"
-              value={effectiveTeamId}
-              onValueChange={(next) => setTeamId(next)}
-              options={teamOptions}
-              aria-label="Destination team"
-              className="w-full"
-            />
-          ) : (
-            <p className="text-xs text-fg-3">No other teams are available.</p>
-          )}
-        </div>
-      )}
-
-      {action !== 'accept' && action !== 'duplicate' && action !== 'reassign' && (
-        <div className="space-y-1.5">
-          <label htmlFor={`triage-reason-${request.id}`} className="block text-xs font-medium text-foreground">
-            {reasonLabel}
-          </label>
-          <textarea
-            id={`triage-reason-${request.id}`}
-            value={reason}
-            onChange={(e) => setReason(e.target.value)}
-            rows={2}
-            className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground placeholder:text-fg-3 focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/10 resize-none"
-          />
-        </div>
-      )}
-      {(action === 'duplicate' || action === 'reassign') && (
-        <div className="space-y-1.5">
-          <label htmlFor={`triage-reason-${request.id}`} className="block text-xs font-medium text-foreground">
-            {reasonLabel}
-          </label>
-          <input
-            id={`triage-reason-${request.id}`}
-            type="text"
-            value={reason}
-            onChange={(e) => setReason(e.target.value)}
-            placeholder={action === 'reassign' ? 'Why is another team better placed?' : 'Optional context'}
-            className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground placeholder:text-fg-3 focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/10"
-          />
-        </div>
-      )}
-
-      {error && (
-        <p
-          role="alert"
-          className="flex items-start gap-1.5 rounded-md border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300"
-        >
-          <CircleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          {error}
-        </p>
-      )}
-      <div className="flex justify-end">
-        <Button
-          size="sm"
-          onClick={run}
-          disabled={
-            (action === 'duplicate' && duplicateOptions.length === 0) ||
-            (action === 'reassign' && teamOptions.length === 0)
-          }
-        >
-          {submitLabel}
-        </Button>
       </div>
     </section>
   );
