@@ -513,12 +513,22 @@ describe('Server Work item resources', () => {
     await user.click(screen.getByRole('radio', { name: /shared-readonly\.pdf/ }));
     expect(attachButton.disabled).toBe(false);
     expectAbsent(screen.queryByRole('checkbox', { name: 'Let people on this work open the file' }));
+    expectAbsent(
+      screen.queryByText(
+        /They keep access after they leave the project, until it is removed in Drive\./,
+      ),
+    );
 
     // Selecting a shareable file shows the checkbox unchecked by default and names who gets access.
     await user.click(screen.getByRole('radio', { name: /demo-clip\.mp4/ }));
     const checkbox = screen.getByRole('checkbox', { name: 'Let people on this work open the file' });
     expect(checkbox.getAttribute('aria-checked')).toBe('false');
     expect(await screen.findByText(/Alice Chen, Bob Kim and Carol Diaz/)).toBeTruthy();
+    expect(
+      screen.getAllByText(
+        /They keep access after they leave the project, until it is removed in Drive\./,
+      ),
+    ).toHaveLength(1);
 
     await user.click(checkbox);
     await user.click(attachButton);

@@ -201,6 +201,11 @@ describe('ItemResources', () => {
     const shareBox = screen.getByRole('checkbox', { name: 'Let people on this work open the file' });
     expect(shareBox.getAttribute('aria-checked')).toBe('true');
     expect(screen.getByText(new RegExp(`Viewer access for ${peerUser.name}`))).toBeTruthy();
+    expect(
+      screen.getAllByText(
+        /They keep access after they leave the project, until it is removed in Drive\./,
+      ),
+    ).toHaveLength(1);
 
     const fileInput = screen.getByLabelText('Choose files to upload');
     const file = new File(['hello demo file'], 'release-notes.txt', { type: 'text/plain' });
