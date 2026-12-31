@@ -31,7 +31,7 @@ const DefaultWorkTeamPage: React.FC<WorkTeamPageProps> = ({ onClose, ...surface 
     page.kind === 'roster' ? surface.teams.contexts.find((context) => context.key === page.context) : undefined;
   return (
     <section className="flex min-h-0 min-w-0 flex-1 flex-col">
-      {roster ? (
+      {roster && (
         <ContextTabs
           context={roster.key}
           name={roster.name}
@@ -40,10 +40,6 @@ const DefaultWorkTeamPage: React.FC<WorkTeamPageProps> = ({ onClose, ...surface 
           color={surface.projects.find((project) => `project:${project.id}` === roster.key)?.color}
           onOpen={surface.open}
         />
-      ) : (
-        <button type="button" className="self-start px-4 py-2 text-xs text-fg-2 hover:text-foreground" onClick={onClose}>
-          Back to Work
-        </button>
       )}
       <WorkTeamsPage onCreateWork={setDefaults} onOpenWork={(id) => surface.open({ kind: 'item', id })} />
       <CreateWorkDialog open={defaults !== null} onOpenChange={(value) => { if (!value) setDefaults(null); }}

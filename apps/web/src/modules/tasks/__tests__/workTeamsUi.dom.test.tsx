@@ -97,8 +97,15 @@ describe('WorkTeams sidebar and focus surfaces', () => {
     expect(await screen.findByRole('tablist', { name: 'Team views' })).toBeTruthy();
     expect(state().dataset.page).toStartWith('team:');
     expect(screen.getByRole('tab', { name: /Work/ })).toBeTruthy();
-    await user.click(screen.getByRole('tab', { name: 'Intake' }));
-    expect(await screen.findByRole('region', { name: 'Engineering team inbox' })).toBeTruthy();
+    // Intake, members and projects are no longer tabs: Intake is in the sidebar, the rest in the details panel.
+    expectAbsent(screen.queryByRole('tab', { name: 'Intake' }));
+    expectAbsent(screen.queryByRole('tab', { name: /Members/ }));
+    await user.click(screen.getByRole('button', { name: 'Engineering details' }));
+    const details = await screen.findByRole('complementary', { name: 'Engineering details' });
+    expect(within(details).getByRole('region', { name: 'Members' }).textContent).toContain('Team lead');
+    expect(within(details).getByRole('region', { name: 'Projects' })).toBeTruthy();
+    await user.click(within(details).getByRole('button', { name: 'Close team details' }));
+    await waitFor(() => expectAbsent(screen.queryByRole('complementary', { name: 'Engineering details' })));
 
     // The open team unfolds in the sidebar into Work and Intake.
     const unfolded = screen.getByRole('group', { name: 'Engineering' });
