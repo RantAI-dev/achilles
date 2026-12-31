@@ -13,7 +13,12 @@ import {
   stageUploadFiles,
   type DraftAttachment,
 } from './draftAttachments';
-import { describeShareRecipients, formatNameList, type WorkPerson } from './workPeople';
+import {
+  describeShareRecipients,
+  formatNameList,
+  KEEP_DRIVE_ACCESS_NOTICE,
+  type WorkPerson,
+} from './workPeople';
 
 export interface CreateWorkAttachmentsFieldProps {
   attachments: readonly DraftAttachment[];
@@ -81,6 +86,16 @@ export const CreateWorkAttachmentsField: React.FC<CreateWorkAttachmentsFieldProp
   const hasUploadFiles = useMemo(
     () => attachments.some((entry) => entry.kind === 'upload'),
     [attachments],
+  );
+
+  const hasSharedDriveAttachments = useMemo(
+    () =>
+      attachments.some(
+        (entry) =>
+          entry.kind === 'drive' &&
+          resolveStagedDriveRecipients(entry, recipients).length > 0,
+      ),
+    [attachments, recipients],
   );
 
   const addFiles = (fileList: FileList | readonly File[] | null) => {
@@ -235,6 +250,10 @@ export const CreateWorkAttachmentsField: React.FC<CreateWorkAttachmentsFieldProp
             {describeShareRecipients(recipients)}
           </p>
         </div>
+      )}
+
+      {!(hasUploadFiles && recipients.length > 0) && hasSharedDriveAttachments && (
+        <p className="text-xs text-muted-foreground">{KEEP_DRIVE_ACCESS_NOTICE}</p>
       )}
 
       <DriveFilePickerDialog

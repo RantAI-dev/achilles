@@ -258,14 +258,25 @@ describe('Create work attachments (server mode)', () => {
     const shareBox = within(dialog).getByRole('checkbox', { name: 'Let people on this work open the files' });
     expect(shareBox.getAttribute('aria-checked')).toBe('true');
     expect(within(dialog).getByText(/Viewer access for Alice Chen/)).toBeTruthy();
+    expect(
+      within(dialog).getAllByText(
+        /They keep access after they leave the project, until it is removed in Drive\./,
+      ),
+    ).toHaveLength(1);
 
     // Pick a Drive file with its picker checkbox left unticked.
     await user.click(within(dialog).getByRole('button', { name: 'From Drive' }));
-    const driveRadio = await screen.findByRole('radio', { name: /existing-spec\.pdf/ });
+    const driveDialog = await screen.findByRole('dialog', { name: /Attach to/ });
+    const driveRadio = await within(driveDialog).findByRole('radio', { name: /existing-spec\.pdf/ });
     await user.click(driveRadio);
-    const driveShare = screen.getByRole('checkbox', { name: 'Let people on this work open the file' });
+    const driveShare = within(driveDialog).getByRole('checkbox', { name: 'Let people on this work open the file' });
     expect(driveShare.getAttribute('aria-checked')).toBe('false');
-    await user.click(screen.getByRole('button', { name: 'Attach file' }));
+    expect(
+      within(driveDialog).getAllByText(
+        /They keep access after they leave the project, until it is removed in Drive\./,
+      ),
+    ).toHaveLength(1);
+    await user.click(within(driveDialog).getByRole('button', { name: 'Attach file' }));
 
     // Nothing uploaded or linked before Create.
     expect(requests.some((r) => r.path === '/v1/workspace/uploads')).toBe(false);
@@ -432,9 +443,21 @@ describe('Create work attachments (server mode)', () => {
     expect(screen.getByText(/Viewer access for Alice Chen/)).toBeTruthy();
     await user.click(screen.getByRole('button', { name: 'Attach file' }));
 
+    // Drive-only staged share shows the keep-access notice once on the form.
+    expect(
+      within(dialog).getAllByText(
+        /They keep access after they leave the project, until it is removed in Drive\./,
+      ),
+    ).toHaveLength(1);
+
     // Change assignee from Alice to Bob after staging the Drive file.
     fireEvent.change(within(dialog).getByLabelText('Assignee'), { target: { value: BOB_ID } });
     expect(within(dialog).getByText(/Not shared/)).toBeTruthy();
+    expectAbsent(
+      within(dialog).queryByText(
+        /They keep access after they leave the project, until it is removed in Drive\./,
+      ),
+    );
 
     await user.click(within(dialog).getByRole('button', { name: 'Create work' }));
     await waitFor(() => expect(linkedAssetIds).toEqual([DRIVE_FILE_ID]), { timeout: 10000 });

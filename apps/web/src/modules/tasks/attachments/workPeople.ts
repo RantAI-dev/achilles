@@ -85,11 +85,14 @@ export function formatNameList(names: readonly string[]): string {
   return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
 }
 
+export const KEEP_DRIVE_ACCESS_NOTICE =
+  'They keep access after they leave the project, until it is removed in Drive.';
+
 export function describeShareRecipients(recipients: readonly WorkPerson[]): string {
   if (recipients.length === 0) {
     return 'No other people are assigned, reporting, or watching this work yet.';
   }
-  return `Viewer access for ${formatNameList(recipients.map((person) => person.name))}. People who already have access keep what they have.`;
+  return `Viewer access for ${formatNameList(recipients.map((person) => person.name))}. People who already have access keep what they have. ${KEEP_DRIVE_ACCESS_NOTICE}`;
 }
 
 async function listAllGrantSubjects(
