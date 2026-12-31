@@ -9,10 +9,10 @@ import type { TaskItem, TaskProject } from '../../types/achilles';
 import { PhoneSwipeRow } from './PhoneSwipeRow';
 import { PRIORITY_TEXT, PriorityIcon, STATUS_TEXT } from './taskVisuals';
 
-export type PhoneTaskGrouping = 'due' | 'status' | 'project';
+export type PhoneTaskGrouping = 'due' | 'status' | 'project' | 'assignee';
 
 const GROUPING_KEY = 'achilles.tasks.phoneGrouping';
-const GROUPINGS: PhoneTaskGrouping[] = ['due', 'status', 'project'];
+const GROUPINGS: PhoneTaskGrouping[] = ['due', 'status', 'project', 'assignee'];
 
 /** The phone list's grouping, remembered on this device. */
 export const usePhoneTaskGrouping = () => {
@@ -99,8 +99,21 @@ export interface Group {
 }
 
 /** Shared with the desktop table, so both group work the same way. */
-export const groupTasks = (unsorted: TaskItem[], by: PhoneTaskGrouping, projects: TaskProject[]): Group[] => {
+export const groupTasks = (
+  unsorted: TaskItem[],
+  by: PhoneTaskGrouping,
+  projects: TaskProject[],
+  people: readonly { id: string; name: string }[] = [],
+): Group[] => {
   const tasks = [...unsorted].sort(compareByDueDate);
+  if (by === 'assignee') {
+    const groups: Group[] = [...people]
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .map((p) => ({ id: p.id, label: p.name, tasks: tasks.filter((t) => t.assigneeId === p.id) }));
+    const known = new Set(people.map((p) => p.id));
+    groups.push({ id: '__unassigned__', label: 'Unassigned', tasks: tasks.filter((t) => !t.assigneeId || !known.has(t.assigneeId)) });
+    return groups;
+  }
   if (by === 'status') {
     return STATUS_GROUPS.map((s) => ({ id: s, label: STATUS_TEXT[s], tasks: tasks.filter((t) => t.status === s) }));
   }
@@ -122,6 +135,8 @@ export interface PhoneTaskListProps {
   tasks: TaskItem[];
   projects: TaskProject[];
   grouping: PhoneTaskGrouping;
+  /** Names for grouping by assignee. */
+  people?: readonly { id: string; name: string }[];
   onOpen: (id: string) => void;
   /** Returns false when the store refused the change, which tells the user why itself. */
   onUpdate: (id: string, patch: Partial<Omit<TaskItem, 'id'>>) => boolean;
@@ -133,7 +148,7 @@ export interface PhoneTaskListProps {
  * instead of the desktop table that cut titles off. Tap the circle or swipe right to complete,
  * swipe left to move to tomorrow; both offer Undo.
  */
-export const PhoneTaskList: React.FC<PhoneTaskListProps> = ({ tasks, projects, grouping, onOpen, onUpdate, empty }) => {
+export const PhoneTaskList: React.FC<PhoneTaskListProps> = ({ tasks, projects, grouping, people, onOpen, onUpdate, empty }) => {
   // Rows just tapped stay a moment with their check changed, so the tap is seen before they go.
   const [finishing, setFinishing] = useState<Set<string>>(new Set());
   const busy = useRef(new Set<string>());
@@ -173,7 +188,7 @@ export const PhoneTaskList: React.FC<PhoneTaskListProps> = ({ tasks, projects, g
     );
   };
 
-  const groups = groupTasks(tasks, grouping, projects).filter((g) => g.tasks.length > 0);
+  const groups = groupTasks(tasks, grouping, projects, people).filter((g) => g.tasks.length > 0);
   // Today's list grouped by date is a single "Today" group: the page title already says it.
   const headed = !(grouping === 'due' && groups.length === 1 && groups[0].id === 'today');
   if (groups.length === 0) {
