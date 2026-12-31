@@ -22,8 +22,9 @@
 //! - `blob.reclaim`: `scheduled_jobs` -> `blobs FOR UPDATE`
 //!
 //! Because `FOR UPDATE` on `tasks` conflicts with `FOR UPDATE`, `FOR SHARE`, and `FOR KEY SHARE`,
-//! no concurrent patch, registration, or comment insert can add an image address unseen while
-//! this handler checks and deletes.
+//! no concurrent patch, registration, or comment on this item can add an image address unseen
+//! while this handler checks and deletes. A comment on another item locks only that item, so its
+//! `attachment_ids` are seen once committed, not while it is still being written.
 //! Audit events are written to `audit_logs`, which has no foreign key to `organizations` or `tasks`.
 
 use std::collections::BTreeSet;
@@ -121,10 +122,12 @@ pub(crate) async fn schedule_removed_image_cleanups(
     schedule_jobs(conn, &jobs).await
 }
 
+/// `now()` is the start of the transaction, so a wait for a lock would shorten the grace period.
 async fn cleanup_run_at(conn: &mut PgConnection) -> Result<i64, sqlx::Error> {
-    let now_ms: i64 = sqlx::query_scalar("SELECT trunc(extract(epoch FROM now()) * 1000)::bigint")
-        .fetch_one(conn)
-        .await?;
+    let now_ms: i64 =
+        sqlx::query_scalar("SELECT trunc(extract(epoch FROM clock_timestamp()) * 1000)::bigint")
+            .fetch_one(conn)
+            .await?;
     Ok(now_ms.saturating_add(WORK_IMAGE_CLEANUP_GRACE_SECS.saturating_mul(1000)))
 }
 
