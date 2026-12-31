@@ -70,7 +70,7 @@ describe('WorkTeams tasks integration', () => {
 
     await user.click(screen.getByRole('button', { name: /Release readiness/ }));
     expect(await screen.findByRole('tablist', { name: 'Team views' })).toBeTruthy();
-    await user.click(screen.getByRole('button', { name: 'New task' }));
+    await user.click(screen.getByRole('button', { name: 'New work' }));
     const dialog = await screen.findByRole('dialog', { name: 'New work' });
     const projectSelect = within(dialog).getByLabelText('Project') as HTMLSelectElement;
     expect(projectSelect.selectedOptions[0]?.textContent).toContain('Q4 Launch');
@@ -93,8 +93,8 @@ describe('WorkTeams tasks integration', () => {
     await user.selectOptions(owningTeam, ENGINEERING);
     await waitFor(() => expect(screen.getByTestId('task-probe').dataset.tasks).toBe(`Partner brief=${ENGINEERING}`));
 
-    await user.click(screen.getByRole('tab', { name: /Contexts/ }));
-    await user.click(within(screen.getByRole('list', { name: 'Linked contexts' })).getByRole('button', { name: /Q4 Launch/ }));
+    await user.click(screen.getByRole('button', { name: 'Engineering details' }));
+    await user.click(within(await screen.findByRole('list', { name: 'Linked projects' })).getByRole('button', { name: /Q4 Launch/ }));
     expect(await screen.findByRole('heading', { level: 1, name: 'Q4 Launch' })).toBeTruthy();
     const openWork = await screen.findByRole('button', { name: 'View open work for Engineering in Q4 Launch' });
     const seeded = withWorkStructure(SEED_TASKS).filter(
@@ -120,7 +120,7 @@ describe('WorkTeams tasks integration', () => {
     await waitFor(() => expectAbsent(screen.queryByRole('dialog', { name: 'Edit participation' })));
 
     await user.click(screen.getByRole('button', { name: /Release readiness/ }));
-    await user.click(await screen.findByRole('tab', { name: /Members/ }));
+    await user.click(await screen.findByRole('button', { name: 'Engineering details' }));
     await user.click(screen.getByRole('button', { name: 'Manage members' }));
     const manage = await screen.findByRole('dialog', { name: 'Manage Team' });
     expect(manage.textContent).toContain('can change access to team Spaces');
@@ -138,17 +138,15 @@ describe('WorkTeams tasks integration', () => {
     mountTasks();
     await user.click(screen.getByRole('button', { name: /^Engineering/ }));
     expect(await screen.findByRole('tablist', { name: 'Team views' })).toBeTruthy();
-    await user.click(screen.getByRole('tab', { name: /Members/ }));
-    expect(screen.getByText('Directory members')).toBeTruthy();
-    expect(screen.getByText('Jordan Lee')).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Engineering details' }));
+    const members = await screen.findByRole('list', { name: 'Team members' });
+    expect(within(members).getByText('Jordan Lee')).toBeTruthy();
     await user.click(screen.getByRole('button', { name: 'Manage members' }));
     expect(await screen.findByRole('dialog', { name: 'Manage Team' })).toBeTruthy();
     await user.click(screen.getByRole('button', { name: 'Close dialog' }));
-    await user.click(screen.getByRole('tab', { name: /Contexts/ }));
-    expect(await screen.findByText('Products & projects')).toBeTruthy();
-    const contexts = screen.getByRole('list', { name: 'Linked contexts' });
+    const contexts = screen.getByRole('list', { name: 'Linked projects' });
     expect(within(contexts).getByRole('button', { name: /Q4 Launch/ })).toBeTruthy();
     expect(within(contexts).getByRole('button', { name: /Website Redesign/ })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Link context' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Link project' })).toBeTruthy();
   }, 30000);
 });

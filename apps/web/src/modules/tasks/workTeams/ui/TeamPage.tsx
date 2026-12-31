@@ -1,29 +1,22 @@
 import { TeamIntake } from '../../../approvals/TeamIntake';
 import { useAccess } from '../../../../api/AccessProvider';
 import React, { useEffect, useMemo, useState } from 'react';
-import { ArrowUpRight, CalendarDays, Link2, Layers, Pencil, Pin, PinOff, Plus } from 'lucide-react';
+import { CalendarDays, Layers, MoreHorizontal, PanelRight, Pin, Plus, UsersRound } from 'lucide-react';
 import { useAchilles } from '../../../../store/AchillesContext';
 import { canManageTeam } from '../../../../lib/permissions';
 import { useIsPhone } from '../../../../lib/phone';
 import { Button } from '../../../../components/ui/button';
-import { PageHeader } from '../../../../components/layout/PageHeader';
+import { MenuContent, MenuItem, MenuRoot, MenuTrigger } from '../../../../components/ui/menu';
+import { Tooltip } from '../../../../components/ui/tooltip';
 import { ManageTeamDialog } from '../../../../components/overlays/ManageTeamDialog';
-import { PersonAvatar } from '../../../../components/profile/PersonAvatar';
 import { teamMemberIds } from '../../../contacts/teamMembers';
 import { TaskListTable } from '../../TaskListTable';
 import { PhoneTaskGroupMenu, PhoneTaskList, usePhoneTaskGrouping } from '../../PhoneTaskList';
 import type { ContextKey, WorkTeams } from '../contract';
 import { LinkTeamDialog } from './LinkTeamDialog';
 import { TeamCalendar } from './TeamCalendar';
-import {
-  AvatarStack,
-  ContextGlyph,
-  contextName,
-  openPeopleTeamsDirectory,
-  openRoster,
-  PeopleDirectoryButton,
-  useOpenPersonProfile,
-} from './WorkTeamBits';
+import { AvatarStack, contextName, openPeopleTeamsDirectory } from './WorkTeamBits';
+import { TeamDetailsPanel } from './TeamDetailsPanel';
 import { TeamTile } from '../TeamIcon';
 import { useWorkPrefs } from '../../registryWork/useWorkPrefs';
 
@@ -33,7 +26,7 @@ interface TeamPageProps {
   onOpenWork?: (id: string) => void;
 }
 
-type TeamTab = 'work' | 'members' | 'contexts' | 'intake' | 'calendar';
+type TeamTab = 'work' | 'intake' | 'calendar';
 
 
 function navigateTeamTab(workTeams: WorkTeams, teamId: string, tab: TeamTab, openOnly?: boolean) {
@@ -60,7 +53,6 @@ export const TeamPage: React.FC<TeamPageProps> = ({ workTeams, onCreateWork, onO
     setActiveModule,
     setContactsTab,
   } = useAchilles();
-  const openProfile = useOpenPersonProfile();
   const isPhone = useIsPhone();
   const intakeEnabled = useAccess().canAccess('approvals');
   const [phoneGrouping, setPhoneGrouping] = usePhoneTaskGrouping();
@@ -69,13 +61,26 @@ export const TeamPage: React.FC<TeamPageProps> = ({ workTeams, onCreateWork, onO
   const team = page ? directoryTeams.find((t) => t.id === page.teamId) : undefined;
   const [manageOpen, setManageOpen] = useState(false);
   const [linkOpen, setLinkOpen] = useState(false);
+  // Members and projects moved from tabs into the details panel; old links to those tabs open it.
+  const linkedToDetails = page?.tab === 'members' || page?.tab === 'contexts';
+  const [detailsOpen, setDetailsOpen] = useState(linkedToDetails);
 
   useEffect(() => {
     setManageOpen(false);
     setLinkOpen(false);
   }, [team?.id]);
 
-  const tab: TeamTab = page?.tab === 'intake' && !intakeEnabled ? 'work' : page?.tab ?? 'work';
+  useEffect(() => {
+    if (linkedToDetails) setDetailsOpen(true);
+  }, [linkedToDetails, team?.id]);
+
+  // One side panel at a time: opening work closes the team's details.
+  useEffect(() => {
+    if (selectedTaskId) setDetailsOpen(false);
+  }, [selectedTaskId]);
+
+  const rawTab = page?.tab === 'intake' && !intakeEnabled ? 'work' : page?.tab ?? 'work';
+  const tab: TeamTab = rawTab === 'members' || rawTab === 'contexts' ? 'work' : rawTab;
   const memberIds = useMemo(() => (team ? teamMemberIds(team) : []), [team]);
   const members = useMemo(
     () => memberIds.map((id) => users.find((u) => u.id === id)).filter((u): u is (typeof users)[number] => Boolean(u)),
@@ -109,63 +114,65 @@ export const TeamPage: React.FC<TeamPageProps> = ({ workTeams, onCreateWork, onO
   const work = workTeams.work(team.id, workTeams.focus, page.openOnly);
   const focusContext = workTeams.focus ? workTeams.contexts.find((c) => c.key === workTeams.focus) : null;
   const pinned = workTeams.pinnedIds.includes(team.id);
+  const openCount = work.filter((task) => !task.completed && task.status !== 'done').length;
   const lead = users.find((u) => u.id === team.leadId);
   const canManage = canManageTeam(currentUser, team);
   const projectDefault = focusContext?.key.startsWith('project:') ? focusContext.key.slice(8) : undefined;
   const goTab = (next: TeamTab) => navigateTeamTab(workTeams, team.id, next);
 
-  return (
-    <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-      <PageHeader title={team.name} leading={<TeamTile name={team.name} id={team.id} className="h-8 w-8 rounded-xl" />}>
-        {isPhone && <PhoneTaskGroupMenu value={phoneGrouping} onChange={setPhoneGrouping} />}
-        <Button size="sm" onClick={() => onCreateWork({ teamId: team.id, projectId: projectDefault, context: workTeams.focus ?? undefined })}>
-          <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-          New task
-        </Button>
-      </PageHeader>
+  const toggleDetails = () => {
+    setDetailsOpen((open) => !open);
+    setSelectedTaskId(null);
+  };
+  const openPeople = () => openPeopleTeamsDirectory(setActiveModule, setContactsTab);
 
-      <div className="shrink-0 border-b border-border px-6 max-md:px-4">
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 py-2 text-xs text-fg-2">
-          <AvatarStack ids={memberIds} users={users} />
-          <span className="tabular-nums">
-            {members.length} {members.length === 1 ? 'member' : 'members'}
-            {lead ? ` · Led by ${lead.name}` : ''}
-          </span>
-          <button
-            type="button"
-            onClick={() => workTeams.togglePin(team.id)}
-            aria-label={pinned ? `Unpin ${team.name}` : `Pin ${team.name}`}
-            aria-pressed={pinned}
-            title={pinned ? 'Unpin team' : 'Pin team'}
-            className={`grid h-8 w-8 place-items-center rounded-md transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 ${
-              pinned ? 'bg-brand-soft text-brand-text' : 'text-fg-3 hover:bg-hover hover:text-foreground'
-            }`}
-          >
-            {pinned ? <Pin className="h-3.5 w-3.5" aria-hidden="true" /> : <PinOff className="h-3.5 w-3.5" aria-hidden="true" />}
-          </button>
-          <PeopleDirectoryButton onClick={() => openPeopleTeamsDirectory(setActiveModule, setContactsTab)} className="ml-auto" />
+  return (
+    <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
+    <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+      <div className="shrink-0 px-6 pt-4 max-md:px-4">
+        <div className="flex items-center gap-2">
+          <div className="flex min-w-0 flex-1 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={toggleDetails}
+              aria-expanded={detailsOpen}
+              aria-label={`${team.name} details`}
+              className="-ml-1 inline-flex h-9 min-w-0 items-center gap-2.5 rounded-lg pl-1 pr-2 transition-colors duration-150 hover:bg-hover cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+            >
+              <TeamTile name={team.name} id={team.id} className="h-7 w-7 rounded-lg" />
+              <h1 className="truncate text-lg font-semibold tracking-[-0.02em] text-foreground">{team.name}</h1>
+              <span className="text-[13px] tabular-nums text-fg-3">{openCount}</span>
+            </button>
+            <button
+              type="button"
+              onClick={toggleDetails}
+              aria-label={`${members.length} ${members.length === 1 ? 'member' : 'members'}${lead ? `, led by ${lead.name}` : ''}`}
+              className="inline-flex h-8 items-center rounded-full px-1.5 transition-colors duration-150 hover:bg-hover cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+            >
+              <AvatarStack ids={memberIds} users={users} />
+            </button>
+          </div>
+          <TeamMoreMenu
+            pinned={pinned}
+            detailsOpen={detailsOpen}
+            onDetails={toggleDetails}
+            onPin={() => workTeams.togglePin(team.id)}
+            onPeople={openPeople}
+          />
+          {isPhone && <PhoneTaskGroupMenu value={phoneGrouping} onChange={setPhoneGrouping} />}
+          <Button size="sm" className="h-8" onClick={() => onCreateWork({ teamId: team.id, projectId: projectDefault, context: workTeams.focus ?? undefined })}>
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            New work
+          </Button>
         </div>
-        <div role="tablist" aria-label="Team views" className="flex items-center gap-5 overflow-x-auto">
+        <div role="tablist" aria-label="Team views" className="mt-1 flex items-center gap-5 border-b border-border">
           <button type="button" role="tab" aria-selected={tab === 'work'} onClick={() => goTab('work')} className={tabClass(tab === 'work')}>
             Work
             <span aria-hidden="true" className="text-xs font-normal tabular-nums text-fg-3">{work.length}</span>
           </button>
-          {intakeEnabled && (
-            <button type="button" role="tab" aria-selected={tab === 'intake'} onClick={() => goTab('intake')} className={tabClass(tab === 'intake')}>
-              Intake
-            </button>
-          )}
           <button type="button" role="tab" aria-selected={tab === 'calendar'} onClick={() => goTab('calendar')} className={tabClass(tab === 'calendar')}>
             <CalendarDays className="h-3.5 w-3.5" aria-hidden="true" />
             Calendar
-          </button>
-          <button type="button" role="tab" aria-selected={tab === 'members'} onClick={() => goTab('members')} className={tabClass(tab === 'members')}>
-            Members
-            <span aria-hidden="true" className="text-xs font-normal tabular-nums text-fg-3">{members.length}</span>
-          </button>
-          <button type="button" role="tab" aria-selected={tab === 'contexts'} onClick={() => goTab('contexts')} className={tabClass(tab === 'contexts')}>
-            Contexts
-            <span aria-hidden="true" className="text-xs font-normal tabular-nums text-fg-3">{linked.length}</span>
           </button>
         </div>
       </div>
@@ -259,99 +266,23 @@ export const TeamPage: React.FC<TeamPageProps> = ({ workTeams, onCreateWork, onO
           </div>
         )}
 
-        {tab === 'members' && (
-          <div className="mx-auto w-full max-w-[880px] px-6 py-4 max-md:px-4">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
-              <h2 className="text-[15px] font-semibold text-foreground">
-                Directory members <span className="ml-1 text-xs font-normal tabular-nums text-fg-3">{members.length}</span>
-              </h2>
-              {canManage && (
-                <Button variant="outline" size="sm" onClick={() => setManageOpen(true)}>
-                  <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-                  Manage members
-                </Button>
-              )}
-            </div>
-            <p className="mt-3 text-xs leading-relaxed text-fg-3">
-              Membership comes from People. Changes can affect access to team Spaces and team-visible projects; open work and local roles
-              must be reassigned before removing a member.
-            </p>
-            {members.length === 0 ? (
-              <p className="py-8 text-center text-sm text-fg-3">No directory members are visible for this team.</p>
-            ) : (
-              <ul aria-label="Directory members" className="mt-2 border-b border-border">
-                {members.map((member) => (
-                  <li key={member.id} className="flex items-center gap-3 border-b border-border px-2 py-2.5 last:border-b-0">
-                    <button
-                      type="button"
-                      onClick={() => openProfile(member.id)}
-                      className="inline-flex min-h-8 min-w-0 flex-1 items-center gap-2.5 rounded-md text-left text-sm font-medium text-foreground transition-colors duration-150 hover:text-primary cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
-                    >
-                      <PersonAvatar userId={member.id} name={member.name} size="sm" />
-                      <span className="truncate">{member.name}</span>
-                    </button>
-                    <span
-                      className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium ${
-                        member.id === team.leadId ? 'bg-brand-soft text-brand-text' : 'bg-muted text-fg-2'
-                      }`}
-                    >
-                      {member.id === team.leadId ? 'Team lead' : 'Member'}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        )}
-
-        {tab === 'contexts' && (
-          <div className="mx-auto w-full max-w-[880px] px-6 py-4 max-md:px-4">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
-              <h2 className="text-[15px] font-semibold text-foreground">
-                Products &amp; projects <span className="ml-1 text-xs font-normal tabular-nums text-fg-3">{linked.length}</span>
-              </h2>
-              {eligibleContexts.length > 0 && (
-                <Button variant="outline" size="sm" onClick={() => setLinkOpen(true)}>
-                  <Link2 className="h-3.5 w-3.5" aria-hidden="true" />
-                  Link context
-                </Button>
-              )}
-            </div>
-            {linked.length === 0 ? (
-              <p className="py-8 text-center text-sm text-fg-3">
-                Independent team · No linked products or projects. This team can receive work directly.
-              </p>
-            ) : (
-              <ul aria-label="Linked contexts" className="mt-2 border-b border-border">
-                {linked.map((link) => {
-                  const context = workTeams.contexts.find((c) => c.key === link.context);
-                  if (!context) return null;
-                  const myRole = link.roles[currentUser.id];
-                  const contact = users.find((u) => u.id === link.contactId);
-                  return (
-                    <li key={link.context} className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border px-2 py-3 last:border-b-0">
-                      <button
-                        type="button"
-                        onClick={() => openRoster(workTeams, link.context)}
-                        className="inline-flex min-h-8 min-w-0 items-center gap-2 rounded-md text-left text-sm font-medium text-foreground transition-colors duration-150 hover:text-primary cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
-                      >
-                        <ContextGlyph context={context} />
-                        <span className="truncate">{context.name}</span>
-                        <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-fg-3" aria-hidden="true" />
-                      </button>
-                      <span className="min-w-0 flex-1 break-words text-xs text-fg-3">{link.responsibility}</span>
-                      <span className="shrink-0 text-xs text-fg-2">
-                        {myRole ? `You · ${myRole}` : contact ? contact.name : 'Contact needed'}
-                      </span>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </div>
-        )}
       </div>
 
+    </div>
+      {detailsOpen && (
+        <TeamDetailsPanel
+          team={team}
+          workTeams={workTeams}
+          members={members}
+          currentUserId={currentUser.id}
+          canManage={canManage}
+          canLink={eligibleContexts.length > 0}
+          onManage={() => setManageOpen(true)}
+          onLink={() => setLinkOpen(true)}
+          onOpenPeople={openPeople}
+          onClose={() => setDetailsOpen(false)}
+        />
+      )}
       <ManageTeamDialog team={team} open={manageOpen} onOpenChange={setManageOpen} />
       <LinkTeamDialog
         open={linkOpen}
@@ -366,3 +297,37 @@ export const TeamPage: React.FC<TeamPageProps> = ({ workTeams, onCreateWork, onO
     </div>
   );
 };
+
+/** ⋯ beside New work: the team's details, pinning and its People page. */
+const TeamMoreMenu: React.FC<{
+  pinned: boolean;
+  detailsOpen: boolean;
+  onDetails: () => void;
+  onPin: () => void;
+  onPeople: () => void;
+}> = ({ pinned, detailsOpen, onDetails, onPin, onPeople }) => (
+  <MenuRoot>
+    <Tooltip content="Team options" side="bottom">
+      <MenuTrigger
+        aria-label="Team options"
+        className="grid h-8 w-8 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors duration-150 hover:bg-hover hover:text-foreground cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+      >
+        <MoreHorizontal className="h-4 w-4" />
+      </MenuTrigger>
+    </Tooltip>
+    <MenuContent side="bottom" align="end" className="min-w-48">
+      <MenuItem onClick={onDetails}>
+        <PanelRight className="h-4 w-4 text-fg-2" />
+        {detailsOpen ? 'Hide team details' : 'Team details'}
+      </MenuItem>
+      <MenuItem onClick={onPin}>
+        <Pin className="h-4 w-4 text-fg-2" />
+        {pinned ? 'Unpin from sidebar' : 'Pin to sidebar'}
+      </MenuItem>
+      <MenuItem onClick={onPeople}>
+        <UsersRound className="h-4 w-4 text-fg-2" />
+        Open in People
+      </MenuItem>
+    </MenuContent>
+  </MenuRoot>
+);
