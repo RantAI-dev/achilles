@@ -22,7 +22,7 @@ import { useWorkPrefs } from '../registryWork/useWorkPrefs';
 import { MyWorkHeader } from './MyWorkHeader';
 import { useMyWorkViews } from './myWorkViews';
 
-const BUCKET_LABEL: Record<TasksFilter, string> = {
+export const BUCKET_LABEL: Record<TasksFilter, string> = {
   all: 'My work',
   today: 'Today',
   upcoming: 'Upcoming',

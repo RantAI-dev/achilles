@@ -106,6 +106,9 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({ tasks, projects, g
   // Below 880 px (a side panel open, a small window) status, priority and assignee keep their icon
   // and move the words to a tooltip, so the title keeps room to be read.
   const tight = width > 0 && width < 880;
+  // Below 640 px (a list beside a side peek) the title would get no room at all, so the columns
+  // that repeat what the row's detail shows step aside.
+  const narrow = width > 0 && width < 640;
   const projectOf = (t: TaskItem) => (t.projectId ? projects.find((p) => p.id === t.projectId) : undefined);
 
   const doneColumn: DataColumn<TaskItem> = {
@@ -318,7 +321,7 @@ export const TaskListTable: React.FC<TaskListTableProps> = ({ tasks, projects, g
         ]
       : []),
   ];
-  const columns = allColumns.filter((c) => !omitColumns.includes(c.id));
+  const columns = allColumns.filter((c) => !omitColumns.includes(c.id) && !(narrow && ['key', 'project', 'type', 'points'].includes(c.id)));
 
   return (
     <div ref={box}>

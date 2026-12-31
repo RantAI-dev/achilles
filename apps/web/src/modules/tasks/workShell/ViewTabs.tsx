@@ -155,7 +155,7 @@ export const ViewTabs: React.FC<ViewTabsProps> = ({ views, current, onSelect, on
   const RenameIcon = renamingView ? VIEW_ICON[renamingView.type] : null;
 
   return (
-    <div ref={row} className="relative flex min-w-0 flex-1 items-center gap-0.5">
+    <div ref={row} className="relative flex min-w-0 flex-1 basis-80 items-center gap-0.5">
       <div ref={measure} aria-hidden="true" className="pointer-events-none invisible absolute left-0 top-0 flex">
         {views.map((v) => {
           const Icon = VIEW_ICON[v.type];
@@ -223,7 +223,7 @@ export const ViewTabs: React.FC<ViewTabsProps> = ({ views, current, onSelect, on
           }}
         >
           <MenuTrigger
-            aria-label={`${current.name} view options`}
+            aria-label={`Edit ${current.name} view`}
             className={cn(iconButton, 'absolute z-10 h-6 w-6')}
             style={{ left: anchor ? anchor.left + anchor.width - 28 : undefined }}
           >
