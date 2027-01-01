@@ -5,7 +5,7 @@ import { expect, setDefaultTimeout, test } from "bun:test";
 import { api, auditRows, json, type Person, person } from "./org-fixtures.ts";
 import { type ContractTarget, describeContract, expectErrorEnvelope } from "./harness.ts";
 import { appendElement, createAsset, docOfState, ownedDoc, sharedWith, xmlOf } from "./crdt-fixtures.ts";
-import { contentOf, edit, editText, fieldsOf, listVersions, nameLive, restore, type Restored, versionsPath } from "./crdt-versions-fixtures.ts";
+import { contentOf, edit, editText, fieldsOf, listVersions, nameLive, restore, versionsPath } from "./crdt-versions-fixtures.ts";
 import { docImage, downloadedBytes, png, registered } from "./workspace-asset-images-fixtures.ts";
 import { trashAsset } from "./workspace-fixtures.ts";
 
@@ -27,7 +27,7 @@ async function versionText(target: ContractTarget, who: Person, assetId: string,
 }
 
 describeContract("docs.versions", (target) => {
-  test("a version holds the text of its moment, before and after a restore, and the read changes nothing", async () => {
+  test("a version holds the text of its moment, and the read and a refused restore change nothing", async () => {
     const { owner, asset } = await ownedDoc(target());
     await editText(target(), owner, asset.id, "Goals for the quarter");
     const first = await nameLive(target(), owner, asset.id, "First draft");
@@ -44,9 +44,11 @@ describeContract("docs.versions", (target) => {
     await editText(target(), owner, asset.id, "Hiring");
     const latest = await contentOf(target(), owner, asset.id);
 
-    const { previousVersionId } = await json<Restored>(await restore(target(), owner, asset.id, first.id), 200);
-    expect(await versionText(target(), owner, asset.id, previousVersionId ?? "")).toBe(latest);
+    await expectErrorEnvelope(await restore(target(), owner, asset.id, first.id), "conflict");
     expect(await versionText(target(), owner, asset.id, first.id)).toBe(kept);
+    expect(await contentOf(target(), owner, asset.id)).toBe(latest);
+    expect(await listVersions(target(), owner, asset.id)).toEqual(listed);
+    expect(await auditRows(target(), owner.orgId)).toEqual(audited);
   });
 
   test("a version of a document nobody edited is an empty document", async () => {
