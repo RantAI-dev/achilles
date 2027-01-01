@@ -60,6 +60,19 @@ export function useMeetingAwayEffects({
     if (away) onAway();
   }, [away]);
 
+  // A fullscreen <video> cannot host a portal; leave it only when a notice actually needs to show.
+  useEffect(() => {
+    if (!away || !hasConsentPrompt) return;
+    const leaveVideoFullscreen = () => {
+      if (document.fullscreenElement?.tagName === 'VIDEO') {
+        document.exitFullscreen?.().catch(() => {});
+      }
+    };
+    leaveVideoFullscreen();
+    document.addEventListener('fullscreenchange', leaveVideoFullscreen);
+    return () => document.removeEventListener('fullscreenchange', leaveVideoFullscreen);
+  }, [away, hasConsentPrompt]);
+
   const previousPhaseRef = useRef(phase);
   useEffect(() => {
     const was = previousPhaseRef.current;

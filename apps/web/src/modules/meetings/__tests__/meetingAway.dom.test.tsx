@@ -674,10 +674,21 @@ describe('recording notices while away', () => {
     const fsHost = document.createElement('div');
     fsHost.setAttribute('data-testid', 'fs-host');
     document.body.appendChild(fsHost);
+    const fsVideo = document.createElement('video');
+    document.body.appendChild(fsVideo);
     let fullscreenElement: HTMLElement | null = null;
+    let exitCalls = 0;
+    const originalExit = document.exitFullscreen;
     Object.defineProperty(document, 'fullscreenElement', {
       configurable: true,
       get: () => fullscreenElement,
+    });
+    Object.defineProperty(document, 'exitFullscreen', {
+      configurable: true,
+      value: () => {
+        exitCalls += 1;
+        return Promise.resolve();
+      },
     });
     const dispatchFullscreenChange = async () => {
       await act(async () => {
@@ -691,6 +702,11 @@ describe('recording notices while away', () => {
       await goModule(user, 'Go home');
       await meetingWindow();
 
+      // A fullscreen video with no notice open stays in fullscreen.
+      fullscreenElement = fsVideo;
+      await dispatchFullscreenChange();
+      expect(exitCalls).toBe(0);
+
       // Another element goes fullscreen after this meeting is already away.
       fullscreenElement = fsHost;
       await dispatchFullscreenChange();
@@ -698,6 +714,11 @@ describe('recording notices while away', () => {
       await away.liveRecording('rec-fs-1');
       const dialog = await screen.findByRole('alertdialog', undefined, ASYNC_FIND_TIMEOUT);
       expect(fsHost.contains(dialog)).toBe(true);
+
+      // A fullscreen video while a notice is open is exited so the notice is visible.
+      fullscreenElement = fsVideo;
+      await dispatchFullscreenChange();
+      expect(exitCalls).toBe(1);
 
       fullscreenElement = null;
       await dispatchFullscreenChange();
@@ -714,6 +735,12 @@ describe('recording notices while away', () => {
       fullscreenElement = null;
       await dispatchFullscreenChange().catch(() => {});
       delete (document as unknown as Record<string, unknown>).fullscreenElement;
+      if (originalExit) {
+        Object.defineProperty(document, 'exitFullscreen', { configurable: true, value: originalExit });
+      } else {
+        delete (document as unknown as Record<string, unknown>).exitFullscreen;
+      }
+      fsVideo.remove();
       fsHost.remove();
       away.stop();
     }
