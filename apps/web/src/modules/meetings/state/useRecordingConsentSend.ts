@@ -149,13 +149,14 @@ export function useRecordingConsentSend(params: {
   // The devices are off until an answer, so the way out stays even when the recorder no longer enforces consent.
   const canStay = target !== null && agreed && (stored?.isStopped ?? false);
 
-  const isUnstored = target !== null && agreed && (enforced || canStay) && (stored?.notStored ?? false);
+  const isUnstored = target !== null && agreed && (stored?.notStored ?? false);
   const isStoring = stored?.isStoring ?? false;
   const stayLine = (): RecordingConsentControlsState['stayLine'] => {
     if (!isUnstored) return null;
     // The devices are held, so nothing of the person is recorded. While a Stay is under way that is about to change.
     if (canStay) return isStoring ? null : 'not_stored';
-    return isStoring || stored?.mayBeStored ? 'not_confirmed' : 'not_stored';
+    // Only with `enforced` does a refused Stay say more than that.
+    return !enforced || isStoring || stored?.mayBeStored ? 'not_confirmed' : 'not_stored';
   };
 
   const isLineHidden = (prompt && !prompt.leftOutUntilStay) || !snapshot;

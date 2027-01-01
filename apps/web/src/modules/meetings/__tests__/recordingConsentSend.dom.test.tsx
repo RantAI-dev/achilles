@@ -153,7 +153,7 @@ describe('the page sends the answer to the recording notice', () => {
     h.stop();
   });
 
-  it('shows nothing new and writes nothing to the console when the row cannot be stored', async () => {
+  it('says so, keeps the devices on and writes nothing to the console when the row cannot be stored', async () => {
     const spies = (['log', 'info', 'warn', 'error', 'debug'] as const).map((m) => spyOn(console, m));
     for (const failure of [new ApiError({ status: 404, code: 'not_found', message: 'gone' }), new Error('offline')]) {
       const h = createHarness({
@@ -166,8 +166,10 @@ describe('the page sends the answer to the recording notice', () => {
       expect(text('error')).toBe('');
       expect(text('prompt-reason')).toBe('none');
       expect(text('local-mic')).toBe('true');
-      expect(screen.queryByRole('alert') === null).toBe(true);
-      expect(screen.queryByText(/not being recorded/) === null).toBe(true);
+      // A refusal is final. A try without an answer is repeated first (recordingSameNotice).
+      expect(screen.queryByRole('alert')?.textContent ?? null).toBe(
+        failure instanceof ApiError ? 'We could not confirm that your answer was stored. You may be in the recording.' : null
+      );
       h.stop();
       cleanup();
       reset();
