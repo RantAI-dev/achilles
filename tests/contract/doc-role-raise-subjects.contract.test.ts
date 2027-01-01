@@ -12,11 +12,10 @@ import {
   setGrantRole,
 } from "./crdt-fixtures.ts";
 import { createChannel, type Conversation } from "./chat-fixtures.ts";
-import { send } from "./doc-comments-fixtures.ts";
 import { DOC_SYNC, ROLE, write } from "./doc-sync-doors.ts";
-import { type ContractTarget, describeContract, expectCamelCaseKeys } from "./harness.ts";
+import { type ContractTarget, describeContract } from "./harness.ts";
 import { api, json, type Person, person } from "./org-fixtures.ts";
-import type { Asset } from "./workspace-fixtures.ts";
+import { grantConversation, oldAsset, syncOrgTuples } from "./workspace-fixtures.ts";
 
 const TITLE = "Rencana peluncuran Q1";
 const ASSETS = "/v1/workspace/assets";
@@ -28,18 +27,22 @@ interface GrantRow {
 }
 
 /** A channel of one new org, owned by `creator`, with one other member. */
-async function launchRoom(target: ContractTarget): Promise<{ orgId: string; creator: Person; member: Person; channel: Conversation }> {
+async function launchRoom(
+  target: ContractTarget,
+  name?: string,
+): Promise<{ orgId: string; creator: Person; member: Person; channel: Conversation }> {
   const orgId = await target.fixtures.createOrg();
   const creator = await person(target, "member", orgId);
   const member = await person(target, "member", orgId);
-  return { orgId, creator, member, channel: await createChannel(target, creator, [member.userId]) };
+  await syncOrgTuples(target, orgId);
+  return { orgId, creator, member, channel: await createChannel(target, creator, [member.userId], name) };
 }
 
-/** A Doc created from a chat, as its creator reads it back. */
-async function createDoc(target: ContractTarget, who: Person, conversationId: string): Promise<{ asset: Asset }> {
-  const made = await json<{ asset: Asset }>(await send(target, who, "POST", `/v1/conversations/${conversationId}/docs`, { title: TITLE }), 201);
-  expectCamelCaseKeys(made);
-  return made;
+/** An existing Doc carrying the chat's Editor grant, as a chat-created Doc leaves it. */
+async function docWithChatGrant(target: ContractTarget, creator: Person, conversationId: string): Promise<{ assetId: string }> {
+  const asset = await oldAsset(target, creator, "doc", TITLE);
+  await grantConversation(target, creator.orgId, asset.id, conversationId, "editor", creator.userId);
+  return { assetId: asset.id };
 }
 
 async function grantsOf(target: ContractTarget, who: Person, assetId: string): Promise<GrantRow[]> {
@@ -79,11 +82,11 @@ describeContract(DOC_SYNC, (target) => {
   test("a member who sees the document through a chat is told of the chat's raise", async () => {
     const t = target();
     const { creator, member, channel } = await launchRoom(t);
-    const { asset } = await createDoc(t, creator, channel.id);
-    const grant = (await grantsOf(t, creator, asset.id)).find((one) => one.subject.type === "conversation");
+    const { assetId } = await docWithChatGrant(t, creator, channel.id);
+    const grant = (await grantsOf(t, creator, assetId)).find((one) => one.subject.type === "conversation");
     if (!grant) throw new Error("the chat holds no grant on its document");
-    await setGrantRole(t, creator, asset.id, grant.id, "viewer");
-    await raiseWhileOpen(t, creator, asset.id, grant.id, member);
+    await setGrantRole(t, creator, assetId, grant.id, "viewer");
+    await raiseWhileOpen(t, creator, assetId, grant.id, member);
   });
 
   test("a guest with a grant by email is told of the raise", async () => {

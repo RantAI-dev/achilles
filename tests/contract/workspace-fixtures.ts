@@ -113,6 +113,45 @@ export async function oldAsset(
   return { ...base, kind };
 }
 
+/**
+ * A conversation grant behind the API, as a chat-created document's grant row and its
+ * asset tuples leave it (crates/achilles-workspace/src/tuples.rs `grant_tuples`).
+ */
+export async function grantConversation(
+  target: ContractTarget,
+  orgId: string,
+  assetId: string,
+  conversationId: string,
+  role: "viewer" | "commenter" | "editor",
+  grantedBy: string,
+): Promise<void> {
+  if (target.name === "demo") {
+    const { contractWorkspace } = await import("../../apps/web/src/demo/transport.ts");
+    contractWorkspace.grantConversation(orgId, assetId, conversationId, role, grantedBy);
+    return;
+  }
+  await exec(
+    "INSERT INTO workspace_asset_grants (id, org_id, asset_id, subject_type, subject_id, role, granted_by) VALUES ($1, $2, $3, 'conversation', $4, $5, $6)",
+    Bun.randomUUIDv7(),
+    orgId,
+    assetId,
+    conversationId,
+    role,
+    grantedBy,
+  );
+  const relations = role === "editor" ? ["editor", "commenter", "viewer"] : role === "commenter" ? ["commenter", "viewer"] : ["viewer"];
+  for (const relation of relations) {
+    await exec(
+      "INSERT INTO permission_tuples (id, org_id, object_type, object_id, relation, subject_type, subject_id, subject_relation) VALUES ($1, $2, 'asset', $3, $4, 'conversation', $5, 'member')",
+      Bun.randomUUIDv7(),
+      orgId,
+      assetId,
+      relation,
+      conversationId,
+    );
+  }
+}
+
 /** Trashes an asset behind the API, the way W4-2d will: the trash pair set by SQL, updated_at untouched. */
 export async function trashAsset(target: ContractTarget, assetId: string): Promise<void> {
   if (target.name === "demo") {
