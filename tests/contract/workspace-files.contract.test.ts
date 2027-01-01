@@ -794,13 +794,19 @@ describeContract("workspace-files", (target) => {
     );
   });
 
-  test("11: a new base and a new form succeed once an expired reservation in the org is pruned", async () => {
+  test("11: an expired reservation is pruned for a new base, a new form and a duplicate of a base", async () => {
     const org = await freshOrg(target());
-    const bodies = [
-      { path: ASSETS_PATH, body: { kind: "base", title: "Room again" } },
-      { path: ASSETS_PATH, body: { kind: "form", title: "Room again" } },
+    const base = await createAssetAs(target(), org.owner, { kind: "base", title: "Plan" });
+    const create = (kind: "base" | "form") => () =>
+      api(target(), "POST", ASSETS_PATH, { cookie: org.owner.cookie, body: { kind, title: "Room again" } });
+    // A base has no duplicate hook: with room again the answer is conflict, not the quota answer.
+    const duplicate = () => api(target(), "POST", `${ASSETS_PATH}/${base.id}/duplicate`, { cookie: org.owner.cookie, body: {} });
+    const ways = [
+      { send: create("base"), check: (res: Response) => json(res, 201) },
+      { send: create("form"), check: (res: Response) => json(res, 201) },
+      { send: duplicate, check: (res: Response) => expectErrorEnvelope(res, "conflict") },
     ];
-    for (const { path, body } of bodies) {
+    for (const { send, check } of ways) {
       const stale = await readyPlainBlob(target(), org.member, {
         filename: "stale.bin",
         contentType: "application/octet-stream",
@@ -809,7 +815,7 @@ describeContract("workspace-files", (target) => {
       await insertExpiredReservation(target(), org.orgId, stale.blobId, 100);
       await setOrgStorage(target(), org.orgId, ORG_QUOTA_LIMIT - 50, 0, 100);
 
-      await json(await api(target(), "POST", path, { cookie: org.owner.cookie, body }), 201);
+      await check(await send());
       expect(await reservationSize(target(), org.orgId, stale.blobId)).toBeNull();
       expect((await orgStorage(target(), org.orgId)).reservedBytes).toBe(0);
     }
