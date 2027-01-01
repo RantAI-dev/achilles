@@ -11,7 +11,7 @@ import { contentOf, editText, listVersions, nameLive, restore } from "./crdt-ver
 import { exec } from "./fixtures.ts";
 import { describeContract, expectErrorEnvelope } from "./harness.ts";
 import { api, auditRows, json, orgWithRoles, person, type Person } from "./org-fixtures.ts";
-import { attachedFile, bytesOf, createAssetAs, readyWorkspaceBlob } from "./workspace-files-fixtures.ts";
+import { attachedFile, bytesOf, createAssetAs, ORG_QUOTA_LIMIT, readyWorkspaceBlob, setOrgStorage } from "./workspace-files-fixtures.ts";
 import { oldAsset, syncOrgTuples, type Asset, type AssetKind } from "./workspace-fixtures.ts";
 import {
   ASSETS,
@@ -88,6 +88,16 @@ describeContract("workspace-assets", (target) => {
     }
   });
 
+  test("create: a closed kind is still 400 on /kind in an organization without free storage", async () => {
+    const org = await orgWithRoles(target());
+    await syncOrgTuples(target(), org.orgId);
+    await setOrgStorage(target(), org.orgId, ORG_QUOTA_LIMIT, 0, 0);
+    await expectErrorEnvelope(await createRaw(org.owner, { kind: "base", title: "Plan" }), "workspace_storage_limit_reached");
+    for (const kind of CLOSED) {
+      expect(fieldsOf(await expectErrorEnvelope(await createRaw(org.owner, { kind, title: "Plan" }), "invalid_request"))).toContain("/kind");
+    }
+  });
+
   test("duplicate: a closed kind is 409 conflict for its owner, a viewer with a grant and a member who edits its Space, and no copy appears", async () => {
     const org = await orgWithRoles(target());
     await syncOrgTuples(target(), org.orgId);
@@ -153,7 +163,7 @@ describeContract("workspace-assets", (target) => {
   });
 
   test("document from a chat: 409 conflict with no card and no new file, the same key again is 409, an outsider is 404 and a guest is 403", async () => {
-    const { orgId, creator, channel } = await launchRoom(target());
+    const { orgId, creator, member, channel } = await launchRoom(target());
     const outsider = await person(target(), "member", orgId);
     const guest = await person(target(), "guest", orgId);
     expect((await addMembers(target(), creator, channel.id, { userIds: [guest.userId] })).status).toBeLessThan(300);
@@ -169,6 +179,20 @@ describeContract("workspace-assets", (target) => {
     await expectErrorEnvelope(await postChatDoc(target(), outsider, channel.id), "not_found");
     await expectErrorEnvelope(await postChatDoc(target(), guest, channel.id), "permission_denied");
     await expectErrorEnvelope(await postChatDoc(target(), undefined, channel.id), "unauthenticated");
+
+    // A member gets the same answer whatever the body and the key are, and in an archived chat.
+    const docs = `/v1/conversations/${channel.id}/docs`;
+    await expectErrorEnvelope(await api(target(), "POST", docs, { cookie: member.cookie, rawBody: "" }), "conflict");
+    await expectErrorEnvelope(await postChatDoc(target(), member, channel.id, {}, key()), "conflict");
+    await expectErrorEnvelope(await postChatDoc(target(), member, channel.id, { title: "x".repeat(256) }, key()), "conflict");
+    await expectErrorEnvelope(await postChatDoc(target(), member, channel.id, { title: CHAT_TITLE }), "conflict");
+    await expectErrorEnvelope(await postChatDoc(target(), member, channel.id, { title: CHAT_TITLE }, "not a key"), "conflict");
+    const archived = await api(target(), "POST", `/v1/conversations/${channel.id}/archive`, { cookie: creator.cookie });
+    expect(archived.status).toBeLessThan(300);
+    await expectErrorEnvelope(await postChatDoc(target(), member, channel.id, { title: CHAT_TITLE }, key()), "conflict");
+    await expectErrorEnvelope(await postChatDoc(target(), member, channel.id, {}), "conflict");
+    expect(await docCards(target(), member, channel.id)).toEqual([]);
+    expect(await driveIds(target(), member)).toEqual([]);
 
     // A chat another organization hosts is a conflict for its host too.
     const [host, foreigner] = await externalPair(target());
@@ -191,7 +215,7 @@ describeContract("workspace-assets", (target) => {
       await grant(target(), org.owner, asset.id, viewer.email, "viewer");
 
       const before = await contentOf(target(), org.owner, asset.id);
-      const generation = (await listVersions(target(), org.owner, asset.id)).generation;
+      const versions = await listVersions(target(), org.owner, asset.id);
 
       await expectErrorEnvelope(await restore(target(), editor, asset.id, version.id), "conflict");
       await expectErrorEnvelope(await restore(target(), viewer, asset.id, version.id), "permission_denied");
@@ -199,7 +223,7 @@ describeContract("workspace-assets", (target) => {
       await expectErrorEnvelope(await restore(target(), editor, asset.id, version.id), "conflict");
 
       expect(await contentOf(target(), org.owner, asset.id)).toBe(before);
-      expect((await listVersions(target(), org.owner, asset.id)).generation).toBe(generation);
+      expect(await listVersions(target(), org.owner, asset.id)).toEqual(versions);
     }
     expect((await auditRows(target(), org.orgId)).filter((row) => row.action === "workspace.asset_version_restored")).toEqual([]);
   });
