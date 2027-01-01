@@ -8,7 +8,7 @@ import { SQL } from "bun";
 import { describeContract, expectErrorEnvelope, type ContractTarget } from "./harness.ts";
 import { signInOn, spawnServer } from "./calendar-rsvp-fixtures.ts";
 import { api, deactivateInDb, json, person, type Person } from "./org-fixtures.ts";
-import { setShareLinkExpiresAt, trashAsset } from "./workspace-fixtures.ts";
+import { oldAsset, setShareLinkExpiresAt, trashAsset } from "./workspace-fixtures.ts";
 import {
   ASSETS_PATH,
   attachedFile,
@@ -435,7 +435,7 @@ describeContract("workspace-downloads", (target) => {
 
   test("a doc is 409 conflict and a trashed file is 409 asset_trashed", async () => {
     const org = await freshOrg(target());
-    const doc = await createAssetAs(target(), org.owner, { kind: "doc", title: "Plan" });
+    const doc = await oldAsset(target(), org.owner, "doc", "Plan");
     await expectErrorEnvelope(
       await api(target(), "GET", `${ASSETS_PATH}/${doc.id}/download`, { cookie: org.owner.cookie }),
       "conflict",
@@ -586,7 +586,7 @@ describeContract("workspace-downloads", (target) => {
 
   test("a share link on a doc is 409 conflict and records no link use", async () => {
     const org = await freshOrg(target());
-    const doc = await createAssetAs(target(), org.owner, { kind: "doc", title: "Plan" });
+    const doc = await oldAsset(target(), org.owner, "doc", "Plan");
     const link = await makeLink(target(), org.owner, doc.id);
 
     await expectErrorEnvelope(await linkDownload(target(), org.member, { token: link.token }), "conflict");

@@ -63,7 +63,7 @@ function linksPath(assetId: string, rest = ""): string {
 
 describeContract("workspace-share-links", (target) => {
   async function createAsset(caller: Person, title: string): Promise<Asset> {
-    return json<Asset>(await api(target(), "POST", ASSETS, { cookie: caller.cookie, body: { kind: "doc", title } }), 201);
+    return json<Asset>(await api(target(), "POST", ASSETS, { cookie: caller.cookie, body: { kind: "base", title } }), 201);
   }
 
   /** Creates one link as `caller` and returns the raw response. */

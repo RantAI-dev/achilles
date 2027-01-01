@@ -44,7 +44,7 @@ describeContract("workspace-spaces", (target) => {
 
   async function createAsset(caller: Person, title: string, spaceId?: string): Promise<Asset> {
     return json<Asset>(
-      await api(target(), "POST", ASSETS, { cookie: caller.cookie, body: { kind: "doc", title, spaceId } }),
+      await api(target(), "POST", ASSETS, { cookie: caller.cookie, body: { kind: "base", title, spaceId } }),
       201,
     );
   }
