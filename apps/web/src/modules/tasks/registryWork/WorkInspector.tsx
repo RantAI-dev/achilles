@@ -94,7 +94,11 @@ export const WorkInspector: React.FC<WorkInspectorProps> = (props) => {
           : null;
 
   const [titleDraft, setTitleDraft] = useState(item.title);
-  const [error, setError] = useState('');
+  // Counts refusals, so that the same refusal twice scrolls to its message twice.
+  const [failure, setFailure] = useState({ text: '', count: 0 });
+  const error = failure.text;
+  const setError = (text: string) =>
+    setFailure((prev) => (text || prev.text ? { text, count: prev.count + 1 } : prev));
   const [promoteError, setPromoteError] = useState('');
   const [liveMessage, setLiveMessage] = useState('');
   const [childOpen, setChildOpen] = useState(false);
@@ -111,7 +115,7 @@ export const WorkInspector: React.FC<WorkInspectorProps> = (props) => {
   }, [item.id, item.title]);
 
   useEffect(() => {
-    if (!phone || !error || !errorRef.current) return;
+    if (!phone || !failure.text || !errorRef.current) return;
     const el = errorRef.current;
     const panel = el.parentElement;
     if (!panel || typeof panel.scrollTo !== 'function') return;
@@ -127,7 +131,7 @@ export const WorkInspector: React.FC<WorkInspectorProps> = (props) => {
     if (bottomDelta > 0) {
       panel.scrollTo({ top: panel.scrollTop + bottomDelta });
     }
-  }, [phone, error]);
+  }, [phone, failure]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
