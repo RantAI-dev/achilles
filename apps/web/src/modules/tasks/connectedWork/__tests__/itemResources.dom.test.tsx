@@ -376,7 +376,7 @@ describe('ItemResources', () => {
     expectAbsent(screen.queryByRole('button', { name: /^Unlink / }));
   }, 20000);
 
-  it('orders Attachments between Description and Acceptance criteria, splits files from docs, and moves focus from the top shortcut', async () => {
+  it('orders Attachments between Description and Acceptance criteria, splits files from docs, and moves focus in from the Add row', async () => {
     const user = userEvent.setup();
     function InspectorHost() {
       const app = useAchilles();
@@ -404,8 +404,13 @@ describe('ItemResources', () => {
     );
 
     const aside = await screen.findByRole('complementary');
+    // Empty Attachments and Acceptance criteria wait behind the Add row until asked for.
+    expectAbsent(within(aside).queryByRole('region', { name: 'Attachments' }));
+    await user.click(within(aside).getByRole('button', { name: 'Add criteria' }));
+    await user.click(within(aside).getByRole('button', { name: 'Add attachment' }));
     const descriptionHeading = within(aside).getByRole('heading', { name: 'Description' });
     const attachmentsSection = within(aside).getByRole('region', { name: 'Attachments' });
+    await waitFor(() => expect(attachmentsSection.contains(document.activeElement)).toBe(true));
     const acceptanceHeading = within(aside).getByRole('heading', { name: 'Acceptance criteria' });
     const linkedSection = within(aside).getByRole('region', { name: 'Linked resources' });
 
@@ -440,16 +445,7 @@ describe('ItemResources', () => {
     expect(await within(attachmentsSection).findByRole('button', { name: 'Preview brief.pdf' }, { timeout: 10000 })).toBeTruthy();
     expectAbsent(within(linkedSection).queryByText(/brief\.pdf/));
 
-    // Top shortcut button shows count and moves focus to the Attachments section.
-    const shortcut = within(aside).getByRole('button', { name: /Attachments\s*1/ });
-    let scrollBehavior: ScrollBehavior | undefined;
-    const panel = attachmentsSection.parentElement!;
-    panel.style.overflowY = 'auto';
-    panel.scrollTo = ((arg?: ScrollToOptions | number) => {
-      if (typeof arg === 'object') scrollBehavior = arg.behavior;
-    }) as typeof panel.scrollTo;
-    await user.click(shortcut);
-    expect(document.activeElement).toBe(attachmentsSection);
-    expect(scrollBehavior === 'smooth' || scrollBehavior === 'auto').toBe(true);
+    // With a file in it, the section stays and the Add row no longer offers it.
+    expectAbsent(within(aside).queryByRole('button', { name: 'Add attachment' }));
   }, 20000);
 });

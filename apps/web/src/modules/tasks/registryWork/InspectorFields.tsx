@@ -15,6 +15,7 @@ import { MAX_DESCRIPTION_LENGTH, WorkDescriptionField } from '../workDetail/Work
 import { useCarriedState } from '../workDetail/carriedState';
 import { textareaClass } from './formStyles';
 import { useDemoWorkImages } from './useDemoWorkImages';
+import type { AddKey } from './InspectorAddRow';
 import { InspectorTypeFields } from './InspectorTypeFields';
 import { LabelsInput } from './LabelsInput';
 import { PersonChip } from './Visuals';
@@ -57,6 +58,9 @@ export interface InspectorFieldsProps {
   currentUserId?: string;
   /** Shown directly under Description, above Acceptance criteria. */
   attachments?: React.ReactNode;
+  /** Which of the sections that can be empty show; the rest wait behind the Add row. */
+  shown?: (key: AddKey) => boolean;
+  product?: React.ReactNode;
   /** The status and its next step, above the properties. */
   status?: React.ReactNode;
   watchers?: React.ReactNode;
@@ -79,6 +83,8 @@ export const InspectorFields: React.FC<InspectorFieldsProps> = ({
   reporter,
   currentUserId,
   attachments,
+  shown = () => true,
+  product,
   status,
   watchers,
   repeat,
@@ -188,9 +194,9 @@ export const InspectorFields: React.FC<InspectorFieldsProps> = ({
           onBusyChange={setDescriptionUploading}
         />
 
-        {attachments}
+        {shown('attachment') && <div data-add-target="attachment">{attachments}</div>}
 
-        <Section title="Acceptance criteria">
+        {shown('criteria') && <div data-add-target="criteria"><Section title="Acceptance criteria">
           <textarea
             aria-label="Acceptance criteria"
             value={item.acceptance ?? ''}
@@ -200,15 +206,16 @@ export const InspectorFields: React.FC<InspectorFieldsProps> = ({
             rows={2}
             className={textareaClass}
           />
-        </Section>
+        </Section></div>}
 
         {/* The shell's resource and product blocks bring their own headings. */}
-        {children ?? <>
-        <Section title="Linked resources">
-          <p className="text-[13px] text-fg-3">No linked resources.</p>
-        </Section>
+        {children ?? (
+          <Section title="Linked resources">
+            <p className="text-[13px] text-fg-3">No linked resources.</p>
+          </Section>
+        )}
 
-        <Section title="Product context">
+        {shown('product') && <div data-add-target="product">{product ?? <Section title="Product context">
           {productLinks.length ? (
             <ul className="space-y-1">
               {productLinks.map((link) => (
@@ -227,8 +234,7 @@ export const InspectorFields: React.FC<InspectorFieldsProps> = ({
           ) : (
             <p className="text-[13px] text-fg-3">No product linked</p>
           )}
-        </Section>
-        </>}
+        </Section>}</div>}
       </div>
 
       <div className={sideClass}>

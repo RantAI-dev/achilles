@@ -145,7 +145,8 @@ describe('Work inspector', () => {
     pasteInto(descEditor, { text: 'Keep the streak' });
     fireEvent.click(within(aside).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(app().tasks.find((task) => task.id === id)?.notes).toBe('Keep the streak'));
-    fireEvent.change(screen.getByLabelText('Acceptance criteria'), { target: { value: 'Done every week' } });
+    fireEvent.click(within(aside).getByRole('button', { name: 'Add criteria' }));
+    fireEvent.change(await screen.findByLabelText('Acceptance criteria'), { target: { value: 'Done every week' } });
     await pickProperty(aside, 'Priority', 'High');
     await waitFor(() => expect(app().tasks.find((task) => task.id === id)?.priority).toBe('high'));
     await pickDay(aside, 'Due date', '2026-11-30');
@@ -179,6 +180,8 @@ describe('Work inspector', () => {
     await waitFor(() => expect((screen.getByLabelText('Comment') as HTMLTextAreaElement).value).toBe(''));
     expect(screen.getByRole('button', { name: 'Promoted' })).toBeTruthy();
 
+    // The promoted step is child work now, so Parent & children shows without the Add row.
+    expectAbsent(screen.queryByRole('button', { name: 'Add child work' }));
     fireEvent.click(screen.getByRole('button', { name: 'Add child' }));
     let dialog = screen.getByRole('dialog');
     fireEvent.change(within(dialog).getByLabelText('Title'), { target: { value: 'Child bug' } });
@@ -310,7 +313,9 @@ describe('Work inspector', () => {
     expectAbsent(screen.queryByRole('button', { name: 'Edit' }));
     expectAbsent(screen.queryByRole('textbox', { name: 'Description' }));
     expect((screen.getByLabelText('Comment') as HTMLTextAreaElement).disabled).toBe(true);
-    expect((screen.getByRole('button', { name: 'Add child' }) as HTMLButtonElement).disabled).toBe(true);
+    // Nothing can be added to read-only work, so its empty sections stay folded away.
+    expectAbsent(screen.queryByRole('group', { name: 'Add to this work' }));
+    expectAbsent(screen.queryByRole('button', { name: 'Add child' }));
     expect(screen.queryByLabelText('Add step')).toBeTruthy();
     expect((screen.getByLabelText('Add step') as HTMLInputElement).disabled).toBe(true);
   }, 20000);
