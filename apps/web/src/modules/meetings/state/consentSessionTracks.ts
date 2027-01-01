@@ -26,7 +26,7 @@ export async function disableLocalSessionTracks(session: MediaSession, { every =
   await settledWithin(Promise.all(turningOff), DEVICES_OFF_CAP_MS);
 }
 
-/** `onFailed` hears of the devices that could not be turned on, while the answer still counts. */
+/** `onFailed` hears of the devices that are off because they could not be turned on, while the answer still counts. */
 export async function restoreSessionTracks(
   session: MediaSession,
   restore: { micOn: boolean; cameraOn: boolean },
@@ -35,12 +35,13 @@ export async function restoreSessionTracks(
 ): Promise<boolean> {
   if (!isStillValid()) return false;
   const notBack: DevicesNotBack = { mic: false, camera: false, screenShare: false };
+  const isOn = (device: 'micOn' | 'cameraOn') => Boolean(session.getSnapshot().participants.find((p) => p.isLocal)?.[device]);
   if (restore.micOn && !session.getSnapshot().mutedByHost) {
-    await session.setMicrophone(true).catch(() => { notBack.mic = true; });
+    await session.setMicrophone(true).catch(() => { notBack.mic = !isOn('micOn'); });
     if (!isStillValid()) return false;
   }
   if (restore.cameraOn) {
-    await session.setCamera(true).catch(() => { notBack.camera = true; });
+    await session.setCamera(true).catch(() => { notBack.camera = !isOn('cameraOn'); });
     if (!isStillValid()) return false;
   }
   if (notBack.mic || notBack.camera) onFailed?.(notBack);

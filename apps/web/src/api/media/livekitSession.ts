@@ -201,6 +201,8 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
 
       /** Nothing of a device goes out from the step on in which it is turned off, however long that takes. */
       const stopTurnedOff = (): void => { if (stopSending()) queueMicrotask(emit); };
+      /** A device that could not be turned off before is on after a press that fails. */
+      const failed = (error: unknown): never => { emit(); throw error; };
       const stopNow = (turningOff: Promise<unknown>): Promise<unknown> => { stopTurnedOff(); return turningOff; };
 
       const disableLocalMediaTracks = async (isOff = (_device: 'microphone' | 'camera'): boolean => false): Promise<void> => {
@@ -478,7 +480,7 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
             }
             localMicMuted = false;
             mutedByHost = false;
-            await room.localParticipant.setMicrophoneEnabled(true);
+            await room.localParticipant.setMicrophoneEnabled(true).catch(failed);
             if (shouldSuppress()) await stopNow(disableLocalMicrophone(true));
             emit();
             return;
@@ -491,7 +493,7 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
               emit();
               return;
             }
-            await room.localParticipant.setCameraEnabled(true);
+            await room.localParticipant.setCameraEnabled(true).catch(failed);
             if (shouldSuppress()) await stopNow(room.localParticipant.setCameraEnabled(false)).catch(() => undefined);
             emit();
             return;
