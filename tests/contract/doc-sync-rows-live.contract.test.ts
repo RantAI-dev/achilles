@@ -172,10 +172,12 @@ forEveryDoor(({ door: open, target, unless }) => {
     for (const role of ROLE_NAMES) {
       const member = await joinAs(door, doc, role);
       member.socket.update(member.generation, EMPTY_UPDATE);
-      expect(decodeAck((await member.socket.next(TAG.ACK)).body).generation).toBe(member.generation);
+      expect(decodeAck((await member.socket.next(TAG.ACK)).body)).toEqual({ generation: member.generation, seq: 0 });
       expect([role, tags(member.socket)]).toEqual([role, [TAG.SYNC, TAG.ACK]]);
     }
     const after = await write(writer, "Lunch is at noon");
+    // The first real change of the document: an empty one takes no number.
+    expect(after.seq).toBe(1);
     expect((await updateOn(peer)).update).toEqual(after.update);
     expect(tags(peer.socket)).toEqual([TAG.SYNC, TAG.UPDATE]);
   });
