@@ -114,6 +114,7 @@ export const RecordingConsentDialog: React.FC<RecordingConsentDialogProps> = ({
                     ? 'By choosing Stay, you agree to be recorded.'
                     : 'By staying in this meeting, you agree to be recorded.'}
                 </p>
+                {!leftOut && <p>If you stay, you are recorded until you leave or the recording ends.</p>}
                 <p>
                   {leftOut
                     ? 'The others in the meeting can hear and see you. You are not in the recording until you choose Stay.'
