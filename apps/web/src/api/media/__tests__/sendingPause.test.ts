@@ -506,6 +506,33 @@ describe('devices that are turned off for a notice', () => {
     await session.leave();
   });
 
+  for (const [name, source, turnOn] of [
+    ['microphone', 'microphone', (session) => session.setMicrophone(true)],
+    ['camera', 'camera', (session) => session.setCamera(true)],
+    ['share', 'screen_share', (session) => session.setScreenShare(true)],
+  ] as [string, Source, (session: Awaited<ReturnType<typeof join>>['session']) => Promise<void>][]) {
+    it(`send nothing of a ${name} whose press ends after they may not be on, however long the client takes`, async () => {
+      const { session } = await join();
+      await session.setMicrophone(false);
+      await session.setCamera(false);
+      const never = new Promise<never>(() => undefined);
+      for (const each of client.captured) each.mute = () => never;
+      for (const each of SHARE) client.unpublishing.set(each, never);
+      const confirmed = Promise.withResolvers<void>();
+      for (const each of SHARE) client.confirming.set(each, confirmed.promise);
+      void turnOn(session);
+      if (source === 'screen_share') while (!client.announced.includes(source)) await Bun.sleep(1);
+      mayPublish = false;
+      confirmed.resolve();
+      await settle();
+      await settle();
+      const { enabled, readyState } = track(source).mediaStreamTrack;
+      expect([carries(source), enabled && readyState === 'live']).toEqual([null, false]);
+      client.unpublishing.clear();
+      await session.leave();
+    });
+  }
+
   /** The server has not confirmed the share yet, so the snapshot does not name it. */
   async function sharing() {
     const joined = await join();
