@@ -141,14 +141,20 @@ const clickRowAction = (title: string, action: string) =>
   });
 
 describe('delivery surfaces', () => {
-  it('renders portfolio health and progress and opens projects', async () => {
+  it('renders portfolio health and progress, peeks a project and opens it', async () => {
     const open = mock();
     mount(<SurfaceHost surface="portfolio" open={open} />);
     await ready();
     expect(await screen.findByRole('heading', { name: 'Portfolio' })).toBeTruthy();
     expect(screen.getByRole('button', { name: /At risk/ })).toBeTruthy();
     fireEvent.click(await screen.findByRole('button', { name: /Q4 Launch/ }));
+    const peek = await screen.findByRole('complementary', { name: 'Q4 Launch summary' });
+    expect(within(peek).getByRole('region', { name: 'Why it is at risk' })).toBeTruthy();
+    expect(open).not.toHaveBeenCalled();
+    fireEvent.click(within(peek).getByRole('button', { name: 'Open project' }));
     expect(open).toHaveBeenCalledWith(expect.objectContaining({ kind: 'project', tab: 'overview' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Close project summary' }));
+    expectAbsent(screen.queryByRole('complementary', { name: 'Q4 Launch summary' }));
   });
 
   it('switches portfolio views, groups the table by product and filters by product', async () => {
@@ -157,6 +163,8 @@ describe('delivery surfaces', () => {
     await screen.findByText('Q4 Launch');
     fireEvent.click(screen.getByRole('tab', { name: 'Gallery' }));
     expect(await screen.findByRole('button', { name: 'Q4 Launch, At risk' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('tab', { name: 'Timeline' }));
+    expect(await screen.findByRole('table', { name: 'Project roadmap' })).toBeTruthy();
     fireEvent.click(screen.getByRole('tab', { name: 'Table' }));
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: /^Group by: / }));

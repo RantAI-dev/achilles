@@ -10,9 +10,14 @@ import { NewProjectDialog } from './NewProjectDialog';
 import { PortfolioHeader } from './portfolio/PortfolioHeader';
 import { PortfolioTable } from './portfolio/PortfolioTable';
 import { PortfolioGallery } from './portfolio/PortfolioGallery';
+import { PortfolioTimeline } from './portfolio/PortfolioTimeline';
+import { ProjectPeek } from './portfolio/ProjectPeek';
+import { PortfolioPhoneCards, PortfolioPhoneList } from './portfolio/PortfolioPhone';
 import { groupPortfolio, usePortfolioView, type PortfolioLayout } from './portfolio/portfolioView';
 
-const LAYOUTS: PortfolioLayout[] = ['table', 'gallery'];
+const LAYOUTS: PortfolioLayout[] = ['table', 'gallery', 'timeline'];
+// A roadmap needs the width; a phone gets the list and the cards.
+const PHONE_LAYOUTS: PortfolioLayout[] = ['table', 'gallery'];
 
 /** Every project the viewer can see, as a table by health, a gallery of cards or a roadmap. */
 export const PortfolioSurface: React.FC<DeliverySurfaceProps> = (props) => {
@@ -26,6 +31,7 @@ export const PortfolioSurface: React.FC<DeliverySurfaceProps> = (props) => {
   );
   const [query, setQuery] = useState('');
   const [newOpen, setNewOpen] = useState(false);
+  const [peekId, setPeekId] = useState<string | null>(null);
 
   const productContexts = props.teams.contexts.filter((context) => context.key.startsWith('product:'));
   const objectives = useMemo(
@@ -56,10 +62,13 @@ export const PortfolioSurface: React.FC<DeliverySurfaceProps> = (props) => {
       (!product || r.products.includes(product)) &&
       (!q || r.project.name.toLowerCase().includes(q) || r.project.key.toLowerCase().includes(q))
   );
-  const layouts = LAYOUTS;
+  const layouts = isPhone ? PHONE_LAYOUTS : LAYOUTS;
   const layout = layouts.includes(view.layout) ? view.layout : 'table';
   const canCreate = currentUser.orgRole !== 'guest';
   const openProject = (id: string) => props.open({ kind: 'project', id, tab: 'overview' });
+  // A project opens beside the list first; a second click on it closes the peek again.
+  const peek = (id: string) => (isPhone ? openProject(id) : setPeekId((current) => (current === id ? null : id)));
+  const peekRow = all.find((r) => r.project.id === peekId);
 
   const empty =
     all.length === 0 ? (
@@ -71,7 +80,8 @@ export const PortfolioSurface: React.FC<DeliverySurfaceProps> = (props) => {
     );
 
   return (
-    <div className="flex h-full min-h-0 flex-col overflow-hidden bg-background">
+    <div className="flex h-full min-h-0 overflow-hidden bg-background">
+    <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
       <PortfolioHeader
         count={rows.length}
         view={{ ...view, layout, product }}
@@ -87,8 +97,16 @@ export const PortfolioSurface: React.FC<DeliverySurfaceProps> = (props) => {
       <div className={`min-h-0 flex-1 overflow-y-auto ${isPhone ? 'px-4 pb-24' : 'px-6 pb-6'}`}>
         {rows.length === 0 ? (
           <div className="py-6">{empty}</div>
+        ) : isPhone ? (
+          layout === 'gallery' ? (
+            <PortfolioPhoneCards rows={rows} today={today} onOpen={peek} />
+          ) : (
+            <PortfolioPhoneList groups={groupPortfolio(rows, view.group, productName)} today={today} onOpen={peek} />
+          )
         ) : layout === 'gallery' ? (
-          <PortfolioGallery rows={rows} today={today} selectedId={null} onOpen={openProject} />
+          <PortfolioGallery rows={rows} today={today} selectedId={peekId} onOpen={peek} />
+        ) : layout === 'timeline' ? (
+          <PortfolioTimeline rows={rows} today={today} selectedId={peekId} onOpen={peek} />
         ) : (
           <PortfolioTable
             groups={groupPortfolio(rows, view.group, productName, q ? [] : product ? [product] : productContexts.map((c) => c.key)).map((g) =>
@@ -110,12 +128,22 @@ export const PortfolioSurface: React.FC<DeliverySurfaceProps> = (props) => {
                 : g
             )}
             today={today}
-            selectedId={null}
-            onOpen={openProject}
+            selectedId={peekId}
+            onOpen={peek}
             empty={empty}
           />
         )}
       </div>
+    </div>
+      {peekRow && !isPhone && (
+        <ProjectPeek
+          row={peekRow}
+          today={today}
+          onOpen={() => openProject(peekRow.project.id)}
+          onOpenItem={(id) => props.open({ kind: 'item', id })}
+          onClose={() => setPeekId(null)}
+        />
+      )}
       <NewProjectDialog open={newOpen} onOpenChange={setNewOpen} surface={props} />
     </div>
   );
