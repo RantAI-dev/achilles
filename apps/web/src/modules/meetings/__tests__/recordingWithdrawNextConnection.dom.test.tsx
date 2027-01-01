@@ -23,10 +23,9 @@ const isUnderWay = (connectionId: string) => getConnectionConsent('rec-1', conne
 const NOT_WITHDRAWN = /Could not withdraw your consent\./;
 const shown = (query: RegExp) => screen.queryByText(query) !== null;
 
-const ways: [string, (page: Page) => Promise<void>][] = [
-  ['leaving and joining again', async (page) => { await page.leaveRoom(); await page.join(); }],
-  ['a full reconnect', async (page) => { await page.cut('restart'); await page.back({ recording: true, newConnection: true }); }],
-];
+/** Whoever comes back is asked before the connection, so the new one is there after that Stay. */
+const rejoin = async (page: Page) => { await page.leaveRoom(); await page.join(); };
+const restart = async (page: Page) => { await page.cut('restart'); await page.back({ recording: true, newConnection: true }); };
 const ends: [string, (() => never) | undefined][] = [
   ['stored', undefined], ['refused', fail('conflict')], ['not answered', unreachable],
   ['not supported', fail('recording_withdrawal_not_supported')],
@@ -47,67 +46,106 @@ async function onNextConnection(connectAgain: (page: Page) => Promise<void>) {
   return { page, first, second, rowsOf };
 }
 
-for (const [way, connectAgain] of ways) {
-  describe(`after ${way} during a withdrawal`, () => {
-    it('the notice asks and no Stay goes out by itself', async () => {
-      const { page, second, rowsOf } = await onNextConnection(connectAgain);
-      expect([page.notice(), hasRecordingConsent('rec-1'), rowsOf(second)]).toEqual(['rec-1', false, []]);
+describe('after a full reconnect during a withdrawal', () => {
+  it('the notice asks and no Stay goes out by itself', async () => {
+    const { page, second, rowsOf } = await onNextConnection(restart);
+    expect([page.notice(), hasRecordingConsent('rec-1'), rowsOf(second)]).toEqual(['rec-1', false, []]);
+    await page.pass(20_000);
+    expect([page.notice(), hasRecordingConsent('rec-1'), rowsOf(second)]).toEqual(['rec-1', false, []]);
+    page.stop();
+  });
+
+  for (const [name, isFirstTry] of [['the first try', true], ['a try after it', false]] as const) {
+    it(`the text of the open notice stays as it is when ${name} is stored`, async () => {
+      const page = await openPage(enforced(REC_1), true);
+      await page.join();
+      await page.stay();
+      const release = isFirstTry ? page.holdWithdrawal() : () => page.withdrawalAnswer();
+      if (!isFirstTry) page.withdrawalAnswer(unreachable);
+      await page.withdraw();
+      const first = page.connectionId();
+      await restart(page);
+      const rowsOf = () => page.rows().filter((row) => row === `rec-1 ${first} withdraw`);
+      const seen = () => [page.notice(), page.state().consentControls.afterWithdrawal, page.live(), page.line()];
+      const [before, tries] = [seen(), rowsOf().length];
+      expect(before.slice(0, 2)).toEqual(['rec-1', false]);
+      expect(isUnderWay(first)).toBe(true);
+      await release();
+      await page.pass(isFirstTry ? 0 : 4_000);
+      expect(isUnderWay(first)).toBe(false);
+      expect(rowsOf().length - tries).toBe(isFirstTry ? 0 : 1);
+      expect(seen()).toEqual(before);
+      page.stop();
+    });
+  }
+
+  for (const [end, answer] of ends) {
+    it(`a Stay is sent and stands when that withdrawal is ${end}`, async () => {
+      const { page, first, second, rowsOf } = await onNextConnection(restart);
+      await page.stay();
+      expect([rowsOf(second), page.live(), page.notice(), page.line()]).toEqual([['stay'], 'mic camera', 'none', '']);
+      const [tries, timesOff] = [rowsOf(first).length, FakeRoom.timesOff];
+      page.withdrawalAnswer(answer);
       await page.pass(20_000);
-      expect([page.notice(), hasRecordingConsent('rec-1'), rowsOf(second)]).toEqual(['rec-1', false, []]);
+      expect(rowsOf(first).length).toBeGreaterThan(tries);
+      expect([rowsOf(second), page.live(), page.notice(), page.line()]).toEqual([['stay'], 'mic camera', 'none', '']);
+      expect([FakeRoom.timesOff - timesOff, shown(NOT_WITHDRAWN)]).toEqual([0, false]);
       page.stop();
     });
 
-    for (const [name, isFirstTry] of [['the first try', true], ['a try after it', false]] as const) {
-      it(`the text of the open notice stays as it is when ${name} is stored`, async () => {
-        const page = await openPage(enforced(REC_1), true);
-        await page.join();
-        await page.stay();
-        const release = isFirstTry ? page.holdWithdrawal() : () => page.withdrawalAnswer();
-        if (!isFirstTry) page.withdrawalAnswer(unreachable);
-        await page.withdraw();
-        const first = page.connectionId();
-        await connectAgain(page);
-        const rowsOf = () => page.rows().filter((row) => row === `rec-1 ${first} withdraw`);
-        const seen = () => [page.notice(), page.state().consentControls.afterWithdrawal, page.live(), page.line()];
-        const [before, tries] = [seen(), rowsOf().length];
-        expect(before.slice(0, 2)).toEqual(['rec-1', false]);
-        expect(isUnderWay(first)).toBe(true);
-        await release();
-        await page.pass(isFirstTry ? 0 : 4_000);
-        expect(isUnderWay(first)).toBe(false);
-        expect(rowsOf().length - tries).toBe(isFirstTry ? 0 : 1);
-        expect(seen()).toEqual(before);
-        page.stop();
-      });
-    }
+    it(`the devices stay as they are beside the notice when that withdrawal is ${end}`, async () => {
+      const { page } = await onNextConnection(restart);
+      await page.turn('camera', true);
+      await page.turn('mic', false);
+      const timesOff = FakeRoom.timesOff;
+      page.withdrawalAnswer(answer);
+      await page.pass(20_000);
+      expect([page.live(), page.notice(), FakeRoom.timesOff - timesOff]).toEqual(['camera', 'rec-1', 0]);
+      page.stop();
+    });
+  }
+});
 
-    for (const [end, answer] of ends) {
-      it(`a Stay is sent and stands when that withdrawal is ${end}`, async () => {
-        const { page, first, second, rowsOf } = await onNextConnection(connectAgain);
-        await page.stay();
-        expect([rowsOf(second), page.live(), page.notice(), page.line()]).toEqual([['stay'], 'mic camera', 'none', '']);
-        const [tries, timesOff] = [rowsOf(first).length, FakeRoom.timesOff];
-        page.withdrawalAnswer(answer);
-        await page.pass(20_000);
-        expect(rowsOf(first).length).toBeGreaterThan(tries);
-        expect([rowsOf(second), page.live(), page.notice(), page.line()]).toEqual([['stay'], 'mic camera', 'none', '']);
-        expect([FakeRoom.timesOff - timesOff, shown(NOT_WITHDRAWN)]).toEqual([0, false]);
-        page.stop();
-      });
+describe('after leaving and joining again during a withdrawal', () => {
+  for (const [name, isFirstTry] of [['the first try', true], ['a try after it', false]] as const) {
+    it(`the notice asks before the connection, with no Stay by itself, and names the withdrawal once ${name} is stored`, async () => {
+      const page = await openPage(enforced(REC_1), true);
+      await page.join();
+      await page.stay();
+      const release = isFirstTry ? page.holdWithdrawal() : () => page.withdrawalAnswer();
+      if (!isFirstTry) page.withdrawalAnswer(unreachable);
+      await page.withdraw();
+      const [first, connects] = [page.connectionId(), page.connects()];
+      await rejoin(page);
+      const seen = () => [
+        page.notice(), page.state().phase, page.state().consentControls.afterWithdrawal, hasRecordingConsent('rec-1'),
+        page.connects() - connects, page.rows().filter((row) => row.endsWith(' stay')).length,
+      ];
+      expect(seen()).toEqual(['rec-1', 'consent', false, false, 0, 1]);
+      expect(isUnderWay(first)).toBe(true);
+      await release();
+      await page.pass(isFirstTry ? 0 : 4_000);
+      expect(isUnderWay(first)).toBe(false);
+      expect(seen()).toEqual(['rec-1', 'consent', true, false, 0, 1]);
+      page.stop();
+    });
+  }
 
-      it(`the devices stay as they are beside the notice when that withdrawal is ${end}`, async () => {
-        const { page } = await onNextConnection(connectAgain);
-        await page.turn('camera', true);
-        await page.turn('mic', false);
-        const timesOff = FakeRoom.timesOff;
-        page.withdrawalAnswer(answer);
-        await page.pass(20_000);
-        expect([page.live(), page.notice(), FakeRoom.timesOff - timesOff]).toEqual(['camera', 'rec-1', 0]);
-        page.stop();
-      });
-    }
-  });
-}
+  for (const [end, answer] of ends) {
+    it(`a Stay is sent and stands when that withdrawal is ${end}`, async () => {
+      const { page, first, second, rowsOf } = await onNextConnection(async (again) => { await rejoin(again); await again.stay(); });
+      const seen = () => [rowsOf(second), page.live(), page.notice(), page.line()];
+      expect(seen()).toEqual([['stay'], 'mic camera', 'none', '']);
+      const [tries, timesOff] = [rowsOf(first).length, FakeRoom.timesOff];
+      page.withdrawalAnswer(answer);
+      await page.pass(20_000);
+      expect(rowsOf(first).length).toBeGreaterThan(tries);
+      expect(seen()).toEqual([['stay'], 'mic camera', 'none', '']);
+      expect([FakeRoom.timesOff - timesOff, shown(NOT_WITHDRAWN)]).toEqual([0, false]);
+      page.stop();
+    });
+  }
+});
 
 it('a withdrawal that is stored while the person is away is named by the notice they get when they join again', async () => {
   const page = await openPage(enforced(REC_1), true);
@@ -124,7 +162,6 @@ it('a withdrawal that is stored while the person is away is named by the notice 
 });
 
 describe('a withdrawal that no try of the usual ones could store, on a connection that a full reconnect has replaced', () => {
-  const restart = ways[1]![1];
   const LONG = 70_000;
 
   /** The devices, the notice, the line and what the new connection sent are the same afterwards. */

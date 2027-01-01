@@ -16,7 +16,7 @@ import {
 const MEETING_ID = 'meeting-1';
 const AT = '2026-12-14T10:00:00.000Z';
 const REC_1: ActiveRecordingResponse = {
-  id: 'rec-1', sessionNumber: 1, status: 'recording', startedBy: 'host-1', startedAt: AT, updatedAt: AT, isConsentEnforced: true,
+  id: 'rec-1', sessionNumber: 1, status: 'recording', startedBy: 'host-1', startedAt: AT, updatedAt: AT, isConsentEnforced: true, isOptIn: true,
 };
 const meetingWith = (activeRecording: ActiveRecordingResponse | null) =>
   ({ id: MEETING_ID, kind: 'instant', updatedAt: AT, participants: [], activeRecording }) as unknown as MeetingDetail;

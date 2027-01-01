@@ -184,6 +184,7 @@ describe('a notice that leaves the page in use', () => {
     expect(alert.textContent).toBe(
       'This meeting is being recorded' +
         'By choosing Stay, you agree to be recorded.' +
+        'If you stay, you are recorded until you leave or the recording ends.' +
         'The others in the meeting can hear and see you. You are not in the recording until you choose Stay.'
     );
     expect(alert.contains(button('Stay'))).toBe(false);

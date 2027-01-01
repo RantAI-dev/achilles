@@ -218,7 +218,7 @@ describe('what a screen reader says after a refusal', () => {
         await page.withdraw();
         await page.pass(1_000);
         if (isStopping) {
-          page.serverSays(REC_1 && { ...REC_1, status: 'stopping', isConsentEnforced: true });
+          page.serverSays(REC_1 && { ...REC_1, status: 'stopping', isConsentEnforced: true, isOptIn: true });
           await page.event('rec-1', 'stopping', 5, true);
         }
         let letGo = () => {};

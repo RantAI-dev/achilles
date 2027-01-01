@@ -29251,7 +29251,8 @@
           "startedBy",
           "startedAt",
           "updatedAt",
-          "isConsentEnforced"
+          "isConsentEnforced",
+          "isOptIn"
         ],
         "properties": {
           "id": {
@@ -29260,6 +29261,10 @@
           "isConsentEnforced": {
             "type": "boolean",
             "description": "Whether a page offers to take an answer back during the recording. `false` for every recording on this server; an\nearlier version can have sent `true`."
+          },
+          "isOptIn": {
+            "type": "boolean",
+            "description": "A person is in this recording only after they chose Stay, so a page may leave the devices of somebody in the\nmeeting on while the recording notice is open. With `false`, or without the value, a page turns them off until Stay.\nWhoever joins is asked before a device is on, with either value."
           },
           "sessionNumber": {
             "type": "integer",

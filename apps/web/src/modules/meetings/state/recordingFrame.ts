@@ -14,6 +14,7 @@ export interface MeetingRecordingChangedFrame {
   isDeletable?: boolean;
   /** Absent when the source does not say, so the tracked recording keeps what it has. */
   isConsentEnforced?: boolean;
+  isOptIn?: boolean;
   startedBy: string | null;
   startedAt: string;
   endedAt: string | null;
@@ -93,6 +94,7 @@ export function parseMeetingRecordingChangedFrame(
     status: data.status as RecordingStatus,
     ...(typeof data.isDeletable === 'boolean' ? { isDeletable: data.isDeletable } : {}),
     ...(typeof data.isConsentEnforced === 'boolean' ? { isConsentEnforced: data.isConsentEnforced } : {}),
+    ...(typeof data.isOptIn === 'boolean' ? { isOptIn: data.isOptIn } : {}),
     startedBy,
     startedAt,
     endedAt,

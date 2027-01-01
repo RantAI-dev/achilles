@@ -198,8 +198,8 @@ impl World {
         [detail, joined].map(|m| m["isDeviceHoldRequired"].clone())
     }
 
-    /// `isConsentEnforced` on the detail, the list and a join.
-    async fn enforced_in_answers(&self) -> [Value; 3] {
+    /// `isConsentEnforced` and `isOptIn` on the detail, the list and a join.
+    async fn recorder_in_answers(&self) -> [[Value; 2]; 3] {
         let detail_path = format!("/v1/meetings/{}", self.meeting_id);
         let join_path = format!("{detail_path}/join");
         let get = |path: String| async move {
@@ -218,7 +218,9 @@ impl World {
             .iter()
             .find(|m| m["id"] == self.meeting_id.to_string())
             .unwrap();
-        [&detail, listed, &joined].map(|m| m["activeRecording"]["isConsentEnforced"].clone())
+        [&detail, listed, &joined].map(|m| {
+            ["isConsentEnforced", "isOptIn"].map(|field| m["activeRecording"][field].clone())
+        })
     }
 }
 
@@ -661,18 +663,18 @@ async fn a_start_stores_the_hosts_answer_only_when_it_names_a_connection() {
 }
 
 #[tokio::test]
-async fn is_consent_enforced_is_in_every_answer_with_an_active_recording() {
+async fn what_the_recorder_does_is_in_every_answer_with_an_active_recording() {
     let w = World::new().await;
     let egress = w.start(&json!({})).await;
     assert_eq!(
-        w.enforced_in_answers().await,
-        [json!(false), json!(false), json!(false)]
+        w.recorder_in_answers().await,
+        [(); 3].map(|()| [json!(false), json!(false)])
     );
     w.remove(egress).await;
     w.insert_rust_recording().await;
     assert_eq!(
-        w.enforced_in_answers().await,
-        [json!(false), json!(false), json!(false)]
+        w.recorder_in_answers().await,
+        [(); 3].map(|()| [json!(false), json!(true)])
     );
     w.db.finish().await;
 }

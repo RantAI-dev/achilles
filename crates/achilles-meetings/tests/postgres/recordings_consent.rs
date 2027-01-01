@@ -12,6 +12,7 @@ use achilles_core::error_codes::ErrorCode;
 use achilles_meetings::calls::{CallMediaKind, StartCallInput};
 use achilles_meetings::recordings_for_test::to_stopping;
 use achilles_meetings::{ConsentDecision, MediaPlane, RecordingEndReason, RecordingStatus};
+use serde_json::json;
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -610,9 +611,10 @@ async fn a_start_stores_the_hosts_stay_only_with_a_connection_id() {
         .await
         .unwrap();
     assert_eq!(rows_in(&db.pool, "meeting_recording_consents").await, 0);
+    let first = last_changed_payload(&db.pool, silent.id).await;
     assert_eq!(
-        last_changed_payload(&db.pool, silent.id).await["isConsentEnforced"],
-        false
+        (&first["isConsentEnforced"], &first["isOptIn"]),
+        (&json!(false), &json!(false))
     );
     sqlx::query("DELETE FROM meeting_recordings WHERE id = $1")
         .bind(silent.id)
@@ -653,7 +655,7 @@ async fn a_start_stores_the_hosts_stay_only_with_a_connection_id() {
 }
 
 #[tokio::test]
-async fn is_consent_enforced_is_false_for_every_recorder_in_the_answer_and_in_the_event() {
+async fn the_answer_and_the_event_say_what_the_recorder_of_that_recording_does() {
     let db = TestDb::new().await;
     let fix = setup_live_meeting(&db.pool, false).await;
     let host_c = caller(fix.org_id, fix.host_id, OrgRole::Member);
@@ -661,17 +663,18 @@ async fn is_consent_enforced_is_false_for_every_recorder_in_the_answer_and_in_th
     let egress = egress_recording(&db.pool, &fix, RecordingStatus::Recording).await;
     let active = |detail: achilles_meetings::MeetingDetail| {
         let active = detail.meeting.active_recording.unwrap();
-        (active.id, active.is_consent_enforced)
+        (active.id, active.is_consent_enforced, active.is_opt_in)
     };
     let detail = fix
         .service
         .get_meeting(&host_c, fix.meeting_id)
         .await
         .unwrap();
-    assert_eq!(active(detail), (egress, false));
+    assert_eq!(active(detail), (egress, false, false));
+    let event = last_changed_payload(&db.pool, egress).await;
     assert_eq!(
-        last_changed_payload(&db.pool, egress).await["isConsentEnforced"],
-        false
+        (&event["isConsentEnforced"], &event["isOptIn"]),
+        (&json!(false), &json!(false))
     );
     sqlx::query("DELETE FROM meeting_recordings WHERE id = $1")
         .bind(egress)
@@ -685,16 +688,21 @@ async fn is_consent_enforced_is_false_for_every_recorder_in_the_answer_and_in_th
         .get_meeting(&host_c, fix.meeting_id)
         .await
         .unwrap();
-    assert_eq!(active(detail), (rust, false));
+    assert_eq!(active(detail), (rust, false, true));
     let joined = fix
         .service
         .join_meeting(&host_c, fix.meeting_id)
         .await
         .unwrap();
-    assert!(!joined.active_recording.unwrap().is_consent_enforced);
+    let joined = joined.active_recording.unwrap();
     assert_eq!(
-        last_changed_payload(&db.pool, rust).await["isConsentEnforced"],
-        false
+        (joined.is_consent_enforced, joined.is_opt_in),
+        (false, true)
+    );
+    let event = last_changed_payload(&db.pool, rust).await;
+    assert_eq!(
+        (&event["isConsentEnforced"], &event["isOptIn"]),
+        (&json!(false), &json!(true))
     );
     db.finish().await;
 }

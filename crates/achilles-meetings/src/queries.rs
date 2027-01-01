@@ -343,6 +343,13 @@ fn parse_active_recording_row(row: &PgRow) -> Result<Option<ActiveRecording>, Me
         cause: format!("unknown active recording status: {status_str}"),
         retry: achilles_core::error::RetryClass::Refused,
     })?;
+    let backend = backend_raw
+        .as_deref()
+        .and_then(RecorderBackend::parse)
+        .ok_or_else(|| MeetingError::Internal {
+            cause: format!("unknown active recording backend: {backend_raw:?}"),
+            retry: achilles_core::error::RetryClass::Refused,
+        })?;
     Ok(Some(ActiveRecording {
         id,
         session_number: session_number.ok_or_else(|| MeetingError::Internal {
@@ -359,14 +366,8 @@ fn parse_active_recording_row(row: &PgRow) -> Result<Option<ActiveRecording>, Me
             cause: "active recording missing updated_at".to_owned(),
             retry: achilles_core::error::RetryClass::Refused,
         })?,
-        is_consent_enforced: backend_raw
-            .as_deref()
-            .and_then(RecorderBackend::parse)
-            .ok_or_else(|| MeetingError::Internal {
-                cause: format!("unknown active recording backend: {backend_raw:?}"),
-                retry: achilles_core::error::RetryClass::Refused,
-            })?
-            .enforces_consent(),
+        is_consent_enforced: backend.enforces_consent(),
+        is_opt_in: backend.is_opt_in(),
     }))
 }
 

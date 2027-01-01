@@ -270,6 +270,7 @@ function askThePerson(params: RoomSnapshotParams, recordingId: string | null): v
         willEnableCamera,
         screenShareStopped: base.screenSharing,
         openedAtTerminalSeq: consent.prompt?.openedAtTerminalSeq ?? getTerminalRecordingSeq(epoch, meeting.id),
+        isOffUntilStay: true,
       })
     );
   }
@@ -401,9 +402,9 @@ export function createRoomAnswers(params: {
       check.isHolding ||= holdsAfterReconnect(now.epoch, meetingId) || check.knewRecording || knowsRecording(consent, { ...now, roomIsRecording });
     }
     if (check.isHolding || isWithdrawalOpen()) return false;
-    if (consent.prompt?.reason === 'reconnect' || consent.prompt?.reason === 'connect_race') return false;
+    if (consent.prompt?.reason === 'reconnect' || consent.prompt?.isOffUntilStay) return false;
     const running = getRoomRecording(now.meeting, now.epoch, roomIsRecording, now.detailFetched, consent.runTracker);
-    return leavesOutInRoom(running, { epoch: now.epoch, meetingId, tracker: consent.runTracker }) || isRoomRecordingConsented({
+    return (consent.isInMeeting && leavesOutInRoom(running, { epoch: now.epoch, meetingId, tracker: consent.runTracker })) || isRoomRecordingConsented({
       ...now, meetingId, roomIsRecording, livekitToken: consent.livekitToken, tracker: consent.runTracker,
     });
   };
@@ -532,6 +533,7 @@ export function handleConnectedSnapshotConsent(params: RoomSnapshotParams): void
     reconnectIncremented: reconnected,
     hasOpenPrompt: consent.prompt !== null,
     openPromptReason: consent.prompt?.reason ?? null,
+    isOffUntilStay: consent.prompt?.isOffUntilStay,
     isLeftOut: consent.prompt?.leftOutUntilStay,
     isWaiting: waitsForAnswer(check),
     prevMedia: consent.preReconnectMedia,

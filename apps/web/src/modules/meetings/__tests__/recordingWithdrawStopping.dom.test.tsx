@@ -51,7 +51,7 @@ async function agreed(isConsentEnforced = true): Promise<Page> {
 }
 
 async function becomes(page: Page, status: 'recording' | 'stopping', isConsentEnforced = true) {
-  page.serverSays({ ...makeActiveRec('rec-1', status, '2026-12-14T10:09:00.000Z'), isConsentEnforced });
+  page.serverSays({ ...makeActiveRec('rec-1', status, '2026-12-14T10:09:00.000Z'), isConsentEnforced, isOptIn: isConsentEnforced });
   await page.event('rec-1', status, 9, isConsentEnforced);
   await page.poll();
 }

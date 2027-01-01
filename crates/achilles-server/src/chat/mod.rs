@@ -320,7 +320,7 @@ mod tests {
 
     #[test]
     fn a_recording_event_says_what_the_api_says_whoever_wrote_it() {
-        let data = |is_enforced: bool| json!({ "recordingId": "r", "status": "recording", "isConsentEnforced": is_enforced });
+        let data = |is_enforced: bool| json!({ "recordingId": "r", "status": "recording", "isConsentEnforced": is_enforced, "isOptIn": true });
         for is_enforced in [true, false] {
             let event = for_pages(RealtimeEvent {
                 id: Uuid::now_v7(),

@@ -39,10 +39,10 @@ export const RECORDING_KEYS = [
   "sessionNumber", "sizeBytes", "startedAt", "startedBy", "status", "updatedAt",
   "expectedReadyAt", "hasMissingPeople", "hasMissingPictures", "isDelayed", "isDeletable",
 ].sort();
-export const ACTIVE_KEYS = ["id", "sessionNumber", "startedAt", "startedBy", "status", "updatedAt", "isConsentEnforced"].sort();
+export const ACTIVE_KEYS = ["id", "sessionNumber", "startedAt", "startedBy", "status", "updatedAt", "isConsentEnforced", "isOptIn"].sort();
 export const CHANGED_KEYS = [
   "endedAt", "endReason", "meetingId", "recordingId", "sessionNumber", "startedAt", "startedBy", "status", "updatedAt",
-  "isDeletable", "isConsentEnforced",
+  "isDeletable", "isConsentEnforced", "isOptIn",
 ].sort();
 
 /** A minimal MP4-shaped object: `ftypisom` brands the sniff the hash worker applies. */

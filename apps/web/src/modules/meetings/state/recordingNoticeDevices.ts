@@ -4,32 +4,36 @@ import type { MediaSession } from '../../../api/media/mediaSession';
 import { disableLocalSessionTracks } from './consentSessionTracks';
 import type { RecordingConsentPrompt, SessionConsentState } from './recordingConsentFlow';
 import type { LivekitRunTracker } from './recordingConsentRunTracker';
-import { isSaidEnforcedSince } from './recordingNaming';
+import { isSaidOptInSince } from './recordingNaming';
 import type { EffectiveActiveRecording } from './recordingState';
 
-/** Only a recording that the server names has the value; the room's flag alone does not. */
-export function leavesOutUntilStay(effective: EffectiveActiveRecording): boolean {
-  return effective.recordingId !== null && effective.activeRecording?.isConsentEnforced === true;
-}
-
-/** The same inside the room. Once the room records again, only a word newer than its last stop counts. */
+/**
+ * For somebody who is in the meeting: does the recorder leave them out until Stay? Only a recording that the server
+ * names has the value; the room's flag alone does not. Once the room records again, only a word newer than its last stop
+ * counts.
+ */
 export function leavesOutInRoom(
   effective: EffectiveActiveRecording,
   room: { epoch: number; meetingId: string; tracker: LivekitRunTracker }
 ): boolean {
-  return leavesOutUntilStay(effective) && isSaidEnforcedSince(room.epoch, room.meetingId, effective.recordingId!, room.tracker.outdatedSeq);
+  const isOptIn = effective.recordingId !== null && effective.activeRecording?.isOptIn === true;
+  return isOptIn && isSaidOptInSince(room.epoch, room.meetingId, effective.recordingId!, room.tracker.outdatedSeq);
 }
 
-/** The open notice as the recording that runs now wants it. */
+/**
+ * The open notice as the recording that runs now wants it. After a cut the devices wait for the server's answer, and that
+ * answer may give them back. Once they went off for the notice itself, only Stay does.
+ */
 export function fitNoticeToRecorder(
   prompt: RecordingConsentPrompt,
   recordingId: string | null,
-  leavesOut: boolean
+  leavesOut: boolean,
+  isWaiting: boolean
 ): RecordingConsentPrompt {
   // Before the join there is no device to give back.
   if (prompt.reason === 'pre_join' || prompt.reason === 'lobby' || prompt.reason === 'post_join') return prompt;
-  if (Boolean(prompt.leftOutUntilStay) === leavesOut) return prompt;
-  if (!leavesOut) return { ...prompt, leftOutUntilStay: false };
+  if (prompt.isOffUntilStay || (leavesOut ? prompt.leftOutUntilStay : isWaiting && !prompt.leftOutUntilStay)) return prompt;
+  if (!leavesOut) return { ...prompt, leftOutUntilStay: false, isOffUntilStay: !isWaiting };
   // From here it is a notice like any other in the meeting: it follows the recording and closes when that ends.
   return {
     ...prompt, recordingId, reason: 'live_start', leftOutUntilStay: true,

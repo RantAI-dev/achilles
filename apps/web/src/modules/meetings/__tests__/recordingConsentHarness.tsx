@@ -60,7 +60,7 @@ export function makeMeeting(overrides: Partial<WithActiveRecording<MeetingDetail
 }
 
 export function makeActiveRec(id = 'rec-1', status: ActiveRecordingResponse['status'] = 'recording', updatedAt = T2): ActiveRecordingResponse {
-  return { id, sessionNumber: 1, status, startedBy: HOST_ID, startedAt: T2, updatedAt, isConsentEnforced: false };
+  return { id, sessionNumber: 1, status, startedBy: HOST_ID, startedAt: T2, updatedAt, isConsentEnforced: false, isOptIn: false };
 }
 
 export function wsRec(
@@ -75,6 +75,7 @@ export function wsRec(
     sessionNumber?: number;
     /** `null` leaves the field out of the frame. */
     isConsentEnforced?: boolean | null;
+    isOptIn?: boolean | null;
   } = {}
 ) {
   return {
@@ -95,6 +96,7 @@ export function wsRec(
         endReason: opts.endReason ?? null,
         updatedAt,
         ...(opts.isConsentEnforced === null ? {} : { isConsentEnforced: opts.isConsentEnforced ?? false }),
+        ...(opts.isOptIn === null ? {} : { isOptIn: opts.isOptIn ?? false }),
       },
     },
   };
