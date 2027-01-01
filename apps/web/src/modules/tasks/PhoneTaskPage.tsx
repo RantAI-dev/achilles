@@ -19,10 +19,12 @@ export const PhoneTaskPage: React.FC<{
   label: string;
   /** Where ‹ returns to, such as "Today". */
   back: string;
+  /** Shown beside the back button in the single header bar, such as project / key. */
+  headerAside?: React.ReactNode;
   onClose: () => void;
   footer: React.ReactNode;
   children: React.ReactNode;
-}> = ({ label, back, onClose, footer, children }) => {
+}> = ({ label, back, headerAside, onClose, footer, children }) => {
   const page = useRef<HTMLElement>(null);
   const backButton = useRef<HTMLButtonElement>(null);
   const dock = useComposerHeight<HTMLDivElement>();
@@ -66,6 +68,7 @@ export const PhoneTaskPage: React.FC<{
   return createPortal(
     <section
       ref={page}
+      data-composer-scope=""
       role="dialog"
       aria-label={label}
       className={cn(
@@ -75,20 +78,21 @@ export const PhoneTaskPage: React.FC<{
           : 'animate-[phone-page-in_320ms_cubic-bezier(0.32,0.72,0,1)]'
       )}
     >
-      <div className="box-content flex h-14 shrink-0 items-center px-2 pt-[env(safe-area-inset-top)]">
+      <div className={cn('box-content flex h-14 shrink-0 items-center gap-2 px-2 pt-[env(safe-area-inset-top)]', headerAside && 'border-b border-border pr-4')}>
         <button
           ref={backButton}
           type="button"
           onClick={goBack}
           aria-label={`Back to ${back}`}
-          className="flex h-10 items-center gap-0.5 rounded-full pl-1 pr-3 text-[15px] font-medium text-fg-2 transition-[transform,color] duration-150 active:scale-[0.96] active:text-foreground motion-reduce:transition-none cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="flex h-10 shrink-0 items-center gap-0.5 whitespace-nowrap rounded-full pl-1 pr-3 text-[15px] font-medium text-fg-2 transition-[transform,color] duration-150 active:scale-[0.96] active:text-foreground motion-reduce:transition-none cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <ChevronLeft aria-hidden="true" className="h-6 w-6" />
           {back}
         </button>
+        {headerAside}
       </div>
       {children}
-      <div ref={dock} className="pointer-events-none absolute inset-x-0 bottom-0 px-3 pb-[max(env(safe-area-inset-bottom),16px)] *:pointer-events-auto">
+      <div ref={dock} className="pointer-events-none absolute inset-x-0 bottom-0 *:pointer-events-auto">
         {footer}
       </div>
     </section>,

@@ -224,13 +224,15 @@ export const InspectorStructure: React.FC<InspectorStructureProps> = ({
       <Section title="Checklist" aside={steps.length ? `${doneSteps} of ${steps.length}` : undefined}>
         {promoteError && <p role="alert" className="cal-tone-red mb-1.5 text-xs text-[var(--ce-text)]">{promoteError}</p>}
         {steps.map((step) => (
-          <div key={step.id} className="flex min-h-9 items-center gap-2 rounded-md px-0.5 max-md:min-h-11">
-            <Checkbox
-              checked={step.done}
-              disabled={readOnly || !!step.promotedId}
-              onCheckedChange={() => onToggleStep(step.id)}
-              aria-label={step.title}
-            />
+          <div key={step.id} className="flex min-h-9 items-center gap-2 rounded-md px-0.5 max-md:min-h-11 max-md:gap-0">
+            <label className="inline-flex shrink-0 items-center justify-center max-md:-ml-2.5 max-md:h-10 max-md:w-10 max-md:cursor-pointer max-md:has-[:disabled]:cursor-default">
+              <Checkbox
+                checked={step.done}
+                disabled={readOnly || !!step.promotedId}
+                onCheckedChange={() => onToggleStep(step.id)}
+                aria-label={step.title}
+              />
+            </label>
             <span className={cn('min-w-0 flex-1 truncate text-sm', step.done ? 'text-fg-3 line-through decoration-border' : 'text-foreground')}>
               {step.title}
             </span>

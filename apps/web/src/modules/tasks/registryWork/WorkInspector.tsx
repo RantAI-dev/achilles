@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Circle, CircleCheck, CircleDot } from 'lucide-react';
 import { Button } from '../../../components/ui/button';
 import { cn } from '../../../lib/cn';
@@ -21,6 +22,7 @@ import { useDemoWorkNotifier } from './demoWorkNotify';
 import { InspectorActivity } from './InspectorActivity';
 import { InspectorFields } from './InspectorFields';
 import { InspectorStructure } from './InspectorStructure';
+import { PhoneKeyFields } from './PhoneKeyFields';
 import { WorkStatusBadge, WorkTypeIcon } from './Visuals';
 import {
   childTypeName,
@@ -31,6 +33,7 @@ import {
   stageLabel,
   statusForStage,
 } from './workflow';
+import { WorkCommentComposer } from './WorkCommentComposer';
 import { canAddChildTo } from '../connectedWork/itemRules';
 import { canEditTask, ensureItemIncluded, isTaskArchived, parentCycleError, parentOf } from './workRules';
 import { useWorkPrefs } from './useWorkPrefs';
@@ -40,6 +43,10 @@ export type WorkInspectorProps = ItemSurfaceProps & {
   attachments?: React.ReactNode;
   attachmentCount?: number;
   onOpenAttachments?: () => void;
+  /** Compact phone layout inside PhoneTaskPage: single header, key fields at top, docked composer. */
+  phone?: boolean;
+  /** Dock element owned by PhoneTaskPage where the phone comment composer is portaled. */
+  phoneDock?: HTMLElement | null;
   children?: React.ReactNode;
   onClose: () => void;
 };
@@ -56,6 +63,8 @@ export const WorkInspector: React.FC<WorkInspectorProps> = (props) => {
     attachments,
     attachmentCount = 0,
     onOpenAttachments,
+    phone = false,
+    phoneDock = null,
     children,
   } = props;
   const fallbackAttachmentsRef = useRef<HTMLElement>(null);
@@ -310,7 +319,8 @@ export const WorkInspector: React.FC<WorkInspectorProps> = (props) => {
       project={project}
       itemKey={item.key ?? 'Work'}
       onClose={onClose}
-      footer={footer}
+      hideHeader={phone}
+      footer={phone ? undefined : footer}
     >
       {readOnlyReason && (
         <p className="cal-tone-orange mb-3 mt-3 rounded-md bg-[var(--ce-bg)] px-3 py-2 text-xs text-[var(--ce-text)]">
@@ -364,6 +374,23 @@ export const WorkInspector: React.FC<WorkInspectorProps> = (props) => {
         {liveMessage}
       </p>
 
+      {phone && (
+        <PhoneKeyFields
+          item={item}
+          users={app.users}
+          customTypes={customTypes}
+          readOnly={readOnly}
+          locked={locked}
+          nextLabel={nextLabel}
+          nextGuard={nextGuard}
+          onAdvance={() => changeStatus(nextStatus)}
+          actionRef={footerActionRef}
+          patch={patch}
+          onStatusChange={changeStatus}
+          currentUserId={app.currentUser.id}
+        />
+      )}
+
       <div className={detailGridClass}>
         <InspectorFields
           item={item}
@@ -373,6 +400,7 @@ export const WorkInspector: React.FC<WorkInspectorProps> = (props) => {
           sprints={app.sprints}
           customTypes={customTypes}
           readOnly={readOnly}
+          hideKeyFields={phone}
           patch={patch}
           onTeamChange={changeTeam}
           onStatusChange={changeStatus}
@@ -437,10 +465,25 @@ export const WorkInspector: React.FC<WorkInspectorProps> = (props) => {
             teams={app.teams}
             getUser={app.getUserById}
             readOnly={!canComment}
+            hideComposer={phone}
             onComment={postComment}
           />
         </div>
       </div>
+
+      {phone && phoneDock && canComment && createPortal(
+        <WorkCommentComposer
+          item={item}
+          currentUser={app.currentUser}
+          users={app.users}
+          projects={app.projects}
+          teams={app.teams}
+          readOnly={!canComment}
+          docked
+          onComment={postComment}
+        />,
+        phoneDock,
+      )}
 
       <CreateWorkDialog
         open={childOpen}
