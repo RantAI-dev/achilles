@@ -46,7 +46,7 @@ import { useMeetingAwayEffects } from './state/useMeetingAwayEffects';
 import { useMeetingHostActions } from './state/useMeetingHostActions';
 import { useMeetingRecording } from './state/useMeetingRecording';
 import { formatRecordingStartError } from './state/recordingState';
-import { useMeetingSession } from './state/useMeetingSession';
+import { useMeetingSession, type MeetingSessionPhase } from './state/useMeetingSession';
 import { getTimezoneIana } from '../../lib/schedule';
 import { useCalendarUiStore } from '../../store/calendarUiStore';
 import { StageAudio } from './stage/StageAudio';
@@ -81,17 +81,33 @@ export const MeetingsModule: React.FC = () => {
   const { data: allMeetings = [] } = useMeetingsList({ enabled: canAccess('meetings') });
   // The default pick is a room or schedule item; a call opened by id still resolves below.
   const listedMeetings = allMeetings.filter(isListedMeeting);
-  // A live session pins its meeting: list picks and reordering never move the session.
+  const explicitId = allMeetings.find((m) => m.id === activeMeetingId)?.id ?? null;
+  const pinnedId = placement.pinnedId;
+  // The session phase as of the last commit: this render's session is driven by the resolved
+  // meeting below, so the pin decision reads the phase the previous render reported.
+  const knownPhaseRef = useRef<MeetingSessionPhase>('idle');
+  // A live session pins its meeting while connected or away, and with no explicit pick list
+  // reordering never drops it. While only joining or waiting on this page, an explicit pick
+  // of another meeting switches cleanly instead of sticking on the held one.
+  const pinHolds =
+    pinnedId === null ||
+    away ||
+    activeMeetingId === null ||
+    explicitId === null ||
+    explicitId === pinnedId ||
+    knownPhaseRef.current === 'connected';
   const resolvedId =
-    placement.pinnedId ??
-    allMeetings.find((m) => m.id === activeMeetingId)?.id ??
-    listedMeetings[0]?.id ??
-    null;
+    pinHolds && pinnedId !== null
+      ? pinnedId
+      : (explicitId ?? listedMeetings[0]?.id ?? pinnedId ?? null);
 
   // Poll detail on a 3s/5s cadence depending on waiting state or host lobby/live state.
   // First fetch without polling; once detail + session state are known, pollMs adjusts.
   const { data: initialDetail } = useMeetingDetail(resolvedId);
   const sessionState = useMeetingSession(initialDetail, currentUser.id);
+  useEffect(() => {
+    knownPhaseRef.current = sessionState.phase;
+  }, [sessionState.phase]);
   const previewPause = usePreviewPause(resolvedId, sessionState.phase, lobbyShown);
 
   const isHost = Boolean(
@@ -229,9 +245,10 @@ export const MeetingsModule: React.FC = () => {
   const controlsVisible = useIdleControls(stageRef, { enabled: fullscreen.isFullscreen });
   const connected = sessionState.phase === 'connected';
   const pip = usePictureInPicture(stageRef, connected && !away);
-  // A floating call window must not cover this bar while the meeting is connected.
+  // A floating call window must not cover this bar while the meeting is connected. Gating on
+  // the slot re-runs the measure when the portaled page (and the bar) mount on return.
   const barRef = useRef<HTMLDivElement | null>(null);
-  useReserveCallWindowBottom(barRef, connected && !away);
+  useReserveCallWindowBottom(barRef, connected && !away && (placement.inline || Boolean(placement.slot)));
 
   let page: React.ReactNode;
   if (!meeting) {
@@ -256,10 +273,6 @@ export const MeetingsModule: React.FC = () => {
             <span>New Meeting</span>
           </Button>
         )}
-        <NewMeetingDialog
-          open={createDialogOpen && canCreate}
-          onOpenChange={setCreateDialogOpen}
-        />
       </div>
     );
   } else {
@@ -523,10 +536,6 @@ export const MeetingsModule: React.FC = () => {
         </PortalContainerContext.Provider>
       </div>
 
-      <NewMeetingDialog
-        open={createDialogOpen && canCreate}
-        onOpenChange={setCreateDialogOpen}
-      />
       {canAddPeople && (
         <AddPeopleDialog meeting={meeting} open={addPeopleOpen} onOpenChange={setAddPeopleOpen} />
       )}
@@ -538,14 +547,13 @@ export const MeetingsModule: React.FC = () => {
   const awayStartedAtMs = Number.isFinite(meetingStartedAtMs)
     ? meetingStartedAtMs
     : (connectedAtMs ?? Date.now());
-  const pinnedId = placement.pinnedId;
-
   // Audio and the recording notice stay at this position while the page portals in and out,
   // so going away neither drops the sound nor closes a notice that is already open.
   return (
     <>
       {placement.inline ? page : !placement.away && placement.slot ? createPortal(page, placement.slot) : null}
       <StageAudio session={sessionState.session} />
+      <NewMeetingDialog open={createDialogOpen && canCreate} onOpenChange={setCreateDialogOpen} />
       <PortalContainerContext.Provider value={placement.away ? (placement.noticeHost ?? stageBox) : stageBox}>
         <RecordingConsentDialog
           prompt={sessionState.consentPrompt}

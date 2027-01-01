@@ -65,7 +65,9 @@ export function MeetingLayer({ slot, active, allowed, phoneDetailOpen }: Meeting
           ? prev
           : { meetingId, phase };
       }
-      return prev?.meetingId === meetingId ? null : prev;
+      // A non-held phase ends any hold: for this meeting the session is over, and for another
+      // meeting the page has moved on (a pick while joining or waiting), releasing the old hold.
+      return null;
     });
   }, []);
 
@@ -87,17 +89,24 @@ export function MeetingLayer({ slot, active, allowed, phoneDetailOpen }: Meeting
       setNoticeContainer(null);
       return;
     }
-    const fullscreen = document.fullscreenElement as HTMLElement | null;
-    if (fullscreen && fullscreen.tagName !== 'HTML') {
-      if (fullscreen.tagName === 'VIDEO') {
-        document.exitFullscreen?.().catch(() => {});
-        setNoticeContainer(noticeHost);
+    // Track fullscreen live while away: another element may take or leave fullscreen after
+    // this meeting went away, and a stale container would strand the notice behind it.
+    const syncNoticeContainer = () => {
+      const fullscreen = document.fullscreenElement as HTMLElement | null;
+      if (fullscreen && fullscreen.tagName !== 'HTML') {
+        if (fullscreen.tagName === 'VIDEO') {
+          document.exitFullscreen?.().catch(() => {});
+          setNoticeContainer(noticeHost);
+        } else {
+          setNoticeContainer(fullscreen);
+        }
       } else {
-        setNoticeContainer(fullscreen);
+        setNoticeContainer(noticeHost);
       }
-    } else {
-      setNoticeContainer(noticeHost);
-    }
+    };
+    syncNoticeContainer();
+    document.addEventListener('fullscreenchange', syncNoticeContainer);
+    return () => document.removeEventListener('fullscreenchange', syncNoticeContainer);
   }, [away, noticeHost]);
 
   const placement: MeetingPlacement = {
