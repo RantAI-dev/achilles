@@ -93,13 +93,8 @@ export function MeetingLayer({ slot, active, allowed, phoneDetailOpen }: Meeting
     // this meeting went away, and a stale container would strand the notice behind it.
     const syncNoticeContainer = () => {
       const fullscreen = document.fullscreenElement as HTMLElement | null;
-      if (fullscreen && fullscreen.tagName !== 'HTML') {
-        if (fullscreen.tagName === 'VIDEO') {
-          document.exitFullscreen?.().catch(() => {});
-          setNoticeContainer(noticeHost);
-        } else {
-          setNoticeContainer(fullscreen);
-        }
+      if (fullscreen && fullscreen.tagName !== 'HTML' && fullscreen.tagName !== 'VIDEO') {
+        setNoticeContainer(fullscreen);
       } else {
         setNoticeContainer(noticeHost);
       }
