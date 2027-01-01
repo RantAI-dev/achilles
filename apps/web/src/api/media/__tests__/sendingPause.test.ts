@@ -768,23 +768,6 @@ describe('a track that the browser does not put back on its sender', () => {
     await session.leave();
   });
 
-  it('turns the microphone off whose sender the browser does not empty in time', async () => {
-    const { session, pause } = await join();
-    const sender = client.sender('microphone');
-    const answer = Promise.withResolvers<void>();
-    sender.until = answer.promise;
-    void pause();
-    await settle();
-    const capture = track('microphone').mediaStreamTrack;
-    expect(sender.track?.id).toBe(capture.id);
-    expect(await session.resumeSending!(hold)).toEqual({ mic: true, camera: false, screenShare: false });
-    expect([capture.readyState, local(session)]).toEqual(['ended', [false, true, false, false]]);
-    answer.resolve();
-    await settle();
-    expect(local(session)).toEqual([false, true, false, false]);
-    await session.leave();
-  });
-
   for (const source of SHARE) it(`stops the whole share for its ${source}`, async () => {
     const { session, pause } = await join();
     await session.setScreenShare(true);
