@@ -130,7 +130,7 @@ describe('a gate that closes and opens while a sender is slow', () => {
     expect(sender.asked).toEqual(['mic-2']);
     await sender.refuse();
     expect(await changing.then(() => 'done', () => 'refused')).toBe('refused');
-    void sender.replaceTrack(null);
+    sender.replaceTrack(null).catch(() => undefined);
     expect(sender.asked).toEqual(['mic-2', null]);
   });
 
@@ -175,7 +175,7 @@ describe('a sender that another track uses again', () => {
   it('carries the new track when a change for the track before it ends after the client reported it', async () => {
     const { create, leave, reuse } = gated();
     const { sender, track } = create('share');
-    void sender.replaceTrack(null);
+    sender.replaceTrack(null).catch(() => undefined);
     leave(track);
     reuse(sender, 'share-2');
     await sender.finishAll();
