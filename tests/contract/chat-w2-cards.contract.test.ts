@@ -34,6 +34,7 @@ import {
   voteCount,
 } from "./chat-w2-pr3b-actions.ts";
 import { connect } from "./ws-fixtures.ts";
+import { syncOrgTuples, oldAsset } from "./workspace-fixtures.ts";
 
 setDefaultTimeout(120_000);
 
@@ -78,6 +79,17 @@ describeContract("chat", (target) => {
       "Idempotency-Key",
       "/cardType",
     ]);
+  });
+
+  test("C2b: a member cannot post a document card by hand", async () => {
+    const org = await orgWithRoles(target());
+    await syncOrgTuples(target(), org.orgId);
+    const room = await createChannel(target(), org.member, [org.admin.userId]);
+    const asset = await oldAsset(target(), org.member, "doc", "Plan");
+    await expectFieldSet(
+      await postCard(target(), org.member, room.id, { cardType: "docs.document", input: { assetId: asset.id } }),
+      ["/cardType"],
+    );
   });
 
   test("C3: a guest cannot create a card, but a guest can vote on one", async () => {
