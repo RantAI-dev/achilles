@@ -7,7 +7,7 @@ import { createAsset, deleteGrant, grant, grantWithId } from "./crdt-fixtures.ts
 import { joinedAs } from "./doc-comments-fixtures.ts";
 import { type ContractTarget, describeContract, expectErrorEnvelope } from "./harness.ts";
 import { api, json, type Person, person } from "./org-fixtures.ts";
-import { trashAsset } from "./workspace-fixtures.ts";
+import { oldAsset, trashAsset } from "./workspace-fixtures.ts";
 import {
   docImage,
   downloadedBytes,
@@ -97,13 +97,7 @@ describeContract("workspace-files", (target) => {
       expect(res.ok).toBe(true);
     };
     await setRole("manager");
-    const made = await json<{ id: string }>(
-      await api(target(), "POST", "/v1/workspace/assets", {
-        cookie: author.cookie,
-        body: { kind: "doc", title: "Weekly site report", spaceId: space.id },
-      }),
-      201,
-    );
+    const made = await oldAsset(target(), author, "doc", "Weekly site report", space.id);
     const blobId = await plainImage(target(), author);
     await registered(target(), author, made.id, blobId);
 

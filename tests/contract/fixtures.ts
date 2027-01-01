@@ -148,6 +148,9 @@ export const serverFixtures = {
       await exec("UPDATE org_members SET manager_id = $1 WHERE org_id = $2 AND user_id = $3", change.managerId, orgId, userId);
     }
   },
+  async setAssetKind(assetId: string, kind: string): Promise<void> {
+    await exec("UPDATE workspace_assets SET kind = $2 WHERE id = $1", assetId, kind);
+  },
   async addMembership(orgId: string, userId: string, role: string): Promise<void> {
     await exec("INSERT INTO org_members (id, org_id, user_id, role) VALUES ($1, $2, $3, $4)", Bun.randomUUIDv7(), orgId, userId, role);
   },

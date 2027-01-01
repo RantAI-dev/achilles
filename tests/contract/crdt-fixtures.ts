@@ -10,7 +10,7 @@ import { type ContractTarget, type OpenSocket, openServerSocket } from "./harnes
 import { api, json, type Person, person } from "./org-fixtures.ts";
 import { query } from "./seed-fixtures.ts";
 import { type Closed, wsUrl } from "./ws-fixtures.ts";
-import { type Asset, type AssetKind, syncOrgTuples } from "./workspace-fixtures.ts";
+import { type Asset, type AssetKind, oldAsset, syncOrgTuples } from "./workspace-fixtures.ts";
 
 export const CRDT = "/v1/crdt";
 export const ASSETS = "/v1/workspace/assets";
@@ -319,6 +319,9 @@ export async function join(target: ContractTarget, who: Person, assetId: string,
 }
 
 export async function createAsset(target: ContractTarget, who: Person, kind: AssetKind, title = "Launch plan"): Promise<Asset> {
+  // A closed kind is no longer created through the API; these suites are about documents, so
+  // they keep using one that already exists (workspace-fixtures.ts `oldAsset`).
+  if (kind === "doc" || kind === "sheet" || kind === "slide") return oldAsset(target, who, kind, title);
   return json<Asset>(await api(target, "POST", ASSETS, { cookie: who.cookie, body: { kind, title } }), 201);
 }
 

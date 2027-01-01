@@ -6,7 +6,7 @@ import { expect } from "bun:test";
 
 import { exec, postAdvanceJobs } from "./fixtures.ts";
 import type { ContractTarget } from "./harness.ts";
-import { json } from "./org-fixtures.ts";
+import { api, json, type Person } from "./org-fixtures.ts";
 
 export type SpaceVisibility = "company" | "team" | "private";
 export type SpaceDefaultAccess = "view" | "edit";
@@ -88,6 +88,29 @@ export async function syncOrgTuples(target: ContractTarget, orgId: string): Prom
     200,
   );
   expect(report.succeeded).toBeGreaterThanOrEqual(1);
+}
+
+/**
+ * An asset of a closed kind, as rows written before the closure remain: created as a Base
+ * through the API, then rekinded behind it. The returned object carries the changed kind.
+ */
+export async function oldAsset(
+  target: ContractTarget,
+  who: Person,
+  kind: AssetKind,
+  title = "Old plan",
+  spaceId?: string,
+): Promise<Asset> {
+  const base = await json<Asset>(
+    await api(target, "POST", "/v1/workspace/assets", {
+      cookie: who.cookie,
+      body: { kind: "base", title, ...(spaceId === undefined ? {} : { spaceId }) },
+    }),
+    201,
+  );
+  if (kind === "base") return base;
+  await target.fixtures.setAssetKind(base.id, kind);
+  return { ...base, kind };
 }
 
 /** Trashes an asset behind the API, the way W4-2d will: the trash pair set by SQL, updated_at untouched. */
