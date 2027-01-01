@@ -1,8 +1,4 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Circle, CircleCheck, CircleDot } from 'lucide-react';
-import { Button } from '../../../components/ui/button';
-import { cn } from '../../../lib/cn';
-import { focusLost } from '../../../lib/focusLost';
 import { leaveOverlay, usePhoneBack } from '../../../lib/usePhoneBack';
 import { workChangeError, workParent } from '../../../lib/workHierarchy';
 import { useAchilles } from '../../../store/AchillesContext';
@@ -12,7 +8,7 @@ import {
   scrollAndFocusSection,
 } from '../attachments/AttachmentsShortcutButton';
 import type { ItemSurfaceProps } from '../workSurface';
-import { GrowingText, Section } from '../taskDetailParts';
+import { GrowingText } from '../taskDetailParts';
 import { detailGridClass, detailRestClass } from '../workDetail/detailStyles';
 import { isEditableElement } from '../workDetail/editableFocus';
 import { WorkDrawer } from '../workDetail/WorkDrawer';
@@ -20,12 +16,12 @@ import { CreateWorkDialog } from './CreateWorkDialog';
 import { useDemoWorkNotifier } from './demoWorkNotify';
 import { InspectorActivity } from './InspectorActivity';
 import { InspectorFields } from './InspectorFields';
+import { InspectorStatus } from './InspectorStatus';
 import { InspectorStructure } from './InspectorStructure';
 import { WorkStatusBadge, WorkTypeIcon } from './Visuals';
 import {
   childTypeName,
   directMoveBlocked,
-  flowFor,
   kindOf,
   stageIndex,
   stageLabel,
@@ -90,9 +86,6 @@ export const WorkInspector: React.FC<WorkInspectorProps> = (props) => {
   const [liveMessage, setLiveMessage] = useState('');
   const [childOpen, setChildOpen] = useState(false);
   usePhoneBack(childOpen, () => setChildOpen(false));
-  const pendingWorkflowFocusRef = useRef(false);
-  const workflowButtonsRef = useRef<Array<HTMLButtonElement | null>>([]);
-  const footerActionRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     setTitleDraft(item.title);
@@ -218,91 +211,13 @@ export const WorkInspector: React.FC<WorkInspectorProps> = (props) => {
     .filter((context) => context.key.startsWith('product:') && inContext(item, context.key))
     .map((context) => ({ key: context.key, name: context.name }));
 
-  const flow = flowFor(item, customTypes);
-  const locked = directMoveBlocked(item);
   const currentStage = stageIndex(item.status);
 
-  useEffect(() => {
-    if (!pendingWorkflowFocusRef.current) return;
-    pendingWorkflowFocusRef.current = false;
-    // Becoming the current step disables the clicked workflow button and blurs it to body.
-    if (!focusLost()) return;
-    const buttons = workflowButtonsRef.current;
-    const nextEnabled = buttons.slice(currentStage + 1).find((button) => button && !button.disabled);
-    const prevEnabled = [...buttons.slice(0, currentStage)].reverse().find((button) => button && !button.disabled);
-    const footerButton = footerActionRef.current && !footerActionRef.current.disabled ? footerActionRef.current : null;
-    (nextEnabled ?? prevEnabled ?? footerButton)?.focus({ preventScroll: true });
-  }, [currentStage]);
-  const nextStatus = item.completed && item.status !== 'done' ? 'todo' : statusForStage(currentStage + 1);
-  const nextLabel = item.completed
-    ? 'Reopen'
-    : currentStage < 3
-      ? `Move to ${flow[currentStage + 1]}`
-      : '';
-  const nextGuard = item.completed || currentStage >= 3 ? null : workChangeError(allItems, item, { status: nextStatus });
+  const nextGuard =
+    item.completed || currentStage >= 3 ? null : workChangeError(allItems, item, { status: statusForStage(currentStage + 1) });
   const reporter = item.reporterId ? app.getUserById(item.reporterId) : undefined;
   const isChild = !!workParent(item);
   const parent = parentOf(item, allItems);
-
-  const workflow = (
-    <Section title="Workflow">
-      {locked && <p className="mb-1.5 text-xs text-fg-3">{locked}</p>}
-      <ol className="space-y-0.5">
-        {flow.map((label, index) => {
-          const current = currentStage === index;
-          const past = currentStage > index;
-          const Icon = past ? CircleCheck : current ? CircleDot : Circle;
-          return (
-            <li key={`${label}-${index}`}>
-              <button
-                ref={(el) => {
-                  workflowButtonsRef.current[index] = el;
-                }}
-                type="button"
-                aria-label={`Set status to ${label}`}
-                aria-current={current ? 'step' : undefined}
-                disabled={readOnly || !!locked || current}
-                onClick={() => {
-                  pendingWorkflowFocusRef.current = changeStatus(statusForStage(index));
-                }}
-                className={cn(
-                  'inline-flex min-h-8 items-center gap-2 rounded-md px-1 text-[13px] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 max-md:min-h-11 cursor-pointer disabled:cursor-default',
-                  current ? 'font-semibold text-foreground' : past ? 'text-fg-2' : 'text-fg-3',
-                  !current && !readOnly && !locked && 'hover:bg-hover hover:text-foreground',
-                )}
-              >
-                <Icon className={cn('h-3.5 w-3.5', past ? 'text-ok' : current ? 'text-primary' : 'text-fg-3')} />
-                {label}
-              </button>
-            </li>
-          );
-        })}
-      </ol>
-    </Section>
-  );
-
-  const footer = (
-    <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-border bg-background px-4 py-3">
-      {locked ? (
-        <span className="text-xs text-fg-3">{locked}</span>
-      ) : readOnly ? (
-        <span className="text-xs text-fg-3">Read-only</span>
-      ) : nextLabel ? (
-        <>
-          {nextGuard && <span className="mr-auto text-xs text-fg-3">{nextGuard}</span>}
-          <Button
-            ref={footerActionRef}
-            type="button"
-            disabled={!item.completed && !!nextGuard}
-            onClick={() => changeStatus(nextStatus)}
-            className="max-md:h-11"
-          >
-            {nextLabel}
-          </Button>
-        </>
-      ) : null}
-    </div>
-  );
 
   return (
     <WorkDrawer
@@ -310,7 +225,6 @@ export const WorkInspector: React.FC<WorkInspectorProps> = (props) => {
       project={project}
       itemKey={item.key ?? 'Work'}
       onClose={onClose}
-      footer={footer}
     >
       {readOnlyReason && (
         <p className="cal-tone-orange mb-3 mt-3 rounded-md bg-[var(--ce-bg)] px-3 py-2 text-xs text-[var(--ce-text)]">
@@ -375,7 +289,15 @@ export const WorkInspector: React.FC<WorkInspectorProps> = (props) => {
           readOnly={readOnly}
           patch={patch}
           onTeamChange={changeTeam}
-          onStatusChange={changeStatus}
+          status={
+            <InspectorStatus
+              item={item}
+              customTypes={customTypes}
+              readOnly={readOnly}
+              onStatusChange={changeStatus}
+              nextGuard={nextGuard}
+            />
+          }
           onOpenProduct={(key) => open({ kind: 'product', id: key.slice('product:'.length) })}
           productLinks={productLinks}
           reporter={reporter}
@@ -395,7 +317,6 @@ export const WorkInspector: React.FC<WorkInspectorProps> = (props) => {
               </section>
             )
           }
-          workflow={workflow}
         >
           {children}
         </InspectorFields>

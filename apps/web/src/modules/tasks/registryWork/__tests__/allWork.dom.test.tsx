@@ -9,7 +9,7 @@ import { getCollaboratorIdsForGuest } from '../../../../lib/permissions';
 import { AchillesProvider, useAchilles } from '../../../../store/AchillesContext';
 import type { WorkDestination, WorkSurface } from '../../workSurface';
 import { useWorkTeams } from '../../workTeams/useWorkTeams';
-import { propertyValue } from './pickProperty';
+import { propertyOptions, propertyValue } from './pickProperty';
 import { AllWork, WorkInspector } from '../index';
 
 type App = ReturnType<typeof useAchilles>;
@@ -207,8 +207,7 @@ describe('All Work registry', () => {
     const seatField = screen.getByLabelText('Seats');
     fireEvent.change(seatField, { target: { value: '30' } });
     await waitFor(() => expect(app().tasks.find((task) => task.id === created.id)?.customFields?.Seats).toBe('30'));
-    const workflow = screen.getByRole('button', { name: 'Set status to Negotiating' });
-    expect(workflow).toBeTruthy();
+    expect(await propertyOptions(inspector, 'Status')).toContain('Negotiating');
 
     fireEvent.click(screen.getByRole('checkbox', { name: `Select ${created.key}` }));
     fireEvent.click(screen.getByRole('button', { name: 'Bulk edit' }));

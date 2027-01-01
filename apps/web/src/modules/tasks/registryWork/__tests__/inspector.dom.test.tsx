@@ -512,4 +512,25 @@ describe('Work inspector', () => {
     expect(propertyValue(document, 'Owning team')).toBe('Team not available');
     expect(await propertyOptions(document, 'Owning team')).not.toContain(hiddenTeam.name);
   }, 20000);
+  it('shows status once with its next step and reopens finished work', async () => {
+    const { app, control } = mountInspector();
+    await ready(app);
+    let id = '';
+    act(() => {
+      id = app().addTask({ title: 'Next step item', projectId: undefined, status: 'todo', assigneeId: app().currentUser.id });
+    });
+    await waitFor(() => expect(app().tasks.some((task) => task.id === id)).toBe(true));
+    act(() => control.select?.(id));
+    const aside = await screen.findByRole('complementary');
+    expect(propertyValue(aside, 'Status')).toBe('To do');
+    expectAbsent(within(aside).queryByText('Workflow'));
+    fireEvent.click(within(aside).getByRole('button', { name: 'Move to In progress' }));
+    await waitFor(() => expect(app().tasks.find((task) => task.id === id)?.status).toBe('in_progress'));
+    fireEvent.click(within(aside).getByRole('button', { name: 'Move to In review' }));
+    fireEvent.click(await within(aside).findByRole('button', { name: 'Move to Done' }));
+    await waitFor(() => expect(app().tasks.find((task) => task.id === id)?.completed).toBe(true));
+    fireEvent.click(await within(aside).findByRole('button', { name: 'Reopen' }));
+    await waitFor(() => expect(app().tasks.find((task) => task.id === id)?.status).toBe('todo'));
+    expect(app().tasks.find((task) => task.id === id)?.completed).toBe(false);
+  }, 20000);
 });

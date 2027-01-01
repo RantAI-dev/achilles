@@ -14,6 +14,7 @@ import { WorkShell } from '../../workShell/WorkShell';
 import { useWorkTeams } from '../../workTeams/useWorkTeams';
 import type { WorkDestination, WorkSurface } from '../../workSurface';
 import { AllWork, WorkInspector } from '../index';
+import { pickProperty } from './pickProperty';
 import { InspectorActivity } from '../InspectorActivity';
 
 type App = ReturnType<typeof useAchilles>;
@@ -99,7 +100,7 @@ describe('focus restoration after Work actions', () => {
     });
   }, 20000);
 
-  it('keeps focus off body after clicking a workflow status button', async () => {
+  it('keeps focus off body after clicking the next status step', async () => {
     mountAllWork();
     await ready();
     let id = '';
@@ -115,7 +116,7 @@ describe('focus restoration after Work actions', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'Workflow focus item' }));
     const aside = await screen.findByRole('complementary');
-    const inProgress = within(aside).getByRole('button', { name: 'Set status to In progress' });
+    const inProgress = within(aside).getByRole('button', { name: 'Move to In progress' });
     inProgress.focus();
     fireEvent.click(inProgress);
 
@@ -392,7 +393,7 @@ describe('focus the user has moved, or an action that was refused', () => {
     const { blockedId } = addBlocked();
     fireEvent.click(await screen.findByRole('button', { name: 'Blocked item' }));
     const aside = await screen.findByRole('complementary');
-    fireEvent.click(within(aside).getByRole('button', { name: 'Set status to In progress' }));
+    await pickProperty(aside, 'Status', 'In progress');
     await screen.findByRole('alert');
     blur();
     unblock(blockedId);

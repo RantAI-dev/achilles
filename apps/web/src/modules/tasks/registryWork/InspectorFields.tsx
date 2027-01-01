@@ -6,7 +6,7 @@ import { UserAvatar } from '../../../components/ui/UserAvatar';
 import { isTeamMember } from '../../../lib/permissions';
 import { formatTaskDueDate, WORKSPACE_TODAY_ISO } from '../../../lib/taskDates';
 import { useAchilles } from '../../../store/AchillesContext';
-import type { TaskItem, TaskProject, TaskSprint, TaskStatus, Team, UserProfile } from '../../../types/achilles';
+import type { TaskItem, TaskProject, TaskSprint, Team, UserProfile } from '../../../types/achilles';
 import { useGuestCollaboratorIds } from '../../chat/useGuestCollaboratorIds';
 import { Prop, Section } from '../taskDetailParts';
 import { detailAboutClass, detailSideClass, propInputClass, propListClass } from '../workDetail/detailStyles';
@@ -20,13 +20,10 @@ import { PersonChip } from './Visuals';
 import type { CustomWorkType } from './types';
 import {
   applyTypePatch,
-  directMoveBlocked,
-  flowFor,
   isBug,
   isContent,
   isProposal,
   kindOf,
-  statusForStage,
   typeInfo,
   typeOptions,
 } from './workflow';
@@ -55,15 +52,14 @@ export interface InspectorFieldsProps {
   readOnly: boolean;
   patch: (patch: Partial<TaskItem>) => boolean;
   onTeamChange: (teamId: string | null) => void;
-  onStatusChange: (status: TaskStatus) => void;
   onOpenProduct: (key: string) => void;
   productLinks: ProductLink[];
   reporter?: UserProfile;
   currentUserId?: string;
   /** Shown directly under Description, above Acceptance criteria. */
   attachments?: React.ReactNode;
-  /** Shown after the properties. */
-  workflow?: React.ReactNode;
+  /** The status and its next step, above the properties. */
+  status?: React.ReactNode;
   children?: React.ReactNode;
 }
 
@@ -77,13 +73,12 @@ export const InspectorFields: React.FC<InspectorFieldsProps> = ({
   readOnly,
   patch,
   onTeamChange,
-  onStatusChange,
   onOpenProduct,
   productLinks,
   reporter,
   currentUserId,
   attachments,
-  workflow,
+  status,
   children,
 }) => {
   const { currentUser } = useAchilles();
@@ -146,15 +141,6 @@ export const InspectorFields: React.FC<InspectorFieldsProps> = ({
   const customField = custom?.field ?? null;
   const project = item.projectId ? projects.find((p) => p.id === item.projectId) : undefined;
   const typeChoices = typeOptions(customTypes);
-  const flow = flowFor(item, customTypes);
-  const locked = directMoveBlocked(item);
-  const statusChoices: { value: string; label: string }[] = [];
-  flow.forEach((label, index) => {
-    statusChoices.push({ value: statusForStage(index), label });
-  });
-  if (item.status === 'backlog' || item.status === 'triage' || item.status === 'declined') {
-    statusChoices.unshift({ value: item.status, label: item.status === 'declined' ? 'Declined' : item.status === 'triage' ? 'Triage' : 'Backlog' });
-  }
   const activeProjects = projects.filter((p) => p.status !== 'archived' || p.id === item.projectId);
   const projectChoices = projectOptions(activeProjects);
   if (item.projectId && !projectChoices.some((option) => option.value === item.projectId)) {
@@ -252,6 +238,7 @@ export const InspectorFields: React.FC<InspectorFieldsProps> = ({
       </div>
 
       <div className={detailSideClass}>
+        {status && <div className="mt-7">{status}</div>}
         <Section title="Properties">
           <dl className={propListClass}>
             <Prop label="Type">
@@ -325,15 +312,6 @@ export const InspectorFields: React.FC<InspectorFieldsProps> = ({
                     : []),
                   ...visibleTeams.map((team) => ({ value: team.id, label: team.name })),
                 ]}
-              />
-            </Prop>
-            <Prop label="Status">
-              <PropertyPicker
-                label="Status"
-                value={item.status}
-                disabled={readOnly || !!locked}
-                onChange={(next) => onStatusChange(next as TaskStatus)}
-                options={statusChoices}
               />
             </Prop>
             <Prop label="Priority">
@@ -562,7 +540,6 @@ export const InspectorFields: React.FC<InspectorFieldsProps> = ({
           </Section>
         )}
 
-        {workflow}
       </div>
     </>
   );
