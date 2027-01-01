@@ -24,6 +24,7 @@ use achilles_core::calls::{ActiveCallReader, NoopActiveCallReader};
 use achilles_core::error::{ApiError, FieldError};
 use achilles_core::error_codes::ErrorCode;
 use achilles_core::request_id::RequestId;
+use achilles_meetings::recording_event_for_pages;
 use achilles_message::{
     Caller, CardRegistry, ConversationLifecycleHook, Fanout, MessageService,
     NoopConversationLifecycleHook, RealtimeEvent,
@@ -176,17 +177,19 @@ impl GatewayFanout {
 
 impl Fanout for GatewayFanout {
     fn publish_to_user(&self, org_id: Uuid, user_id: Uuid, event: RealtimeEvent) {
-        self.gateway.publish_to_user(
-            org_id,
-            user_id,
-            Event {
-                id: event.id,
-                event_type: event.event_type,
-                occurred_at: event.occurred_at,
-                tenant_id: event.tenant_id,
-                data: event.data,
-            },
-        );
+        self.gateway
+            .publish_to_user(org_id, user_id, for_pages(event));
+    }
+}
+
+/// The event as the sockets of a person get it.
+fn for_pages(event: RealtimeEvent) -> Event {
+    Event {
+        id: event.id,
+        data: recording_event_for_pages(&event.event_type, event.data),
+        event_type: event.event_type,
+        occurred_at: event.occurred_at,
+        tenant_id: event.tenant_id,
     }
 }
 
@@ -306,5 +309,27 @@ pub(crate) fn hex_val(byte: u8) -> Option<u8> {
         b'a'..=b'f' => Some(byte - b'a' + 10),
         b'A'..=b'F' => Some(byte - b'A' + 10),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn a_recording_event_says_what_the_api_says_whoever_wrote_it() {
+        let data = |is_enforced: bool| json!({ "recordingId": "r", "status": "recording", "isConsentEnforced": is_enforced });
+        for is_enforced in [true, false] {
+            let event = for_pages(RealtimeEvent {
+                id: Uuid::now_v7(),
+                event_type: "meeting.recording_changed".to_owned(),
+                occurred_at: std::time::SystemTime::now(),
+                tenant_id: Uuid::now_v7(),
+                data: data(is_enforced),
+            });
+            assert_eq!(event.data, data(false));
+        }
     }
 }

@@ -65,8 +65,8 @@ pub use recordings::{
     ReconcileReport, RecordingBlobStore, RecordingEndReason, RecordingFileType, RecordingHashDeps,
     RecordingOutputStore, RecordingReconcileDeps, RecordingService, RecordingStatus,
     RecordingStoreError, RecordingWakes, VerifiedRecording, drain_orphan_recording_keys, hash_once,
-    reconcile_once, recording_owned_keys, run_recording_hash_worker, run_recording_reconcile,
-    run_rust_recording_reconcile,
+    reconcile_once, recording_event_for_pages, recording_owned_keys, run_recording_hash_worker,
+    run_recording_reconcile, run_rust_recording_reconcile,
 };
 pub use recordings::{
     CaptureEnd, CaptureGrant, ComposeFailure, ComposeGrant, ComposeResult, ConsentInterval,
