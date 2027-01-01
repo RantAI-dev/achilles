@@ -1,4 +1,5 @@
 export { PortfolioSurface } from './ui/PortfolioSurface';
+export { WorkloadSurface } from './ui/WorkloadSurface';
 export { ProjectSurface } from './ui/ProjectSurface';
 export type { ProjectSurfaceProps } from './ui/ProjectSurface';
 export type { DeliverySurfaceProps } from '../workSurface';

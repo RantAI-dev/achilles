@@ -12,6 +12,7 @@ import {
   FolderKanban,
   Layers,
   LayoutDashboard,
+  UsersRound,
   List,
   Sun,
 } from 'lucide-react';
@@ -130,6 +131,11 @@ const LocalSidebar: React.FC = () => {
     app.setSelectedTaskId(null);
   };
 
+  const openWorkload = () => {
+    nav.navigateView({ kind: 'portfolio', tab: 'workload' });
+    app.setSelectedTaskId(null);
+  };
+
   const browseTeams = () => {
     openPeopleTeamsDirectory(app.setActiveModule, app.setContactsTab);
   };
@@ -142,7 +148,8 @@ const LocalSidebar: React.FC = () => {
   // The sidebar shortcut is the only entity link; it follows the active focus, never a copied list.
   const globalWorkTabs = [
     { key: 'all', label: 'All Work', Icon: Layers, count: activeVisible.length, active: view.kind === 'all', onClick: openAllWork },
-    { key: 'portfolio', label: 'Portfolio', Icon: LayoutDashboard, count: undefined, active: view.kind === 'portfolio', onClick: openPortfolio },
+    { key: 'portfolio', label: 'Portfolio', Icon: LayoutDashboard, count: undefined, active: view.kind === 'portfolio' && view.tab !== 'workload', onClick: openPortfolio },
+    { key: 'workload', label: 'Workload', Icon: UsersRound, count: undefined, active: view.kind === 'portfolio' && view.tab === 'workload', onClick: openWorkload },
   ];
 
   if (!workEnabled) {

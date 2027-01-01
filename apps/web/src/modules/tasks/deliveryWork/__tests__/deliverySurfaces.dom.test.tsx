@@ -13,6 +13,7 @@ import { initialDeliveryForNewProject } from '../defaults';
 import { useDeliveryStore, personaKeyFor } from '../store';
 import { buildTemplatePlan } from '../templates';
 import { PortfolioSurface } from '../ui/PortfolioSurface';
+import { WorkloadSurface } from '../ui/WorkloadSurface';
 import { ProjectSurface } from '../ui/ProjectSurface';
 
 type Store = ReturnType<typeof useAchilles>;
@@ -66,7 +67,7 @@ function makeTeams(
 }
 
 const SurfaceHost: React.FC<{
-  surface: 'portfolio' | 'project';
+  surface: 'portfolio' | 'project' | 'workload';
   projectId?: string;
   open: (destination: WorkDestination) => void;
   productCalls?: Array<[string, string[]]>;
@@ -84,6 +85,8 @@ const SurfaceHost: React.FC<{
   };
   return surface === 'portfolio' ? (
     <PortfolioSurface {...props} />
+  ) : surface === 'workload' ? (
+    <WorkloadSurface {...props} />
   ) : (
     <ProjectSurface {...props} onClassic={() => {}} />
   );
@@ -138,7 +141,7 @@ const clickRowAction = (title: string, action: string) =>
   });
 
 describe('delivery surfaces', () => {
-  it('renders portfolio health, progress, workload and opens projects', async () => {
+  it('renders portfolio health, progress, objectives and opens projects', async () => {
     const open = mock();
     mount(<SurfaceHost surface="portfolio" open={open} />);
     await ready();
@@ -148,10 +151,17 @@ describe('delivery surfaces', () => {
     expect(open).toHaveBeenCalledWith(
       expect.objectContaining({ kind: 'project', tab: 'overview' })
     );
-    fireEvent.click(screen.getByRole('tab', { name: 'Workload' }));
-    expect(await screen.findByText('Due in the next seven days')).toBeTruthy();
     fireEvent.click(screen.getByRole('tab', { name: 'Objectives' }));
     expect(await screen.findByText(/Achilles/)).toBeTruthy();
+  });
+
+  it('shows the workload by person and day', async () => {
+    mount(<SurfaceHost surface="workload" open={mock()} />);
+    await ready();
+    expect(await screen.findByRole('heading', { name: 'Workload' })).toBeTruthy();
+    const table = await screen.findByRole('table', { name: 'Workload' });
+    expect(within(table).getAllByRole('columnheader').length).toBe(9);
+    expect(screen.getByText('No date or PIC')).toBeTruthy();
   });
 
   it('creates a campaign project with two product links and real template work', async () => {
