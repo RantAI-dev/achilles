@@ -11,9 +11,12 @@ import {
   ownedDoc,
   setGrantRole,
 } from "./crdt-fixtures.ts";
-import { createChannel, type Conversation } from "./chat-fixtures.ts";
+import { createChannel, type Conversation, openDm } from "./chat-fixtures.ts";
+import { addMembers, leaveConversation, removeMember } from "./chat-w2-pr3b-actions.ts";
+import { assignOwner, dissolve, restore as restoreConversation } from "./chat-w2-dissolve-actions.ts";
+import { createThread, docsPath, send, threadInput } from "./doc-comments-fixtures.ts";
 import { DOC_SYNC, ROLE, write } from "./doc-sync-doors.ts";
-import { type ContractTarget, describeContract } from "./harness.ts";
+import { type ContractTarget, describeContract, expectErrorEnvelope } from "./harness.ts";
 import { api, json, type Person, person } from "./org-fixtures.ts";
 import { grantConversation, oldAsset, syncOrgTuples } from "./workspace-fixtures.ts";
 
@@ -95,5 +98,113 @@ describeContract(DOC_SYNC, (target) => {
     const guest = await person(t, "guest", owner.orgId);
     const grantId = await grantWithId(t, owner, asset.id, guest, "viewer");
     await raiseWhileOpen(t, owner, asset.id, grantId, guest);
+  });
+});
+
+// Server only: `doc-conversation-grants` is not a migrated module, so the demo half never
+// registers these. The grant is minted behind the API (SQL on this door), so they hold for a
+// document that already exists and carries the chat's grant.
+describeContract("doc-conversation-grants", (target) => {
+  async function roleOf(who: Person, assetId: string): Promise<string> {
+    return (await json<{ access: { role: string } }>(await api(target(), "GET", `${ASSETS}/${assetId}`, { cookie: who.cookie }), 200)).access.role;
+  }
+
+  async function expectNoAccess(who: Person, assetId: string): Promise<void> {
+    await expectErrorEnvelope(await api(target(), "GET", `${ASSETS}/${assetId}`, { cookie: who.cookie }), "not_found");
+  }
+
+  test("a person who joins the chat later reads the document as editor", async () => {
+    const { orgId, creator, channel } = await launchRoom(target());
+    const joiner = await person(target(), "member", orgId);
+    const { assetId } = await docWithChatGrant(target(), creator, channel.id);
+    await expectNoAccess(joiner, assetId);
+
+    expect((await addMembers(target(), creator, channel.id, { userIds: [joiner.userId] })).status).toBeLessThan(300);
+    expect(await roleOf(joiner, assetId)).toBe("editor");
+  });
+
+  test("leaving the chat takes the document away at once", async () => {
+    const { creator, member, channel } = await launchRoom(target());
+    const { assetId } = await docWithChatGrant(target(), creator, channel.id);
+    expect(await roleOf(member, assetId)).toBe("editor");
+
+    expect((await leaveConversation(target(), member, channel.id)).status).toBe(204);
+    await expectNoAccess(member, assetId);
+    await expectErrorEnvelope(
+      await send(target(), member, "POST", docsPath(assetId, "/comment-threads"), threadInput()),
+      "not_found",
+    );
+    expect(await roleOf(creator, assetId)).toBe("owner");
+  });
+
+  test("being removed from the chat takes the document away at once", async () => {
+    const { creator, member, channel } = await launchRoom(target());
+    const { assetId } = await docWithChatGrant(target(), creator, channel.id);
+    expect(await roleOf(member, assetId)).toBe("editor");
+
+    expect((await removeMember(target(), creator, channel.id, member.userId)).status).toBe(204);
+    await expectNoAccess(member, assetId);
+    expect(await roleOf(creator, assetId)).toBe("owner");
+  });
+
+  test("the chat being dissolved takes the document away at once", async () => {
+    const { creator, member, channel } = await launchRoom(target());
+    const { assetId } = await docWithChatGrant(target(), creator, channel.id);
+    expect(await roleOf(member, assetId)).toBe("editor");
+
+    expect((await dissolve(target(), creator, channel.id)).status).toBe(204);
+    await expectNoAccess(member, assetId);
+    expect(await roleOf(creator, assetId)).toBe("owner");
+  });
+
+  test("a dissolved chat restored with a new owner gives that person the document", async () => {
+    const { orgId, creator, member, channel } = await launchRoom(target());
+    const { assetId } = await docWithChatGrant(target(), creator, channel.id);
+    const admin = await person(target(), "admin", orgId);
+    const successor = await person(target(), "member", orgId);
+    expect((await dissolve(target(), creator, channel.id)).status).toBe(204);
+    expect((await restoreConversation(target(), admin, channel.id)).status).toBe(204);
+    expect((await assignOwner(target(), admin, channel.id, { userId: successor.userId })).status).toBe(204);
+
+    expect(await roleOf(successor, assetId)).toBe("editor");
+    await expectNoAccess(member, assetId);
+  });
+
+  test("archiving the chat changes nothing about access", async () => {
+    const { creator, member, channel } = await launchRoom(target());
+    const { assetId } = await docWithChatGrant(target(), creator, channel.id);
+    const archived = await api(target(), "POST", `/v1/conversations/${channel.id}/archive`, { cookie: creator.cookie });
+    expect(archived.status).toBeLessThan(300);
+
+    expect(await roleOf(member, assetId)).toBe("editor");
+    await createThread(target(), member, assetId);
+  });
+
+  test("the grant list names the chat to a member, and a DM grant has no name", async () => {
+    const { creator, member, channel } = await launchRoom(target(), "Tim rilis seluler");
+    const { assetId } = await docWithChatGrant(target(), creator, channel.id);
+
+    const listed = (await grantsOf(target(), creator, assetId)).find((g) => g.subject.type === "conversation");
+    expect(listed).toMatchObject({ role: "editor", subject: { id: channel.id, displayName: "Tim rilis seluler", email: null } });
+    const memberListed = (await grantsOf(target(), member, assetId)).find((g) => g.subject.type === "conversation");
+    expect(memberListed?.subject.displayName).toBe("Tim rilis seluler");
+
+    const dm = await json<Conversation>(await openDm(target(), creator, "dm", member.userId), 201);
+    const dmDoc = await docWithChatGrant(target(), creator, dm.id);
+    const dmGrant = (await grantsOf(target(), creator, dmDoc.assetId)).find((g) => g.subject.type === "conversation");
+    expect(dmGrant?.subject).toMatchObject({ type: "conversation", id: dm.id, displayName: null });
+  });
+
+  test("leaving the chat closes the member's document socket with 4403", async () => {
+    const { creator, member, channel } = await launchRoom(target());
+    const { assetId } = await docWithChatGrant(target(), creator, channel.id);
+    const joined = await join(target(), member, assetId);
+    try {
+      expect(joined.sync.role).toBe("editor");
+      expect((await leaveConversation(target(), member, channel.id)).status).toBe(204);
+      await joined.socket.expectClose(4403, 3000);
+    } finally {
+      joined.socket.close();
+    }
   });
 });
