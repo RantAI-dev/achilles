@@ -456,8 +456,15 @@ describe('a phone task page in the Tasks module', () => {
       expect(scrolledTo.length).toBeGreaterThan(0);
       expect(scrolledTo[0]?.top).toBe(242);
       expect(document.activeElement).toBe(dueDate);
+
+      // The same refusal again, after scrolling away, scrolls back to the message.
+      const before = scrolledTo.length;
+      scrollEl.scrollTop = 300;
+      fireEvent.change(dueDate, { target: { value: '2026-11-14' } });
+      expect(scrolledTo.length).toBe(before + 1);
+      expect(scrolledTo[before]?.top).toBe(242);
     } finally {
-      HTMLParagraphElement.prototype.getBoundingClientRect = origAlertRect;
+      delete (HTMLParagraphElement.prototype as Partial<HTMLElement>).getBoundingClientRect;
     }
   });
 
@@ -496,9 +503,10 @@ describe('a phone task page in the Tasks module', () => {
     const page = taskPage()!;
     expect(page.hasAttribute('data-composer-scope')).toBe(true);
     const scrollEl = within(page).getByRole('complementary').firstElementChild as HTMLElement;
-    expect(page.contains(scrollEl)).toBe(true);
     expect(scrollEl.className).toContain('scroll-pb-');
-    expect(scrollEl.className).toContain('safe-area-inset-bottom');
+    const bottomPad = scrollEl.className.split(' ').find((name) => name.startsWith('pb-['));
+    expect(bottomPad).toContain('--composer-height');
+    expect(bottomPad).toContain('safe-area-inset-bottom');
 
     const dock = page.lastElementChild as HTMLElement;
     const origDockRect = dock.getBoundingClientRect.bind(dock);
