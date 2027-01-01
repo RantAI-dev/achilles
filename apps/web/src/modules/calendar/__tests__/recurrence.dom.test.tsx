@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, setSystemTime } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -186,7 +186,9 @@ async function pinUtcAfterProviderInit() {
   act(() => useCalendarUiStore.setState({ primaryTimezone: 'UTC (GMT+0)' }));
 }
 
+// A date of the current year is written without its year, so these tests stay in December 2026.
 beforeEach(() => {
+  setSystemTime(new Date('2026-12-20T09:00:00.000Z'));
   useCalendarUiStore.setState({
     selectedDate: '2026-12-07',
     viewMode: 'week',
@@ -200,6 +202,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  setSystemTime();
   cleanup();
   await tick(10);
 });

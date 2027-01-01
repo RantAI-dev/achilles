@@ -1,7 +1,7 @@
 // Changing the repeat rule of an existing series in the event form, end to end on the demo handlers:
 // what the form opens with, what each scope sends, and the rows the calendar lists afterwards.
 // December 2026: the 7th is a Monday. Written before the change.
-import { afterEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, setSystemTime } from 'bun:test';
 import { cleanup, screen, waitFor } from '@testing-library/react';
 import { tick } from '../../../auth/__tests__/fakeServer';
 import { expectAbsent } from '../../../test/expectAbsent';
@@ -16,7 +16,13 @@ const timed = (date: string, rrule: string, over: Record<string, unknown> = {}) 
   ...over,
 });
 
+// A date of the current year is written without its year, so these tests stay in December 2026.
+beforeEach(() => {
+  setSystemTime(new Date('2026-12-20T09:00:00.000Z'));
+});
+
 afterEach(async () => {
+  setSystemTime();
   cleanup();
   await tick(10);
 });
