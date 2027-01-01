@@ -1,5 +1,5 @@
 // What the gate asks each sender for, on senders that are as slow as the test wants.
-import { describe, expect, it } from 'bun:test';
+import { describe, expect, it, jest } from 'bun:test';
 import { createSenderGate } from '../senderGate';
 
 interface Medium { id: string }
@@ -84,7 +84,7 @@ describe('a gate that closes and opens while a sender is slow', () => {
   it('lets a track wait for the last of two changes that are under way', async () => {
     const { gate, create } = gated();
     const { sender } = create('mic');
-    void sender.replaceTrack(medium('mic-2'));
+    sender.replaceTrack(medium('mic-2')).catch(() => undefined);
     gate.close();
     await sender.finish();
     gate.open();
@@ -99,8 +99,8 @@ describe('a gate that closes and opens while a sender is slow', () => {
     const { sender } = create('camera');
     gate.close();
     gate.open();
-    void sender.replaceTrack(medium('camera-2'));
-    void sender.replaceTrack(medium('camera-3'));
+    sender.replaceTrack(medium('camera-2')).catch(() => undefined);
+    sender.replaceTrack(medium('camera-3')).catch(() => undefined);
     await sender.finishAll();
     expect(sender.carried).toEqual(['camera', null, 'camera-3']);
   });
@@ -118,7 +118,7 @@ describe('a gate that closes and opens while a sender is slow', () => {
   it('empties the sender without waiting for a change that never ends', async () => {
     const { gate, create } = gated();
     const { sender } = create('mic');
-    void sender.replaceTrack(medium('mic-2'));
+    sender.replaceTrack(medium('mic-2')).catch(() => undefined);
     gate.close();
     expect(sender.asked).toEqual(['mic-2', null]);
   });
@@ -273,8 +273,8 @@ describe('a device that stops at once, on a browser that has not emptied its sen
     const mic = device('microphone');
     const { stop } = room(mic);
     const [onItsWay, next] = [capture('mic-2'), capture('mic-3')];
-    void mic.sender!.replaceTrack(onItsWay);
-    void mic.sender!.replaceTrack(next);
+    mic.sender!.replaceTrack(onItsWay).catch(() => undefined);
+    mic.sender!.replaceTrack(next).catch(() => undefined);
     stop('microphone');
     await mic.sender!.finish();
     expect([mic.sender!.track?.id, heard(mic)]).toEqual(['mic-2', null]);
@@ -292,6 +292,32 @@ describe('a device that stops at once, on a browser that has not emptied its sen
     const again = device('microphone', 'mic-2');
     publish(again);
     expect(heard(again)).toBeNull();
+  });
+
+  it('does not miss a camera that the client has muted, whose capture ends with that', async () => {
+    const camera = device('camera');
+    const { gate } = room(camera);
+    camera.mediaStreamTrack.readyState = 'ended';
+    camera.mute();
+    expect(await gate.missing()).toEqual([]);
+  });
+
+  it('misses a track that the browser was asked for once more and never put on the sender', async () => {
+    jest.useFakeTimers();
+    try {
+      const mic = device('microphone');
+      const { gate } = room(mic);
+      mic.sender!.track = null;
+      let missing: object[] | null = null;
+      void gate.missing().then((found) => { missing = found.map(({ track }) => track); });
+      await settle();
+      expect([mic.sender!.asked, missing]).toEqual([['microphone'], null]);
+      jest.advanceTimersByTime(2_000);
+      await settle();
+      expect(missing as object[] | null).toEqual([mic]);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('leaves a track silent that the client has muted, until the client unmutes it', async () => {

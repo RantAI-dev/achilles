@@ -18,10 +18,12 @@
  * one is another choice of the person, so nothing of the last one comes back.
  *
  * The browser can refuse to put a track on a sender, and the client counts the track as sending all the same. So after
- * the gate has opened the senders themselves say which track is missing.
+ * the gate has opened the senders themselves say which track is missing. It can also never answer. The client's call for a
+ * track then fails after a while, and what the sender carries by then is what counts.
  *
  * This file names no LiveKit types, for the reason given in screenShareConfig.ts.
  */
+import { settledWithin } from './settledWithin';
 
 interface Sender {
   track: unknown;
@@ -76,6 +78,9 @@ interface MissingTrack {
 const SHARE = ['screen_share', 'screen_share_audio'];
 const SOURCES = ['microphone', 'camera', ...SHARE];
 
+/** Longest wait for the browser to change what a sender carries. */
+const CHANGE_CAP_MS = 2000;
+
 export type SenderGate = ReturnType<typeof createSenderGate>;
 
 /** `isOff` tells whether the device of a source is turned off. */
@@ -87,15 +92,18 @@ export function createSenderGate(room: object, isOff: (source: string | undefine
   const silenced = new Map<Medium, SendingTrack>();
   let isClosed = false;
 
+  const isShare = ({ source }: SendingTrack): boolean => SHARE.includes(source ?? '');
   const isStopped = (source: string | undefined): boolean => source !== undefined && stopped.has(source);
   /** Only what is enabled: the client itself disables a track that it mutes. */
   const silence = (gated: GatedSender): void => {
     const { sender, owner, wanted, asked } = gated;
-    const isShare = SHARE.includes(owner.source ?? '');
-    if (isShare) gated.wanted = null;
-    for (const medium of [sender.track, wanted, asked] as (Medium | null)[]) {
-      if (isShare) medium?.stop?.();
-      if (isShare || !medium?.enabled) continue;
+    const endsNow = isShare(owner);
+    if (endsNow) gated.wanted = null;
+    // A share that is paused is on no sender.
+    for (const medium of [sender.track, wanted, asked, endsNow && owner.mediaStreamTrack] as (Medium | null | false | undefined)[]) {
+      if (!medium) continue;
+      if (endsNow) medium.stop?.();
+      if (endsNow || !medium.enabled) continue;
       medium.enabled = false;
       silenced.set(medium, owner);
     }
@@ -134,15 +142,23 @@ export function createSenderGate(room: object, isOff: (source: string | undefine
   const untilStill = async (gated: GatedSender): Promise<void> => {
     for (let change = gated.waiting ?? gated.underWay; change; change = gated.waiting ?? gated.underWay) await change.catch(() => undefined);
   };
+  /**
+   * Nothing is on the sender, or a capture that has ended. The client itself ends the capture of a camera that it mutes,
+   * and a share ends for good when the person stops it in the browser.
+   */
+  const carriesNothing = ({ sender, owner, wanted }: GatedSender): boolean => {
+    const track = sender.track as Medium | null;
+    return !track || (track.readyState === 'ended' && !isShare(owner) && !(owner.isMuted && track === wanted));
+  };
   /** Whether the sender of a connection that is there carries nothing although the client gave it a track. */
-  const isEmpty = ({ sender, owner, wanted }: GatedSender): boolean =>
-    !isClosed && wanted !== null && !isOff(owner.source) && !sender.track && owner.sender === sender && sender.transport?.state !== 'closed';
-  /** Asks the browser once more for a track that is missing. */
+  const isEmpty = (gated: GatedSender): boolean =>
+    !isClosed && gated.wanted !== null && !isOff(gated.owner.source) && carriesNothing(gated) && gated.owner.sender === gated.sender && gated.sender.transport?.state !== 'closed';
+  /** Asks the browser once more for a track that is missing, if it has answered so far. */
   const staysEmpty = async (gated: GatedSender, isAskedAgain: boolean): Promise<boolean> => {
-    await untilStill(gated);
-    if (!isEmpty(gated) || !isAskedAgain) return isEmpty(gated);
+    const isStill = await settledWithin(untilStill(gated), CHANGE_CAP_MS);
+    if (!isStill || !isEmpty(gated) || !isAskedAgain) return isEmpty(gated);
     apply(gated);
-    await untilStill(gated);
+    await settledWithin(untilStill(gated), CHANGE_CAP_MS);
     return isEmpty(gated);
   };
   const applyAll = (): void => {
@@ -152,12 +168,17 @@ export function createSenderGate(room: object, isOff: (source: string | undefine
     }
   };
 
+  const inTime = async (change: Promise<void>): Promise<void> => {
+    if (!(await settledWithin(change, CHANGE_CAP_MS))) throw new Error('The browser did not change the track of the sender');
+    return change;
+  };
   const wrap = (sender: Sender, owner: SendingTrack): GatedSender => {
     const gated: GatedSender = { sender, owner, wanted: null, asked: null, put: sender.replaceTrack.bind(sender), underWay: null, waiting: null };
     known.set(sender, gated);
     sender.replaceTrack = (next) => {
       gated.wanted = next;
-      return pass(gated);
+      const change = pass(gated);
+      return next === null ? change : inTime(change);
     };
     return gated;
   };
@@ -216,7 +237,7 @@ export function createSenderGate(room: object, isOff: (source: string | undefine
       for (const source of sources) stopped.delete(source);
       giveBack(({ source }) => sources.includes(source ?? ''));
       for (const gated of inUse) {
-        const isKept = !gated.sender.track || gated.underWay !== null;
+        const isKept = carriesNothing(gated) || gated.underWay !== null;
         if (!isClosed && isKept && gated.wanted !== null && gated.owner.sender === gated.sender && sources.includes(gated.owner.source ?? '')) apply(gated);
       }
     },
