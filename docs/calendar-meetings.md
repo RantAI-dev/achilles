@@ -618,10 +618,14 @@ set to the initiator's org; `calls.org_id` is the initiator's org.
   a `stay`, never a `withdraw`: above a limit, one that has no `stay` to end is answered but not stored.
   A `withdraw` that is answered without being stored has no stored time, so its `decidedAt` is the time of
   the answer.
-  A start may carry the host's `connectionId`, which stores that the host stays. Every recording shows the same
-  notice. Microphone, camera and screen share stop sending in the moment the notice opens, and stay off until the
-  person goes on. Whoever stays is recorded until they leave or the recording ends. When the page can not confirm
-  that an answer was stored, it says so and offers another try. `isConsentEnforced` on `activeRecording` and in
+  A start may carry the host's `connectionId`, which stores that the host stays. Devices stay on while the
+  recording notice is open, and the person is not in the recording until they choose Stay. In the moment of Leave
+  everything stops sending. Whoever joins, reloads the page or comes back is asked before a device is on. This holds
+  for a recording with `isOptIn` `true` on `activeRecording` and in `meeting.recording_changed`. With `false`, or
+  while nothing has given the value, microphone, camera and screen share stop sending in the moment the notice
+  opens. They then stay off until Stay, also when `true` comes later. Whoever stays is recorded until they leave or
+  the recording ends. When the page can not confirm that an answer was stored, it says so and offers another try.
+  `isConsentEnforced` on `activeRecording` and in
   `meeting.recording_changed` is `false` for every recording, and a page that gets `false` offers no "Withdraw
   consent". This server still takes a `withdraw` from a page that was opened before the value changed: it stores
   one for a recording of `rust`, and answers one for a recording of Egress with

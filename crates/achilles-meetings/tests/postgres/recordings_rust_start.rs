@@ -11,12 +11,13 @@ use achilles_meetings::{
     EgressPlane, LogKeyring, MAX_WAITING_COMPOSE_SECONDS, MeetingError, RecordingEndReason,
     RecordingService, RecordingStatus, RecordingWakes, run_rust_recording_reconcile,
 };
+use serde_json::json;
 use sqlx::{AssertSqlSafe, PgPool};
 use tokio::sync::watch;
 use uuid::Uuid;
 
 use crate::pg::TestDb;
-use crate::recordings_composing_support::composing_recording;
+use crate::recordings_composing_support::{composing_recording, last_changed_payload};
 use crate::recordings_consent_support::admitted;
 use crate::recordings_support::{
     EgressCall, FakeEgressPlane, RecordingFixture, default_recording_config,
@@ -112,6 +113,16 @@ async fn a_rust_start_answers_starting_and_calls_no_plane() {
         .unwrap();
 
     assert_eq!(started.status, RecordingStatus::Starting);
+    // The first word about a recording already says what the pages may do with the devices.
+    let first = last_changed_payload(&db.pool, started.id).await;
+    assert_eq!(
+        (
+            &first["status"],
+            &first["isConsentEnforced"],
+            &first["isOptIn"]
+        ),
+        (&json!("starting"), &json!(false), &json!(true))
+    );
     assert_eq!(fake.calls(), Vec::<EgressCall>::new());
     let (backend, job, views): (String, String, i64) = sqlx::query_as(
         "SELECT r.recorder_backend, j.status, j.consent_view_seq \

@@ -382,7 +382,7 @@ describe('a microphone that is still going off when the camera is there', () => 
     off.fail();
     const consent = createSessionConsentState();
     const at = '2026-12-14T10:00:00.000Z';
-    const activeRecording = { id: 'rec-1', sessionNumber: 1, status: 'recording', startedBy: 'host-1', startedAt: at, updatedAt: at, isConsentEnforced: false };
+    const activeRecording = { id: 'rec-1', sessionNumber: 1, status: 'recording', startedBy: 'host-1', startedAt: at, updatedAt: at, isConsentEnforced: false, isOptIn: false };
     const meeting = { id: 'meeting-1', kind: 'instant', updatedAt: at, activeRecording } as unknown as MeetingDetail;
     const prompt = await applyInitialConnectRecordingGate({
       session: await session, meeting, meetingId: meeting.id, epoch: 0,

@@ -22,8 +22,11 @@ const flagName = (up: boolean) => `room flag ${up ? 'up' : 'down'}`;
 
 /** In the meeting with the notice of rec-1 open and the devices on. */
 async function noticeOpen(hold?: boolean): Promise<Page> {
-  const page = await openPage(enforced(REC_1), true, hold);
+  const page = await openPage(null, false, hold);
   await page.join();
+  page.serverSays(enforced(REC_1));
+  await page.event('rec-1', 'recording', 1, true);
+  await page.flag(true);
   expect([page.live(), page.notice()]).toEqual(['mic camera', 'rec-1']);
   return page;
 }
@@ -82,6 +85,7 @@ describe('the answer to the join', () => {
     const page = await openPage(enforced(REC_1), true);
     page.serverSays(null);
     await page.join();
+    await page.stay();
     expect([page.live(), page.notice()]).toEqual(['nothing', 'unnamed']);
     page.serverSays(REC_2);
     await page.poll();
@@ -95,24 +99,26 @@ describe('the answer to the join', () => {
     const page = await openPage(enforced(REC_1), false);
     page.serverSays(null);
     await page.join();
+    await page.stay();
     expect([page.live(), page.notice()]).toEqual(['mic camera', 'none']);
     page.stop();
   });
 
-  it('gives the devices back when a later fetch names the recording with the value true', async () => {
-    const page = await openPage(enforced(REC_1), true);
-    page.serverSays(null);
+  it('leaves the devices off until Stay when a later fetch names the recording with the value true', async () => {
+    const page = await openPage(null, true);
     await page.join();
     page.serverSays(enforced(REC_1));
     await page.poll();
-    expect([page.live(), page.notice()]).toEqual(['mic camera', 'rec-1']);
+    expect([page.live(), page.notice()]).toEqual(['nothing', 'rec-1']);
+    await page.stay();
+    expect([page.live(), page.notice()]).toEqual(['mic camera', 'none']);
     page.stop();
   });
 });
 
 describe('a room that stops and starts recording again', () => {
   for (const how of ['frame', 'fetch'] as const) {
-    it(`keeps the devices off until a new ${how} names the recording`, async () => {
+    it(`turns the devices off until Stay, also when a new ${how} names the recording`, async () => {
       const page = await noticeOpen();
       await page.flag(false);
       expect(page.live()).toBe('mic camera');
@@ -123,8 +129,9 @@ describe('a room that stops and starts recording again', () => {
       expect(page.live()).toBe('nothing');
       if (how === 'frame') await page.event('rec-1', 'recording', 5, true);
       else await page.poll();
-      expect([page.live(), page.notice()]).toEqual(['mic camera', 'rec-1']);
-      expect(saysDevicesAreOff(page)).toBe(false);
+      expect([page.live(), page.notice(), saysDevicesAreOff(page)]).toEqual(['nothing', 'rec-1', true]);
+      await page.stay();
+      expect([page.live(), page.notice()]).toEqual(['mic camera', 'none']);
       page.stop();
     });
   }
@@ -132,8 +139,7 @@ describe('a room that stops and starts recording again', () => {
 
 describe('a word without the value after the room stopped and records again', () => {
   for (const [name, value] of [['missing', null], ['false', false]] as const) {
-    // The value false holds for the rest of the recording, so after it only Stay turns the devices on.
-    it(`keeps the devices off until ${value === false ? 'Stay' : 'one says true'} (frame, value ${name})`, async () => {
+    it(`keeps the devices off until Stay, also when a later one says true (frame, value ${name})`, async () => {
       const page = await noticeOpen();
       await page.flag(false);
       await page.flag(true);
@@ -143,25 +149,25 @@ describe('a word without the value after the room stopped and records again', ()
       await page.turn('camera', true);
       expect(page.live()).toBe('nothing');
       await page.event('rec-1', 'recording', 6, true);
-      if (value === false) {
-        expect([page.live(), page.notice()]).toEqual(['nothing', 'rec-1']);
-        await page.stay();
-        expect([page.live(), page.notice()]).toEqual(['mic camera', 'none']);
-      } else expect([page.live(), page.notice()]).toEqual(['mic camera', 'rec-1']);
+      expect([page.live(), page.notice()]).toEqual(['nothing', 'rec-1']);
+      await page.stay();
+      expect([page.live(), page.notice()]).toEqual(['mic camera', 'none']);
       page.stop();
     });
   }
 
-  it('keeps the devices off until one says true (fetch, value missing)', async () => {
+  it('keeps the devices off until Stay, also when a later one says true (fetch, value missing)', async () => {
     const page = await noticeOpen();
     await page.flag(false);
     await page.flag(true);
-    page.serverSays({ ...REC_1!, isConsentEnforced: undefined as unknown as boolean });
+    page.serverSays({ ...REC_1!, isConsentEnforced: undefined as unknown as boolean, isOptIn: undefined as unknown as boolean });
     await page.poll();
     expect([page.live(), page.notice()]).toEqual(['nothing', 'rec-1']);
     page.serverSays(enforced(REC_1));
     await page.poll();
-    expect([page.live(), page.notice()]).toEqual(['mic camera', 'rec-1']);
+    expect([page.live(), page.notice()]).toEqual(['nothing', 'rec-1']);
+    await page.stay();
+    expect([page.live(), page.notice()]).toEqual(['mic camera', 'none']);
     page.stop();
   });
 
@@ -329,8 +335,11 @@ describe('the notice while the page waits for the answer', () => {
       await settle();
       expect([page.live(), page.notice(), saysDevicesAreOff(page)]).toEqual(['nothing', 'rec-1', true]);
       await answer();
-      if (what === 'flag') await page.poll();
-      expect([page.live(), page.notice(), saysDevicesAreOff(page)]).toEqual(['mic camera', 'rec-1', false]);
+      // The room has stopped and records again since that answer left, so it says nothing any more.
+      if (what === 'flag') {
+        await page.poll();
+        expect([page.live(), page.notice(), saysDevicesAreOff(page)]).toEqual(['nothing', 'rec-1', true]);
+      } else expect([page.live(), page.notice(), saysDevicesAreOff(page)]).toEqual(['mic camera', 'rec-1', false]);
       page.stop();
     });
   }

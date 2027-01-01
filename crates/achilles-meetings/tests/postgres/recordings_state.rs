@@ -643,6 +643,7 @@ async fn recording_changed_receivers_and_exact_payload_keys() {
         "status",
         "isDeletable",
         "isConsentEnforced",
+        "isOptIn",
         "startedBy",
         "startedAt",
         "endedAt",

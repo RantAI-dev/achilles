@@ -23,15 +23,19 @@ struct MeetingRecordingReadyData<'a> {
 
 const RECORDING_CHANGED: &str = "meeting.recording_changed";
 
-/// What the pages get of an event. Whether a page may leave the devices on is this server's answer
-/// (`RecorderBackend::enforces_consent`), as in every response of the API, also for a row that another
-/// version of the program wrote.
+/// What the pages get of an event. What a page may do with the devices and with an answer is this
+/// server's answer, as in every response of the API, also for a row that another version of the
+/// program wrote. Such a row does not say which recorder it is about, so `isOptIn` is only taken
+/// away here, never given.
 #[must_use]
 pub fn recording_event_for_pages(event_type: &str, mut data: Value) -> Value {
-    if event_type == RECORDING_CHANGED
-        && let Some(is_enforced) = data.get_mut("isConsentEnforced")
-    {
-        *is_enforced = json!(RecorderBackend::Rust.enforces_consent());
+    if event_type == RECORDING_CHANGED {
+        if let Some(is_enforced) = data.get_mut("isConsentEnforced") {
+            *is_enforced = json!(RecorderBackend::Rust.enforces_consent());
+        }
+        if let Some(is_opt_in) = data.get_mut("isOptIn") {
+            *is_opt_in = json!(RecorderBackend::Rust.is_opt_in() && *is_opt_in == json!(true));
+        }
     }
     data
 }
@@ -85,6 +89,7 @@ pub(crate) async fn emit_recording_changed(
         "status": status.visible().as_str(),
         "isDeletable": status.is_deletable(),
         "isConsentEnforced": backend.enforces_consent(),
+        "isOptIn": backend.is_opt_in(),
         "startedBy": started_by.map(|id| id.hyphenated().to_string()),
         "startedAt": started_at,
         "endedAt": ended_at,
@@ -323,6 +328,17 @@ mod tests {
                 recording_event_for_pages("meeting.recording_changed", written(is_enforced)),
                 written(false)
             );
+        }
+        for (written, sent) in [
+            (json!(true), true),
+            (json!(false), false),
+            (json!("true"), false),
+        ] {
+            let data = recording_event_for_pages(
+                "meeting.recording_changed",
+                json!({ "isOptIn": written }),
+            );
+            assert_eq!(data, json!({ "isOptIn": sent }));
         }
         // Nothing is added, and no other event is touched.
         let without = json!({ "recordingId": "r" });

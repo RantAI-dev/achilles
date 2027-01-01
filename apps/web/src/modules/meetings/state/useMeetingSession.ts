@@ -238,7 +238,7 @@ export function useMeetingSession(
       if (isStale()) return;
 
       const joinedActive = isCall ? null : noteJoinAnswer(requestEpoch, targetMeetingId, joined, asked);
-      if (joinedActive && !joinedActive.isConsentEnforced && !hasRecordingConsent(joinedActive.id)) {
+      if (joinedActive && !hasRecordingConsent(joinedActive.id)) {
         setPrompt(
           buildConsentPrompt(joinedActive.id, 'post_join', {
             openedAtTerminalSeq: getTerminalRecordingSeq(requestEpoch, targetMeetingId),

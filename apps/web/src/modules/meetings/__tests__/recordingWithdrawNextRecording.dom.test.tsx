@@ -410,7 +410,7 @@ describe('when the page has said that the devices wait for the end of the record
   /** A withdrawal that was not stored, and then the host stops the recording. */
   async function waitsForTheEnd() {
     const { page } = await withdrawnFromFirst('was not stored');
-    page.serverSays({ ...makeActiveRec('rec-1', 'stopping', '2026-12-14T10:09:00.000Z'), isConsentEnforced: true });
+    page.serverSays({ ...makeActiveRec('rec-1', 'stopping', '2026-12-14T10:09:00.000Z'), isConsentEnforced: true, isOptIn: true });
     await page.event('rec-1', 'stopping', 9, true);
     await page.poll();
     expect([page.live(), page.line()]).toEqual(['nothing', UNTIL_END]);

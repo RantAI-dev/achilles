@@ -7,9 +7,9 @@ import {
 } from '../../../api/clients/meetingRecordings';
 import { registerStoreReset } from '../../../store/resetRegistry';
 import type { MeetingRecordingChangedFrame } from './recordingFrame';
-import { clearNaming, isOverSinceJoin, noteNamed } from './recordingNaming';
+import { clearNaming, isOverSinceJoin, keptAnswers, noteNamed, type RecorderAnswers } from './recordingNaming';
 
-export interface MonotonicRecordingEntry {
+export interface MonotonicRecordingEntry extends RecorderAnswers {
   id: string;
   sessionNumber: number;
   status: RecordingStatus;
@@ -18,7 +18,6 @@ export interface MonotonicRecordingEntry {
   endedAt: string | null;
   endReason: RecordingEndReason | null;
   updatedAt: string;
-  isConsentEnforced?: boolean;
   receivedAtMs?: number;
   receivedSeq?: number;
 }
@@ -273,13 +272,14 @@ export function frameToMonotonicEntry(
     endReason: frame.endReason,
     updatedAt: frame.updatedAt,
     ...(frame.isConsentEnforced === undefined ? {} : { isConsentEnforced: frame.isConsentEnforced }),
+    ...(frame.isOptIn === undefined ? {} : { isOptIn: frame.isOptIn }),
   };
 }
 
 export function toActiveRecordingResponse(
   entry: Pick<
     MonotonicRecordingEntry,
-    'id' | 'sessionNumber' | 'status' | 'startedBy' | 'startedAt' | 'updatedAt' | 'isConsentEnforced'
+    'id' | 'sessionNumber' | 'status' | 'startedBy' | 'startedAt' | 'updatedAt' | 'isConsentEnforced' | 'isOptIn'
   >
 ): ActiveRecordingResponse | null {
   if (!isActiveRecordingStatus(entry.status)) return null;
@@ -291,15 +291,9 @@ export function toActiveRecordingResponse(
     startedAt: entry.startedAt,
     updatedAt: entry.updatedAt,
     isConsentEnforced: entry.isConsentEnforced ?? false,
+    isOptIn: entry.isOptIn ?? false,
   };
 }
-
-/**
- * What holds of two words about `isConsentEnforced` of one recording. `false` does for the rest of it: a word after it can
- * be an older one, or that of an older program. A word can also leave the value out.
- */
-const keptValue = (newer: boolean | undefined, older: boolean | undefined): boolean | undefined =>
-  newer === false || older === false ? false : (newer ?? older);
 
 /** `asked`: the word is a fetched meeting's, which counts from when the question left. */
 export function recordRecordingChange(
@@ -319,7 +313,7 @@ export function recordRecordingChange(
   const isToldSince =
     asked && existing && isActiveRecordingStatus(existing.status) && (existing.receivedSeq ?? 0) >= asked.seq;
   if (asked && (isToldSince || isEndedSince(epoch, frame.meetingId, candidate.id, asked.seq))) return false;
-  if (existing?.id === candidate.id) candidate.isConsentEnforced = keptValue(candidate.isConsentEnforced, existing.isConsentEnforced);
+  if (existing?.id === candidate.id) Object.assign(candidate, keptAnswers(candidate, existing));
   let unexpectedRecorded = false;
   let endedRecorded = false;
 
@@ -344,7 +338,7 @@ export function recordRecordingChange(
     return false;
   }
   monotonicRecordings.set(key, candidate);
-  noteNamed(epoch, frame.meetingId, { id: candidate.id, isConsentEnforced: frame.isConsentEnforced && candidate.isConsentEnforced }, candidate.receivedSeq!);
+  noteNamed(epoch, frame.meetingId, { id: candidate.id, isOptIn: frame.isOptIn && candidate.isOptIn }, candidate.receivedSeq!);
   notify();
   return true;
 }
@@ -402,7 +396,7 @@ export function markDetailFetchSucceeded(
   lastDetailFetches.set(key, started ? { ...started, fromFetchStart: true, namesActive } : { atMs: Date.now(), seq: nextRecordingClockSeq() });
   if (started && active) {
     const existing = monotonicRecordings.get(key);
-    const isFalse = existing?.id === active.id && existing.isConsentEnforced === false;
+    const isFalse = existing?.id === active.id && existing.isOptIn === false;
     noteNamed(epoch, meetingId, isFalse ? { id: active.id } : active, started.seq);
     // Kept as an event about the recording is, so that a later write into the page's copy of the meeting cannot drop it.
     recordRecordingChange(epoch, { ...active, meetingId, recordingId: active.id, endedAt: null, endReason: null }, started);
@@ -454,7 +448,8 @@ export function reconcileActiveRecording({
     mergedActive = isNewer ? toActiveRecordingResponse(wsEntry) : detailActive;
     if (mergedActive && wsEntry.id === detailActive.id) {
       const [newer, older] = isNewer ? [wsEntry, detailActive] : [detailActive, wsEntry];
-      mergedActive = { ...mergedActive, isConsentEnforced: keptValue(newer.isConsentEnforced, older.isConsentEnforced) ?? false };
+      const { isConsentEnforced = false, isOptIn = false } = keptAnswers(newer, older);
+      mergedActive = { ...mergedActive, isConsentEnforced, isOptIn };
     }
   } else if (detailActive) {
     mergedActive = detailActive;

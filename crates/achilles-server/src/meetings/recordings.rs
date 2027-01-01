@@ -122,6 +122,10 @@ pub(crate) struct ActiveRecordingResponse {
     /// Whether a page offers to take an answer back during the recording. `false` for every recording on this server; an
     /// earlier version can have sent `true`.
     pub is_consent_enforced: bool,
+    /// A person is in this recording only after they chose Stay, so a page may leave the devices of somebody in the
+    /// meeting on while the recording notice is open. With `false`, or without the value, a page turns them off until Stay.
+    /// Whoever joins is asked before a device is on, with either value.
+    pub is_opt_in: bool,
 }
 
 impl From<ActiveRecording> for ActiveRecordingResponse {
@@ -134,6 +138,7 @@ impl From<ActiveRecording> for ActiveRecordingResponse {
             started_at: r.started_at,
             updated_at: r.updated_at,
             is_consent_enforced: r.is_consent_enforced,
+            is_opt_in: r.is_opt_in,
         }
     }
 }

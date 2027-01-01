@@ -30,7 +30,7 @@ const sent = (h: ReturnType<typeof createHarness>) =>
   h.getConsentCalls().map((c) => `${c.connectionId}:${c.decision}:${c.revision}`);
 
 const meetingWith = (isConsentEnforced: boolean | undefined) =>
-  makeMeeting({ activeRecording: { ...makeActiveRec('rec-1'), isConsentEnforced: isConsentEnforced as boolean } });
+  makeMeeting({ activeRecording: { ...makeActiveRec('rec-1'), isConsentEnforced: isConsentEnforced as boolean, isOptIn: isConsentEnforced as boolean } });
 
 async function connected(
   isConsentEnforced: boolean | undefined,
@@ -46,7 +46,7 @@ async function connected(
   });
   await h.openSocket();
   await click('Join');
-  await waitFor(() => expect(text('prompt-reason')).toBe(isConsentEnforced ? 'live_start' : 'pre_join'));
+  await waitFor(() => expect(text('prompt-reason')).toBe('pre_join'));
   await click('Stay');
   await waitFor(() => expect(text('phase')).toBe('connected'));
   await act(async () => { await h.getLastSession()!.setScreenShare(true); });

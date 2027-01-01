@@ -7,7 +7,7 @@ import { resetRecordingConsent } from '../state/recordingState';
 import type { RecordingConsentControlsState } from '../state/useRecordingConsentSend';
 import { createHarness, makeMeeting } from './recordingConsentHarness';
 import {
-  clock, enforced, fakeLivekitClient, FakeRoom, openPage, realLivekitClient, REC_1, settle, type Page, type ServerSays,
+  clock, enforced, fakeLivekitClient, FakeRoom, openPage, realLivekitClient, REC_1, REC_2, settle, type Page, type ServerSays,
 } from './recordingRoomHarness';
 
 mock.module('livekit-client', fakeLivekitClient);
@@ -30,10 +30,11 @@ async function joined(): Promise<Page> {
 
 /** Each opens a page whose devices the page has turned off, and answers with what brings them back. */
 const places: [string, () => Promise<{ page: Page; bring: () => Promise<void> }>][] = [
-  ['a late value of the open notice', async () => {
+  ['a notice that moves on to a recording whose value is true', async () => {
     const page = await joined();
-    await page.flag(true);
-    return { page, bring: () => page.event('rec-1', 'recording', 2, true) };
+    await page.event('rec-1', 'recording', 2, false);
+    page.serverSays(enforced(REC_2));
+    return { page, bring: () => page.event('rec-2', 'recording', 20, true) };
   }],
   ...([['no recording', null], ['a recording whose value is true', enforced(REC_1)]] as [string, ServerSays][]).map(
     ([name, says]): (typeof places)[number] => [`an answer after a cut that names ${name}`, async () => {

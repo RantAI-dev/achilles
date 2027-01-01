@@ -144,8 +144,10 @@ describe('the answer after a reconnect', () => {
     }
 
     it(`brings the devices back when the notice was open before the ${how} and the value is true`, async () => {
-      const page = await openPage(enforced(REC_1), true);
+      const page = await openPage(null, false);
       await page.join();
+      page.serverSays(enforced(REC_1));
+      await page.event('rec-1', 'recording', 1, true);
       await page.turn('camera', false);
       expect([page.live(), page.notice()]).toEqual(['mic', 'rec-1']);
       const answer = page.holdAnswers();
@@ -278,7 +280,7 @@ describe('a server that asks for no hold', () => {
     });
   }
 
-  it('follows the notice when the room starts recording before the answer', async () => {
+  it('follows the notice when the room starts recording before the answer, which leaves the devices off until Stay', async () => {
     const page = await allOn(null, false);
     page.serverSays(enforced(REC_1));
     const answer = page.holdAnswers();
@@ -287,7 +289,9 @@ describe('a server that asks for no hold', () => {
     await page.flag(true);
     expect([page.live(), page.notice()]).toEqual(['nothing', 'unnamed']);
     await answer();
-    expect([page.live(), page.notice()]).toEqual(['mic camera', 'rec-1']);
+    expect([page.live(), page.notice()]).toEqual(['nothing', 'rec-1']);
+    await page.stay();
+    expect([page.live(), page.notice()]).toEqual(['mic camera', 'none']);
     page.stop();
   });
 

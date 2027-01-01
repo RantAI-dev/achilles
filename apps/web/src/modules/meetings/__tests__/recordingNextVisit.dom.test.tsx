@@ -49,15 +49,16 @@ describe('joining again while the same recording runs', () => {
       page.stop();
     });
 
-    it(`asks a person who ${name} inside the meeting when the value is true`, async () => {
+    it(`asks a person who ${name}, before connecting, also when the value is true`, async () => {
       const page = await openPage(enforced(REC_1), true);
       await page.join();
       await page.stay();
       const sent = page.rows();
       await end(page);
+      const connects = page.connects();
       await page.join();
       await page.pass(3_000);
-      expect([page.state().phase, page.notice(), page.rows()]).toEqual(['connected', 'rec-1', sent]);
+      expect([page.state().phase, page.notice(), page.rows(), page.connects() - connects]).toEqual(['consent', 'rec-1', sent, 0]);
       await page.stay();
       expect(page.rows()).toEqual([...sent, `rec-1 ${page.connectionId()} stay`]);
       page.stop();

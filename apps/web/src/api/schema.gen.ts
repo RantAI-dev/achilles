@@ -4859,6 +4859,12 @@ export interface components {
              *     earlier version can have sent `true`.
              */
             isConsentEnforced: boolean;
+            /**
+             * @description A person is in this recording only after they chose Stay, so a page may leave the devices of somebody in the
+             *     meeting on while the recording notice is open. With `false`, or without the value, a page turns them off until Stay.
+             *     Whoever joins is asked before a device is on, with either value.
+             */
+            isOptIn: boolean;
             /** Format: int32 */
             sessionNumber: number;
             startedAt: string;

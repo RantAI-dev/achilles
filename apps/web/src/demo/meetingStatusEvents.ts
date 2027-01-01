@@ -110,6 +110,7 @@ export function publishMeetingRecordingChanged(
     endReason: recording.endReason,
     updatedAt: recording.updatedAt,
     isConsentEnforced: false,
+    isOptIn: true,
   };
   for (const p of meeting.participants) {
     if (p.admissionState === 'rejected') continue;

@@ -16,7 +16,7 @@ import {
 const MEETING_ID = 'meeting-1';
 const minute = (n: number) => `2026-12-14T10:${String(n).padStart(2, '0')}:00.000Z`;
 const REC_1: ActiveRecordingResponse = {
-  id: 'rec-1', sessionNumber: 1, status: 'recording', startedBy: 'host-1', startedAt: minute(0), updatedAt: minute(0), isConsentEnforced: true,
+  id: 'rec-1', sessionNumber: 1, status: 'recording', startedBy: 'host-1', startedAt: minute(0), updatedAt: minute(0), isConsentEnforced: true, isOptIn: true,
 };
 
 beforeEach(resetRecordingConsent);
@@ -136,7 +136,7 @@ describe('a fetched meeting that names a recording', () => {
   });
 });
 
-const NOT_ENFORCED = { ...REC_1, isConsentEnforced: false };
+const NOT_ENFORCED = { ...REC_1, isConsentEnforced: false, isOptIn: false };
 
 describe('a meeting that the page asked for by itself and that names a recording', () => {
   /** The page asks for the meeting now. The answer arrives when the returned function is called. */

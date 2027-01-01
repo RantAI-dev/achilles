@@ -278,8 +278,8 @@ async function during<T>(work: () => Promise<T>): Promise<T> {
 
 const minute = (n: number) => `2026-12-14T10:${String(n).padStart(2, '0')}:00.000Z`;
 export type ServerSays = ActiveRecordingResponse | null;
-/** The same recording with `isConsentEnforced` true. */
-export const enforced = (says: ServerSays): ServerSays => says && { ...says, isConsentEnforced: true };
+/** The same recording with both values true: its page leaves the devices on and offers to take the answer back. */
+export const enforced = (says: ServerSays): ServerSays => says && { ...says, isConsentEnforced: true, isOptIn: true };
 export const REC_1 = makeActiveRec('rec-1');
 export const REC_2: ServerSays = { ...makeActiveRec('rec-2', 'recording', minute(20)), sessionNumber: 2, startedAt: minute(20) };
 
@@ -462,9 +462,9 @@ export async function openPage(atStart: ServerSays, roomIsRecording: boolean, ho
     async copyWritten(says: ServerSays) {
       await act(async () => { h.qc.setQueryData(queryKey, meetingWith(says)); await flush(); });
     },
-    async event(id: string, status: Parameters<typeof wsRec>[2], at: number, isConsentEnforced?: boolean | null) {
-      await during(() => h.receiveWs(wsRec(`ev-${id}-${status}-${at}-${isConsentEnforced}`, id, status, minute(at), {
-        startedAt: id === 'rec-2' ? minute(20) : undefined, isConsentEnforced,
+    async event(id: string, status: Parameters<typeof wsRec>[2], at: number, isOptIn?: boolean | null, isConsentEnforced = isOptIn) {
+      await during(() => h.receiveWs(wsRec(`ev-${id}-${status}-${at}-${isOptIn}-${isConsentEnforced}`, id, status, minute(at), {
+        startedAt: id === 'rec-2' ? minute(20) : undefined, isConsentEnforced, isOptIn,
       })));
       await settle();
     },

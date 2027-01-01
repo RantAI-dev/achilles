@@ -109,12 +109,21 @@ impl RecorderBackend {
         }
     }
 
-    /// Whether a page may leave the devices on before the person has answered, and offer taking the
-    /// answer back. Every recording asks before the devices are on, so no recorder says yes.
+    /// Whether a page offers to take an answer back during the recording. No recorder says yes.
     #[must_use]
     pub const fn enforces_consent(self) -> bool {
         match self {
             Self::Egress | Self::Rust => false,
+        }
+    }
+
+    /// Whether somebody is in the recording only from their own Stay on. A page then leaves the
+    /// devices of a person in the meeting on while the notice is open.
+    #[must_use]
+    pub const fn is_opt_in(self) -> bool {
+        match self {
+            Self::Egress => false,
+            Self::Rust => true,
         }
     }
 }
@@ -214,6 +223,8 @@ pub struct ActiveRecording {
     pub updated_at: String,
     /// See [`RecorderBackend::enforces_consent`].
     pub is_consent_enforced: bool,
+    /// See [`RecorderBackend::is_opt_in`].
+    pub is_opt_in: bool,
 }
 
 pub(crate) fn recording_storage_key(org_id: Uuid, recording_id: Uuid) -> String {
@@ -318,6 +329,8 @@ mod tests {
         assert_eq!(RecorderBackend::parse("unknown"), None);
         assert!(!RecorderBackend::Egress.enforces_consent());
         assert!(!RecorderBackend::Rust.enforces_consent());
+        assert!(!RecorderBackend::Egress.is_opt_in());
+        assert!(RecorderBackend::Rust.is_opt_in());
 
         for reason in [
             RecordingEndReason::HostStopped,
@@ -468,6 +481,7 @@ mod tests {
             started_at: "2026-11-11T08:30:00.000Z".to_owned(),
             updated_at: "2026-11-11T08:31:00.000Z".to_owned(),
             is_consent_enforced: false,
+            is_opt_in: true,
         };
         assert_eq!(
             serde_json::to_value(&active).unwrap(),
@@ -479,6 +493,7 @@ mod tests {
                 "startedAt": "2026-11-11T08:30:00.000Z",
                 "updatedAt": "2026-11-11T08:31:00.000Z",
                 "isConsentEnforced": false,
+                "isOptIn": true,
             })
         );
     }
