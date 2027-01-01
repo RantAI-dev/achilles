@@ -245,12 +245,25 @@ describe('the value of an earlier recording', () => {
   }
 
   it('does not hold the devices for the next one either', async () => {
+    const page = await allOn();
+    await page.event('rec-1', 'recording', 2, false);
+    expect([page.live(), page.notice()]).toEqual(['nothing', 'rec-1']);
+    await page.stay();
+    page.serverSays(enforced(REC_2));
+    await page.event('rec-2', 'recording', 20, true);
+    expect([page.live(), page.notice()]).toEqual(['mic camera', 'rec-2']);
+    page.stop();
+  });
+
+  it('holds them until Stay when the next one says false first and true later', async () => {
     const page = await agreedToRec1();
     await page.event('rec-2', 'recording', 20, false);
     expect(page.live()).toBe('nothing');
     page.serverSays(enforced(REC_2));
     await page.event('rec-2', 'recording', 21, true);
-    expect([page.live(), page.notice()]).toEqual(['mic camera', 'rec-2']);
+    expect([page.live(), page.notice()]).toEqual(['nothing', 'rec-2']);
+    await page.stay();
+    expect([page.live(), page.notice()]).toEqual(['mic camera', 'none']);
     page.stop();
   });
 });
