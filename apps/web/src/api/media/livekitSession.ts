@@ -201,9 +201,16 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
 
       /** Nothing of a device goes out from the step on in which it is turned off, however long that takes. */
       const stopTurnedOff = (): void => { if (stopSending()) queueMicrotask(emit); };
-      /** A device that could not be turned off before is on after a press that fails. */
-      const failed = (error: unknown): never => { emit(); throw error; };
       const stopNow = (turningOff: Promise<unknown>): Promise<unknown> => { stopTurnedOff(); return turningOff; };
+      /** A press that fails can leave its device on all the same, so it ends as one that worked. */
+      const endPress = async (pressed: Promise<unknown>, turnOff: () => Promise<unknown>): Promise<void> => {
+        try {
+          await pressed;
+        } finally {
+          if (shouldSuppress()) await stopNow(turnOff()).catch(() => undefined);
+          emit();
+        }
+      };
 
       const disableLocalMediaTracks = async (isOff = (_device: 'microphone' | 'camera'): boolean => false): Promise<void> => {
         // Together: a device whose publication is still under way can take seconds to go off.
@@ -480,10 +487,7 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
             }
             localMicMuted = false;
             mutedByHost = false;
-            await room.localParticipant.setMicrophoneEnabled(true).catch(failed);
-            if (shouldSuppress()) await stopNow(disableLocalMicrophone(true));
-            emit();
-            return;
+            return endPress(room.localParticipant.setMicrophoneEnabled(true), () => disableLocalMicrophone(true));
           }
           await disableLocalMicrophone(false).finally(emit);
         },
@@ -493,10 +497,7 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
               emit();
               return;
             }
-            await room.localParticipant.setCameraEnabled(true).catch(failed);
-            if (shouldSuppress()) await stopNow(room.localParticipant.setCameraEnabled(false)).catch(() => undefined);
-            emit();
-            return;
+            return endPress(room.localParticipant.setCameraEnabled(true), () => room.localParticipant.setCameraEnabled(false));
           }
           await room.localParticipant.setCameraEnabled(false).finally(emit);
         },
@@ -506,10 +507,10 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
               emit();
               return;
             }
-            await setScreenShareWithAudio(room.localParticipant, lk.AudioPresets.musicStereo, true);
-            if (shouldSuppress()) await stopNow(disableLocalScreenShare(lk, room.localParticipant, true));
-            emit();
-            return;
+            return endPress(
+              setScreenShareWithAudio(room.localParticipant, lk.AudioPresets.musicStereo, true),
+              () => disableLocalScreenShare(lk, room.localParticipant, true)
+            );
           }
           await disableLocalScreenShare(lk, room.localParticipant).finally(emit);
         },

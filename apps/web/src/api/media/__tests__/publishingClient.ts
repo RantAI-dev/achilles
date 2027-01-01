@@ -149,6 +149,7 @@ export function standInForServer(lk: typeof import('livekit-client'), room: Room
   const confirming = new Map<string, Promise<void>>();
   const unpublishing = new Map<string, Promise<void>>();
   const senders = new Map<string, FakeSender>();
+  const everySender: FakeSender[] = [];
 
   const ofKind = (track: RealTrack) =>
     track.source === 'camera' || track.source === 'screen_share' ? participant.videoTrackPublications : participant.audioTrackPublications;
@@ -159,6 +160,7 @@ export function standInForServer(lk: typeof import('livekit-client'), room: Room
     announced.push(track.source);
     const sender = new FakeSender(track.mediaStreamTrack);
     senders.set(track.source, sender);
+    everySender.push(sender);
     // As in the client's LocalParticipant.ts, 967 to 971: the track has its sender before anyone hears of it.
     track.sender = sender;
     participant.emit('localSenderCreated', sender, track);
@@ -216,6 +218,8 @@ export function standInForServer(lk: typeof import('livekit-client'), room: Room
     unpublishing,
     captured,
     capture,
+    /** Also those that no track uses any more. */
+    everySender,
     /** The newest sender of a source. */
     sender: (source: SourceName) => senders.get(source)!,
     publish: (source: SourceName) => participant.publishTrack(capture(source), { source }),
