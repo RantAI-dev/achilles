@@ -1,5 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, mock } from 'bun:test';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import type { DemoNotifyDraft } from '../../../api/demoRuntimeTypes';
+import { RuntimeProvider, useRuntime } from '../../../api/RuntimeProvider';
 import { TooltipProvider } from '../../../components/ui/tooltip';
 import { seedWorkspaceDataSource } from '../../../demo/seedDataSource';
 import { PHONE_QUERY } from '../../../lib/phone';
@@ -21,15 +23,35 @@ const Probe = () => {
   return null;
 };
 
-const mount = (ui: React.ReactNode) =>
-  render(
-    <AchillesProvider dataSource={seedWorkspaceDataSource}>
-      <TooltipProvider>
-        <Probe />
-        {ui}
-      </TooltipProvider>
-    </AchillesProvider>
+const mount = (ui: React.ReactNode, options?: { onNotify?: (draft: DemoNotifyDraft) => void }) => {
+  const Wrapper: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+    const base = useRuntime();
+    if (!options?.onNotify) return <>{children}</>;
+    return (
+      <RuntimeProvider
+        runtime={{
+          ...base,
+          notifyDemo: (draft) => {
+            options.onNotify?.(draft);
+            base.notifyDemo?.(draft);
+          },
+        }}
+      >
+        {children}
+      </RuntimeProvider>
+    );
+  };
+  return render(
+    <Wrapper>
+      <AchillesProvider dataSource={seedWorkspaceDataSource}>
+        <TooltipProvider>
+          <Probe />
+          {ui}
+        </TooltipProvider>
+      </AchillesProvider>
+    </Wrapper>
   );
+};
 
 // Role queries over the seeded workspace are slow, so the page is found by its selector.
 const taskPage = () => document.querySelector<HTMLElement>('[role="dialog"][aria-label$="details"]');
@@ -346,6 +368,145 @@ describe('a phone task page in the Tasks module', () => {
     expect(wrapper).toBeTruthy();
     expect(wrapper!.className).toContain('max-md:h-10');
     expect(wrapper!.className).toContain('max-md:w-10');
+  });
+
+  it('edits Assignee, Priority and Due date from the top block, supports Assign to me, and notifies on assignment', async () => {
+    const notifications: DemoNotifyDraft[] = [];
+    mount(<TasksModule />, { onNotify: (draft) => notifications.push(draft) });
+    const first = await ready();
+    const task = store.tasks.find(unlockedTask)!;
+    void first;
+    act(() => {
+      store.setTaskScope('my');
+      store.setTasksFilter('all');
+      store.updateTask(task.id, { startDate: '2026-12-01', dueDate: '2026-12-10' });
+    });
+    const row = () => [...document.querySelectorAll<HTMLElement>('[data-open-task]')].find((b) => b.textContent === task.title)!;
+    await waitFor(() => expect(row() !== undefined).toBe(true));
+    fireEvent.click(row());
+    const page = taskPage()!;
+    const coworker = store.users.find((u) => u.id !== store.currentUser.id && u.orgRole !== 'guest')!;
+
+    // Priority
+    const priority = within(page).getByLabelText('Priority') as HTMLSelectElement;
+    fireEvent.change(priority, { target: { value: 'urgent' } });
+    await waitFor(() => expect(store.tasks.find((t) => t.id === task.id)?.priority).toBe('urgent'));
+
+    // Due date (valid + start/due guard)
+    const dueDate = within(page).getByLabelText('Due date') as HTMLInputElement;
+    fireEvent.change(dueDate, { target: { value: '2026-11-25' } });
+    await waitFor(() => expect(within(page).getByRole('alert').textContent).toMatch(/Start date must be on or before/i));
+    expect(store.tasks.find((t) => t.id === task.id)?.dueDate).toBe('2026-12-10');
+    fireEvent.change(dueDate, { target: { value: '2026-12-20' } });
+    await waitFor(() => expect(store.tasks.find((t) => t.id === task.id)?.dueDate).toBe('2026-12-20'));
+
+    // Assignee + work_assigned notification
+    const assignee = within(page).getByLabelText('Assignee') as HTMLSelectElement;
+    fireEvent.change(assignee, { target: { value: coworker.id } });
+    await waitFor(() => expect(store.tasks.find((t) => t.id === task.id)?.assigneeId).toBe(coworker.id));
+    await waitFor(() =>
+      expect(
+        notifications.some(
+          (n) => n.kind === 'work_assigned' && n.recipientId === coworker.id && n.target.type === 'work_item' && n.target.id === task.id,
+        ),
+      ).toBe(true),
+    );
+
+    // Unassigned -> Assign to me
+    fireEvent.change(assignee, { target: { value: '' } });
+    await waitFor(() => expect(store.tasks.find((t) => t.id === task.id)?.assigneeId).toBeNull());
+    const assignBtn = within(page).getByRole('button', { name: 'Assign to me' });
+    fireEvent.click(assignBtn);
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('Assignee');
+    await waitFor(() => expect(store.tasks.find((t) => t.id === task.id)?.assigneeId).toBe(store.currentUser.id));
+  });
+
+  it('scrolls an error alert into view below the header on phone without moving focus', async () => {
+    const { task, row } = await start(unlockedTask);
+    act(() => {
+      store.updateTask(task.id, { startDate: '2026-12-01', dueDate: '2026-12-10' });
+    });
+    fireEvent.click(row());
+    const page = taskPage()!;
+    const scrollEl = within(page).getByRole('complementary').firstElementChild as HTMLElement;
+    scrollEl.scrollTop = 300;
+    const scrolledTo: ScrollToOptions[] = [];
+    Object.defineProperty(scrollEl, 'scrollTo', {
+      configurable: true,
+      value: (opts: ScrollToOptions) => {
+        scrolledTo.push(opts);
+        if (typeof opts.top === 'number') scrollEl.scrollTop = opts.top;
+      },
+    });
+    const origScrollRect = scrollEl.getBoundingClientRect.bind(scrollEl);
+    scrollEl.getBoundingClientRect = () => ({ ...origScrollRect(), top: 56, bottom: 760, height: 704 });
+
+    const origAlertRect = HTMLParagraphElement.prototype.getBoundingClientRect;
+    HTMLParagraphElement.prototype.getBoundingClientRect = function (this: HTMLParagraphElement) {
+      if (this.getAttribute('role') === 'alert') {
+        return { ...origAlertRect.call(this), top: 10, bottom: 40, height: 30 };
+      }
+      return origAlertRect.call(this);
+    };
+    try {
+      const dueDate = within(page).getByLabelText('Due date') as HTMLInputElement;
+      dueDate.focus();
+      fireEvent.change(dueDate, { target: { value: '2026-11-15' } });
+      await waitFor(() => expect(within(page).getByRole('alert')).toBeTruthy());
+      expect(scrolledTo.length).toBeGreaterThan(0);
+      expect(scrolledTo[0]?.top).toBe(242);
+      expect(document.activeElement).toBe(dueDate);
+    } finally {
+      HTMLParagraphElement.prototype.getBoundingClientRect = origAlertRect;
+    }
+  });
+
+  it('shows the approval lock text near the status row and disables status and step actions', async () => {
+    const { task, row } = await start(unlockedTask);
+    act(() => {
+      store.updateTask(task.id, { workType: 'Approval' });
+    });
+    fireEvent.click(row());
+    const page = taskPage()!;
+    const status = within(page).getByLabelText('Status') as HTMLSelectElement;
+    const descriptionHeading = within(page).getByRole('heading', { name: 'Description' });
+    const lockTexts = within(page).getAllByText('Approval status changes through its decision.');
+    expect(lockTexts.length).toBeGreaterThan(0);
+    expect(status.disabled).toBe(true);
+    expectAbsent(within(page).queryByRole('button', { name: /^Move to / }));
+    const precedes = (a: Node, b: Node) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(precedes(status, lockTexts[0]!)).toBe(true);
+    expect(precedes(lockTexts[0]!, descriptionHeading)).toBe(true);
+  });
+
+  it('sets data-composer-scope on the phone page, publishes composer height, and reserves scroll-pb and safe-area padding', async () => {
+    globalThis.ResizeObserver = class {
+      entry: { el?: Element; run: () => void };
+      constructor(run: () => void) {
+        this.entry = { run };
+        observers.push(this.entry);
+      }
+      observe(el: Element) {
+        this.entry.el = el;
+      }
+      disconnect() {}
+    } as unknown as typeof ResizeObserver;
+    const { row } = await start(unlockedTask);
+    fireEvent.click(row());
+    const page = taskPage()!;
+    expect(page.hasAttribute('data-composer-scope')).toBe(true);
+    const scrollEl = within(page).getByRole('complementary').firstElementChild as HTMLElement;
+    expect(page.contains(scrollEl)).toBe(true);
+    expect(scrollEl.className).toContain('scroll-pb-');
+    expect(scrollEl.className).toContain('safe-area-inset-bottom');
+
+    const dock = page.lastElementChild as HTMLElement;
+    const origDockRect = dock.getBoundingClientRect.bind(dock);
+    dock.getBoundingClientRect = () => ({ ...origDockRect(), height: 92 });
+    const dockObservers = observers.filter((o) => o.el === dock);
+    expect(dockObservers.length).toBeGreaterThan(0);
+    act(() => dockObservers.forEach((o) => o.run()));
+    expect(page.style.getPropertyValue('--composer-height')).toBe('92px');
   });
 });
 

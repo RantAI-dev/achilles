@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Circle, CircleCheck, CircleDot } from 'lucide-react';
-import { Button } from '../../../components/ui/button';
 import { cn } from '../../../lib/cn';
 import { focusLost } from '../../../lib/focusLost';
 import { leaveOverlay, usePhoneBack } from '../../../lib/usePhoneBack';
@@ -21,6 +20,7 @@ import { CreateWorkDialog } from './CreateWorkDialog';
 import { useDemoWorkNotifier } from './demoWorkNotify';
 import { InspectorActivity } from './InspectorActivity';
 import { InspectorFields } from './InspectorFields';
+import { WorkStepAction } from './InspectorKeyFields';
 import { InspectorStructure } from './InspectorStructure';
 import { PhoneKeyFields } from './PhoneKeyFields';
 import { WorkStatusBadge, WorkTypeIcon } from './Visuals';
@@ -102,12 +102,32 @@ export const WorkInspector: React.FC<WorkInspectorProps> = (props) => {
   const pendingWorkflowFocusRef = useRef(false);
   const workflowButtonsRef = useRef<Array<HTMLButtonElement | null>>([]);
   const footerActionRef = useRef<HTMLButtonElement>(null);
+  const errorRef = useRef<HTMLParagraphElement>(null);
 
   useEffect(() => {
     setTitleDraft(item.title);
     setError('');
     setPromoteError('');
   }, [item.id, item.title]);
+
+  useEffect(() => {
+    if (!phone || !error || !errorRef.current) return;
+    const el = errorRef.current;
+    const panel = el.parentElement;
+    if (!panel || typeof panel.scrollTo !== 'function') return;
+    const elRect = el.getBoundingClientRect();
+    const panelRect = panel.getBoundingClientRect();
+    const topDelta = elRect.top - panelRect.top - 12;
+    if (topDelta < 0) {
+      panel.scrollTo({ top: Math.max(0, panel.scrollTop + topDelta) });
+      return;
+    }
+    const composerHeight = Number.parseFloat(getComputedStyle(panel).getPropertyValue('--composer-height')) || 0;
+    const bottomDelta = elRect.bottom - (panelRect.bottom - composerHeight - 12);
+    if (bottomDelta > 0) {
+      panel.scrollTo({ top: panel.scrollTop + bottomDelta });
+    }
+  }, [phone, error]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -292,24 +312,16 @@ export const WorkInspector: React.FC<WorkInspectorProps> = (props) => {
 
   const footer = (
     <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-border bg-background px-4 py-3">
-      {locked ? (
-        <span className="text-xs text-fg-3">{locked}</span>
-      ) : readOnly ? (
-        <span className="text-xs text-fg-3">Read-only</span>
-      ) : nextLabel ? (
-        <>
-          {nextGuard && <span className="mr-auto text-xs text-fg-3">{nextGuard}</span>}
-          <Button
-            ref={footerActionRef}
-            type="button"
-            disabled={!item.completed && !!nextGuard}
-            onClick={() => changeStatus(nextStatus)}
-            className="max-md:h-11"
-          >
-            {nextLabel}
-          </Button>
-        </>
-      ) : null}
+      <WorkStepAction
+        locked={locked}
+        readOnly={readOnly}
+        completed={item.completed}
+        nextLabel={nextLabel}
+        nextGuard={nextGuard}
+        onAdvance={() => changeStatus(nextStatus)}
+        actionRef={footerActionRef}
+        variant="footer"
+      />
     </div>
   );
 
@@ -366,7 +378,7 @@ export const WorkInspector: React.FC<WorkInspectorProps> = (props) => {
         className="mt-2 text-[20px] font-semibold leading-snug tracking-[-0.01em] text-foreground disabled:opacity-70"
       />
       {error && (
-        <p role="alert" className="cal-tone-red mt-2 rounded-md bg-[var(--ce-bg)] px-2.5 py-2 text-xs text-[var(--ce-text)]">
+        <p ref={errorRef} role="alert" className="cal-tone-red mt-2 rounded-md bg-[var(--ce-bg)] px-2.5 py-2 text-xs text-[var(--ce-text)]">
           {error}
         </p>
       )}

@@ -129,6 +129,50 @@ export const PriorityControl: React.FC<{
   </select>
 );
 
+export interface WorkStepActionProps {
+  locked: string | null;
+  readOnly: boolean;
+  completed?: boolean;
+  nextLabel: string;
+  nextGuard: string | null;
+  onAdvance: () => void;
+  actionRef?: React.RefObject<HTMLButtonElement | null>;
+  variant?: 'footer' | 'phone';
+}
+
+export const WorkStepAction: React.FC<WorkStepActionProps> = ({
+  locked,
+  readOnly,
+  completed = false,
+  nextLabel,
+  nextGuard,
+  onAdvance,
+  actionRef,
+  variant = 'footer',
+}) => {
+  if (locked) return <span className="text-xs text-fg-3">{locked}</span>;
+  if (readOnly) return <span className="text-xs text-fg-3">Read-only</span>;
+  if (!nextLabel) return null;
+  return (
+    <>
+      {nextGuard && (
+        <span className={variant === 'footer' ? 'mr-auto text-xs text-fg-3' : 'text-xs text-fg-3'}>
+          {nextGuard}
+        </span>
+      )}
+      <Button
+        ref={actionRef}
+        type="button"
+        disabled={!completed && !!nextGuard}
+        onClick={onAdvance}
+        className={variant === 'phone' ? 'h-11 w-full justify-center' : 'max-md:h-11'}
+      >
+        {nextLabel}
+      </Button>
+    </>
+  );
+};
+
 export const DueDateControl: React.FC<{
   item: TaskItem;
   readOnly: boolean;

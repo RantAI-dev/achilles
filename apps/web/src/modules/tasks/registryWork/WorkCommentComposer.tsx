@@ -66,9 +66,7 @@ export const WorkCommentComposer: React.FC<WorkCommentComposerProps> = ({
     [item, currentUser, users, projects, teams, mentionQuery],
   );
 
-  // On a phone, read-only items show no dead comment box at all.
-  if (docked && readOnly) return null;
-
+  // On a phone, read-only items never mount the docked composer (gated by canComment).
   const submit = (event: React.FormEvent) => {
     event.preventDefault();
     if (submittingRef.current) return;
@@ -112,7 +110,7 @@ export const WorkCommentComposer: React.FC<WorkCommentComposerProps> = ({
         className={cn(
           'relative flex items-end gap-2',
           docked
-            ? cn('rounded-[23px] bg-muted p-1 pl-3', PHONE_GLASS)
+            ? cn('rounded-[23px] bg-muted p-1 pl-3 focus-within:ring-2 focus-within:ring-ring', PHONE_GLASS)
             : 'mt-3 rounded-lg p-2 shadow-[inset_0_0_0_1px_var(--border)] focus-within:shadow-[inset_0_0_0_1px_var(--ring)]',
         )}
       >
