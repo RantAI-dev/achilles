@@ -618,11 +618,15 @@ set to the initiator's org; `calls.org_id` is the initiator's org.
   a `stay`, never a `withdraw`: above a limit, one that has no `stay` to end is answered but not stored.
   A `withdraw` that is answered without being stored has no stored time, so its `decidedAt` is the time of
   the answer.
-  A start may carry the host's `connectionId`, which stores that the host stays. `isConsentEnforced` on
-  `activeRecording` and in `meeting.recording_changed` says whether the recorder of this recording takes
-  a `withdraw`. Where it is `false`, `withdraw` gets `409 recording_withdrawal_not_supported`. After a press on
-  "Withdraw consent", sending waits until the server has stored a withdrawal: microphone, camera and screen share
-  stay on and send nothing, and go on by themselves with the answer, or when that recording ends. When the server
+  A start may carry the host's `connectionId`, which stores that the host stays. Every recording shows the same
+  notice, and microphone, camera and screen share stay off until the person goes on. Whoever stays is recorded
+  until they leave or the recording ends. When the page can not confirm that an answer was stored, it says so and
+  offers another try. `isConsentEnforced` on `activeRecording` and in `meeting.recording_changed` is `false` for
+  every recording, and a page that gets `false` offers no "Withdraw consent". The rest of this point is for a page
+  that gets `true` from an earlier server. A `withdraw` for a recording of Egress gets
+  `409 recording_withdrawal_not_supported`. After a press on "Withdraw consent", sending waits until the server has
+  stored a withdrawal: microphone, camera and screen share stay on and send nothing, and go on by themselves with
+  the answer, or when that recording ends. When the server
   refuses the withdrawal, for whatever reason, or a try does not reach it, the page turns the three off. Sending stays
   off until the server has stored a withdrawal or a new Stay, that recording has ended, the person is on another
   connection, or has left, and the page says so. Turning the devices off also takes back a device that is still on its
