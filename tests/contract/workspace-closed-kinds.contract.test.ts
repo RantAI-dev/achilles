@@ -5,7 +5,8 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
 
 import openapi from "../../apps/web/src/api/openapi.json";
-import { addMembers } from "./chat-w2-pr3b-actions.ts";
+import { type Conversation, externalPair } from "./chat-fixtures.ts";
+import { addMembers, createExternalGroup } from "./chat-w2-pr3b-actions.ts";
 import { contentOf, editText, listVersions, nameLive, restore } from "./crdt-versions-fixtures.ts";
 import { exec } from "./fixtures.ts";
 import { describeContract, expectErrorEnvelope } from "./harness.ts";
@@ -168,6 +169,11 @@ describeContract("workspace-assets", (target) => {
     await expectErrorEnvelope(await postChatDoc(target(), outsider, channel.id), "not_found");
     await expectErrorEnvelope(await postChatDoc(target(), guest, channel.id), "permission_denied");
     await expectErrorEnvelope(await postChatDoc(target(), undefined, channel.id), "unauthenticated");
+
+    // A chat another organization hosts is a conflict for its host too.
+    const [host, foreigner] = await externalPair(target());
+    const group = await json<Conversation>(await createExternalGroup(target(), host, [foreigner.userId]), 201);
+    await expectErrorEnvelope(await postChatDoc(target(), host, group.id), "conflict");
   });
 
   test("restore of an older version: 409 conflict for an editor, 403 for a viewer, 404 for a stranger, and nothing about the document changed", async () => {
@@ -198,66 +204,11 @@ describeContract("workspace-assets", (target) => {
     expect((await auditRows(target(), org.orgId)).filter((row) => row.action === "workspace.asset_version_restored")).toEqual([]);
   });
 
-  test("import: office.import is not listed and every format is 400 on /format", async () => {
+  test("import: office.import is not listed", async () => {
     const member = await person(target(), "member");
     const me = await json<{ capabilities: string[] }>(await api(target(), "GET", "/v1/auth/me", { cookie: member.cookie }), 200);
     expect(me.capabilities).not.toContain("office.import");
-    if (target().name !== "server") return;
-
-    await syncOrgTuples(target(), member.orgId);
-    const { blobId } = await readyWorkspaceBlob(target(), member, {
-      filename: "Daftar saldo.csv",
-      contentType: "text/csv",
-      bytes: bytesOf("Nama;Saldo\r\nRina Wijaya;1250.5\r\n"),
-    });
-    for (const format of ["docx", "xlsx", "pptx", "csv"]) {
-      const res = await api(target(), "POST", "/v1/office/imports", { cookie: member.cookie, body: { blobId, format } });
-      expect(fieldsOf(await expectErrorEnvelope(res, "invalid_request"))).toContain("/format");
-    }
-    await expectErrorEnvelope(
-      await api(target(), "POST", "/v1/office/imports", { body: { blobId, format: "csv" } }),
-      "unauthenticated",
-    );
-    const unknown = Bun.randomUUIDv7();
-    await expectErrorEnvelope(await api(target(), "GET", `/v1/office/imports/${unknown}`, { cookie: member.cookie }), "not_found");
-    await expectErrorEnvelope(await api(target(), "POST", `/v1/office/imports/${unknown}/cancel`, { cookie: member.cookie }), "not_found");
   });
-
-  test(
-    "import: a job queued in SQL ends failed with unsupported_media_type and makes no file",
-    async () => {
-      if (target().name !== "server") return;
-      const owner = await person(target(), "owner");
-      await syncOrgTuples(target(), owner.orgId);
-      const { blobId } = await readyWorkspaceBlob(target(), owner, {
-        filename: "Daftar saldo.csv",
-        contentType: "text/csv",
-        bytes: bytesOf("Nama;Saldo\r\nRina Wijaya;1250.5\r\n"),
-      });
-      const jobId = Bun.randomUUIDv7();
-      await exec(
-        "INSERT INTO office_import_jobs (id, org_id, created_by, source_blob_id, format, target_space_id, status, request_id, active_source_blob_id, title) " +
-          "VALUES ($1, $2, $3, $4, 'csv', NULL, 'queued', $5, $4, 'Queued import')",
-        jobId,
-        owner.orgId,
-        owner.userId,
-        blobId,
-        `req-${jobId}`,
-      );
-      const before = await driveIds(target(), owner);
-
-      let job = await json<ImportJob>(await api(target(), "GET", `/v1/office/imports/${jobId}`, { cookie: owner.cookie }), 200);
-      for (let poll = 0; poll < 200 && (job.status === "queued" || job.status === "running"); poll += 1) {
-        await Bun.sleep(100);
-        job = await json<ImportJob>(await api(target(), "GET", `/v1/office/imports/${jobId}`, { cookie: owner.cookie }), 200);
-      }
-      expect(job.status).toBe("failed");
-      expect(job.error?.code).toBe("unsupported_media_type");
-      expect(job.resultAssetId).toBeNull();
-      expect(await driveIds(target(), owner)).toEqual(before);
-    },
-    60_000,
-  );
 
   test("an existing document can be read, renamed, shared, moved, trashed and purged", async () => {
     const org = await orgWithRoles(target());
@@ -310,6 +261,65 @@ describeContract("workspace-assets", (target) => {
       expect(restored.trashedAt).toBeNull();
     }
   });
+});
+
+// Server only: `office imports` is not a migrated module, so the demo half never registers these.
+describeContract("office imports", (target) => {
+  test("import: every format is 400 on /format, no session is 401 and an unknown job is 404", async () => {
+    const member = await person(target(), "member");
+    await syncOrgTuples(target(), member.orgId);
+    const { blobId } = await readyWorkspaceBlob(target(), member, {
+      filename: "Daftar saldo.csv",
+      contentType: "text/csv",
+      bytes: bytesOf("Nama;Saldo\r\nRina Wijaya;1250.5\r\n"),
+    });
+    for (const format of ["docx", "xlsx", "pptx", "csv"]) {
+      const res = await api(target(), "POST", "/v1/office/imports", { cookie: member.cookie, body: { blobId, format } });
+      expect(fieldsOf(await expectErrorEnvelope(res, "invalid_request"))).toContain("/format");
+    }
+    await expectErrorEnvelope(
+      await api(target(), "POST", "/v1/office/imports", { body: { blobId, format: "csv" } }),
+      "unauthenticated",
+    );
+    const unknown = Bun.randomUUIDv7();
+    await expectErrorEnvelope(await api(target(), "GET", `/v1/office/imports/${unknown}`, { cookie: member.cookie }), "not_found");
+    await expectErrorEnvelope(await api(target(), "POST", `/v1/office/imports/${unknown}/cancel`, { cookie: member.cookie }), "not_found");
+  });
+
+  test(
+    "import: a job queued in SQL ends failed with unsupported_media_type and makes no file",
+    async () => {
+      const owner = await person(target(), "owner");
+      await syncOrgTuples(target(), owner.orgId);
+      const { blobId } = await readyWorkspaceBlob(target(), owner, {
+        filename: "Daftar saldo.csv",
+        contentType: "text/csv",
+        bytes: bytesOf("Nama;Saldo\r\nRina Wijaya;1250.5\r\n"),
+      });
+      const jobId = Bun.randomUUIDv7();
+      await exec(
+        "INSERT INTO office_import_jobs (id, org_id, created_by, source_blob_id, format, target_space_id, status, request_id, active_source_blob_id, title) " +
+          "VALUES ($1, $2, $3, $4, 'csv', NULL, 'queued', $5, $4, 'Queued import')",
+        jobId,
+        owner.orgId,
+        owner.userId,
+        blobId,
+        `req-${jobId}`,
+      );
+      const before = await driveIds(target(), owner);
+
+      let job = await json<ImportJob>(await api(target(), "GET", `/v1/office/imports/${jobId}`, { cookie: owner.cookie }), 200);
+      for (let poll = 0; poll < 200 && (job.status === "queued" || job.status === "running"); poll += 1) {
+        await Bun.sleep(100);
+        job = await json<ImportJob>(await api(target(), "GET", `/v1/office/imports/${jobId}`, { cookie: owner.cookie }), 200);
+      }
+      expect(job.status).toBe("failed");
+      expect(job.error?.code).toBe("unsupported_media_type");
+      expect(job.resultAssetId).toBeNull();
+      expect(await driveIds(target(), owner)).toEqual(before);
+    },
+    60_000,
+  );
 });
 
 test("the import routes stay in the schema", () => {
