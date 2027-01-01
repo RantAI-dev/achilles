@@ -102,7 +102,7 @@ export function wsRec(
   };
 }
 
-class FakeMediaSession implements MediaSession {
+export class FakeMediaSession implements MediaSession {
   micCalls: boolean[] = [];
   camCalls: boolean[] = [];
   screenCalls: boolean[] = [];
