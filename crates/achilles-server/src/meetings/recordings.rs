@@ -119,7 +119,8 @@ pub(crate) struct ActiveRecordingResponse {
     pub started_by: Option<String>,
     pub started_at: String,
     pub updated_at: String,
-    /// Whether the recorder supports taking consent back during the recording.
+    /// Whether a page offers to take an answer back during the recording. `false` for every recording on this server; an
+    /// earlier version can have sent `true`.
     pub is_consent_enforced: bool,
 }
 

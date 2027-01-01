@@ -57,7 +57,7 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
       const room = new lk.Room({ adaptiveStream: true, dynacast: true, disconnectOnPageLeave: false, publishDefaults });
       const kept = createKeptTracks(room, () => emit());
       const events = { published: lk.RoomEvent.LocalTrackPublished, resumed: lk.TrackEvent.UpstreamResumed };
-      const { endSending, emptyTurnedOff, ...sending } = createSending(room, events, () => !shouldSuppress(), kept);
+      const { endSending, emptyTurnedOff, isStopped, ...sending } = createSending(room, events, () => !shouldSuppress(), kept);
       let stopPageLeave = () => {};
 
       const listeners = new Set<() => void>();
@@ -67,7 +67,7 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
       const qualityTracker = createConnectionQualityTracker(() => emit());
       const cameraQuality = createCameraQualityRule(lk, room, () => qualityTracker.get(room.localParticipant.identity));
       const disconnectGrace = createDisconnectGrace(() => emit());
-      const goingOff = createDevicesGoingOff(() => emit());
+      const goingOff = createDevicesGoingOff(() => emit(), isStopped);
       const announcedTimers = new Map<string, ReturnType<typeof setTimeout>>();
       const leftTimers = new Map<string, ReturnType<typeof setTimeout>>();
       let reactions: MediaReactionEvent[] = [];
@@ -480,8 +480,7 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
             emit();
             return;
           }
-          await disableLocalMicrophone(false);
-          emit();
+          await disableLocalMicrophone(false).finally(emit);
         },
         async setCamera(on) {
           if (on) {
@@ -496,8 +495,7 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
             emit();
             return;
           }
-          await room.localParticipant.setCameraEnabled(false);
-          emit();
+          await room.localParticipant.setCameraEnabled(false).finally(emit);
         },
         async setScreenShare(on) {
           if (on) {
@@ -512,8 +510,7 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
             emit();
             return;
           }
-          await disableLocalScreenShare(lk, room.localParticipant);
-          emit();
+          await disableLocalScreenShare(lk, room.localParticipant).finally(emit);
         },
         async setHandRaised(raised) {
           if (raised) {

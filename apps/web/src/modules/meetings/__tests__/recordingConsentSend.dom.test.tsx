@@ -168,7 +168,7 @@ describe('the page sends the answer to the recording notice', () => {
       expect(text('local-mic')).toBe('true');
       // A refusal is final. A try without an answer is repeated first (recordingSameNotice).
       expect(screen.queryByRole('alert')?.textContent ?? null).toBe(
-        failure instanceof ApiError ? 'We could not confirm that your answer was stored. You may be in the recording.' : null
+        failure instanceof ApiError ? 'We could not confirm your answer. You are still in the meeting and may be recorded, but you may also be missing from the recording.' : null
       );
       h.stop();
       cleanup();

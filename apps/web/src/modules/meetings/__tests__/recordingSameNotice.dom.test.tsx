@@ -1,12 +1,12 @@
 // Every recording shows the same notice, and the devices stay off until the person goes on: during a cut of the
-// signalling, in a hidden tab, when the value of a running recording changes, and when the answer cannot be stored.
+// signalling, when nothing but an event or the room tells of it, when the value of a running recording changes, and when the answer cannot be stored.
 import { afterAll, afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:test';
 import { act, cleanup, fireEvent, screen } from '@testing-library/react';
 import { ApiError } from '../../../api/errors';
 import { resetRecordingConsentSend } from '../state/recordingConsentSend';
 import { resetRecordingConsent } from '../state/recordingState';
 import {
-  clock, enforced, fakeLivekitClient, openPage, realLivekitClient, REC_1, settle, type Page,
+  clock, enforced, FakeRoom, fakeLivekitClient, openPage, realLivekitClient, REC_1, settle, type Page,
 } from './recordingRoomHarness';
 
 mock.module('livekit-client', fakeLivekitClient);
@@ -30,6 +30,49 @@ const learnBy = {
   poll: async (page: Page) => { page.serverSays(REC_1); await page.poll(); },
 };
 
+describe('devices that the client has not turned off yet when the notice opens', () => {
+  /** Every device waits on its way off. With the returned calls each goes off, or that call and every later one fails. */
+  function holdAll() {
+    const held = [Promise.withResolvers<void>(), Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+    [FakeRoom.micOff, FakeRoom.cameraOff, FakeRoom.shareOff] = held.map(({ promise }) => promise);
+    const freed = () => { FakeRoom.micOff = null; FakeRoom.cameraOff = null; FakeRoom.shareOff = null; };
+    return {
+      async goOff() { freed(); for (const { resolve } of held) resolve(); await settle(); },
+      async fail() { for (const { reject } of held) reject(new Error('not turned off')); await settle(); },
+    };
+  }
+
+  for (const [when, before] of [
+    ['in a call', async () => undefined],
+    ['after the value true', (page: Page) => page.event('rec-1', 'recording', 1, true)],
+    ['during a cut of the signalling', (page: Page) => page.cut('resume')],
+  ] as const) {
+    for (const end of ['goOff', 'fail'] as const) {
+      it(`send nothing from the moment the notice opens, ${when} (${end})`, async () => {
+        const page = await allOn();
+        await before(page);
+        expect(page.sending()).toBe('mic camera share');
+        const held = holdAll();
+        const asked = FakeRoom.micAskedOff;
+        page.serverSays(REC_1);
+        await page.event('rec-1', 'recording', 2, false);
+        expect([page.live(), page.sending(), page.notice()]).toEqual(['mic camera share', 'nothing', 'rec-1']);
+        await held[end]();
+        expect([page.sending(), page.notice()]).toEqual(['nothing', 'rec-1']);
+        // The page shows them as off, also those that the client could not turn off.
+        expect(FakeRoom.micAskedOff - asked).toBe(1);
+        const own = page.state().session!.getSnapshot().participants.find((p) => p.isLocal)!;
+        expect([own.micOn, own.cameraOn, own.screenSharing]).toEqual([false, false, false]);
+        if (when === 'during a cut of the signalling') await page.back({ recording: true });
+        expect(page.sending()).toBe('nothing');
+        await page.stay();
+        expect([page.sending().replace(' share', ''), page.notice()]).toEqual(['mic camera', 'none']);
+        page.stop();
+      });
+    }
+  }
+});
+
 describe('a recording that starts while only the signalling is cut', () => {
   for (const how of ['event', 'poll'] as const) {
     it(`opens the notice and turns every device off during the cut (${how})`, async () => {
@@ -50,30 +93,20 @@ describe('a recording that starts while only the signalling is cut', () => {
   }
 });
 
-describe('a recording that starts while the tab is hidden', () => {
-  const show = (value: 'hidden' | 'visible') => act(async () => {
-    Object.defineProperty(document, 'hidden', { configurable: true, value: value === 'hidden' });
-    Object.defineProperty(document, 'visibilityState', { configurable: true, value });
-    document.dispatchEvent(new Event('visibilitychange'));
-  });
-  afterEach(() => {
-    delete (document as unknown as Record<string, unknown>).hidden;
-    delete (document as unknown as Record<string, unknown>).visibilityState;
-  });
-
+// A hidden tab does not poll (meetingPollVisibility.dom.test.tsx), so there the page has only these two to learn from.
+describe('a recording that starts while the page does not poll', () => {
   for (const [how, tell, named] of [
     ['an event', (page: Page) => page.event('rec-1', 'recording', 2, false), 'rec-1'],
     ['the media room', (page: Page) => page.flag(true), 'unnamed'],
   ] as const) {
-    it(`opens the notice and turns every device off without a poll, told by ${how}`, async () => {
+    it(`opens the notice and turns every device off, told by ${how} alone`, async () => {
       const page = await allOn();
-      await show('hidden');
-      page.serverSays(REC_1);
+      page.serverFails(true);
+      const before = page.polls();
       await tell(page);
       expect([page.live(), page.sending(), page.notice()]).toEqual(['nothing', 'nothing', named]);
-      await show('visible');
-      await settle();
-      expect([page.live(), page.notice()]).toEqual(['nothing', named]);
+      await page.pass(30_000);
+      expect([page.live(), page.notice(), page.polls() - before]).toEqual(['nothing', named, 0]);
       await page.stay();
       expect([page.live(), page.notice()]).toEqual(['mic camera', 'none']);
       page.stop();
@@ -82,10 +115,12 @@ describe('a recording that starts while the tab is hidden', () => {
 });
 
 describe('the same recording, first with the value true and then with false', () => {
-  for (const how of ['event', 'poll'] as const) {
+  // A new version of the server can change the value while the recording itself, and so its `updatedAt`, stays the same.
+  for (const how of ['event', 'poll', 'event at the same time', 'poll at the same time'] as const) {
+    const at = how.endsWith('same time') ? 2 : 3;
     const toldFalse = async (page: Page) => {
-      if (how === 'event') return page.event('rec-1', 'recording', 3, false);
-      page.serverSays({ ...REC_1!, updatedAt: '2026-12-14T10:03:00.000Z' });
+      if (how.startsWith('event')) return page.event('rec-1', 'recording', at, false);
+      page.serverSays({ ...REC_1!, updatedAt: `2026-12-14T10:0${at}:00.000Z` });
       return page.poll();
     };
 
@@ -118,8 +153,27 @@ describe('the same recording, first with the value true and then with false', ()
   }
 });
 
+describe('an event with the value true that arrives after the value false', () => {
+  for (const [at, when] of [[1, 'an earlier time'], [2, 'the same time'], [3, 'a later time']] as const) {
+    it(`changes neither the notice nor the devices (${when})`, async () => {
+      const page = await allOn();
+      page.serverSays({ ...REC_1!, updatedAt: '2026-12-14T10:02:00.000Z' });
+      await page.poll();
+      expect([page.live(), page.notice()]).toEqual(['nothing', 'rec-1']);
+      await page.event('rec-1', 'recording', at, true);
+      expect([page.live(), page.sending(), page.notice()]).toEqual(['nothing', 'nothing', 'rec-1']);
+      // Not for a moment either.
+      expect([page.history('microphone'), page.history('camera')].map((tracks) => tracks.slice(1).filter((id) => id !== null))).toEqual([[], []]);
+      expect(page.state().consentPrompt?.leftOutUntilStay ?? false).toBe(false);
+      await page.stay();
+      expect([page.live(), page.notice()]).toEqual(['mic camera', 'none']);
+      page.stop();
+    });
+  }
+});
+
 describe('a Stay that the server has not stored', () => {
-  const LINE = 'We could not confirm that your answer was stored. You may be in the recording.';
+  const LINE = 'We could not confirm your answer. You are still in the meeting and may be recorded, but you may also be missing from the recording.';
   const refused = () => { throw new ApiError({ status: 409, code: 'conflict', message: 'refused' }); };
   const unreachable = () => { throw new Error('offline'); };
 

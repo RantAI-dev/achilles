@@ -312,7 +312,10 @@ export function recordRecordingChange(
   const isToldSince =
     asked && existing && isActiveRecordingStatus(existing.status) && (existing.receivedSeq ?? 0) >= asked.seq;
   if (asked && (isToldSince || isEndedSince(epoch, frame.meetingId, candidate.id, asked.seq))) return false;
-  if (existing?.id === candidate.id) candidate.isConsentEnforced ??= existing.isConsentEnforced;
+  // `false` holds for the rest of a recording: the word after it can be an older one, or that of an older program.
+  if (existing?.id === candidate.id) {
+    candidate.isConsentEnforced = existing.isConsentEnforced === false ? false : (candidate.isConsentEnforced ?? existing.isConsentEnforced);
+  }
   let unexpectedRecorded = false;
   let endedRecorded = false;
 

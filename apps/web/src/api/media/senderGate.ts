@@ -59,12 +59,16 @@ interface MissingTrack {
   wanted: { stop?(): void };
 }
 
+/** The client's names of everything that a person can send. */
+const SOURCES = ['microphone', 'camera', 'screen_share', 'screen_share_audio'];
+
 export type SenderGate = ReturnType<typeof createSenderGate>;
 
 /** `isOff` tells whether the device of a source is turned off. */
 export function createSenderGate(room: object, isOff: (source: string | undefined) => boolean = () => false) {
   const known = new WeakMap<Sender, GatedSender>();
   const inUse = new Set<GatedSender>();
+  const stopped = new Set<string>();
   let isClosed = false;
 
   const ask = (gated: GatedSender, track: unknown): Promise<void> => {
@@ -139,8 +143,15 @@ export function createSenderGate(room: object, isOff: (source: string | undefine
     emptyTurnedOff(): void {
       for (const gated of inUse) if (isOff(gated.owner.source) && gated.owner.sender === gated.sender) apply(gated);
     },
+    /** The same, and each of these devices counts as off until it is turned on, whether the client can turn it off or not. */
+    stopTurnedOff(): void {
+      for (const source of SOURCES) if (isOff(source)) stopped.add(source);
+      this.emptyTurnedOff();
+    },
+    isStopped: (source: string): boolean => stopped.has(source),
     /** These devices are on again: their senders get what they were kept from meanwhile. */
     turnedOn(sources: string[]): void {
+      for (const source of sources) stopped.delete(source);
       for (const gated of inUse) {
         const isKept = !gated.sender.track || gated.underWay !== null;
         if (!isClosed && isKept && gated.wanted !== null && gated.owner.sender === gated.sender && sources.includes(gated.owner.source ?? '')) apply(gated);

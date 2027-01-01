@@ -24,7 +24,7 @@ const ROOM_CHECK_TEXT: Record<RoomCheckLine, string> = {
 
 const STAY_TEXT: Record<NonNullable<RecordingConsentControlsState['stayLine']>, string> = {
   not_stored: 'Your answer could not be stored, so you are not being recorded.',
-  not_confirmed: 'We could not confirm that your answer was stored. You may be in the recording.',
+  not_confirmed: 'We could not confirm your answer. You are still in the meeting and may be recorded, but you may also be missing from the recording.',
 };
 
 const WITHDRAW_FAILURE_TEXT: Record<NonNullable<RecordingConsentControlsState['withdrawFailure']>, string> = {

@@ -132,7 +132,8 @@ describe('a room that stops and starts recording again', () => {
 
 describe('a word without the value after the room stopped and records again', () => {
   for (const [name, value] of [['missing', null], ['false', false]] as const) {
-    it(`keeps the devices off until one says true (frame, value ${name})`, async () => {
+    // The value false holds for the rest of the recording, so after it only Stay turns the devices on.
+    it(`keeps the devices off until ${value === false ? 'Stay' : 'one says true'} (frame, value ${name})`, async () => {
       const page = await noticeOpen();
       await page.flag(false);
       await page.flag(true);
@@ -142,7 +143,11 @@ describe('a word without the value after the room stopped and records again', ()
       await page.turn('camera', true);
       expect(page.live()).toBe('nothing');
       await page.event('rec-1', 'recording', 6, true);
-      expect([page.live(), page.notice()]).toEqual(['mic camera', 'rec-1']);
+      if (value === false) {
+        expect([page.live(), page.notice()]).toEqual(['nothing', 'rec-1']);
+        await page.stay();
+        expect([page.live(), page.notice()]).toEqual(['mic camera', 'none']);
+      } else expect([page.live(), page.notice()]).toEqual(['mic camera', 'rec-1']);
       page.stop();
     });
   }

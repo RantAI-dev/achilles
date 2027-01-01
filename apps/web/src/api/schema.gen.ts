@@ -4854,7 +4854,10 @@ export interface components {
         /** @description Active recording summary embedded on meeting and join responses. */
         ActiveRecordingResponse: {
             id: string;
-            /** @description Whether the recorder supports taking consent back during the recording. */
+            /**
+             * @description Whether a page offers to take an answer back during the recording. `false` for every recording on this server; an
+             *     earlier version can have sent `true`.
+             */
             isConsentEnforced: boolean;
             /** Format: int32 */
             sessionNumber: number;

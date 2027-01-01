@@ -107,6 +107,11 @@ export interface MediaSession {
    */
   pauseSending?(hold: object): Promise<void>;
   resumeSending?(hold: object): Promise<DevicesNotBack | undefined>;
+  /**
+   * Optional: a device that was asked to go off sends nothing from here on, also while the client is still turning it
+   * off and when that fails, until it is turned on again. When it fails the snapshot says off all the same.
+   */
+  stopTurnedOff?(): void;
   /** Disconnects and stops local tracks. Safe to call twice. */
   leave(): Promise<void>;
 }

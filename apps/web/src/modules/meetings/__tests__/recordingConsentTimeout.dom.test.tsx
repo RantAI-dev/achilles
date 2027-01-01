@@ -12,7 +12,7 @@ const reset = () => { resetRecordingConsent(); resetRecordingConsentSend(); };
 beforeEach(() => { jest.useFakeTimers(); clock.advance = (ms) => { jest.advanceTimersByTime(ms); }; reset(); });
 afterEach(() => { cleanup(); reset(); jest.useRealTimers(); });
 
-const NOT_CONFIRMED = 'We could not confirm that your answer was stored. You may be in the recording.';
+const NOT_CONFIRMED = 'We could not confirm your answer. You are still in the meeting and may be recorded, but you may also be missing from the recording.';
 const isShown = (text: string | RegExp) => screen.queryByText(text) !== null;
 const tryAgain = () => screen.queryByRole<HTMLButtonElement>('button', { name: 'Try again' });
 const noAnswer = () => new Promise<never>(() => {});
