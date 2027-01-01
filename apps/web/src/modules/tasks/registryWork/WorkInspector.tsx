@@ -99,6 +99,9 @@ export const WorkInspector: React.FC<WorkInspectorProps> = (props) => {
   const error = failure.text;
   const setError = (text: string) =>
     setFailure((prev) => (text || prev.text ? { text, count: prev.count + 1 } : prev));
+  // The title is checked on every key: its message must not pull the page back while someone types.
+  const setTypingError = (text: string) =>
+    setFailure((prev) => (prev.text === text ? prev : { text, count: prev.count + 1 }));
   const [promoteError, setPromoteError] = useState('');
   const [liveMessage, setLiveMessage] = useState('');
   const [childOpen, setChildOpen] = useState(false);
@@ -236,12 +239,12 @@ export const WorkInspector: React.FC<WorkInspectorProps> = (props) => {
     setTitleDraft(next);
     const trimmed = next.trim();
     if (trimmed.length < 1 || trimmed.length > 160) {
-      setError('Use a title of 1 to 160 characters.');
+      setTypingError('Use a title of 1 to 160 characters.');
       return;
     }
     if (!readOnly) {
       const check = workChangeError(allItems, item, { title: trimmed });
-      if (check) setError(check);
+      if (check) setTypingError(check);
       else if (!app.updateTask(item.id, { title: trimmed })) setError('Could not update this work.');
       else setError('');
     }
