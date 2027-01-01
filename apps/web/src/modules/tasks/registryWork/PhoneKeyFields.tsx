@@ -1,7 +1,14 @@
 import React from 'react';
-import { Button } from '../../../components/ui/button';
+import { cn } from '../../../lib/cn';
 import type { TaskItem, TaskStatus, UserProfile } from '../../../types/achilles';
-import { AssigneeControl, DueDateControl, PriorityControl, StatusControl } from './InspectorKeyFields';
+import { propInputClass } from '../workDetail/detailStyles';
+import {
+  AssigneeControl,
+  DueDateControl,
+  PriorityControl,
+  StatusControl,
+  WorkStepAction,
+} from './InspectorKeyFields';
 import type { CustomWorkType } from './types';
 
 export interface PhoneKeyFieldsProps {
@@ -19,8 +26,7 @@ export interface PhoneKeyFieldsProps {
   currentUserId?: string;
 }
 
-const phoneInputClass =
-  'h-11 w-full min-w-0 text-ellipsis rounded-md border border-transparent bg-transparent px-1.5 text-base text-foreground placeholder:text-fg-3 transition-colors duration-150 focus-visible:border-border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:cursor-not-allowed disabled:opacity-60';
+const phoneInputClass = cn(propInputClass, 'h-11 text-base hover:border-transparent');
 
 const rowClass = 'grid min-h-11 grid-cols-[88px_minmax(0,1fr)] items-center gap-x-2 py-0.5';
 const labelClass = 'text-[13px] text-fg-3';
@@ -60,25 +66,17 @@ export const PhoneKeyFields: React.FC<PhoneKeyFieldsProps> = ({
       </dl>
 
       {showStepAction && (
-        <div className="border-b border-border/60 pb-2.5 pt-1">
-          {locked ? (
-            <p className="text-xs text-fg-3">{locked}</p>
-          ) : readOnly ? (
-            <p className="text-xs text-fg-3">Read-only</p>
-          ) : nextLabel ? (
-            <div className="flex flex-col gap-1.5">
-              {nextGuard && <p className="text-xs text-fg-3">{nextGuard}</p>}
-              <Button
-                ref={actionRef}
-                type="button"
-                disabled={!item.completed && !!nextGuard}
-                onClick={onAdvance}
-                className="h-11 w-full justify-center"
-              >
-                {nextLabel}
-              </Button>
-            </div>
-          ) : null}
+        <div className="flex flex-col gap-1.5 border-b border-border/60 pb-2.5 pt-1">
+          <WorkStepAction
+            locked={locked}
+            readOnly={readOnly}
+            completed={item.completed}
+            nextLabel={nextLabel}
+            nextGuard={nextGuard}
+            onAdvance={onAdvance}
+            actionRef={actionRef}
+            variant="phone"
+          />
         </div>
       )}
 

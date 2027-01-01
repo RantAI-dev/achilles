@@ -53,7 +53,7 @@ export const WorkDrawer: React.FC<WorkDrawerProps> = ({ label, project, itemKey,
       </button>
     </div>
     )}
-    <div className={`@container/detail min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain px-5 md:px-6 ${hideHeader ? 'pb-[calc(var(--composer-height,0px)+24px)]' : 'pb-6'}`}>
+    <div className={`@container/detail min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain px-5 md:px-6 ${hideHeader ? 'pb-[max(calc(var(--composer-height,0px)+24px),calc(env(safe-area-inset-bottom)+24px))] scroll-pb-[max(calc(var(--composer-height,0px)+8px),calc(env(safe-area-inset-bottom)+8px))]' : 'pb-6'}`}>
       {children}
     </div>
     {footer}
