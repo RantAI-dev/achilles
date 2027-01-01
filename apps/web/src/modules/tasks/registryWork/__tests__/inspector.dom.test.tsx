@@ -587,6 +587,12 @@ describe('Work inspector', () => {
     const aside = await screen.findByRole('complementary');
     expect(propertyValue(aside, 'Status')).toBe('To do');
     expectAbsent(within(aside).queryByText('Workflow'));
+    const watch = within(aside).getByRole('button', { name: 'Watch' });
+    expect(watch.getAttribute('aria-pressed')).toBe('false');
+    fireEvent.click(watch);
+    await waitFor(() => expect(app().tasks.find((task) => task.id === id)?.watcherIds).toContain(app().currentUser.id));
+    expect(within(aside).getByRole('button', { name: 'Stop watching' }).getAttribute('aria-pressed')).toBe('true');
+    expect(within(within(aside).getByRole('list', { name: 'Watchers' })).getByTitle(app().currentUser.name)).toBeTruthy();
     fireEvent.click(within(aside).getByRole('button', { name: 'Move to In progress' }));
     await waitFor(() => expect(app().tasks.find((task) => task.id === id)?.status).toBe('in_progress'));
     fireEvent.click(within(aside).getByRole('button', { name: 'Move to In review' }));

@@ -16,7 +16,7 @@ import { InspectorActivity } from './InspectorActivity';
 import { InspectorAddRow, useAddRow } from './InspectorAddRow';
 import { InspectorFields } from './InspectorFields';
 import { InspectorStatus } from './InspectorStatus';
-import { InspectorWatchers } from './InspectorWatchers';
+import { InspectorWatchers, WatchButton } from './InspectorWatchers';
 import { PropertyPicker } from '../workDetail/PropertyPicker';
 import { InspectorStructure } from './InspectorStructure';
 import { WorkTypeIcon } from './Visuals';
@@ -50,6 +50,8 @@ const REPEAT_OPTIONS = [
 export type WorkInspectorProps = ItemSurfaceProps & {
   /** Shown directly under Description, above Acceptance criteria. */
   attachments?: React.ReactNode;
+  /** Shown inside the phone's full-screen page, which brings its own Back. */
+  inPhonePage?: boolean;
   /** The product links block; the inspector's own list when left out. */
   product?: React.ReactNode;
   attachmentCount?: number;
@@ -69,6 +71,7 @@ export const WorkInspector: React.FC<WorkInspectorProps> = (props) => {
     attachments,
     attachmentCount = 0,
     product,
+    inPhonePage = false,
     children,
   } = props;
   const app = useAchilles();
@@ -247,6 +250,7 @@ export const WorkInspector: React.FC<WorkInspectorProps> = (props) => {
       teams={app.teams}
       getUser={app.getUserById}
       readOnly={!canComment}
+      heading={!narrow}
       onComment={postComment}
     />
   );
@@ -266,6 +270,18 @@ export const WorkInspector: React.FC<WorkInspectorProps> = (props) => {
       project={project}
       itemKey={item.key ?? 'Work'}
       onClose={onClose}
+      hideClose={inPhonePage}
+      actions={
+        <WatchButton
+          watching={(item.watcherIds ?? []).includes(app.currentUser.id)}
+          disabled={readOnly}
+          onToggle={(on) => {
+            const current = item.watcherIds ?? [];
+            const next = on ? [...new Set([...current, app.currentUser.id])] : current.filter((id) => id !== app.currentUser.id);
+            if (patch({ watcherIds: next.length ? next : undefined })) setLiveMessage(on ? 'Watching this work.' : 'Stopped watching.');
+          }}
+        />
+      }
     >
       <div ref={widthRef} aria-hidden="true" className="h-0" />
       {readOnlyReason && (

@@ -9,6 +9,7 @@ import { focusLost } from '../../../lib/focusLost';
 import type { TaskComment, TaskItem, TaskProject, Team, UserProfile } from '../../../types/achilles';
 import { Section } from '../taskDetailParts';
 import { useCommentDraft } from '../taskDrafts';
+import { mergeActivity } from './activityFeed';
 import { demoWorkMentionCandidates } from './demoMentionCandidates';
 import { useDemoWorkImages } from './useDemoWorkImages';
 
@@ -20,6 +21,8 @@ export interface InspectorActivityProps {
   teams: readonly Team[];
   getUser: (id: string) => UserProfile;
   readOnly: boolean;
+  /** Left out inside the Activity tab, whose name already says it. */
+  heading?: boolean;
   /** Returns false when posting failed, keeping the typed text and mentions intact. */
   onComment: (content: string, mentionIds: string[]) => boolean;
 }
@@ -32,6 +35,7 @@ export const InspectorActivity: React.FC<InspectorActivityProps> = ({
   teams,
   getUser,
   readOnly,
+  heading = true,
   onComment,
 }) => {
   const [draft, setDraft, clearDraft] = useCommentDraft(item.id);
@@ -40,6 +44,7 @@ export const InspectorActivity: React.FC<InspectorActivityProps> = ({
   const [error, setError] = useState('');
   const commentCount = item.comments?.length ?? 0;
   const { images } = useDemoWorkImages();
+  const feed = useMemo(() => mergeActivity(item.activityLog, item.comments), [item.activityLog, item.comments]);
   const announcer = useRef<HTMLParagraphElement>(null);
   const submittingRef = useRef(false);
   const postedFrom = useRef<number | null>(null);
@@ -103,48 +108,47 @@ export const InspectorActivity: React.FC<InspectorActivityProps> = ({
 
   return (
     <>
-      <Section title="History" aside={`${item.activityLog?.length ?? 0} entries`}>
-        {(item.activityLog?.length ?? 0) === 0 ? (
-          <p className="text-xs text-fg-3">No history yet.</p>
+      <ActivityHeading heading={heading} count={feed.length}>
+        {feed.length === 0 ? (
+          <p className="text-xs text-fg-3">No activity yet.</p>
         ) : (
-          <ol className="space-y-2.5">
-            {(item.activityLog ?? []).map((entry) => {
-              const actor = getUser(entry.actorId);
+          <ol className="space-y-3" aria-label="Activity">
+            {feed.map((row) => {
+              if (row.kind === 'history') {
+                const entry = row.entry;
+                const actor = getUser(entry.actorId);
+                return (
+                  <li key={`h-${entry.id}`} className="flex items-start gap-2 text-[13px] text-fg-2">
+                    <UserAvatar user={actor} size="xs" className="mt-0.5" />
+                    <span className="min-w-0 flex-1 wrap-anywhere">
+                      <span className="font-medium text-foreground">{actor.name}</span> {entry.text}
+                      <span className="text-xs tabular-nums text-fg-3"> · {entry.timestamp}</span>
+                    </span>
+                  </li>
+                );
+              }
+              const entry = row.entry;
+              const author = getUser(entry.authorId);
               return (
-                <li key={entry.id} className="flex items-start gap-2 text-[13px] text-fg-2">
-                  <UserAvatar user={actor} size="xs" className="mt-0.5" />
-                  <span className="min-w-0 flex-1 wrap-anywhere">{entry.text}</span>
-                  <span className="shrink-0 text-xs tabular-nums text-fg-3">{entry.timestamp}</span>
+                <li key={`c-${entry.id}`} className="flex gap-2.5">
+                  <UserAvatar user={author} size="xs" className="mt-0.5" />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-baseline gap-2">
+                      <span className="truncate text-[13px] font-medium text-foreground">{author.name}</span>
+                      <span className="shrink-0 text-xs tabular-nums text-fg-3">{entry.timestamp}</span>
+                    </div>
+                    <MarkdownView
+                      source={entry.content}
+                      images={images}
+                      mentions={mentionsFor(entry)}
+                      className="mt-0.5 text-fg-2"
+                    />
+                  </div>
                 </li>
               );
             })}
           </ol>
         )}
-      </Section>
-
-      <Section title="Comments" aside={commentCount ? `${commentCount} ${commentCount === 1 ? 'comment' : 'comments'}` : undefined}>
-        <ol className="space-y-3">
-          {(item.comments ?? []).map((entry) => {
-            const author = getUser(entry.authorId);
-            return (
-              <li key={entry.id} className="flex gap-2.5">
-                <UserAvatar user={author} size="xs" className="mt-0.5" />
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-baseline gap-2">
-                    <span className="truncate text-[13px] font-medium text-foreground">{author.name}</span>
-                    <span className="shrink-0 text-xs tabular-nums text-fg-3">{entry.timestamp}</span>
-                  </div>
-                  <MarkdownView
-                    source={entry.content}
-                    images={images}
-                    mentions={mentionsFor(entry)}
-                    className="mt-0.5 text-fg-2"
-                  />
-                </div>
-              </li>
-            );
-          })}
-        </ol>
         {error && (
           <p role="alert" className="cal-tone-red mt-2 rounded-md bg-[var(--ce-bg)] px-2.5 py-2 text-xs text-[var(--ce-text)]">
             {error}
@@ -196,7 +200,17 @@ export const InspectorActivity: React.FC<InspectorActivityProps> = ({
           </button>
         </form>
         <p ref={announcer} role="status" className="sr-only" />
-      </Section>
+      </ActivityHeading>
     </>
   );
 };
+
+/** Comments and history are one feed: a single Activity heading, or none inside the Activity tab. */
+const ActivityHeading: React.FC<{ heading: boolean; count: number; children: React.ReactNode }> = ({ heading, count, children }) =>
+  heading ? (
+    <Section title="Activity" aside={count ? String(count) : undefined}>
+      {children}
+    </Section>
+  ) : (
+    <section className="mt-5">{children}</section>
+  );
