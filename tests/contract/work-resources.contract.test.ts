@@ -12,7 +12,7 @@ import {
   type Page,
   type Person,
 } from './org-fixtures.ts';
-import { syncOrgTuples } from './workspace-fixtures.ts';
+import { oldAsset, syncOrgTuples } from './workspace-fixtures.ts';
 import { newItem, newProduct, newProject, workApi, type WorkRow } from './work-v7-fixtures.ts';
 import { create as createMeeting, type MeetingDetail } from './meetings-fixtures.ts';
 
@@ -126,13 +126,8 @@ describeContract('tasks', (target) => {
   });
 
   async function createAsset(caller: Person, title: string): Promise<Asset> {
-    return json<Asset>(
-      await api(target(), 'POST', '/v1/workspace/assets', {
-        cookie: caller.cookie,
-        body: { kind: 'doc', title },
-      }),
-      201,
-    );
+    // Resource links name `document` resources, so the asset stays a document.
+    return oldAsset(target(), caller, 'doc', title);
   }
 
   async function grantViewer(owner: Person, assetId: string, recipient: Person): Promise<Grant> {

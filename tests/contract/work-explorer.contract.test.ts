@@ -3,7 +3,7 @@ import { workFixtures } from './work-fixtures.ts';
 import { describeContract, expectErrorEnvelope } from './harness.ts';
 import { api, json, orgWithRoles, type Page } from './org-fixtures.ts';
 import { newItem, newProduct, newProject, workApi, type WorkRow } from './work-v7-fixtures.ts';
-import { syncOrgTuples } from './workspace-fixtures.ts';
+import { oldAsset, syncOrgTuples } from './workspace-fixtures.ts';
 
 setDefaultTimeout(30000);
 
@@ -78,9 +78,7 @@ describeContract('tasks', target => {
   test('a visible item does not reveal a restricted origin through facets or source filters', async () => {
     const { orgId, owner, admin } = await orgWithRoles(target());
     await syncOrgTuples(target(), orgId);
-    const doc = await json<WorkRow>(await api(target(), 'POST', '/v1/workspace/assets', {
-      cookie: owner.cookie, body: { kind: 'doc', title: 'Private' },
-    }), 201);
+    const doc = await oldAsset(target(), owner, 'doc', 'Private');
     const origin = await json<{ targetId: string }>(await workApi(target(), owner)('POST', '/work-captures', {
       targetKind: 'work_item', captureId: Bun.randomUUIDv7(), draft: newItem(owner.userId),
       source: { sourceModule: 'workspace', resourceType: 'document', resourceId: doc.id },

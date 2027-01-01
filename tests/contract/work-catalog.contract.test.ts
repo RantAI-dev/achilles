@@ -3,6 +3,7 @@ import { expect, setDefaultTimeout, test } from 'bun:test';
 import { describeContract, expectCamelCaseKeys, expectErrorEnvelope } from './harness.ts';
 import { api, deactivateInDb, json, orgWithRoles, person } from './org-fixtures.ts';
 import { newProduct, workApi, type WorkRow } from './work-v7-fixtures.ts';
+import { oldAsset } from './workspace-fixtures.ts';
 
 setDefaultTimeout(30000);
 
@@ -253,13 +254,7 @@ describeContract('tasks', (target) => {
       201,
     );
 
-    const createdAsset = await json<{ id: string; title: string }>(
-      await api(target(), 'POST', '/v1/workspace/assets', {
-        cookie: owner.cookie,
-        body: { kind: 'doc', title: 'RFC-1' },
-      }),
-      201,
-    );
+    const createdAsset = await oldAsset(target(), owner, 'doc', 'RFC-1');
     const docId = createdAsset.id;
     const docKey = Bun.randomUUIDv7();
     const doc = await json<{ id: string; sourceId: string; revision: string; title: string }>(
