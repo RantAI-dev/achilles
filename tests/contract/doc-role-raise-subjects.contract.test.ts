@@ -11,10 +11,41 @@ import {
   ownedDoc,
   setGrantRole,
 } from "./crdt-fixtures.ts";
-import { createDoc, grantsOf, launchRoom } from "./doc-from-chat-fixtures.ts";
+import { createChannel, type Conversation } from "./chat-fixtures.ts";
+import { send } from "./doc-comments-fixtures.ts";
 import { DOC_SYNC, ROLE, write } from "./doc-sync-doors.ts";
-import { type ContractTarget, describeContract } from "./harness.ts";
-import { type Person, person } from "./org-fixtures.ts";
+import { type ContractTarget, describeContract, expectCamelCaseKeys } from "./harness.ts";
+import { api, json, type Person, person } from "./org-fixtures.ts";
+import type { Asset } from "./workspace-fixtures.ts";
+
+const TITLE = "Rencana peluncuran Q1";
+const ASSETS = "/v1/workspace/assets";
+
+interface GrantRow {
+  id: string;
+  subject: { type: string; id: string; displayName: string | null; email: string | null };
+  role: string;
+}
+
+/** A channel of one new org, owned by `creator`, with one other member. */
+async function launchRoom(target: ContractTarget): Promise<{ orgId: string; creator: Person; member: Person; channel: Conversation }> {
+  const orgId = await target.fixtures.createOrg();
+  const creator = await person(target, "member", orgId);
+  const member = await person(target, "member", orgId);
+  return { orgId, creator, member, channel: await createChannel(target, creator, [member.userId]) };
+}
+
+/** A Doc created from a chat, as its creator reads it back. */
+async function createDoc(target: ContractTarget, who: Person, conversationId: string): Promise<{ asset: Asset }> {
+  const made = await json<{ asset: Asset }>(await send(target, who, "POST", `/v1/conversations/${conversationId}/docs`, { title: TITLE }), 201);
+  expectCamelCaseKeys(made);
+  return made;
+}
+
+async function grantsOf(target: ContractTarget, who: Person, assetId: string): Promise<GrantRow[]> {
+  const res = await api(target, "GET", `${ASSETS}/${assetId}/grants`, { cookie: who.cookie });
+  return (await json<{ data: GrantRow[] }>(res, 200)).data;
+}
 
 setDefaultTimeout(30_000);
 
