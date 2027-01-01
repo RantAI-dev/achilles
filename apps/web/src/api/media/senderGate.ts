@@ -18,8 +18,9 @@
  * one is another choice of the person, so nothing of the last one comes back.
  *
  * The browser can refuse to put a track on a sender, and the client counts the track as sending all the same. So after
- * the gate has opened the senders themselves say which track is missing. It can also never answer. The client's call for a
- * track then fails after a while, and what the sender carries by then is what counts.
+ * the gate has opened the senders themselves say which track is missing. It can also take long to answer, or never do it.
+ * After a while the client's call fails then, and the sender is given up for good: its track counts as missing whatever
+ * it carries.
  *
  * This file names no LiveKit types, for the reason given in screenShareConfig.ts.
  */
@@ -66,6 +67,8 @@ interface GatedSender {
   underWay: Promise<void> | null;
   /** The wait of a track for that change. */
   waiting: Promise<void> | null;
+  /** It did not answer in time. What it carries later no longer counts. */
+  isGivenUp: boolean;
 }
 
 /** A track that its sender does not carry, and what the client had put there last. */
@@ -150,16 +153,24 @@ export function createSenderGate(room: object, isOff: (source: string | undefine
     const track = sender.track as Medium | null;
     return !track || (track.readyState === 'ended' && !isShare(owner) && !(owner.isMuted && track === wanted));
   };
-  /** Whether the sender of a connection that is there carries nothing although the client gave it a track. */
-  const isEmpty = (gated: GatedSender): boolean =>
-    !isClosed && gated.wanted !== null && !isOff(gated.owner.source) && carriesNothing(gated) && gated.owner.sender === gated.sender && gated.sender.transport?.state !== 'closed';
+  /** Whether the sender of a connection that is there should carry the track that the client gave it. */
+  const shouldCarry = ({ sender, owner, wanted }: GatedSender): boolean =>
+    !isClosed && wanted !== null && !isOff(owner.source) && owner.sender === sender && sender.transport?.state !== 'closed';
+  /** Whether the change has ended in time. */
+  const isInTime = async (gated: GatedSender, change: Promise<unknown>): Promise<boolean> => {
+    if (!(await settledWithin(change, CHANGE_CAP_MS))) gated.isGivenUp = true;
+    return !gated.isGivenUp;
+  };
+  const isMissing = async (gated: GatedSender): Promise<boolean> => {
+    if (!gated.isGivenUp) await isInTime(gated, untilStill(gated));
+    return shouldCarry(gated) && (gated.isGivenUp || carriesNothing(gated));
+  };
   /** Asks the browser once more for a track that is missing, if it has answered so far. */
   const staysEmpty = async (gated: GatedSender, isAskedAgain: boolean): Promise<boolean> => {
-    const isStill = await settledWithin(untilStill(gated), CHANGE_CAP_MS);
-    if (!isStill || !isEmpty(gated) || !isAskedAgain) return isEmpty(gated);
+    if (!(await isMissing(gated))) return false;
+    if (!isAskedAgain || gated.isGivenUp) return true;
     apply(gated);
-    await settledWithin(untilStill(gated), CHANGE_CAP_MS);
-    return isEmpty(gated);
+    return isMissing(gated);
   };
   const applyAll = (): void => {
     for (const gated of inUse) {
@@ -168,17 +179,14 @@ export function createSenderGate(room: object, isOff: (source: string | undefine
     }
   };
 
-  const inTime = async (change: Promise<void>): Promise<void> => {
-    if (!(await settledWithin(change, CHANGE_CAP_MS))) throw new Error('The browser did not change the track of the sender');
-    return change;
-  };
   const wrap = (sender: Sender, owner: SendingTrack): GatedSender => {
-    const gated: GatedSender = { sender, owner, wanted: null, asked: null, put: sender.replaceTrack.bind(sender), underWay: null, waiting: null };
+    const gated: GatedSender = { sender, owner, wanted: null, asked: null, put: sender.replaceTrack.bind(sender), underWay: null, waiting: null, isGivenUp: false };
     known.set(sender, gated);
-    sender.replaceTrack = (next) => {
+    sender.replaceTrack = async (next) => {
       gated.wanted = next;
       const change = pass(gated);
-      return next === null ? change : inTime(change);
+      if (!(await isInTime(gated, change))) throw new Error('The browser did not change the track of the sender in time');
+      return change;
     };
     return gated;
   };
@@ -244,8 +252,8 @@ export function createSenderGate(room: object, isOff: (source: string | undefine
     /** The tracks that the browser has not put on their senders, by default also at a second try and of every source. */
     async missing({ sources, isAskedAgain = true }: { sources?: string[]; isAskedAgain?: boolean } = {}): Promise<MissingTrack[]> {
       const senders = [...inUse].filter(({ owner }) => !sources || sources.includes(owner.source ?? ''));
-      const isMissing = await Promise.all(senders.map((gated) => staysEmpty(gated, isAskedAgain)));
-      return senders.filter((_, index) => isMissing[index]).map(({ owner, wanted }) => ({ track: owner, wanted: wanted as MissingTrack['wanted'] }));
+      const isEmpty = await Promise.all(senders.map((gated) => staysEmpty(gated, isAskedAgain)));
+      return senders.filter((_, index) => isEmpty[index]).map(({ owner, wanted }) => ({ track: owner, wanted: wanted as MissingTrack['wanted'] }));
     },
   };
 }

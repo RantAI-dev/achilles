@@ -546,6 +546,26 @@ describe('devices that are turned off for a notice', () => {
     await session.leave();
   }, 15_000);
 
+  for (const [index, source, isLeftOn] of [[0, 'microphone', false], [1, 'camera', false], [1, 'camera', true]] as const) {
+    it(`go out on a new sender when the browser empties the last one late and refuses its track (${source}${isLeftOn ? ' that the client left on' : ''})`, async () => {
+      const { session } = await join();
+      if (isLeftOn) client.captured.findLast((each) => each.source === source)!.mute = () => Promise.reject(new Error('not turned off'));
+      const sender = client.sender(source);
+      const answer = Promise.withResolvers<void>();
+      sender.until = answer.promise;
+      await disableLocalSessionTracks(session, { every: true });
+      await restoreSessionTracks(session, { micOn: true, cameraOn: true }, () => true);
+      sender.refusals = 1;
+      sender.until = null;
+      answer.resolve();
+      await settle();
+      await settle();
+      const now = track(source).mediaStreamTrack;
+      expect([client.sender(source) === sender, carries(source), now.enabled && now.readyState === 'live', local(session)[index]]).toEqual([false, now.id, true, true]);
+      await session.leave();
+    }, 15_000);
+  }
+
   for (const [index, source, turnOn] of [
     [0, 'microphone', (session) => session.setMicrophone(true)],
     [1, 'camera', (session) => session.setCamera(true)],
@@ -564,6 +584,24 @@ describe('devices that are turned off for a notice', () => {
       await settle();
       const isSending = carries(source) !== null && track(source).mediaStreamTrack.enabled;
       expect([isSending, local(session)[index]]).toEqual([true, true]);
+      await session.leave();
+    });
+  }
+
+  for (const [index, source] of [[0, 'microphone'], [1, 'camera']] as const) {
+    it(`send nothing after a press that fails while a recording starts (${source})`, async () => {
+      const { session } = await join();
+      const device = client.captured.findLast((each) => each.source === source)! as unknown as { mute(): Promise<unknown>; unmute(): Promise<unknown> };
+      const mute = device.mute.bind(device);
+      device.mute = () => Promise.reject(new Error('not turned off'));
+      await disableLocalSessionTracks(session, { every: true });
+      device.mute = mute;
+      // The page opens the notice only after the press has ended.
+      device.unmute = async () => { mayPublish = false; throw new Error('not turned on'); };
+      const pressed = source === 'microphone' ? session.setMicrophone(true) : session.setCamera(true);
+      expect(await pressed.then(() => 'on', () => 'failed')).toBe('failed');
+      const medium = track(source).mediaStreamTrack;
+      expect([medium.enabled && medium.readyState === 'live' && carries(source) !== null, local(session)[index]]).toEqual([false, false]);
       await session.leave();
     });
   }
@@ -727,6 +765,23 @@ describe('a track that the browser does not put back on its sender', () => {
     await settle();
     expect([client.sender(source) === sender, carries(source)]).toEqual([false, track(source).mediaStreamTrack.id]);
     expect(local(session)).toEqual([true, true, false, false]);
+    await session.leave();
+  });
+
+  it('turns the microphone off whose sender the browser does not empty in time', async () => {
+    const { session, pause } = await join();
+    const sender = client.sender('microphone');
+    const answer = Promise.withResolvers<void>();
+    sender.until = answer.promise;
+    void pause();
+    await settle();
+    const capture = track('microphone').mediaStreamTrack;
+    expect(sender.track?.id).toBe(capture.id);
+    expect(await session.resumeSending!(hold)).toEqual({ mic: true, camera: false, screenShare: false });
+    expect([capture.readyState, local(session)]).toEqual(['ended', [false, true, false, false]]);
+    answer.resolve();
+    await settle();
+    expect(local(session)).toEqual([false, true, false, false]);
     await session.leave();
   });
 
