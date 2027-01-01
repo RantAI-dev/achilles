@@ -19,7 +19,7 @@ import {
   putThumbnail,
   webpBytes,
 } from "./workspace-files-fixtures.ts";
-import { type Asset, syncOrgTuples } from "./workspace-fixtures.ts";
+import { type Asset, oldAsset, syncOrgTuples } from "./workspace-fixtures.ts";
 
 const SPACES_PATH = "/v1/workspace/spaces";
 const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
@@ -91,7 +91,7 @@ describeContract("workspace-trash", (target) => {
 
   test("trash and restore round trip: fields, a second trash, and purge then 404", async () => {
     const org = await freshOrg(target());
-    const asset = await createAssetAs(target(), org.owner, { kind: "doc", title: "Disposable" });
+    const asset = await createAssetAs(target(), org.owner, { kind: "base", title: "Disposable" });
     expect(asset.trashedAt).toBeNull();
     expect(asset.purgeAt).toBeNull();
 
@@ -124,7 +124,7 @@ describeContract("workspace-trash", (target) => {
 
   test("restore and purge of a live asset are 409 conflict", async () => {
     const org = await freshOrg(target());
-    const asset = await createAssetAs(target(), org.owner, { kind: "doc", title: "Live" });
+    const asset = await createAssetAs(target(), org.owner, { kind: "base", title: "Live" });
 
     await expectErrorEnvelope(
       await api(target(), "POST", assetPath(asset.id, "/restore"), { cookie: org.owner.cookie }),
@@ -150,7 +150,7 @@ describeContract("workspace-trash", (target) => {
       defaultAccess: "view",
       managerIds: [org.owner.userId],
     });
-    const asset = await createAssetAs(target(), org.owner, { kind: "doc", title: "Live", spaceId: space.id });
+    const asset = await createAssetAs(target(), org.owner, { kind: "base", title: "Live", spaceId: space.id });
     await grant(org.owner, asset.id, editor.email, "editor");
 
     await expectErrorEnvelope(
@@ -163,9 +163,9 @@ describeContract("workspace-trash", (target) => {
   test("the Trash view is newest trashedAt first, and a trashed asset leaves every other view", async () => {
     const org = await freshOrg(target());
     const space = await createSpaceAs(target(), org.owner, { name: "Launch", visibility: "company", defaultAccess: "edit" });
-    const inSpace = await createAssetAs(target(), org.owner, { kind: "doc", title: "In space", spaceId: space.id });
-    const first = await createAssetAs(target(), org.owner, { kind: "doc", title: "First trashed" });
-    const second = await createAssetAs(target(), org.owner, { kind: "doc", title: "Second trashed" });
+    const inSpace = await createAssetAs(target(), org.owner, { kind: "base", title: "In space", spaceId: space.id });
+    const first = await createAssetAs(target(), org.owner, { kind: "base", title: "First trashed" });
+    const second = await createAssetAs(target(), org.owner, { kind: "base", title: "Second trashed" });
     expect((await api(target(), "PUT", assetPath(inSpace.id, "/star"), { cookie: org.owner.cookie })).status).toBe(204);
     await grant(org.owner, inSpace.id, org.member.email, "viewer");
 
@@ -210,7 +210,7 @@ describeContract("workspace-trash", (target) => {
       201,
     );
     expect((await api(target(), "PUT", assetPath(file.id, "/star"), { cookie: org.owner.cookie })).status).toBe(204);
-    const doc = await createAssetAs(target(), org.owner, { kind: "doc", title: "Trashed doc" });
+    const doc = await oldAsset(target(), org.owner, "doc", "Trashed doc");
     await trash(org.owner, doc.id);
 
     await trash(org.owner, file.id);
@@ -264,7 +264,7 @@ describeContract("workspace-trash", (target) => {
       defaultAccess: "view",
       managerIds: [org.owner.userId, manager.userId],
     });
-    const asset = await createAssetAs(target(), org.owner, { kind: "doc", title: "Shared", spaceId: space.id });
+    const asset = await createAssetAs(target(), org.owner, { kind: "base", title: "Shared", spaceId: space.id });
     await grant(org.owner, asset.id, editor.email, "editor");
 
     // An editor (direct grant) and a plain viewer of the Space may not trash it.
@@ -309,7 +309,7 @@ describeContract("workspace-trash", (target) => {
     await expectErrorEnvelope(await api(target(), "GET", assetPath(asset.id), { cookie: org.owner.cookie }), "not_found");
 
     // In My Drive only the owner trashes, even against a direct editor grant.
-    const own = await createAssetAs(target(), org.owner, { kind: "doc", title: "Mine" });
+    const own = await createAssetAs(target(), org.owner, { kind: "base", title: "Mine" });
     await grant(org.owner, own.id, editor.email, "editor");
     await grant(org.owner, own.id, org.guest.email, "editor");
     await expectErrorEnvelope(
@@ -329,7 +329,7 @@ describeContract("workspace-trash", (target) => {
       managerIds: [org.owner.userId],
       memberIds: [viewer.userId],
     });
-    const closedAsset = await createAssetAs(target(), org.owner, { kind: "doc", title: "Closed doc", spaceId: closed.id });
+    const closedAsset = await createAssetAs(target(), org.owner, { kind: "base", title: "Closed doc", spaceId: closed.id });
     await trash(org.owner, closedAsset.id);
     await expectErrorEnvelope(
       await api(target(), "POST", assetPath(closedAsset.id, "/trash"), { cookie: outsider.cookie }),
@@ -357,7 +357,7 @@ describeContract("workspace-trash", (target) => {
       managerIds: [org.owner.userId],
       memberIds: [org.member.userId],
     });
-    const asset = await createAssetAs(target(), org.owner, { kind: "doc", title: "Orphaned", spaceId: space.id });
+    const asset = await createAssetAs(target(), org.owner, { kind: "base", title: "Orphaned", spaceId: space.id });
     await trash(org.owner, asset.id);
     await deleteSpaceBehindApi(target(), space.id);
 
@@ -372,10 +372,10 @@ describeContract("workspace-trash", (target) => {
     const org = await freshOrg(target());
     const other = await person(target(), "member", org.orgId);
     for (const title of ["One", "Two"]) {
-      const asset = await createAssetAs(target(), org.owner, { kind: "doc", title });
+      const asset = await createAssetAs(target(), org.owner, { kind: "base", title });
       await trash(org.owner, asset.id);
     }
-    const theirs = await createAssetAs(target(), other, { kind: "doc", title: "Theirs" });
+    const theirs = await createAssetAs(target(), other, { kind: "base", title: "Theirs" });
     await trash(other, theirs.id);
 
     const emptied = await json<{
@@ -423,7 +423,7 @@ describeContract("workspace-trash", (target) => {
   test("an org admin manages a member's company Space asset in Trash, but not a private Space asset", async () => {
     const org = await freshOrg(target());
     const space = await createSpaceAs(target(), org.owner, { name: "Company", visibility: "company", defaultAccess: "edit" });
-    const asset = await createAssetAs(target(), org.member, { kind: "doc", title: "Member's", spaceId: space.id });
+    const asset = await createAssetAs(target(), org.member, { kind: "base", title: "Member's", spaceId: space.id });
 
     const trashed = await trash(org.admin, asset.id);
     expect(trashed.trashedAt).not.toBeNull();
@@ -436,7 +436,7 @@ describeContract("workspace-trash", (target) => {
 
     // Empty Trash by the admin purges the member's trashed asset too: the candidate set is
     // the caller's own assets plus every Space they manage (assets/purge.rs empty_trash).
-    const second = await createAssetAs(target(), org.member, { kind: "doc", title: "Member's second", spaceId: space.id });
+    const second = await createAssetAs(target(), org.member, { kind: "base", title: "Member's second", spaceId: space.id });
     await trash(org.member, second.id);
     const emptied = await json<{
       purgedCount: number;
@@ -458,7 +458,7 @@ describeContract("workspace-trash", (target) => {
       managerIds: [org.owner.userId],
       memberIds: [org.member.userId],
     });
-    const closedAsset = await createAssetAs(target(), org.owner, { kind: "doc", title: "Closed doc", spaceId: closed.id });
+    const closedAsset = await createAssetAs(target(), org.owner, { kind: "base", title: "Closed doc", spaceId: closed.id });
     await trash(org.owner, closedAsset.id);
     await expectErrorEnvelope(
       await api(target(), "POST", assetPath(closedAsset.id, "/trash"), { cookie: org.admin.cookie }),
@@ -479,7 +479,7 @@ describeContract("workspace-trash", (target) => {
   // read back through the same fixture the Empty Trash case uses.
   test("trash, restore and purge are audited as the server audits them", async () => {
     const org = await freshOrg(target());
-    const asset = await createAssetAs(target(), org.owner, { kind: "doc", title: "Audited" });
+    const asset = await createAssetAs(target(), org.owner, { kind: "base", title: "Audited" });
     const count = async (action: string): Promise<number> =>
       (await target().fixtures.auditActions(org.orgId)).filter((a) => a === action).length;
 

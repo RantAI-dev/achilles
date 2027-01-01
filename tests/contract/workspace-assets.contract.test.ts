@@ -6,9 +6,11 @@ import { expect, setDefaultTimeout, test } from "bun:test";
 import type { ErrorEnvelope } from "./harness.ts";
 import { describeContract, expectCamelCaseKeys, expectErrorEnvelope } from "./harness.ts";
 import { api, json, orgWithRoles, type Page, type Person } from "./org-fixtures.ts";
+import { attachedFile, bytesOf } from "./workspace-files-fixtures.ts";
 import {
   type Asset,
   type AssetKind,
+  oldAsset,
   setAssetsUpdatedAt,
   type Space,
   starAssetBehindApi,
@@ -72,7 +74,7 @@ describeContract("workspace-assets", (target) => {
   test("A4: My Drive is the owner's alone; an org admin gets 404; a guest owner creates, views and renames", async () => {
     const org = await orgWithRoles(target());
     await syncOrgTuples(target(), org.orgId);
-    const asset = await createAsset(org.owner, { kind: "doc", title: "Q3 plan" });
+    const asset = await createAsset(org.owner, { kind: "base", title: "Q3 plan" });
     expect(asset.space).toBeNull();
     expect(asset.owner.id).toBe(org.owner.userId);
     expect(asset.access).toEqual({ role: "owner", canRename: true, canMove: true, canShare: true, canDuplicate: true });
@@ -83,7 +85,7 @@ describeContract("workspace-assets", (target) => {
     expect((await list(org.owner, "view=my_drive")).data.map((listed) => listed.id)).toContain(asset.id);
     expect((await list(org.admin, "view=my_drive")).data.map((listed) => listed.id)).not.toContain(asset.id);
 
-    const guestAsset = await createAsset(org.guest, { kind: "doc", title: "Guest notes" });
+    const guestAsset = await createAsset(org.guest, { kind: "base", title: "Guest notes" });
     expect((await getAsset(org.guest, guestAsset.id)).id).toBe(guestAsset.id);
     const renamed = await json<Asset>(
       await api(target(), "PATCH", assetPath(guestAsset.id), { cookie: org.guest.cookie, body: { title: "Guest plan" } }),
@@ -96,7 +98,7 @@ describeContract("workspace-assets", (target) => {
     const org = await orgWithRoles(target());
     await syncOrgTuples(target(), org.orgId);
     const space = await createSpace(org.owner, { name: "Launch", visibility: "company" });
-    const asset = await createAsset(org.owner, { kind: "doc", title: "Old draft" });
+    const asset = await oldAsset(target(), org.owner, "doc", "Old draft");
     await trash(asset.id);
 
     await expectErrorEnvelope(
@@ -124,7 +126,7 @@ describeContract("workspace-assets", (target) => {
   test("A6: unstarring a trashed asset is allowed", async () => {
     const org = await orgWithRoles(target());
     await syncOrgTuples(target(), org.orgId);
-    const asset = await createAsset(org.owner, { kind: "doc", title: "Starred then trashed" });
+    const asset = await createAsset(org.owner, { kind: "base", title: "Starred then trashed" });
     await starAssetBehindApi(target(), org.orgId, org.owner.userId, asset.id);
     await trash(asset.id);
     expect((await api(target(), "DELETE", assetPath(asset.id, "/star"), { cookie: org.owner.cookie })).status).toBe(204);
@@ -136,11 +138,11 @@ describeContract("workspace-assets", (target) => {
     // Company Spaces: members are editors of the edit Space and viewers of the view Space; guests see neither.
     const editSpace = await createSpace(org.owner, { name: "Editable", visibility: "company", defaultAccess: "edit" });
     const viewSpace = await createSpace(org.owner, { name: "Read only", visibility: "company", defaultAccess: "view" });
-    const ownerDraft = await createAsset(org.owner, { kind: "doc", title: "Owner draft" });
-    const inEdit = await createAsset(org.owner, { kind: "doc", title: "In edit", spaceId: editSpace.id });
-    const inView = await createAsset(org.owner, { kind: "doc", title: "In view", spaceId: viewSpace.id });
-    const memberDoc = await createAsset(org.member, { kind: "doc", title: "Member draft" });
-    const guestDoc = await createAsset(org.guest, { kind: "doc", title: "Guest draft" });
+    const ownerDraft = await createAsset(org.owner, { kind: "base", title: "Owner draft" });
+    const inEdit = await createAsset(org.owner, { kind: "base", title: "In edit", spaceId: editSpace.id });
+    const inView = await createAsset(org.owner, { kind: "base", title: "In view", spaceId: viewSpace.id });
+    const memberDoc = await createAsset(org.member, { kind: "base", title: "Member draft" });
+    const guestDoc = await createAsset(org.guest, { kind: "base", title: "Guest draft" });
 
     const move = (caller: Person, id: string, spaceId: string | null) =>
       api(target(), "POST", assetPath(id, "/move"), { cookie: caller.cookie, body: { spaceId } });
@@ -168,7 +170,7 @@ describeContract("workspace-assets", (target) => {
     await syncOrgTuples(target(), org.orgId);
     const ids: string[] = [];
     for (let i = 0; i < 7; i += 1) {
-      ids.push((await createAsset(org.owner, { kind: "doc", title: "Same title" })).id);
+      ids.push((await createAsset(org.owner, { kind: "base", title: "Same title" })).id);
     }
     // Equal updated_at on every row, so the sort key ties and only the id tie-break orders the rows.
     await setAssetsUpdatedAt(target(), ids, "2026-12-01T00:00:00Z");
@@ -183,28 +185,28 @@ describeContract("workspace-assets", (target) => {
     }
 
     // Filters: q is case-insensitive and escapes % and _; kind and ownerId narrow.
-    const percent = await createAsset(org.owner, { kind: "doc", title: "Budget 50% draft" });
-    await createAsset(org.owner, { kind: "doc", title: "Budget 500 draft" });
-    const underscore = await createAsset(org.owner, { kind: "doc", title: "budget_2026" });
-    await createAsset(org.owner, { kind: "doc", title: "budget 2026 draft" });
-    const sheet = await createAsset(org.owner, { kind: "sheet", title: "Forecast" });
-    const otherOwner = await createAsset(org.member, { kind: "sheet", title: "Forecast" });
+    const percent = await createAsset(org.owner, { kind: "base", title: "Budget 50% draft" });
+    await createAsset(org.owner, { kind: "base", title: "Budget 500 draft" });
+    const underscore = await createAsset(org.owner, { kind: "base", title: "budget_2026" });
+    await createAsset(org.owner, { kind: "base", title: "budget 2026 draft" });
+    const form = await createAsset(org.owner, { kind: "form", title: "Forecast" });
+    const otherOwner = await createAsset(org.member, { kind: "form", title: "Forecast" });
     expect((await list(org.owner, "view=my_drive&q=50%25")).data.map((asset) => asset.id)).toEqual([percent.id]);
     expect((await list(org.owner, "view=my_drive&q=_2026")).data.map((asset) => asset.id)).toEqual([underscore.id]);
-    expect((await list(org.owner, "view=my_drive&q=BUDGET&kind=doc")).data.length).toBe(4);
-    expect((await list(org.owner, "view=my_drive&kind=sheet")).data.map((asset) => asset.id)).toEqual([sheet.id]);
+    expect((await list(org.owner, "view=my_drive&q=BUDGET&kind=base")).data.length).toBe(4);
+    expect((await list(org.owner, "view=my_drive&kind=form")).data.map((asset) => asset.id)).toEqual([form.id]);
     expect((await list(org.member, "view=my_drive&ownerId=" + org.member.userId)).data.map((asset) => asset.id)).toEqual([
       otherOwner.id,
     ]);
     expect((await list(org.owner, "view=my_drive&ownerId=" + org.member.userId)).data).toEqual([]);
 
     // Trashed assets never appear in a list.
-    await trash(sheet.id);
-    expect((await list(org.owner, "view=my_drive&kind=sheet")).data).toEqual([]);
+    await trash(form.id);
+    expect((await list(org.owner, "view=my_drive&kind=form")).data).toEqual([]);
 
     // starred narrows by spaceId; shared_with_me is empty when no grant exists (grants are not on HTTP in W4-2a).
     const space = await createSpace(org.owner, { name: "Starred space", visibility: "company", defaultAccess: "edit" });
-    const inSpace = await createAsset(org.owner, { kind: "doc", title: "Starred in space", spaceId: space.id });
+    const inSpace = await createAsset(org.owner, { kind: "base", title: "Starred in space", spaceId: space.id });
     await api(target(), "PUT", assetPath(inSpace.id, "/star"), { cookie: org.owner.cookie });
     expect((await list(org.owner, "view=starred")).data.map((asset) => asset.id)).toEqual([inSpace.id]);
     expect((await list(org.owner, `view=starred&spaceId=${space.id}`)).data.map((asset) => asset.id)).toEqual([inSpace.id]);
@@ -215,12 +217,12 @@ describeContract("workspace-assets", (target) => {
   test("A9: a cursor replayed with other filters or another sort is 400 on /cursor; spaceId with my_drive is 400 on /spaceId", async () => {
     const org = await orgWithRoles(target());
     await syncOrgTuples(target(), org.orgId);
-    for (const title of ["One", "Two", "Three", "Four"]) await createAsset(org.owner, { kind: "doc", title });
+    for (const title of ["One", "Two", "Three", "Four"]) await createAsset(org.owner, { kind: "base", title });
     const first = await list(org.owner, "view=my_drive&sort=title&limit=2");
     const cursor = first.nextCursor;
     if (cursor === null) throw new Error("four assets and limit 2 gave no nextCursor");
 
-    const withOtherFilter = await api(target(), "GET", `${ASSETS}?view=my_drive&sort=title&limit=2&kind=doc&cursor=${encodeURIComponent(cursor)}`, {
+    const withOtherFilter = await api(target(), "GET", `${ASSETS}?view=my_drive&sort=title&limit=2&kind=base&cursor=${encodeURIComponent(cursor)}`, {
       cookie: org.owner.cookie,
     });
     expect(fieldsOf(await expectErrorEnvelope(withOtherFilter, "invalid_request"))).toContain("/cursor");
@@ -245,15 +247,15 @@ describeContract("workspace-assets", (target) => {
     const fileKind = await api(target(), "POST", ASSETS, { cookie: org.owner.cookie, body: { kind: "file", title: "Scan" } });
     expect(fieldsOf(await expectErrorEnvelope(fileKind, "invalid_request"))).toContain("/kind");
     for (const title of [undefined, "   "]) {
-      const res = await api(target(), "POST", ASSETS, { cookie: org.owner.cookie, body: { kind: "doc", title } });
+      const res = await api(target(), "POST", ASSETS, { cookie: org.owner.cookie, body: { kind: "base", title } });
       expect(fieldsOf(await expectErrorEnvelope(res, "invalid_request"))).toContain("/title");
     }
     await expectErrorEnvelope(
-      await api(target(), "POST", ASSETS, { cookie: org.member.cookie, body: { kind: "doc", title: "Plan", spaceId: hidden.id } }),
+      await api(target(), "POST", ASSETS, { cookie: org.member.cookie, body: { kind: "base", title: "Plan", spaceId: hidden.id } }),
       "not_found",
     );
     await expectErrorEnvelope(
-      await api(target(), "POST", ASSETS, { cookie: org.member.cookie, body: { kind: "doc", title: "Plan", spaceId: readOnly.id } }),
+      await api(target(), "POST", ASSETS, { cookie: org.member.cookie, body: { kind: "base", title: "Plan", spaceId: readOnly.id } }),
       "permission_denied",
     );
 
@@ -263,27 +265,30 @@ describeContract("workspace-assets", (target) => {
     }
   });
 
-  test("A8 (duplicate): a doc, sheet or slide is copied to the caller, in the Space only when the caller can edit there", async () => {
+  test("A8 (duplicate): a file is copied to the caller, in the Space only when the caller can edit there", async () => {
     const org = await orgWithRoles(target());
     await syncOrgTuples(target(), org.orgId);
     const readOnly = await createSpace(org.owner, { name: "Read only", visibility: "company", defaultAccess: "view" });
     const duplicate = (caller: Person, id: string, body: Record<string, unknown>) =>
       api(target(), "POST", assetPath(id, "/duplicate"), { cookie: caller.cookie, body });
 
-    for (const kind of ["doc", "sheet", "slide"] as const) {
-      const source = await createAsset(org.owner, { kind, title: "Plan", spaceId: readOnly.id });
-      const own = await json<Asset>(await duplicate(org.owner, source.id, {}), 201);
-      expect(own.id).not.toBe(source.id);
-      expect(own).toMatchObject({ kind, title: "Copy of Plan", space: { id: readOnly.id }, owner: { id: org.owner.userId } });
-      expect(await getAsset(org.owner, own.id)).toEqual(own);
+    const source = await attachedFile(target(), org.owner, {
+      filename: "plan.txt",
+      contentType: "text/plain",
+      bytes: bytesOf("plan"),
+      spaceId: readOnly.id,
+    });
+    const own = await json<Asset>(await duplicate(org.owner, source.id, {}), 201);
+    expect(own.id).not.toBe(source.id);
+    expect(own).toMatchObject({ kind: "file", title: "Copy of plan.txt", space: { id: readOnly.id }, owner: { id: org.owner.userId } });
+    expect(await getAsset(org.owner, own.id)).toEqual(own);
 
-      const viewers = await json<Asset>(await duplicate(org.member, source.id, { title: " Mine " }), 201);
-      expect(viewers).toMatchObject({ kind, title: "Mine", space: null, owner: { id: org.member.userId } });
-      expect((await getAsset(org.owner, source.id)).title).toBe("Plan");
-    }
+    const viewers = await json<Asset>(await duplicate(org.member, source.id, { title: " Mine " }), 201);
+    expect(viewers).toMatchObject({ kind: "file", title: "Mine", space: null, owner: { id: org.member.userId } });
+    expect((await getAsset(org.owner, source.id)).title).toBe(source.title);
 
-    const source = await createAsset(org.owner, { kind: "doc", title: "Plan" });
-    expect(fieldsOf(await expectErrorEnvelope(await duplicate(org.owner, source.id, { title: "   " }), "invalid_request"))).toContain("/title");
-    await expectErrorEnvelope(await duplicate(org.member, source.id, {}), "not_found");
+    const mine = await attachedFile(target(), org.owner, { filename: "plan.txt", contentType: "text/plain", bytes: bytesOf("plan") });
+    expect(fieldsOf(await expectErrorEnvelope(await duplicate(org.owner, mine.id, { title: "   " }), "invalid_request"))).toContain("/title");
+    await expectErrorEnvelope(await duplicate(org.member, mine.id, {}), "not_found");
   });
 });
