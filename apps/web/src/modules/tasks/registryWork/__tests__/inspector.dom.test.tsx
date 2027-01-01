@@ -250,6 +250,27 @@ describe('Work inspector', () => {
     expect(lockedParent.parentId).toBeUndefined();
   }, 20000);
 
+  it('reopens a done item from the footer and keeps the focus on the button', async () => {
+    const { app, control } = mountInspector();
+    await ready(app);
+    let id = '';
+    act(() => {
+      id = app().addTask({ title: 'Finished routine', projectId: undefined, assigneeId: app().currentUser.id });
+    });
+    await waitFor(() => expect(app().tasks.some((task) => task.id === id)).toBe(true));
+    act(() => {
+      app().updateTask(id, { status: 'done' });
+    });
+    act(() => control.select?.(id));
+    const aside = await screen.findByRole('complementary');
+    const reopen = within(aside).getByRole('button', { name: 'Reopen' });
+    reopen.focus();
+    fireEvent.click(reopen);
+    await waitFor(() => expect(app().tasks.find((task) => task.id === id)?.status).toBe('todo'));
+    expect(app().tasks.find((task) => task.id === id)?.completed).toBe(false);
+    expect(document.activeElement?.textContent).toMatch(/^Move to /);
+  });
+
   it('is fully read-only in an archived project and reflects guard reasons', async () => {
     const { app, control } = mountInspector();
     await ready(app);

@@ -233,7 +233,7 @@ export const WorkInspector: React.FC<WorkInspectorProps> = (props) => {
     const footerButton = footerActionRef.current && !footerActionRef.current.disabled ? footerActionRef.current : null;
     (nextEnabled ?? prevEnabled ?? footerButton)?.focus({ preventScroll: true });
   }, [currentStage]);
-  const nextStatus = item.completed && item.status !== 'done' ? 'todo' : statusForStage(currentStage + 1);
+  const nextStatus = item.completed ? 'todo' : statusForStage(currentStage + 1);
   const nextLabel = item.completed
     ? 'Reopen'
     : currentStage < 3
