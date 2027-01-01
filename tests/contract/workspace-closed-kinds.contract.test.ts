@@ -2,14 +2,14 @@
 // one back from Trash, makes one from a chat, restores an older version of one, or imports one.
 // A document that already exists keeps working (the last three tests). Statuses and error codes
 // are asserted, never message text; a create refusal also names its field.
-import { expect, setDefaultTimeout, test } from "bun:test";
+import { describe, expect, setDefaultTimeout, test } from "bun:test";
 
 import openapi from "../../apps/web/src/api/openapi.json";
-import { type Conversation, externalPair } from "./chat-fixtures.ts";
+import { type Conversation, externalPair, rows } from "./chat-fixtures.ts";
 import { addMembers, createExternalGroup } from "./chat-w2-pr3b-actions.ts";
 import { contentOf, editText, listVersions, nameLive, restore } from "./crdt-versions-fixtures.ts";
 import { exec } from "./fixtures.ts";
-import { describeContract, expectErrorEnvelope } from "./harness.ts";
+import { type ContractFetch, type ContractFixtures, type ContractTarget, describeContract, expectErrorEnvelope } from "./harness.ts";
 import { api, auditRows, json, orgWithRoles, person, type Person } from "./org-fixtures.ts";
 import { attachedFile, bytesOf, createAssetAs, ORG_QUOTA_LIMIT, readyWorkspaceBlob, setOrgStorage } from "./workspace-files-fixtures.ts";
 import { oldAsset, syncOrgTuples, type Asset, type AssetKind } from "./workspace-fixtures.ts";
@@ -289,7 +289,7 @@ describeContract("workspace-assets", (target) => {
 
 // Server only: `office imports` is not a migrated module, so the demo half never registers these.
 describeContract("office imports", (target) => {
-  test("import: every format is 400 on /format, no session is 401 and an unknown job is 404", async () => {
+  test("import: every format is 400 on /format, a wrong request is refused, no session is 401 and an unknown job is 404", async () => {
     const member = await person(target(), "member");
     await syncOrgTuples(target(), member.orgId);
     const { blobId } = await readyWorkspaceBlob(target(), member, {
@@ -305,9 +305,20 @@ describeContract("office imports", (target) => {
       await api(target(), "POST", "/v1/office/imports", { body: { blobId, format: "csv" } }),
       "unauthenticated",
     );
+    const extra = await api(target(), "POST", "/v1/office/imports", {
+      cookie: member.cookie,
+      body: { blobId, format: "csv", folderId: blobId },
+    });
+    expect(fieldsOf(await expectErrorEnvelope(extra, "invalid_request"))).not.toContain("/format");
+    expect(await rows("SELECT count(*)::int AS n FROM office_import_jobs WHERE org_id = $1", member.orgId)).toEqual([{ n: 0 }]);
+
     const unknown = Bun.randomUUIDv7();
     await expectErrorEnvelope(await api(target(), "GET", `/v1/office/imports/${unknown}`, { cookie: member.cookie }), "not_found");
     await expectErrorEnvelope(await api(target(), "POST", `/v1/office/imports/${unknown}/cancel`, { cookie: member.cookie }), "not_found");
+    await expectErrorEnvelope(await api(target(), "GET", `/v1/office/imports/${unknown}`), "unauthenticated");
+    await expectErrorEnvelope(await api(target(), "POST", `/v1/office/imports/${unknown}/cancel`), "unauthenticated");
+    const malformed = await api(target(), "GET", "/v1/office/imports/x", { cookie: member.cookie });
+    expect(fieldsOf(await expectErrorEnvelope(malformed, "invalid_request"))).toContain("/importId");
   });
 
   test(
@@ -344,6 +355,28 @@ describeContract("office imports", (target) => {
     },
     60_000,
   );
+});
+
+// The browser demo builds no import, so its door does not know the routes.
+describe("office imports (demo transport)", () => {
+  test("the demo door has no import routes", async () => {
+    const transport = await import("../../apps/web/src/demo/transport.ts");
+    const fetch = transport.contractFetch as ContractFetch;
+    const demo: ContractTarget = {
+      name: "demo",
+      fetch,
+      fixtures: transport.contractFixtures as unknown as ContractFixtures,
+      external: fetch,
+      openSocket: (url, headers) => new transport.contractSocket(url, { headers }) as unknown as WebSocket,
+    };
+    const member = await person(demo, "member");
+    const id = Bun.randomUUIDv7();
+    const start = { blobId: id, format: "docx", title: "Meeting notes", spaceId: null };
+
+    await expectErrorEnvelope(await api(demo, "POST", "/v1/office/imports", { cookie: member.cookie, body: start }), "not_found");
+    await expectErrorEnvelope(await api(demo, "GET", `/v1/office/imports/${id}`, { cookie: member.cookie }), "not_found");
+    await expectErrorEnvelope(await api(demo, "POST", `/v1/office/imports/${id}/cancel`, { cookie: member.cookie }), "not_found");
+  });
 });
 
 test("the import routes stay in the schema", () => {
