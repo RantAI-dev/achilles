@@ -1,33 +1,28 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ArrowUpRight } from 'lucide-react';
-import { Button } from '../../../components/ui/button';
 import { isTeamMember } from '../../../lib/permissions';
 import { useAchilles } from '../../../store/AchillesContext';
 import type { TaskItem, TaskProject, TaskSprint, TaskStatus, Team, UserProfile } from '../../../types/achilles';
-import { useGuestCollaboratorIds } from '../../chat/useGuestCollaboratorIds';
 import { Prop, Section } from '../taskDetailParts';
 import { detailAboutClass, detailSideClass, propInputClass, propListClass } from '../workDetail/detailStyles';
 import { MAX_DESCRIPTION_LENGTH, WorkDescriptionField } from '../workDetail/WorkDescriptionField';
 import { textareaClass } from './formStyles';
+import { AssigneeControl, DueDateControl, PriorityControl, StatusControl } from './InspectorKeyFields';
 import { useDemoWorkImages } from './useDemoWorkImages';
 import { LabelsInput } from './LabelsInput';
 import { PersonChip } from './Visuals';
 import type { CustomWorkType } from './types';
 import {
   applyTypePatch,
-  directMoveBlocked,
-  flowFor,
   isBug,
   isContent,
   isProposal,
   kindOf,
-  statusForStage,
   typeInfo,
   typeOptions,
 } from './workflow';
 import { projectOptions } from './workRules';
 
-const PRIORITIES: TaskItem['priority'][] = ['low', 'medium', 'high', 'urgent'];
 const POINTS = ['1', '2', '3', '5', '8', '13'];
 
 export interface ProductLink {
@@ -54,6 +49,8 @@ export interface InspectorFieldsProps {
   attachments?: React.ReactNode;
   /** Shown after the properties. */
   workflow?: React.ReactNode;
+  /** Omit Status, Assignee, Priority, and Due date when rendered above Description on phones. */
+  hideKeyFields?: boolean;
   children?: React.ReactNode;
 }
 
@@ -74,18 +71,11 @@ export const InspectorFields: React.FC<InspectorFieldsProps> = ({
   currentUserId,
   attachments,
   workflow,
+  hideKeyFields = false,
   children,
 }) => {
   const { currentUser } = useAchilles();
-  const guestCollaboratorIds = useGuestCollaboratorIds();
   const isGuest = currentUser.orgRole === 'guest';
-  const visibleUsers = useMemo(
-    () =>
-      guestCollaboratorIds
-        ? users.filter((user) => user.id === currentUser.id || guestCollaboratorIds.has(user.id))
-        : users,
-    [users, currentUser.id, guestCollaboratorIds],
-  );
   const visibleTeams = useMemo(
     () => (isGuest ? teams.filter((team) => isTeamMember(currentUser.id, team)) : teams),
     [teams, isGuest, currentUser.id],
@@ -131,15 +121,6 @@ export const InspectorFields: React.FC<InspectorFieldsProps> = ({
   const customField = custom?.field ?? null;
   const project = item.projectId ? projects.find((p) => p.id === item.projectId) : undefined;
   const typeChoices = typeOptions(customTypes);
-  const flow = flowFor(item, customTypes);
-  const locked = directMoveBlocked(item);
-  const statusChoices: { value: string; label: string }[] = [];
-  flow.forEach((label, index) => {
-    statusChoices.push({ value: statusForStage(index), label });
-  });
-  if (item.status === 'backlog' || item.status === 'triage' || item.status === 'declined') {
-    statusChoices.unshift({ value: item.status, label: item.status === 'declined' ? 'Declined' : item.status === 'triage' ? 'Triage' : 'Backlog' });
-  }
   const activeProjects = projects.filter((p) => p.status !== 'archived' || p.id === item.projectId);
   const projectChoices = projectOptions(activeProjects);
   if (item.projectId && !projectChoices.some((option) => option.value === item.projectId)) {
@@ -270,42 +251,18 @@ export const InspectorFields: React.FC<InspectorFieldsProps> = ({
                 ))}
               </select>
             </Prop>
-            <Prop label="Assignee">
-              <div className="w-full space-y-1.5">
-                <select
-                  aria-label="Assignee"
-                  value={item.assigneeId ?? ''}
-                  disabled={readOnly}
-                  onChange={(event) => patch({ assigneeId: event.target.value || null })}
+            {!hideKeyFields && (
+              <Prop label="Assignee">
+                <AssigneeControl
+                  item={item}
+                  users={users}
+                  readOnly={readOnly}
+                  currentUserId={currentUserId}
+                  patch={patch}
                   className={propInputClass}
-                >
-                  <option value="">Unassigned</option>
-                  {item.assigneeId && !visibleUsers.some((user) => user.id === item.assigneeId) && (
-                    <option value={item.assigneeId}>{item.assigneeId}</option>
-                  )}
-                  {visibleUsers.map((user) => (
-                    <option key={user.id} value={user.id}>
-                      {user.name}
-                    </option>
-                  ))}
-                </select>
-                {!item.assigneeId && !readOnly && currentUserId && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={(event) => {
-                      // The button goes away once assigned, so focus moves to the field it fills.
-                      event.currentTarget.parentElement?.querySelector('select')?.focus();
-                      patch({ assigneeId: currentUserId });
-                    }}
-                    className="h-7 px-2 text-xs max-md:h-11"
-                  >
-                    Assign to me
-                  </Button>
-                )}
-              </div>
-            </Prop>
+                />
+              </Prop>
+            )}
             <Prop label="Owning team">
               <select
                 aria-label="Owning team"
@@ -325,36 +282,27 @@ export const InspectorFields: React.FC<InspectorFieldsProps> = ({
                 ))}
               </select>
             </Prop>
-            <Prop label="Status">
-              <select
-                aria-label="Status"
-                value={item.status}
-                disabled={readOnly || !!locked}
-                onChange={(event) => onStatusChange(event.target.value as TaskStatus)}
-                className={propInputClass}
-              >
-                {statusChoices.map((choice) => (
-                  <option key={choice.value} value={choice.value}>
-                    {choice.label}
-                  </option>
-                ))}
-              </select>
-            </Prop>
-            <Prop label="Priority">
-              <select
-                aria-label="Priority"
-                value={item.priority}
-                disabled={readOnly}
-                onChange={(event) => patch({ priority: event.target.value as TaskItem['priority'] })}
-                className={propInputClass}
-              >
-                {PRIORITIES.map((priority) => (
-                  <option key={priority} value={priority}>
-                    {priority[0].toUpperCase() + priority.slice(1)}
-                  </option>
-                ))}
-              </select>
-            </Prop>
+            {!hideKeyFields && (
+              <Prop label="Status">
+                <StatusControl
+                  item={item}
+                  customTypes={customTypes}
+                  readOnly={readOnly}
+                  onStatusChange={onStatusChange}
+                  className={propInputClass}
+                />
+              </Prop>
+            )}
+            {!hideKeyFields && (
+              <Prop label="Priority">
+                <PriorityControl
+                  item={item}
+                  readOnly={readOnly}
+                  patch={patch}
+                  className={propInputClass}
+                />
+              </Prop>
+            )}
             <Prop label="Start date">
               <input
                 type="date"
@@ -365,16 +313,16 @@ export const InspectorFields: React.FC<InspectorFieldsProps> = ({
                 className={propInputClass}
               />
             </Prop>
-            <Prop label="Due date">
-              <input
-                type="date"
-                aria-label="Due date"
-                value={item.dueDate ?? ''}
-                disabled={readOnly}
-                onChange={(event) => patch({ dueDate: event.target.value })}
-                className={propInputClass}
-              />
-            </Prop>
+            {!hideKeyFields && (
+              <Prop label="Due date">
+                <DueDateControl
+                  item={item}
+                  readOnly={readOnly}
+                  patch={patch}
+                  className={propInputClass}
+                />
+              </Prop>
+            )}
             <Prop label="Estimate">
               <select
                 aria-label="Estimate"
