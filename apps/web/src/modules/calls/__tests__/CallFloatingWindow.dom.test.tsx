@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { AchillesProvider } from '../../../store/AchillesContext';
 import { seedWorkspaceDataSource } from '../../../demo/seedDataSource';
 import { expectAbsent } from '../../../test/expectAbsent';
 import { DEFAULT_STAGE_VIEW } from '../../meetings/stage/stageLayout';
 import { CallFloatingWindow, type CallFloatingWindowProps } from '../CallFloatingWindow';
+import type { FloatingCallBarState } from '../CallControls';
 import { barOf, fakeMediaSession, recorder, twoPeopleSnapshot, userOf } from './callViewFixtures';
 import { resetCallWindowInset, setCallWindowReservation } from '../state/callWindowInset';
 import type { CallCorner } from '../state/callView';
@@ -134,6 +135,63 @@ describe('CallFloatingWindow', () => {
     act(() => setCallWindowReservation({}, 120));
     mountWindow({ corner: 'br' });
     expect(screen.getByRole('region', { name: 'Call window' }).style.bottom).toBe('120px');
+  });
+
+  it('uses the meeting wording for every label when given, and leaves in one press', () => {
+    const bar = barOf(fakeMediaSession());
+    mountWindow({
+      bar,
+      labels: {
+        window: 'Meeting window',
+        move: 'Move meeting window',
+        expand: 'Back to meeting',
+        leave: 'Leave meeting',
+        leaveText: 'Leave',
+      },
+    });
+    const region = screen.getByRole('region', { name: 'Meeting window' });
+    expect(within(region).getByRole('button', { name: 'Move meeting window' })).toBeTruthy();
+    expect(within(region).getByRole('button', { name: 'Back to meeting' })).toBeTruthy();
+    const leave = within(region).getByRole('button', { name: 'Leave meeting' });
+    expect(leave.textContent?.trim()).toBe('Leave');
+    fireEvent.click(leave);
+    expect(bar.onHangUp.calls.length).toBe(1);
+  });
+
+  it('keeps the call wording by default, including the hang-up button', () => {
+    mountWindow();
+    const region = screen.getByRole('region', { name: 'Call window' });
+    const hangUp = within(region).getByRole('button', { name: 'Hang up' });
+    expect(hangUp.textContent?.trim()).toBe('Hang up');
+  });
+
+  it('shows the status slot in the header and the children slot above the footer', () => {
+    mountWindow({
+      status: <span>REC 01:23</span>,
+      children: <p>Your microphone is off until you choose.</p>,
+    });
+    const region = screen.getByRole('region', { name: 'Call window' });
+    expect(within(region).getByText('REC 01:23')).toBeTruthy();
+    expect(within(region).getByText('Your microphone is off until you choose.')).toBeTruthy();
+  });
+
+  it('runs on the narrow bar alone, with no share or react actions', () => {
+    const bar: FloatingCallBarState = {
+      media: fakeMediaSession(),
+      videoCall: true,
+      micOn: true,
+      camOn: false,
+      notice: null,
+      onError: recorder<[string]>(),
+      onToggleMic: recorder(),
+      onToggleCamera: recorder(),
+      onHangUp: recorder(),
+    };
+    mountWindow({ bar });
+    fireEvent.click(screen.getByRole('button', { name: 'Mute microphone' }));
+    expect(bar.onToggleMic.calls.length).toBe(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Hang up' }));
+    expect(bar.onHangUp.calls.length).toBe(1);
   });
 
   it('leaves a top window where its corner puts it', () => {
