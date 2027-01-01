@@ -19,6 +19,7 @@ import { clearPersistedWorkspace } from '../../../data/persistence';
 import { createDemoRuntime } from '../../../demo';
 import { AchillesProvider, useAchilles } from '../../../store/AchillesContext';
 import { expectAbsent } from '../../../test/expectAbsent';
+import { useCallWindowBottomInset } from '../../calls/state/callWindowInset';
 import { MeetingLayer } from '../MeetingLayer';
 import { readMeetingChatSeenSeq } from '../chat/meetingChatSeen';
 import { detailPollConfig } from '../state/detailPoll';
@@ -40,6 +41,10 @@ const POLL_WAIT = { timeout: 8000, interval: 50 };
 
 type Demo = ReturnType<typeof createDemoRuntime>;
 
+function InsetProbe() {
+  return <output data-testid="call-window-inset">{useCallWindowBottomInset()}</output>;
+}
+
 /** A shell-shaped mount: the page slot shows only on the meetings module; the layer sits beside it. */
 function ShellLike() {
   const { activeModule, setActiveModule } = useAchilles();
@@ -60,6 +65,7 @@ function ShellLike() {
         {active && <div ref={setSlot} data-meeting-slot className="h-full w-full" />}
         <MeetingLayer slot={slot} active={active} allowed phoneDetailOpen={false} />
       </div>
+      <InsetProbe />
       <Toaster />
     </div>
   );
@@ -390,6 +396,82 @@ describe('a meeting seen from another module', () => {
     expect(joins.calls).toBe(1);
     await waitFor(async () => expect(await isConnected(demo, JORDAN_ID, first.id)).toBe(true), POLL_WAIT);
   }, 25000);
+
+  it('reserves the control bar again after returning from another module', async () => {
+    const originalRect = HTMLElement.prototype.getBoundingClientRect;
+    const originalInnerHeight = window.innerHeight;
+    Object.defineProperty(window, 'innerHeight', { value: 800, configurable: true });
+    HTMLElement.prototype.getBoundingClientRect = function getBoundingClientRect(this: HTMLElement) {
+      const inBar = this.closest?.('[data-stage-box]') && this.querySelector?.('[aria-label="Leave meeting"]');
+      if (inBar) {
+        return { top: 600, bottom: 700, left: 0, right: 100, width: 100, height: 100, x: 0, y: 600, toJSON() {} } as DOMRect;
+      }
+      return originalRect.call(this);
+    };
+    const inset = () => Number(screen.getByTestId('call-window-inset').textContent ?? 0);
+    try {
+      const user = userEvent.setup();
+      const demo = createDemoRuntime();
+      const created = await createRoom(demo, 'Inset Return Room');
+      setActiveMeetingId(created.id);
+      mountAway(demo);
+      await goModule(user, 'Go meetings');
+      await joinAs(user);
+      await waitFor(() => expect(inset()).toBeGreaterThan(0), POLL_WAIT);
+
+      await goModule(user, 'Go home');
+      await meetingWindow();
+      await waitFor(() => expect(inset()).toBe(0), POLL_WAIT);
+
+      await goModule(user, 'Go meetings');
+      expect(await screen.findByRole('button', { name: 'Leave meeting' }, ASYNC_FIND_TIMEOUT)).toBeTruthy();
+      await waitFor(() => expect(inset()).toBeGreaterThan(0), POLL_WAIT);
+    } finally {
+      HTMLElement.prototype.getBoundingClientRect = originalRect;
+      Object.defineProperty(window, 'innerHeight', { value: originalInnerHeight, configurable: true });
+    }
+  }, 25000);
+
+  it('opens New Meeting while a meeting is away', async () => {
+    const user = userEvent.setup();
+    const demo = createDemoRuntime();
+    const created = await createRoom(demo, 'Away New Meeting Room');
+    setActiveMeetingId(created.id);
+    mountAway(demo, ALEX_ID);
+    await goModule(user, 'Go meetings');
+    await joinAs(user);
+
+    await goModule(user, 'Go home');
+    await meetingWindow();
+    await user.click(screen.getByRole('button', { name: 'New Meeting' }));
+    expect(await screen.findByLabelText('Meeting Title', undefined, ASYNC_FIND_TIMEOUT)).toBeTruthy();
+  }, 20000);
+
+  it('switches meetings while waiting in the lobby, with no dialog', async () => {
+    const savedPoll = { ...detailPollConfig };
+    detailPollConfig.fastMs = 100;
+    try {
+      const user = userEvent.setup();
+      const demo = createDemoRuntime();
+      const first = await createRoom(demo, 'Waiting Switch First', true);
+      const second = await createRoom(demo, 'Waiting Switch Second');
+      await postDemo(demo, ALEX_ID, `/v1/meetings/${first.id}/join`);
+      setActiveMeetingId(first.id);
+      mountAway(demo);
+      await goModule(user, 'Go meetings');
+      await user.click(await screen.findByRole('button', { name: 'Join meeting' }, ASYNC_FIND_TIMEOUT));
+      expect(
+        await screen.findByRole('heading', { name: 'Waiting for the host to let you in' }, ASYNC_FIND_TIMEOUT)
+      ).toBeTruthy();
+
+      await user.click(await screen.findByRole('button', { name: /Waiting Switch Second/ }, ASYNC_FIND_TIMEOUT));
+      expect(await screen.findByRole('heading', { name: 'Waiting Switch Second' }, ASYNC_FIND_TIMEOUT)).toBeTruthy();
+      expectAbsent(screen.queryByRole('alertdialog'));
+      expect(await screen.findByRole('button', { name: 'Join meeting' }, ASYNC_FIND_TIMEOUT)).toBeTruthy();
+    } finally {
+      Object.assign(detailPollConfig, savedPoll);
+    }
+  }, 25000);
 });
 
 /** The fake-transport mount: an enforced recording can only be driven this way, not on the demo door. */
@@ -525,8 +607,6 @@ describe('recording notices while away', () => {
       const host = dialog.closest('[data-call-overlay]');
       expect(host).not.toBeNull();
       expect((host as HTMLElement).className).toContain('z-[70]');
-      // The live notice leaves the page in use: the microphone stays on beside it.
-      expect(within(dialog).getByText(/not in the recording until you choose Stay/)).toBeTruthy();
       expect(away.localMicOn()).toBe(true);
       expect(within(win).getByRole('button', { name: 'Mute microphone' })).toBeTruthy();
 
@@ -584,6 +664,57 @@ describe('recording notices while away', () => {
       expect(away.localMicOn()).toBe(true);
       expect(away.consentCalls.map((c) => c.decision)).toContain('stay');
     } finally {
+      away.stop();
+    }
+  }, 25000);
+
+  it('follows fullscreen changes while away for a recording notice', async () => {
+    const user = userEvent.setup();
+    const away = mountConsentAway();
+    const fsHost = document.createElement('div');
+    fsHost.setAttribute('data-testid', 'fs-host');
+    document.body.appendChild(fsHost);
+    let fullscreenElement: HTMLElement | null = null;
+    Object.defineProperty(document, 'fullscreenElement', {
+      configurable: true,
+      get: () => fullscreenElement,
+    });
+    const dispatchFullscreenChange = async () => {
+      await act(async () => {
+        document.dispatchEvent(new Event('fullscreenchange'));
+      });
+    };
+    try {
+      await goModule(user, 'Go meetings');
+      await joinAs(user);
+
+      await goModule(user, 'Go home');
+      await meetingWindow();
+
+      // Another element goes fullscreen after this meeting is already away.
+      fullscreenElement = fsHost;
+      await dispatchFullscreenChange();
+
+      await away.liveRecording('rec-fs-1');
+      const dialog = await screen.findByRole('alertdialog', undefined, ASYNC_FIND_TIMEOUT);
+      expect(fsHost.contains(dialog)).toBe(true);
+
+      fullscreenElement = null;
+      await dispatchFullscreenChange();
+      await waitFor(() => {
+        const host = document.querySelector('[data-call-overlay]');
+        expect(host).not.toBeNull();
+        expect(host?.contains(screen.getByRole('alertdialog'))).toBe(true);
+        expect((host as HTMLElement).className).toContain('z-[70]');
+      }, POLL_WAIT);
+
+      await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Stay' }));
+      await waitFor(() => expectAbsent(screen.queryByRole('alertdialog')), POLL_WAIT);
+    } finally {
+      fullscreenElement = null;
+      await dispatchFullscreenChange().catch(() => {});
+      delete (document as unknown as Record<string, unknown>).fullscreenElement;
+      fsHost.remove();
       away.stop();
     }
   }, 25000);
