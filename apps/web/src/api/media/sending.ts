@@ -13,7 +13,9 @@ export function createSending(
   room: object, events: Parameters<typeof createSendingPause>[1], mayPublish: () => boolean, kept: KeptTracks
 ): ReturnType<typeof createSendingPause> & Pick<SenderGate, 'emptyTurnedOff' | 'stopTurnedOff' | 'isStopped'> {
   // The gate comes first, so that it knows a sender before anyone else empties it.
-  const gate = createSenderGate(room, (source) => tracks.isOff(source));
+  const gate = createSenderGate(
+    room, (source) => tracks.isOff(source), (source) => tracks.isSwitching(source) && !tracks.isOff(source)
+  );
   const pause = createSendingPause(room, events, {
     gate,
     beforeResume: () => tracks.askAgain(),

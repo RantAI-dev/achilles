@@ -19,8 +19,9 @@
  *
  * The browser can refuse to put a track on a sender, and the client counts the track as sending all the same. So after
  * the gate has opened the senders themselves say which track is missing. It can also take long to answer, or never do it.
- * After a while the client's call fails then, and the sender is given up for good: its track counts as missing whatever
- * it carries.
+ * While its device is being turned on the client's call fails then after a while, and the sender is given up: its track
+ * counts as missing whatever it carries, and whoever turned the device on takes it back. Any other change of the client
+ * ends when the browser has made it.
  *
  * This file names no LiveKit types, for the reason given in screenShareConfig.ts.
  */
@@ -67,7 +68,7 @@ interface GatedSender {
   underWay: Promise<void> | null;
   /** The wait of a track for that change. */
   waiting: Promise<void> | null;
-  /** It did not answer in time. What it carries later no longer counts. */
+  /** It did not answer in time while its device was being turned on. What it carries later no longer counts. */
   isGivenUp: boolean;
 }
 
@@ -86,8 +87,10 @@ const CHANGE_CAP_MS = 2000;
 
 export type SenderGate = ReturnType<typeof createSenderGate>;
 
-/** `isOff` tells whether the device of a source is turned off. */
-export function createSenderGate(room: object, isOff: (source: string | undefined) => boolean = () => false) {
+/** `isOff` tells whether the device of a source is turned off, and `isTurningOn` whether that is under way right now. */
+export function createSenderGate(
+  room: object, isOff: (source: string | undefined) => boolean = () => false, isTurningOn: (source: string | undefined) => boolean = () => false
+) {
   const known = new WeakMap<Sender, GatedSender>();
   const inUse = new Set<GatedSender>();
   const stopped = new Set<string>();
@@ -156,19 +159,14 @@ export function createSenderGate(room: object, isOff: (source: string | undefine
   /** Whether the sender of a connection that is there should carry the track that the client gave it. */
   const shouldCarry = ({ sender, owner, wanted }: GatedSender): boolean =>
     !isClosed && wanted !== null && !isOff(owner.source) && owner.sender === sender && sender.transport?.state !== 'closed';
-  /** Whether the change has ended in time. */
-  const isInTime = async (gated: GatedSender, change: Promise<unknown>): Promise<boolean> => {
-    if (!(await settledWithin(change, CHANGE_CAP_MS))) gated.isGivenUp = true;
-    return !gated.isGivenUp;
-  };
   const isMissing = async (gated: GatedSender): Promise<boolean> => {
-    if (!gated.isGivenUp) await isInTime(gated, untilStill(gated));
-    return shouldCarry(gated) && (gated.isGivenUp || carriesNothing(gated));
+    const isStill = !gated.isGivenUp && (await settledWithin(untilStill(gated), CHANGE_CAP_MS));
+    return shouldCarry(gated) && (!isStill || carriesNothing(gated));
   };
   /** Asks the browser once more for a track that is missing, if it has answered so far. */
   const staysEmpty = async (gated: GatedSender, isAskedAgain: boolean): Promise<boolean> => {
     if (!(await isMissing(gated))) return false;
-    if (!isAskedAgain || gated.isGivenUp) return true;
+    if (!isAskedAgain || gated.isGivenUp || gated.waiting || gated.underWay) return true;
     apply(gated);
     return isMissing(gated);
   };
@@ -185,7 +183,9 @@ export function createSenderGate(room: object, isOff: (source: string | undefine
     sender.replaceTrack = async (next) => {
       gated.wanted = next;
       const change = pass(gated);
-      if (!(await isInTime(gated, change))) throw new Error('The browser did not change the track of the sender in time');
+      if (next === null || !isTurningOn(gated.owner.source)) return change;
+      if (!(await settledWithin(change, CHANGE_CAP_MS))) gated.isGivenUp = true;
+      if (gated.isGivenUp) throw new Error('The browser did not change the track of the sender in time');
       return change;
     };
     return gated;
@@ -195,6 +195,7 @@ export function createSenderGate(room: object, isOff: (source: string | undefine
   (room as GatedRoom).localParticipant.on?.('localSenderCreated', (sender, track) => {
     const gated = known.get(sender) ?? wrap(sender, track);
     gated.owner = track;
+    gated.isGivenUp = false;
     // A change from before, that was still under way, can have emptied the sender already.
     gated.wanted = sender.track ?? track.mediaStreamTrack ?? null;
     inUse.add(gated);

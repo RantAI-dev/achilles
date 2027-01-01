@@ -302,6 +302,26 @@ describe('a device that stops at once, on a browser that has not emptied its sen
     expect(await gate.missing()).toEqual([]);
   });
 
+  it('waits for the browser when the client empties a sender while its device is being turned on', async () => {
+    jest.useFakeTimers();
+    try {
+      const mic = device('microphone');
+      const listeners: ((sender: SlowSender, track: typeof mic) => void)[] = [];
+      createSenderGate({ localParticipant: { on: (_event: string, listener: (typeof listeners)[number]) => listeners.push(listener) } }, () => false, () => true);
+      for (const listener of listeners) listener(mic.sender!, mic);
+      const answers: string[] = [];
+      mic.sender!.replaceTrack(null).then(() => answers.push('emptied'), () => answers.push('failed'));
+      await settle();
+      jest.advanceTimersByTime(5_000);
+      await settle();
+      expect(answers).toEqual([]);
+      await mic.sender!.finish();
+      expect(answers).toEqual(['emptied']);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('misses a track that the browser was asked for once more and never put on the sender', async () => {
     jest.useFakeTimers();
     try {

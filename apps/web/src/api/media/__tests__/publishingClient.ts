@@ -88,7 +88,7 @@ interface RealTrack {
   source: string;
   sender?: unknown;
   isMuted: boolean;
-  mediaStreamTrack: { id: string; readyState: string };
+  mediaStreamTrack: { id: string; kind: string; readyState: string };
   mute(): Promise<unknown>;
   unmute(): Promise<unknown>;
 }
@@ -150,6 +150,8 @@ export function standInForServer(lk: typeof import('livekit-client'), room: Room
   const unpublishing = new Map<string, Promise<void>>();
   const senders = new Map<string, FakeSender>();
   const everySender: FakeSender[] = [];
+  const freed: { kind: string; sender: FakeSender }[] = [];
+  const browser = { reusesSenders: false };
 
   const ofKind = (track: RealTrack) =>
     track.source === 'camera' || track.source === 'screen_share' ? participant.videoTrackPublications : participant.audioTrackPublications;
@@ -158,9 +160,12 @@ export function standInForServer(lk: typeof import('livekit-client'), room: Room
   participant.publish = async (track: RealTrack) => {
     await measuring.get(track.source);
     announced.push(track.source);
-    const sender = new FakeSender(track.mediaStreamTrack);
+    const last = browser.reusesSenders ? freed.findIndex(({ kind }) => kind === track.mediaStreamTrack.kind) : -1;
+    const sender = last < 0 ? new FakeSender(track.mediaStreamTrack) : freed.splice(last, 1)[0].sender;
+    // A change from before, that is still under way, ends after this.
+    sender.track = track.mediaStreamTrack;
     senders.set(track.source, sender);
-    everySender.push(sender);
+    if (last < 0) everySender.push(sender);
     // As in the client's LocalParticipant.ts, 967 to 971: the track has its sender before anyone hears of it.
     track.sender = sender;
     participant.emit('localSenderCreated', sender, track);
@@ -181,7 +186,11 @@ export function standInForServer(lk: typeof import('livekit-client'), room: Room
   participant.unpublishTrack = async (track: RealTrack, stop = true) => {
     await unpublishing.get(track.source);
     // The browser takes the track off a removed sender by itself.
-    if (track.sender) (track.sender as FakeSender).track = null;
+    if (track.sender) {
+      const sender = track.sender as FakeSender;
+      sender.track = null;
+      freed.push({ kind: track.mediaStreamTrack.kind, sender });
+    }
     track.sender = undefined;
     if (stop) track.mediaStreamTrack.readyState = 'ended';
     const publication = participant.trackPublications.get(track.source) as { track: RealTrack } | undefined;
@@ -218,6 +227,8 @@ export function standInForServer(lk: typeof import('livekit-client'), room: Room
     unpublishing,
     captured,
     capture,
+    /** `reusesSenders`: a track gets a sender of its kind that another one has left, and not a new one each time. */
+    browser,
     /** Also those that no track uses any more. */
     everySender,
     /** The newest sender of a source. */

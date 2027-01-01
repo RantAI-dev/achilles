@@ -74,7 +74,11 @@ export function followDeviceSwitches(participant: SwitchingParticipant, kept: Ke
     const turnOn = async (call: number, rest: unknown[]): Promise<unknown> => {
       const answer = await turn(true, ...rest).then((value) => ({ value }), (error: unknown) => ({ error }));
       const isShare = name === 'setScreenShareEnabled';
-      if (!isShare && (await takeBackSilent(SOURCES[name], 'error' in answer)) && lastOff < call) return turn(true, ...rest);
+      if (!isShare && (await takeBackSilent(SOURCES[name], 'error' in answer)) && lastOff < call) {
+        const second = await turn(true, ...rest);
+        if (await takeBackSilent(SOURCES[name], false)) throw new Error('The browser did not send the device');
+        return second;
+      }
       if ('error' in answer) throw answer.error;
       // Picture and sound of a share are one thing, and the browser starts another one only from a click.
       if (isShare && (await findSilent(SOURCES[name])).length > 0 && lastOff < call) {

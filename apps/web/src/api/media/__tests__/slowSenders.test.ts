@@ -83,12 +83,13 @@ async function room(source: Source) {
         return { page: local[NAMES[each]], out: isLive(used.sender?.track) };
       });
     },
+    isSharing: () => session.getSnapshot().participants.find((each) => each.isLocal)!.screenSharing,
     /** How many senders carry something live, whoever uses them. */
     live: () => client.everySender.filter(({ track }) => isLive(track)).length,
   };
 }
 
-describe('a sender that the browser is slow to change', () => {
+for (const reusesSenders of [false, true]) describe(`a sender that the browser is slow to change${reusesSenders ? ', and uses again for another track' : ''}`, () => {
   for (const source of ['microphone', 'camera'] as const)
     // A camera is captured anew after Stay, and its sender gets the last capture first.
     for (const change of source === 'camera' ? (['empty', 'fill', 'fill with the new capture of'] as const) : (['empty', 'fill'] as const))
@@ -96,7 +97,8 @@ describe('a sender that the browser is slow to change', () => {
         for (const isAskedAgain of [false, true])
           for (const canCapture of [true, false])
             it(`${change} the ${source}, ${name}${isAskedAgain ? ', with one more notice meanwhile' : ''}${canCapture ? '' : ', and no new capture'}`, async () => {
-              const { session, checked, sender, at, openNotice, stay, pass, state, live } = await room(source);
+              const { session, checked, sender, at, openNotice, stay, pass, state, live, isSharing } = await room(source);
+              client.browser.reusesSenders = reusesSenders;
               const answer = Promise.withResolvers<void>();
               const hold = () => {
                 sender.until = answer.promise;
@@ -128,8 +130,52 @@ describe('a sender that the browser is slow to change', () => {
               const now = state();
               expect(now.map(({ page }) => page)).toEqual(now.map(({ out }) => out));
               expect(live()).toBe(now.filter(({ out }) => out).length);
-              if (canCapture) expect(now.map(({ page }) => page)).toEqual([true, true]);
+              // A sender that never answers and is used again has nothing to send the new capture with.
+              if (canCapture && !(name === 'never' && reusesSenders)) expect(now.map(({ page }) => page)).toEqual([true, true]);
+              // A share gets the senders that were left, and goes out whole or not at all.
+              const shared = session.setScreenShare(true).then(() => true, () => false);
+              await pass(6_000);
+              const isShared = await shared;
+              expect([isSharing(), live() - now.filter(({ out }) => out).length]).toEqual([isShared, isShared ? 2 : 0]);
+              if (name !== 'never') expect(isShared).toBe(true);
               void session.leave();
               await pass(3_000);
             });
+});
+
+describe('a change that the client makes by itself and that takes the browser long', () => {
+  const OTHERS = { microphone: 'audioinput', camera: 'videoinput' } as const;
+  for (const source of ['microphone', 'camera'] as const)
+    for (const first of ['its own pause', 'the change to another device'] as const)
+      for (const isAsked of [false, true])
+        it(`goes on with the next device after ${first} of the ${source}${isAsked ? ', with a notice meanwhile' : ''}`, async () => {
+          const { session, checked, sender, at, openNotice, stay, pass, state, live } = await room(source);
+          const index = source === 'microphone' ? 0 : 1;
+          const answer = Promise.withResolvers<void>();
+          sender.until = answer.promise;
+          at(3_500, () => { sender.until = null; answer.resolve(); });
+          const device = client.captured.findLast((each) => each.source === source) as unknown as Record<'pauseUpstream' | 'resumeUpstream', () => Promise<void>>;
+          const failed: unknown[] = [];
+          const changed = first === 'its own pause'
+            ? device.pauseUpstream().then(() => device.resumeUpstream())
+            : session.switchDevice(OTHERS[source], 'device-2');
+          const all = changed.then(() => session.switchDevice(OTHERS[source], 'device-3')).catch((error: unknown) => { failed.push(error); });
+          if (isAsked) {
+            await pass(1_000);
+            openNotice();
+            await pass(1_000);
+            stay();
+          }
+          await pass(15_000);
+          await all;
+          const now = state();
+          expect([checked, now, live()]).toEqual([[], [{ page: true, out: true }, { page: true, out: true }], 2]);
+          if (!isAsked) {
+            const medium = client.sender(source).track as unknown as MediaStreamTrack;
+            expect([failed, client.sender(source) === sender, medium.getSettings().deviceId]).toEqual([[], true, 'device-3']);
+          }
+          expect(now[index].page).toBe(true);
+          void session.leave();
+          await pass(3_000);
+        });
 });
