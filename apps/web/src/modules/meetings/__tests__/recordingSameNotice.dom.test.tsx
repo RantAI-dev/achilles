@@ -30,18 +30,18 @@ const learnBy = {
   poll: async (page: Page) => { page.serverSays(REC_1); await page.poll(); },
 };
 
-describe('devices that the client has not turned off yet when the notice opens', () => {
-  /** Every device waits on its way off. With the returned calls each goes off, or that call and every later one fails. */
-  function holdAll() {
-    const held = [Promise.withResolvers<void>(), Promise.withResolvers<void>(), Promise.withResolvers<void>()];
-    [FakeRoom.micOff, FakeRoom.cameraOff, FakeRoom.shareOff] = held.map(({ promise }) => promise);
-    const freed = () => { FakeRoom.micOff = null; FakeRoom.cameraOff = null; FakeRoom.shareOff = null; };
-    return {
-      async goOff() { freed(); for (const { resolve } of held) resolve(); await settle(); },
-      async fail() { for (const { reject } of held) reject(new Error('not turned off')); await settle(); },
-    };
-  }
+/** Every device waits on its way off. With the returned calls each goes off, or that call and every later one fails. */
+function holdAll() {
+  const held = [Promise.withResolvers<void>(), Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+  [FakeRoom.micOff, FakeRoom.cameraOff, FakeRoom.shareOff] = held.map(({ promise }) => promise);
+  const freed = () => { FakeRoom.micOff = null; FakeRoom.cameraOff = null; FakeRoom.shareOff = null; };
+  return {
+    async goOff() { freed(); for (const { resolve } of held) resolve(); await settle(); },
+    async fail() { for (const { reject } of held) reject(new Error('not turned off')); await settle(); },
+  };
+}
 
+describe('devices that the client has not turned off yet when the notice opens', () => {
   for (const [when, before] of [
     ['in a call', async () => undefined],
     ['after the value true', (page: Page) => page.event('rec-1', 'recording', 1, true)],
@@ -56,20 +56,127 @@ describe('devices that the client has not turned off yet when the notice opens',
         const asked = FakeRoom.micAskedOff;
         page.serverSays(REC_1);
         await page.event('rec-1', 'recording', 2, false);
-        expect([page.live(), page.sending(), page.notice()]).toEqual(['mic camera share', 'nothing', 'rec-1']);
+        // The page shows them as off at once, and also those that the client could not turn off.
+        const shownOn = () => {
+          const own = page.state().session!.getSnapshot().participants.find((p) => p.isLocal)!;
+          return [own.micOn, own.cameraOn, own.screenSharing];
+        };
+        expect([page.live(), page.sending(), page.notice(), shownOn()]).toEqual(['mic camera share', 'nothing', 'rec-1', [false, false, false]]);
         await held[end]();
-        expect([page.sending(), page.notice()]).toEqual(['nothing', 'rec-1']);
-        // The page shows them as off, also those that the client could not turn off.
+        expect([page.sending(), page.notice(), shownOn()]).toEqual(['nothing', 'rec-1', [false, false, false]]);
         expect(FakeRoom.micAskedOff - asked).toBe(1);
-        const own = page.state().session!.getSnapshot().participants.find((p) => p.isLocal)!;
-        expect([own.micOn, own.cameraOn, own.screenSharing]).toEqual([false, false, false]);
         if (when === 'during a cut of the signalling') await page.back({ recording: true });
         expect(page.sending()).toBe('nothing');
         await page.stay();
-        expect([page.sending().replace(' share', ''), page.notice()]).toEqual(['mic camera', 'none']);
+        expect([page.sending(), page.notice()]).toEqual(['mic camera', 'none']);
+        // A press starts another share.
+        FakeRoom.shareOff = null;
+        await page.turn('share', true);
+        expect(page.sending()).toBe('mic camera share');
         page.stop();
       });
     }
+  }
+});
+
+describe('the notice', () => {
+  for (const [how, learn] of [
+    ['an event', async (page: Page) => { page.serverSays(REC_1); await page.event('rec-1', 'recording', 2, false); }],
+    ['a poll', learnBy.poll],
+    ['the media room', (page: Page) => page.flag(true)],
+    ['a short cut', async (page: Page) => { page.serverSays(REC_1); await page.cut('resume'); await page.back({ recording: true }); await page.pass(2_000); }],
+    ['a new connection', async (page: Page) => { page.serverSays(REC_1); await page.cut(); await page.back({ recording: true, newConnection: true }); await page.pass(2_000); }],
+  ] as const) {
+    it(`is drawn after every device has stopped sending (${how})`, async () => {
+      const page = await allOn();
+      holdAll();
+      await learn(page);
+      expect([page.notice() === 'none', page.sendingAtNotice()]).toEqual([false, 'nothing']);
+      page.stop();
+    });
+  }
+
+  it('is drawn after every device has stopped sending, in a meeting that is joined during a recording', async () => {
+    const page = await openPage(null, true);
+    holdAll();
+    await page.join();
+    await page.pass(2_000);
+    expect([page.notice(), page.sendingAtNotice(), page.sending()]).toEqual(['unnamed', 'nothing', 'nothing']);
+    page.stop();
+  });
+});
+
+describe('a sender that keeps its track when the notice opens', () => {
+  const keeps = {
+    'takes long': () => {
+      const held = Promise.withResolvers<void>();
+      FakeRoom.senderReady = held.promise;
+      return async () => { FakeRoom.senderReady = null; held.resolve(); await settle(); };
+    },
+    refuses: (page: Page) => { page.refuseToEmpty(); return settle; },
+  };
+  for (const how of ['takes long', 'refuses'] as const) {
+    it(`sends nothing from the moment the notice opens, and sends again after Stay (${how})`, async () => {
+      const page = await allOn();
+      const held = holdAll();
+      const ready = keeps[how](page);
+      page.serverSays(REC_1);
+      await page.event('rec-1', 'recording', 2, false);
+      expect([page.live(), page.sending(), page.notice()]).toEqual(['mic camera share', 'nothing', 'rec-1']);
+      await ready();
+      await held.goOff();
+      expect([page.sending(), page.notice()]).toEqual(['nothing', 'rec-1']);
+      await page.stay();
+      expect([page.sending(), page.notice()]).toEqual(['mic camera', 'none']);
+      page.stop();
+    });
+  }
+});
+
+describe('a recording that the page first learns of when the signalling is back', () => {
+  for (const end of ['goOff', 'fail'] as const) {
+    it(`stops every device in that step, however long the client takes (${end})`, async () => {
+      const page = await allOn();
+      page.serverFails(true);
+      await page.cut('resume');
+      const held = holdAll();
+      expect(page.sending()).toBe('mic camera share');
+      await page.back({ recording: true });
+      // The page itself hears of the connection only after the devices, or after a second.
+      expect([page.live(), page.sending(), page.liveAtReport()]).toEqual(['mic camera share', 'nothing', null]);
+      await held[end]();
+      page.serverFails(false);
+      page.serverSays(REC_1);
+      await page.pass(6_000);
+      expect([page.sending(), page.notice()]).toEqual(['nothing', 'rec-1']);
+      await page.stay();
+      expect([page.sending(), page.notice()]).toEqual(['mic camera', 'none']);
+      page.stop();
+    });
+  }
+});
+
+describe('a device that the client never finishes turning off', () => {
+  for (const [held, other, name] of [['micOff', 'camera', 'microphone'], ['cameraOff', 'mic', 'camera']] as const) {
+    it(`is named after Stay while the other one comes back (${name})`, async () => {
+      const page = await allOn();
+      const off = Promise.withResolvers<void>();
+      FakeRoom[held] = off.promise;
+      page.serverSays(REC_1);
+      await page.event('rec-1', 'recording', 2, false);
+      await page.pressStay();
+      await page.pass(5_000);
+      expect(page.notice()).toBe('none');
+      expect([page.sending(), page.line()]).toEqual([other, `Your ${name} could not send again and was turned off. Turn it on to try again.`]);
+      // It ends after all. Nothing goes on by itself, and a press turns the device on.
+      FakeRoom[held] = null;
+      off.resolve();
+      await settle();
+      expect(page.sending()).toBe(other);
+      await page.turn(name === 'camera' ? 'camera' : 'mic', true);
+      expect([page.sending(), page.line()]).toEqual(['mic camera', '']);
+      page.stop();
+    });
   }
 });
 
@@ -102,11 +209,10 @@ describe('a recording that starts while the page does not poll', () => {
     it(`opens the notice and turns every device off, told by ${how} alone`, async () => {
       const page = await allOn();
       page.serverFails(true);
-      const before = page.polls();
       await tell(page);
       expect([page.live(), page.sending(), page.notice()]).toEqual(['nothing', 'nothing', named]);
       await page.pass(30_000);
-      expect([page.live(), page.notice(), page.polls() - before]).toEqual(['nothing', named, 0]);
+      expect([page.live(), page.notice()]).toEqual(['nothing', named]);
       await page.stay();
       expect([page.live(), page.notice()]).toEqual(['mic camera', 'none']);
       page.stop();

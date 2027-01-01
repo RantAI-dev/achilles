@@ -294,6 +294,13 @@ export function toActiveRecordingResponse(
   };
 }
 
+/**
+ * What holds of two words about `isConsentEnforced` of one recording. `false` does for the rest of it: a word after it can
+ * be an older one, or that of an older program. A word can also leave the value out.
+ */
+const keptValue = (newer: boolean | undefined, older: boolean | undefined): boolean | undefined =>
+  newer === false || older === false ? false : (newer ?? older);
+
 /** `asked`: the word is a fetched meeting's, which counts from when the question left. */
 export function recordRecordingChange(
   epoch: number,
@@ -312,10 +319,7 @@ export function recordRecordingChange(
   const isToldSince =
     asked && existing && isActiveRecordingStatus(existing.status) && (existing.receivedSeq ?? 0) >= asked.seq;
   if (asked && (isToldSince || isEndedSince(epoch, frame.meetingId, candidate.id, asked.seq))) return false;
-  // `false` holds for the rest of a recording: the word after it can be an older one, or that of an older program.
-  if (existing?.id === candidate.id) {
-    candidate.isConsentEnforced = existing.isConsentEnforced === false ? false : (candidate.isConsentEnforced ?? existing.isConsentEnforced);
-  }
+  if (existing?.id === candidate.id) candidate.isConsentEnforced = keptValue(candidate.isConsentEnforced, existing.isConsentEnforced);
   let unexpectedRecorded = false;
   let endedRecorded = false;
 
@@ -340,7 +344,7 @@ export function recordRecordingChange(
     return false;
   }
   monotonicRecordings.set(key, candidate);
-  noteNamed(epoch, frame.meetingId, { id: candidate.id, isConsentEnforced: frame.isConsentEnforced }, candidate.receivedSeq!);
+  noteNamed(epoch, frame.meetingId, { id: candidate.id, isConsentEnforced: frame.isConsentEnforced && candidate.isConsentEnforced }, candidate.receivedSeq!);
   notify();
   return true;
 }
@@ -397,7 +401,9 @@ export function markDetailFetchSucceeded(
   const namesActive = active !== null;
   lastDetailFetches.set(key, started ? { ...started, fromFetchStart: true, namesActive } : { atMs: Date.now(), seq: nextRecordingClockSeq() });
   if (started && active) {
-    noteNamed(epoch, meetingId, active, started.seq);
+    const existing = monotonicRecordings.get(key);
+    const isFalse = existing?.id === active.id && existing.isConsentEnforced === false;
+    noteNamed(epoch, meetingId, isFalse ? { id: active.id } : active, started.seq);
     // Kept as an event about the recording is, so that a later write into the page's copy of the meeting cannot drop it.
     recordRecordingChange(epoch, { ...active, meetingId, recordingId: active.id, endedAt: null, endReason: null }, started);
   }
@@ -444,13 +450,11 @@ export function reconcileActiveRecording({
   let mergedActive: ActiveRecordingResponse | null = null;
 
   if (detailActive && wsEntry) {
-    if (isRecordingUpdateAtLeastAsNew(wsEntry, detailActive)) {
-      // An event can leave the value out that a fetch has for the same recording.
-      const isConsentEnforced =
-        wsEntry.isConsentEnforced ?? (wsEntry.id === detailActive.id ? detailActive.isConsentEnforced : undefined);
-      mergedActive = toActiveRecordingResponse({ ...wsEntry, isConsentEnforced });
-    } else {
-      mergedActive = detailActive;
+    const isNewer = isRecordingUpdateAtLeastAsNew(wsEntry, detailActive);
+    mergedActive = isNewer ? toActiveRecordingResponse(wsEntry) : detailActive;
+    if (mergedActive && wsEntry.id === detailActive.id) {
+      const [newer, older] = isNewer ? [wsEntry, detailActive] : [detailActive, wsEntry];
+      mergedActive = { ...mergedActive, isConsentEnforced: keptValue(newer.isConsentEnforced, older.isConsentEnforced) ?? false };
     }
   } else if (detailActive) {
     mergedActive = detailActive;

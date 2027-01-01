@@ -44,6 +44,7 @@ import {
   resetRecordingConsent,
   toActiveRecordingResponse,
 } from '../state/recordingState';
+import { isSaidEnforcedSince } from '../state/recordingNaming';
 
 describe('meetingRecordings client', () => {
   it('dispatches all 5 recording endpoints with expected paths, methods, and queries', async () => {
@@ -275,6 +276,37 @@ describe('recordingState monotonicity, consent, and reconciliation', () => {
     expect(enforced()).toBe(true);
     recordRecordingChange(0, frame('2026-12-14T10:00:04.000Z', { isConsentEnforced: false }));
     expect(enforced()).toBe(false);
+  });
+
+  const active = (id: string, updatedAt: string) => ({
+    id, sessionNumber: 1, status: 'recording' as const, startedBy: 'host-1', startedAt: '2026-12-14T10:00:00.000Z', updatedAt,
+  });
+  for (const [name, event, detail] of [['the event', false, true], ['the detail', true, false]] as const) {
+    it(`keeps isConsentEnforced false when only ${name} says so, whichever is newer`, () => {
+      for (const [eventAt, detailAt] of [[1, 2], [2, 1], [1, 1]]) {
+        resetRecordingConsent();
+        recordRecordingChange(0, {
+          ...active('rec-1', `2026-12-14T10:00:0${eventAt}.000Z`), meetingId: 'm-1', recordingId: 'rec-1', endedAt: null, endReason: null, isConsentEnforced: event,
+        });
+        const { activeRecording } = reconcileActiveRecording({
+          detailActive: { ...active('rec-1', `2026-12-14T10:00:0${detailAt}.000Z`), isConsentEnforced: detail },
+          wsEntry: getMonotonicRecording(0, 'm-1'),
+        });
+        expect([activeRecording?.id, activeRecording?.isConsentEnforced]).toEqual(['rec-1', false]);
+      }
+    });
+  }
+
+  it('does not count a word as true that came after false', () => {
+    const says = (at: number, isConsentEnforced: boolean) => recordRecordingChange(0, {
+      ...active('rec-1', `2026-12-14T10:00:0${at}.000Z`), meetingId: 'm-1', recordingId: 'rec-1', endedAt: null, endReason: null, isConsentEnforced,
+    });
+    says(1, false);
+    const since = nextRecordingClockSeq();
+    says(2, true);
+    markDetailFetchStarted(0, 'm-1');
+    markDetailFetchSucceeded(0, 'm-1', undefined, { ...active('rec-1', '2026-12-14T10:00:03.000Z'), isConsentEnforced: true });
+    expect(isSaidEnforcedSince(0, 'm-1', 'rec-1', since)).toBe(false);
   });
 
   it('takes a missing isConsentEnforced from the detail only for the same recording', () => {

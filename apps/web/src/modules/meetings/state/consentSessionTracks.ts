@@ -1,4 +1,8 @@
-import type { MediaSession } from '../../../api/media/mediaSession';
+import type { DevicesNotBack, MediaSession } from '../../../api/media/mediaSession';
+import { settledWithin } from '../../../api/media/settledWithin';
+
+/** Longest wait for the devices to be off. They send nothing meanwhile, and one that is turned on again waits by itself. */
+const DEVICES_OFF_CAP_MS = 1000;
 
 /**
  * Turns off the devices that read as on. The snapshot does not name a device that is still on its way: `every` turns off
@@ -19,22 +23,26 @@ export async function disableLocalSessionTracks(session: MediaSession, { every =
   ];
   // In the same step as the calls: the client can take long for each, and can fail.
   session.stopTurnedOff?.();
-  await Promise.all(turningOff);
+  await settledWithin(Promise.all(turningOff), DEVICES_OFF_CAP_MS);
 }
 
+/** `onFailed` hears of the devices that could not be turned on, while the answer still counts. */
 export async function restoreSessionTracks(
   session: MediaSession,
   restore: { micOn: boolean; cameraOn: boolean },
-  isStillValid: () => boolean
+  isStillValid: () => boolean,
+  onFailed?: (notBack: DevicesNotBack) => void
 ): Promise<boolean> {
   if (!isStillValid()) return false;
+  const notBack: DevicesNotBack = { mic: false, camera: false, screenShare: false };
   if (restore.micOn && !session.getSnapshot().mutedByHost) {
-    await session.setMicrophone(true).catch(() => undefined);
+    await session.setMicrophone(true).catch(() => { notBack.mic = true; });
     if (!isStillValid()) return false;
   }
   if (restore.cameraOn) {
-    await session.setCamera(true).catch(() => undefined);
+    await session.setCamera(true).catch(() => { notBack.camera = true; });
     if (!isStillValid()) return false;
   }
+  if (notBack.mic || notBack.camera) onFailed?.(notBack);
   return true;
 }

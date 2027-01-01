@@ -5,7 +5,7 @@ import type { QueryClient } from '@tanstack/react-query';
 import { getActiveRecording, type ActiveRecordingResponse } from '../../../api/clients/meetingRecordings';
 import { getMeeting, type MeetingDetail } from '../../../api/clients/meetings';
 import type { Transport } from '../../../api/http';
-import type { MediaSession, MediaSessionSnapshot } from '../../../api/media/mediaSession';
+import type { DevicesNotBack, MediaSession, MediaSessionSnapshot } from '../../../api/media/mediaSession';
 import { meetingKeys } from '../../../api/queries/meetingKeys';
 import { withAnswerTimeout } from './answerTimeout';
 import { restoreSessionTracks } from './consentSessionTracks';
@@ -19,7 +19,7 @@ import {
   isUnconsentedRecording,
 } from './recordingConsentRunTracker';
 import {
-  clearDevicesBack, endHold, followHeldDevices, forgetDevicesThatAreOn, noteDevicesBack, noteShareStopped, notifyRoomCheck, startRoomCheck, waitsForAnswer, type RoomAnswers, type RoomCheck,
+  clearDevicesBack, endHold, followHeldDevices, forgetDevicesThatAreOn, noteDevicesBack, noteDevicesNotBack, noteShareStopped, notifyRoomCheck, startRoomCheck, waitsForAnswer, type RoomAnswers, type RoomCheck,
 } from './recordingRoomCheck';
 import { hasOpenWithdrawal, openWithdrawals } from './recordingConsentSend';
 import { namedAt, noteJoin, noteNamed } from './recordingNaming';
@@ -167,7 +167,13 @@ async function turnWantedOn(
       get micOn() { return !now.micOn && Boolean(consent.preReconnectMedia?.micOn); },
       get cameraOn() { return !now.cameraOn && Boolean(consent.preReconnectMedia?.cameraOn); },
     },
-    isStillValid
+    isStillValid,
+    (notBack) => {
+      // The line asks for a press, so nothing turns them on later without one.
+      const { micOn, cameraOn } = consent.preReconnectMedia ?? wanted;
+      consent.preReconnectMedia = { ...wanted, ...consent.preReconnectMedia, micOn: micOn && !notBack.mic, cameraOn: cameraOn && !notBack.camera };
+      noteDevicesNotBack(check, notBack);
+    }
   );
   // After the next cut the line would speak of devices that are checked again.
   if (!isStillValid()) return;
@@ -481,7 +487,9 @@ export async function resumeAfterStay(params: {
       return null;
     }
   }
-  return (await restoreSessionTracks(session, restore, isSessionActive)) ? restore : null;
+  // Right after the join the page names them itself.
+  const onFailed = reason === 'connect_race' ? undefined : (notBack: DevicesNotBack) => noteDevicesNotBack(check, notBack);
+  return (await restoreSessionTracks(session, restore, isSessionActive, onFailed)) ? restore : null;
 }
 
 function followCheck(check: RoomCheck, params: { cut: boolean; reconnected: boolean; holds: boolean; knows: boolean; roomWasRecording: boolean }): void {

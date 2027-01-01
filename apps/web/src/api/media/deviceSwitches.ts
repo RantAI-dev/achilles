@@ -4,13 +4,18 @@
  *
  * Turned on again after that, a device first waits until the earlier calls for it are done. The
  * client would otherwise answer with the track that was just turned off. During a full reconnect it waits for the
- * decision after it (keptTracks.ts).
+ * decision after it (keptTracks.ts). A call that turns it off and does not end is waited for only for a while. The device
+ * then stays off, and the call that turns it on fails.
  *
  * The browser can refuse to put the track of a device on the sender that it had before. Microphone and camera then get
  * a new capture on a sender of their own. A share is stopped, and the call that started it fails.
  */
 import type { KeptTracks } from './keptTracks';
 import type { SenderGate } from './senderGate';
+import { settledWithin } from './settledWithin';
+
+/** Longest wait for a device to be off before it is turned on again. */
+const OFF_CAP_MS = 3000;
 
 type Switch = (on: boolean, ...rest: unknown[]) => Promise<unknown>;
 type SwitchName = 'setMicrophoneEnabled' | 'setCameraEnabled' | 'setScreenShareEnabled';
@@ -54,10 +59,16 @@ export function followDeviceSwitches(participant: SwitchingParticipant, kept: Ke
     }));
     return missing.length > 0;
   };
+  /** The client would answer with a share that it could not turn off, and ask for no window. False when it stays. */
+  const endLastShare = async (sources: string[]): Promise<boolean> => {
+    const left = gate?.tracksOf(sources) ?? [];
+    await settledWithin(Promise.allSettled(left.map((track) => unpublish(track))), OFF_CAP_MS);
+    return !gate || gate.tracksOf(sources).length === 0;
+  };
   for (const name of Object.keys(SOURCES) as SwitchName[]) {
     const turn = participant[name]?.bind(participant);
     if (!turn) continue;
-    const running = new Set<Promise<unknown>>();
+    const running = { on: new Set<Promise<unknown>>(), off: new Set<Promise<unknown>>() };
     let calls = 0;
     let lastOff = 0;
     const turnOn = async (call: number, rest: unknown[]): Promise<unknown> => {
@@ -88,7 +99,13 @@ export function followDeviceSwitches(participant: SwitchingParticipant, kept: Ke
         for (let wait = pending(); wait; wait = pending()) await wait;
         if (kept?.hasEnded() || lastOff > call) return undefined;
         if (SOURCES[name].some((source) => off.has(source))) {
-          await Promise.allSettled(running);
+          const turningOff = Promise.allSettled(running.off);
+          // The browser can ask the person about a device for long, and what turns that one off waits for it too.
+          await Promise.allSettled(running.on);
+          const isDone = await settledWithin(turningOff, OFF_CAP_MS);
+          if (lastOff > call) return undefined;
+          if (!isDone) throw new Error('The device is still being turned off');
+          if (name === 'setScreenShareEnabled' && !(await endLastShare(SOURCES[name]))) throw new Error('The last share could not be ended');
           if (lastOff > call) return undefined;
           SOURCES[name].forEach((source) => off.delete(source));
           gate?.turnedOn(SOURCES[name]);
@@ -96,9 +113,10 @@ export function followDeviceSwitches(participant: SwitchingParticipant, kept: Ke
         turningOn.push(...SOURCES[name]);
       }
       const done = on ? turnOn(call, rest) : turn(on, ...rest);
-      running.add(done);
+      const own = on ? running.on : running.off;
+      own.add(done);
       const settled = () => {
-        running.delete(done);
+        own.delete(done);
         if (on) for (const source of SOURCES[name]) turningOn.splice(turningOn.indexOf(source), 1);
       };
       done.then(settled, settled);

@@ -23,6 +23,7 @@ import {
 import { noteReconnectHold } from './recordingReconnectHold';
 import {
   frameToMonotonicEntry,
+  getMonotonicRecording,
   isRecordingUpdateAtLeastAsNew,
   markDetailFetchStarted,
   markDetailFetchSucceeded,
@@ -172,7 +173,8 @@ export function MeetingRosterSync(): null {
       const recordingsKey = meetingKeys.recordings(epoch, frame.meetingId);
 
       if (accepted) {
-        const entry = frameToMonotonicEntry(frame);
+        // With the value that was kept, as an event can leave it out.
+        const entry = getMonotonicRecording(epoch, frame.meetingId) ?? frameToMonotonicEntry(frame);
         const nextActive = toActiveRecordingResponse(entry);
         queryClient.setQueryData<WithActiveRecording<MeetingResponse>[]>(listKey, (prev) => {
           if (!prev) return prev;

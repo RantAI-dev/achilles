@@ -20,20 +20,25 @@ let connectionCount = 0;
 const FLAGS = { microphone: 'isMicrophoneEnabled', camera: 'isCameraEnabled', screen_share: 'isScreenShareEnabled' } as const;
 type Source = keyof typeof FLAGS;
 
+interface Medium { id: string; readyState: string; enabled: boolean; stop(): void }
+const capture = (source: string): Medium => ({ id: source, readyState: 'live', enabled: true, stop() { this.readyState = 'ended'; } });
+
 /** What carries one track to the others. It changes its track a moment after each call, in the order of the calls. */
 class FakeSender {
   /** Every track it was given, with `null` for none. */
   readonly history: (string | null)[];
-  /** How many more times the browser refuses to put a track on it. */
+  /** How many more times the browser refuses to put a track on it, and whether it refuses to empty it. */
   refusals = 0;
+  isStuck = false;
   private last: Promise<void> = Promise.resolve();
-  constructor(public track: { id: string } | null) { this.history = [track?.id ?? null]; }
-  replaceTrack(next: { id: string } | null): Promise<void> {
+  constructor(public track: Medium | null) { this.history = [track?.id ?? null]; }
+  replaceTrack(next: Medium | null): Promise<void> {
     this.last = this.last.catch(() => undefined).then(() => FakeRoom.senderReady).then(() => {
       if (next && this.refusals > 0) {
         this.refusals -= 1;
         throw new Error('InvalidModificationError');
       }
+      if (!next && this.isStuck) throw new Error('InvalidStateError');
       this.track = next;
       this.history.push(next?.id ?? null);
     });
@@ -47,13 +52,13 @@ class FakeTrack {
   isMuted = false;
   sender: FakeSender | undefined;
   readonly kind: string;
-  mediaStreamTrack: { id: string; readyState: string };
-  private resumed = new Set<() => void>();
+  mediaStreamTrack: Medium;
+  private listeners = new Map<string, Set<() => void>>();
   /** The kit does one stop or start of a track at a time. */
   private lock: Promise<void> = Promise.resolve();
   constructor(readonly source: string) {
     this.kind = source === 'microphone' ? 'audio' : 'video';
-    this.mediaStreamTrack = { id: source, readyState: 'live' };
+    this.mediaStreamTrack = capture(source);
   }
   private inTurn(step: () => Promise<void>): Promise<void> { return (this.lock = this.lock.catch(() => undefined).then(step)); }
   pauseUpstream() {
@@ -67,19 +72,27 @@ class FakeTrack {
     return this.inTurn(async () => {
       if (!this.isUpstreamPaused || !this.sender) return;
       this.isUpstreamPaused = false;
-      for (const fn of [...this.resumed]) fn();
+      this.emit(TrackEvent.UpstreamResumed);
       await this.sender.replaceTrack(this.mediaStreamTrack);
     });
   }
-  stop() { this.mediaStreamTrack.readyState = 'ended'; }
+  stop() { this.mediaStreamTrack.stop(); }
   /** As in the kit: a camera stops while it is off, and is captured anew on the sender that it had. */
   async captureAgain() {
-    const next = { id: this.source, readyState: 'live' };
+    const next = capture(this.source);
     await this.sender?.replaceTrack(next);
     this.mediaStreamTrack = next;
   }
-  on(event: string, fn: () => void) { if (event === TrackEvent.UpstreamResumed) this.resumed.add(fn); return this; }
-  off(event: string, fn: () => void) { if (event === TrackEvent.UpstreamResumed) this.resumed.delete(fn); return this; }
+  /** As in the kit: a microphone that is off keeps its capture, which is disabled. */
+  async mute() { if (!this.isMuted) this.setTrackMuted(true); return this; }
+  setTrackMuted(isMuted: boolean) {
+    this.isMuted = isMuted;
+    this.mediaStreamTrack.enabled = !isMuted;
+    this.emit(isMuted ? TrackEvent.Muted : TrackEvent.Unmuted);
+  }
+  on(event: string, fn: () => void) { this.listeners.set(event, (this.listeners.get(event) ?? new Set()).add(fn)); return this; }
+  off(event: string, fn: () => void) { this.listeners.get(event)?.delete(fn); return this; }
+  private emit(event: string) { for (const fn of [...(this.listeners.get(event) ?? [])]) fn(); }
 }
 
 const NAMES = { microphone: 'mic', camera: 'camera', screen_share: 'share' } as const;
@@ -107,6 +120,7 @@ class FakeLocalParticipant {
   /** As in the kit: a device that has no track yet goes out through `publish`, one that was muted only changes its state. */
   private async changed(source: Source, on: boolean) {
     if (on && !this.tracks[source]?.sender) return this.publishTrack(new FakeTrack(source));
+    if (source === 'microphone') this.tracks[source]?.setTrackMuted(!on);
     this[FLAGS[source]] = on;
     this.room.emit(on ? RoomEvent.LocalTrackPublished : RoomEvent.LocalTrackUnpublished);
   }
@@ -128,6 +142,8 @@ class FakeLocalParticipant {
   /** The share that the server has not confirmed yet. Turned off, the kit waits for it. */
   private sharing: Promise<unknown> | null = null;
   async setScreenShareEnabled(on: boolean) {
+    // As in the kit: a share that is still published is the answer, and the browser asks for no window.
+    if (on && this.tracks.screen_share) return;
     if (on) return void (await (this.sharing = this.publishTrack(new FakeTrack('screen_share'))));
     this.off('screen_share');
     if (FakeRoom.shareOff) await FakeRoom.shareOff;
@@ -144,13 +160,14 @@ class FakeLocalParticipant {
     this[FLAGS[source]] = false;
     this.room.emit(RoomEvent.LocalTrackUnpublished);
   }
+  refuseToEmpty() { for (const track of Object.values(this.tracks)) if (track.sender) track.sender.isStuck = true; }
   refuseTracks(source: Source, times: number) { this.tracks[source]!.sender!.refusals = times; }
   private names(isIn: (source: Source) => boolean) {
     return (Object.keys(FLAGS) as Source[]).filter((source) => this[FLAGS[source]] && isIn(source)).map((source) => NAMES[source]).join(' ') || 'nothing';
   }
   live() { return this.names(() => true); }
-  /** The devices that are on and whose track goes out. */
-  sending() { return this.names((source) => Boolean(this.tracks[source]?.sender?.track)); }
+  /** The devices that are on and whose track goes out. A disabled one is silent or black, and one that has ended too. */
+  sending() { return this.names((source) => { const track = this.tracks[source]?.sender?.track; return Boolean(track?.enabled) && track?.readyState === 'live'; }); }
   /** Every track that the sender of a device was given on this connection, with `null` for none. */
   history(source: Source) { return [...(this.tracks[source]?.sender?.history ?? [])]; }
   async publishData() {}
@@ -298,12 +315,12 @@ export async function openPage(atStart: ServerSays, roomIsRecording: boolean, ho
   let gate: Promise<void> | null = null;
   let joinGate: Promise<void> | null = null;
   let asked = 0;
-  let polls = 0;
   let patched: object = {};
   let state!: State;
   const storeAsSent = (call: ConsentCall): unknown => ({ ...call, decidedAt: minute(0) });
   let answerConsent = storeAsSent;
   let timesResumed = 0;
+  let sendingAtNotice: string | null = null;
   const adapter = createLiveKitAdapter();
   const connect: typeof adapter.connect = async (options) => {
     const session = await adapter.connect(options);
@@ -314,7 +331,11 @@ export async function openPage(atStart: ServerSays, roomIsRecording: boolean, ho
   const h = createHarness({
     meeting: server,
     adapter: { ...adapter, connect },
-    onState: (s) => { state = s; },
+    onState: (s) => {
+      // The notice is drawn with this state, so it is not on the page yet.
+      if (s.consentPrompt && !state?.consentPrompt) sendingAtNotice = FakeRoom.last?.localParticipant.sending() ?? null;
+      state = s;
+    },
     onConsent: (call) => answerConsent(call),
     onJoin: async () => {
       await joinGate;
@@ -410,9 +431,7 @@ export async function openPage(atStart: ServerSays, roomIsRecording: boolean, ho
       gate = new Promise((resolve) => { release = resolve; });
       return async () => { gate = null; release(); await settle(); };
     },
-    poll: () => { polls += 1; return during(fetchDetail); },
-    /** How often the page heard the answer to a poll. */
-    polls: () => polls,
+    poll: () => during(fetchDetail),
     /** A poll leaves now with the server's answer of now. It arrives when the returned function is called. */
     async pollLeaves() {
       const answer = server;
@@ -552,8 +571,12 @@ export async function openPage(atStart: ServerSays, roomIsRecording: boolean, ho
     shareOnItsWay: () => room().localParticipant.shareOnItsWay(),
     /** Every track that the sender of a device was given on this connection, with `null` for none. */
     history: (source: Source) => room().localParticipant.history(source),
+    /** The browser refuses to take the tracks off the senders that the devices have now. */
+    refuseToEmpty: () => { room().localParticipant.refuseToEmpty(); },
     /** The browser refuses to put a track on the sender that a device has now, that many times. */
     refuseTracks: (source: Source, times = Infinity) => { room().localParticipant.refuseTracks(source, times); },
+    /** What went out to the others right before the last notice was drawn. */
+    sendingAtNotice: () => sendingAtNotice,
     notice: () => (state.consentPrompt ? (state.consentPrompt.recordingId ?? 'unnamed') : 'none'),
     line: () => screen.queryByTestId('recording-check')?.textContent ?? '',
     /** The same line, if it is where a screen reader announces it. A refusal has a sentence of its own there. */

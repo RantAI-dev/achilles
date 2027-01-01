@@ -465,10 +465,44 @@ describe('devices that are turned off for a notice', () => {
     for (const source of SHARE) client.unpublishing.set(source, fails);
     await disableLocalSessionTracks(session, { every: true });
     expect([SHARE.map(carries), local(session)]).toEqual([[null, null], [false, false, false, false]]);
+    // Its capture has ended, and while it stays published no other share starts.
+    const last = SHARE.map((source) => track(source).mediaStreamTrack);
+    const senders = SHARE.map((source) => client.sender(source));
+    const given = senders.map((sender) => sender.history.length);
+    expect(last.map(({ readyState }) => readyState)).toEqual(['ended', 'ended']);
+    expect(await session.setScreenShare(true).then(() => 'on', () => 'failed')).toBe('failed');
+    expect([SHARE.map(carries), local(session)]).toEqual([[null, null], [false, false, false, false]]);
     client.unpublishing.clear();
+    // The person closes the window of the browser without a choice.
+    const { requireVideoPublisher } = client.participant;
+    client.participant.requireVideoPublisher = () => ({ createScreenTracks: () => Promise.reject(new Error('NotAllowedError')) });
+    expect(await session.setScreenShare(true).then(() => 'on', () => 'failed')).toBe('failed');
+    await settle();
+    expect([SHARE.map(carries), local(session)]).toEqual([[null, null], [false, false, false, false]]);
+    client.participant.requireVideoPublisher = requireVideoPublisher;
     await session.setScreenShare(true);
     await settle();
-    expect([SHARE.map(carries).includes(null), local(session)]).toEqual([false, [false, false, true, true]]);
+    const now = SHARE.map((source) => track(source).mediaStreamTrack);
+    expect([SHARE.map(carries), local(session)]).toEqual([now.map(({ id }) => id), [false, false, true, true]]);
+    expect(now.some(({ id }) => last.some((before) => before.id === id))).toBe(false);
+    expect(senders.flatMap((sender, index) => sender.history.slice(given[index])).filter((id) => id !== null)).toEqual([]);
+    await session.leave();
+  });
+
+  it('captures a camera anew whose capture had ended before the client failed to turn it off', async () => {
+    const { session } = await join();
+    const camera = client.captured.findLast(({ source }) => source === 'camera')!;
+    const [before, sender] = [track('camera').mediaStreamTrack, client.sender('camera')];
+    camera.mute = async () => { before.stop(); throw new Error('not turned off'); };
+    await disableLocalSessionTracks(session, { every: true });
+    expect([carries('camera'), local(session)[1]]).toEqual([null, false]);
+    const given = sender.history.length;
+    await restoreSessionTracks(session, { micOn: true, cameraOn: true }, () => true);
+    await settle();
+    const now = track('camera').mediaStreamTrack;
+    expect([carries('camera'), now.readyState, local(session)[1]]).toEqual([now.id, 'live', true]);
+    expect(now.id).not.toBe(before.id);
+    expect(sender.history.slice(given)).not.toContain(before.id);
     await session.leave();
   });
 
