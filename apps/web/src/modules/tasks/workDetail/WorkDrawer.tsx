@@ -8,11 +8,12 @@ export interface WorkDrawerProps {
   itemKey: string;
   onClose: () => void;
   footer?: React.ReactNode;
+  hideHeader?: boolean;
   children: React.ReactNode;
 }
 
 /** The details panel over the right side of a work list. Its parent must be positioned. */
-export const WorkDrawer: React.FC<WorkDrawerProps> = ({ label, project, itemKey, onClose, footer, children }) => {
+export const WorkDrawer: React.FC<WorkDrawerProps> = ({ label, project, itemKey, onClose, footer, hideHeader = false, children }) => {
   const asideRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
@@ -30,6 +31,7 @@ export const WorkDrawer: React.FC<WorkDrawerProps> = ({ label, project, itemKey,
       aria-label={label}
       className="flex min-h-0 w-full shrink-0 flex-col bg-background outline-none xl:absolute xl:inset-y-0 xl:right-0 xl:z-20 xl:w-[min(900px,calc(100%-180px))] xl:border-l xl:border-border xl:shadow-2xl"
     >
+    {!hideHeader && (
     <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-5 md:px-6">
       <div className="flex min-w-0 flex-1 items-center gap-1.5 text-xs text-fg-3">
         {project && (
@@ -50,7 +52,8 @@ export const WorkDrawer: React.FC<WorkDrawerProps> = ({ label, project, itemKey,
         <X className="h-4 w-4" />
       </button>
     </div>
-    <div className="@container/detail min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain px-5 pb-6 md:px-6">
+    )}
+    <div className={`@container/detail min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain px-5 md:px-6 ${hideHeader ? 'pb-[calc(var(--composer-height,0px)+24px)]' : 'pb-6'}`}>
       {children}
     </div>
     {footer}
