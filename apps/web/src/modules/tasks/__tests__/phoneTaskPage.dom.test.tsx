@@ -463,6 +463,15 @@ describe('a phone task page in the Tasks module', () => {
       fireEvent.change(dueDate, { target: { value: '2026-11-14' } });
       expect(scrolledTo.length).toBe(before + 1);
       expect(scrolledTo[before]?.top).toBe(242);
+
+      // Typing a title that stays too long scrolls once, not on every key.
+      const title = within(page).getByLabelText('Title');
+      for (const length of [161, 162, 163]) {
+        scrollEl.scrollTop = 300;
+        fireEvent.change(title, { target: { value: 'a'.repeat(length) } });
+      }
+      expect(within(page).getByRole('alert').textContent).toBe('Use a title of 1 to 160 characters.');
+      expect(scrolledTo.length).toBe(before + 2);
     } finally {
       delete (HTMLParagraphElement.prototype as Partial<HTMLElement>).getBoundingClientRect;
     }
