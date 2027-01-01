@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import React, { useState } from 'react';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { expectAbsent } from '../../../../test/expectAbsent';
+import { PHONE_QUERY } from '../../../../lib/phone';
 import { PropertyPicker, type PickOption } from '../PropertyPicker';
 
 const PEOPLE: PickOption[] = ['Alex Morgan', 'Jordan Lee', 'Priya Shah', 'Sam Ortiz', 'Mina Park', 'Leo Brandt', 'Ana Costa', 'Kai Sato', 'Noor Aziz'].map(
@@ -72,5 +73,30 @@ describe('PropertyPicker', () => {
     await waitFor(() => expectAbsent(screen.queryByRole('listbox')));
     expect(screen.getByTestId('value').textContent).toBe('u2');
     screen.getByRole('combobox', { name: 'Assignee: Priya Shah' });
+  });
+
+  it('opens a bottom sheet with the same list on a phone', async () => {
+    const original = window.matchMedia;
+    window.matchMedia = ((query: string) =>
+      ({
+        matches: query === PHONE_QUERY,
+        media: query,
+        onchange: null,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        addListener: () => {},
+        removeListener: () => {},
+        dispatchEvent: () => false,
+      }) as MediaQueryList) as typeof window.matchMedia;
+    try {
+      render(<Harness options={PEOPLE.slice(0, 3)} start="u0" />);
+      fireEvent.click(screen.getByRole('combobox', { name: 'Assignee: Alex Morgan' }));
+      const sheet = await screen.findByRole('dialog');
+      expect(within(sheet).getByRole('heading', { name: 'Assignee' })).toBeTruthy();
+      fireEvent.click(within(sheet).getByRole('option', { name: 'Jordan Lee' }));
+      await waitFor(() => expect(screen.getByTestId('value').textContent).toBe('u1'));
+    } finally {
+      window.matchMedia = original;
+    }
   });
 });
