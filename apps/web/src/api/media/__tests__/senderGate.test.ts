@@ -195,3 +195,120 @@ describe('a sender that another track uses again', () => {
     expect(sender.asked).toEqual([null, 'share-3']);
   });
 });
+
+describe('a device that stops at once, on a browser that has not emptied its sender yet', () => {
+  interface Capture extends Medium { enabled: boolean; readyState: string; stop(): void }
+  const capture = (id: string): Capture => ({ id, enabled: true, readyState: 'live', stop() { this.readyState = 'ended'; } });
+
+  /** A local track of the client, which mutes it by disabling what it captures. */
+  function device(source: string, id = source) {
+    const unmuted: (() => void)[] = [];
+    const track = {
+      source, isMuted: false, sender: new SlowSender(capture(id)) as SlowSender | undefined,
+      mediaStreamTrack: capture(id),
+      on(_event: 'unmuted', listener: () => void) { unmuted.push(listener); },
+      mute() { track.isMuted = true; track.mediaStreamTrack.enabled = false; },
+      unmute() { track.isMuted = false; track.mediaStreamTrack.enabled = true; for (const listener of unmuted) listener(); },
+    };
+    track.sender!.track = track.mediaStreamTrack;
+    return track;
+  }
+  function room(...tracks: ReturnType<typeof device>[]) {
+    const off = new Set<string>();
+    const listeners: ((sender: SlowSender, track: ReturnType<typeof device>) => void)[] = [];
+    const gate = createSenderGate(
+      { localParticipant: { on: (_event: string, listener: (typeof listeners)[number]) => listeners.push(listener) } },
+      (source) => off.has(source ?? '')
+    );
+    const publish = (track: ReturnType<typeof device>) => { for (const listener of listeners) listener(track.sender!, track); };
+    tracks.forEach(publish);
+    return {
+      gate, publish,
+      stop(...sources: string[]) { for (const source of sources) off.add(source); gate.stopTurnedOff(); },
+      turnOn(...sources: string[]) { for (const source of sources) off.delete(source); gate.turnedOn(sources); },
+    };
+  }
+  /** What the sender lets out now. */
+  const heard = ({ sender }: { sender?: SlowSender }): string | null => {
+    const track = sender?.track as Capture | null | undefined;
+    return track?.enabled && track.readyState === 'live' ? track.id : null;
+  };
+
+  it('is silent in the same step, with both tracks of a share, and nothing else is', async () => {
+    const [mic, picture, sound, camera] = [device('microphone'), device('screen_share'), device('screen_share_audio'), device('camera')];
+    const { stop, turnOn } = room(mic, picture, sound, camera);
+    stop('microphone', 'screen_share', 'screen_share_audio');
+    expect([mic, picture, sound, camera].map(heard)).toEqual([null, null, null, 'camera']);
+    turnOn('microphone');
+    await mic.sender!.finishAll();
+    await settle();
+    await mic.sender!.finishAll();
+    expect([mic, picture, sound].map(heard)).toEqual(['microphone', null, null]);
+  });
+
+  it('ends a share, and gives nothing of it back', async () => {
+    const [picture, sound] = [device('screen_share'), device('screen_share_audio')];
+    const { gate, stop, turnOn } = room(picture, sound);
+    stop('screen_share', 'screen_share_audio');
+    expect([picture, sound].map(({ mediaStreamTrack }) => mediaStreamTrack.readyState)).toEqual(['ended', 'ended']);
+    expect(gate.tracksOf(['screen_share', 'screen_share_audio'])).toEqual([picture, sound]);
+    await picture.sender!.refuse();
+    await sound.sender!.finish();
+    turnOn('screen_share', 'screen_share_audio');
+    await settle();
+    expect([heard(picture), heard(sound), picture.sender!.asked, sound.sender!.asked]).toEqual([null, null, [null], [null]]);
+  });
+
+  it('is silent on a sender that refuses to be emptied, and goes on when it is turned on', async () => {
+    const mic = device('microphone');
+    const { stop, turnOn } = room(mic);
+    stop('microphone');
+    await mic.sender!.refuse();
+    expect([mic.sender!.track?.id, heard(mic)]).toEqual(['microphone', null]);
+    turnOn('microphone');
+    expect(heard(mic)).toBe('microphone');
+  });
+
+  it('is silent with a track that was on its way to the sender', async () => {
+    const mic = device('microphone');
+    const { stop } = room(mic);
+    const [onItsWay, next] = [capture('mic-2'), capture('mic-3')];
+    void mic.sender!.replaceTrack(onItsWay);
+    void mic.sender!.replaceTrack(next);
+    stop('microphone');
+    await mic.sender!.finish();
+    expect([mic.sender!.track?.id, heard(mic)]).toEqual(['mic-2', null]);
+    await mic.sender!.finishAll();
+    expect(mic.sender!.track).toBeNull();
+  });
+
+  it('stays silent when the client unmutes it or makes a new sender for it meanwhile', () => {
+    const mic = device('microphone');
+    const { stop, publish } = room(mic);
+    mic.mute();
+    stop('microphone');
+    mic.unmute();
+    expect(heard(mic)).toBeNull();
+    const again = device('microphone', 'mic-2');
+    publish(again);
+    expect(heard(again)).toBeNull();
+  });
+
+  it('leaves a track silent that the client has muted, until the client unmutes it', async () => {
+    const mic = device('microphone');
+    const { stop, turnOn } = room(mic);
+    stop('microphone');
+    mic.mute();
+    turnOn('microphone');
+    await mic.sender!.finishAll();
+    await settle();
+    await mic.sender!.finishAll();
+    expect([mic.sender!.track?.id, heard(mic)]).toEqual(['microphone', null]);
+    mic.unmute();
+    expect(heard(mic)).toBe('microphone');
+    // It is the client's again: a mute after that is not taken back.
+    mic.mute();
+    turnOn('microphone');
+    expect(heard(mic)).toBeNull();
+  });
+});

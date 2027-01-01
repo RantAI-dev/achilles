@@ -25,9 +25,10 @@ interface JoiningRoom {
   engine?: { on?(event: 'remoteMute', listener: OnMute): unknown; off?(event: 'remoteMute', listener: OnMute): unknown };
 }
 
-export function createJoinDevices(room: object, { goingOff, emptyTurnedOff, mayOpen, turnMicrophone, onMicrophoneMuted }: {
+export function createJoinDevices(room: object, { goingOff, emptyTurnedOff, stopTurnedOff, mayOpen, turnMicrophone, onMicrophoneMuted }: {
   goingOff: ReturnType<typeof createDevicesGoingOff>;
   emptyTurnedOff: () => void;
+  stopTurnedOff: () => void;
   mayOpen: () => boolean;
   turnMicrophone: Turn;
   /** The host muted a microphone whose switch shows on. */
@@ -41,7 +42,8 @@ export function createJoinDevices(room: object, { goingOff, emptyTurnedOff, mayO
     lastTurnedOff.delete(device);
     if (on) return turning;
     lastTurnedOff.add(device);
-    emptyTurnedOff();
+    // Only the person's own press can fail and leave the device on.
+    (mayOpen() ? emptyTurnedOff : stopTurnedOff)();
     return goingOff.follow(device, turning);
   };
   const follow = (choice: DeviceChoice & Partial<LiveDeviceChoice>): FollowJoin => (listener) => {

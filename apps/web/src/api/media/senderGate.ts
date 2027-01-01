@@ -13,6 +13,9 @@
  * closed again.
  *
  * A device that is turned off gets no track back on its sender, whether the gate is open or not, until it is turned on.
+ * To empty a sender can take the browser a while, and it can refuse. So a device that has to stop at once is silenced in
+ * the same step as well: its tracks are disabled, and enabled again when it is turned on. A share ends instead. The next
+ * one is another choice of the person, so nothing of the last one comes back.
  *
  * The browser can refuse to put a track on a sender, and the client counts the track as sending all the same. So after
  * the gate has opened the senders themselves say which track is missing.
@@ -31,6 +34,14 @@ interface SendingTrack {
   isMuted?: boolean;
   sender?: unknown;
   mediaStreamTrack?: unknown;
+  on?(event: 'unmuted', listener: () => void): unknown;
+}
+
+/** What the browser captures. Disabled it is silent or black, whatever carries it. */
+interface Medium {
+  enabled?: boolean;
+  readyState?: string;
+  stop?(): void;
 }
 
 interface GatedRoom {
@@ -45,6 +56,8 @@ interface GatedSender {
   owner: SendingTrack;
   /** What the client put on the sender last. */
   wanted: unknown;
+  /** The last track that the browser was asked for. It can be on its way still. */
+  asked: unknown;
   /** The sender's own call. */
   put(track: unknown): Promise<void>;
   /** The last change that the browser was asked for, until it has ended. Never rejects. */
@@ -60,7 +73,8 @@ interface MissingTrack {
 }
 
 /** The client's names of everything that a person can send. */
-const SOURCES = ['microphone', 'camera', 'screen_share', 'screen_share_audio'];
+const SHARE = ['screen_share', 'screen_share_audio'];
+const SOURCES = ['microphone', 'camera', ...SHARE];
 
 export type SenderGate = ReturnType<typeof createSenderGate>;
 
@@ -69,9 +83,34 @@ export function createSenderGate(room: object, isOff: (source: string | undefine
   const known = new WeakMap<Sender, GatedSender>();
   const inUse = new Set<GatedSender>();
   const stopped = new Set<string>();
+  /** What was disabled here, and the track of the client that it belongs to. */
+  const silenced = new Map<Medium, SendingTrack>();
   let isClosed = false;
 
+  const isStopped = (source: string | undefined): boolean => source !== undefined && stopped.has(source);
+  /** Only what is enabled: the client itself disables a track that it mutes. */
+  const silence = (gated: GatedSender): void => {
+    const { sender, owner, wanted, asked } = gated;
+    const isShare = SHARE.includes(owner.source ?? '');
+    if (isShare) gated.wanted = null;
+    for (const medium of [sender.track, wanted, asked] as (Medium | null)[]) {
+      if (isShare) medium?.stop?.();
+      if (isShare || !medium?.enabled) continue;
+      medium.enabled = false;
+      silenced.set(medium, owner);
+    }
+  };
+  /** A track that the client has muted meanwhile stays silent until the client unmutes it. */
+  const giveBack = (isOn: (owner: SendingTrack) => boolean): void => {
+    for (const [medium, owner] of silenced) {
+      if (owner.isMuted || !isOn(owner)) continue;
+      silenced.delete(medium);
+      medium.enabled = true;
+    }
+  };
+
   const ask = (gated: GatedSender, track: unknown): Promise<void> => {
+    if (track !== null) gated.asked = track;
     const asked = gated.put(track);
     const ended: Promise<void> = asked.catch(() => undefined).then(() => {
       if (gated.underWay === ended) gated.underWay = null;
@@ -79,8 +118,10 @@ export function createSenderGate(room: object, isOff: (source: string | undefine
     gated.underWay = ended;
     return asked;
   };
+  /** A capture that has ended although the client takes its device for on. Only a new one helps. */
+  const isOver = ({ owner, wanted }: GatedSender): boolean => !owner.isMuted && (wanted as Medium | null)?.readyState === 'ended';
   const pass = (gated: GatedSender): Promise<void> => {
-    if (isClosed || gated.wanted === null || isOff(gated.owner.source)) return ask(gated, null);
+    if (isClosed || isOver(gated) || gated.wanted === null || isOff(gated.owner.source)) return ask(gated, null);
     if (!gated.underWay) return ask(gated, gated.wanted);
     gated.waiting ??= gated.underWay.then(() => {
       gated.waiting = null;
@@ -112,7 +153,7 @@ export function createSenderGate(room: object, isOff: (source: string | undefine
   };
 
   const wrap = (sender: Sender, owner: SendingTrack): GatedSender => {
-    const gated: GatedSender = { sender, owner, wanted: null, put: sender.replaceTrack.bind(sender), underWay: null, waiting: null };
+    const gated: GatedSender = { sender, owner, wanted: null, asked: null, put: sender.replaceTrack.bind(sender), underWay: null, waiting: null };
     known.set(sender, gated);
     sender.replaceTrack = (next) => {
       gated.wanted = next;
@@ -121,13 +162,22 @@ export function createSenderGate(room: object, isOff: (source: string | undefine
     return gated;
   };
 
+  const heard = new WeakSet<SendingTrack>();
   (room as GatedRoom).localParticipant.on?.('localSenderCreated', (sender, track) => {
     const gated = known.get(sender) ?? wrap(sender, track);
     gated.owner = track;
     // A change from before, that was still under way, can have emptied the sender already.
     gated.wanted = sender.track ?? track.mediaStreamTrack ?? null;
     inUse.add(gated);
+    if (isStopped(track.source)) silence(gated);
     if (isClosed || gated.underWay) apply(gated);
+    if (heard.has(track)) return;
+    heard.add(track);
+    // In the same step in which the client enables the track.
+    track.on?.('unmuted', () => {
+      if (!isStopped(track.source)) return giveBack((owner) => owner === track);
+      for (const used of inUse) if (used.owner === track) silence(used);
+    });
   });
 
   return {
@@ -143,15 +193,28 @@ export function createSenderGate(room: object, isOff: (source: string | undefine
     emptyTurnedOff(): void {
       for (const gated of inUse) if (isOff(gated.owner.source) && gated.owner.sender === gated.sender) apply(gated);
     },
-    /** The same, and each of these devices counts as off until it is turned on, whether the client can turn it off or not. */
-    stopTurnedOff(): void {
+    /**
+     * Nothing of the devices that are off by now goes out from this step on, and each counts as off until it is turned
+     * on, whether the client can turn it off or not. True when that is new for one of them.
+     */
+    stopTurnedOff(): boolean {
+      const before = stopped.size;
       for (const source of SOURCES) if (isOff(source)) stopped.add(source);
-      this.emptyTurnedOff();
+      for (const gated of inUse) {
+        if (!isStopped(gated.owner.source) || gated.owner.sender !== gated.sender) continue;
+        silence(gated);
+        apply(gated);
+      }
+      return stopped.size > before;
     },
-    isStopped: (source: string): boolean => stopped.has(source),
+    /** The tracks of these devices that the client still has on a sender. */
+    tracksOf: (sources: string[]): object[] =>
+      [...inUse].filter(({ owner, sender }) => owner.sender === sender && sources.includes(owner.source ?? '')).map(({ owner }) => owner),
+    isStopped,
     /** These devices are on again: their senders get what they were kept from meanwhile. */
     turnedOn(sources: string[]): void {
       for (const source of sources) stopped.delete(source);
+      giveBack(({ source }) => sources.includes(source ?? ''));
       for (const gated of inUse) {
         const isKept = !gated.sender.track || gated.underWay !== null;
         if (!isClosed && isKept && gated.wanted !== null && gated.owner.sender === gated.sender && sources.includes(gated.owner.source ?? '')) apply(gated);

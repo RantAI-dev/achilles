@@ -57,7 +57,7 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
       const room = new lk.Room({ adaptiveStream: true, dynacast: true, disconnectOnPageLeave: false, publishDefaults });
       const kept = createKeptTracks(room, () => emit());
       const events = { published: lk.RoomEvent.LocalTrackPublished, resumed: lk.TrackEvent.UpstreamResumed };
-      const { endSending, emptyTurnedOff, isStopped, ...sending } = createSending(room, events, () => !shouldSuppress(), kept);
+      const { endSending, emptyTurnedOff, isStopped, stopTurnedOff: stopSending, ...sending } = createSending(room, events, () => !shouldSuppress(), kept);
       let stopPageLeave = () => {};
 
       const listeners = new Set<() => void>();
@@ -199,18 +199,23 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
         }
       };
 
+      /** Nothing of a device goes out from the step on in which it is turned off, however long that takes. */
+      const stopTurnedOff = (): void => { if (stopSending()) queueMicrotask(emit); };
+      const stopNow = (turningOff: Promise<unknown>): Promise<unknown> => { stopTurnedOff(); return turningOff; };
+
       const disableLocalMediaTracks = async (isOff = (_device: 'microphone' | 'camera'): boolean => false): Promise<void> => {
         // Together: a device whose publication is still under way can take seconds to go off.
-        await Promise.all([
+        await stopNow(Promise.all([
           isOff('microphone') || goingOff.follow('microphone', disableLocalMicrophone(true)),
           isOff('camera') || goingOff.follow('camera', room.localParticipant.setCameraEnabled(false)),
           goingOff.follow('screenShare', disableLocalScreenShare(lk, room.localParticipant, true)),
-        ]);
+        ]));
       };
 
       const joinDevices = createJoinDevices(room, {
         goingOff,
         emptyTurnedOff,
+        stopTurnedOff,
         mayOpen: () => !shouldSuppress(),
         turnMicrophone: (on) => {
           if (!on) return disableLocalMicrophone(true);
@@ -447,7 +452,7 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
           room.localParticipant.getTrackPublication?.(lk.Track.Source.ScreenShare)?.track ||
           room.localParticipant.getTrackPublication?.(lk.Track.Source.ScreenShareAudio)?.track
         ) {
-          await disableLocalScreenShare(lk, room.localParticipant, true);
+          await stopNow(disableLocalScreenShare(lk, room.localParticipant, true));
         }
         emit();
       } else {
@@ -474,9 +479,7 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
             localMicMuted = false;
             mutedByHost = false;
             await room.localParticipant.setMicrophoneEnabled(true);
-            if (shouldSuppress()) {
-              await disableLocalMicrophone(true);
-            }
+            if (shouldSuppress()) await stopNow(disableLocalMicrophone(true));
             emit();
             return;
           }
@@ -489,9 +492,7 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
               return;
             }
             await room.localParticipant.setCameraEnabled(true);
-            if (shouldSuppress()) {
-              try { await room.localParticipant.setCameraEnabled(false); } catch { /* ignore */ }
-            }
+            if (shouldSuppress()) await stopNow(room.localParticipant.setCameraEnabled(false)).catch(() => undefined);
             emit();
             return;
           }
@@ -504,9 +505,7 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
               return;
             }
             await setScreenShareWithAudio(room.localParticipant, lk.AudioPresets.musicStereo, true);
-            if (shouldSuppress()) {
-              await disableLocalScreenShare(lk, room.localParticipant, true);
-            }
+            if (shouldSuppress()) await stopNow(disableLocalScreenShare(lk, room.localParticipant, true));
             emit();
             return;
           }
@@ -556,6 +555,7 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
           requireDeviceSwitched(await room.switchActiveDevice(kind, deviceId));
         },
         ...sending,
+        stopTurnedOff,
         async leave() {
           if (leftByUser) return;
           leftByUser = true;

@@ -351,7 +351,7 @@ describe('a camera that takes longer to go off than the page waits', () => {
     }
   }
 
-  it('shows as off at once, and as on again when it could not be turned off', async () => {
+  it('shows as off at once and sends nothing, also when it could not be turned off', async () => {
     const page = await joined(true);
     let fails = () => {};
     FakeRoom.cameraOff = new Promise<void>((_, reject) => { fails = () => reject(new Error('busy')); });
@@ -362,7 +362,7 @@ describe('a camera that takes longer to go off than the page waits', () => {
     expect(shown(page)).toBe(false);
     fails();
     await settle();
-    expect([page.live(), shown(page)]).toEqual(['camera', true]);
+    expect([page.live(), page.sending(), shown(page)]).toEqual(['camera', 'nothing', false]);
     page.stop();
   });
 

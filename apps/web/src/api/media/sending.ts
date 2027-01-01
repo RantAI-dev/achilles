@@ -21,5 +21,5 @@ export function createSending(
     isSwitching: (source) => tracks.isSwitching(source),
   });
   const tracks = publishTracksInOrder(room, mayPublish, kept, gate);
-  return { ...pause, emptyTurnedOff: gate.emptyTurnedOff, stopTurnedOff: () => gate.stopTurnedOff(), isStopped: gate.isStopped };
+  return { ...pause, emptyTurnedOff: gate.emptyTurnedOff, stopTurnedOff: gate.stopTurnedOff, isStopped: gate.isStopped };
 }

@@ -3,6 +3,7 @@
  * new number, so that what belongs to an earlier reconnect is dropped.
  */
 import type { KeptTracks } from './keptTracks';
+import { settledWithin } from './settledWithin';
 
 /** Longest wait for the devices to go off before a reconnect is reported. */
 const DEVICES_OFF_CAP_MS = 1000;
@@ -44,17 +45,12 @@ export function createReconnectDecision(params: {
         return;
       }
       const own = number;
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const cap = new Promise<void>((resolve) => { timer = setTimeout(resolve, DEVICES_OFF_CAP_MS); });
       // A device the browser still asks about sends nothing, and the client looks for its track for ten seconds.
       // The page asks the server without waiting for that. Turned on again, the device waits (deviceSwitches.ts).
       // The same holds for a short reconnect without a new connection.
       const off = turnDevicesOff();
       kept.end(false);
-      void Promise.race([off, cap]).then(() => {
-        clearTimeout(timer);
-        if (own === number) report();
-      });
+      void settledWithin(off, DEVICES_OFF_CAP_MS).then(() => { if (own === number) report(); });
     },
     end(): void {
       number += 1;
