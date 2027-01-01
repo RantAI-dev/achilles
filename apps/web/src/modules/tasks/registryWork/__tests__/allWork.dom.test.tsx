@@ -9,6 +9,7 @@ import { getCollaboratorIdsForGuest } from '../../../../lib/permissions';
 import { AchillesProvider, useAchilles } from '../../../../store/AchillesContext';
 import type { WorkDestination, WorkSurface } from '../../workSurface';
 import { useWorkTeams } from '../../workTeams/useWorkTeams';
+import { propertyValue } from './pickProperty';
 import { AllWork, WorkInspector } from '../index';
 
 type App = ReturnType<typeof useAchilles>;
@@ -215,7 +216,7 @@ describe('All Work registry', () => {
     fireEvent.change(within(dialog).getByLabelText('Priority'), { target: { value: 'urgent' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Apply changes' }));
     await waitFor(() => expect(app().tasks.find((task) => task.id === created.id)?.priority).toBe('urgent'));
-    expect((screen.getByLabelText('Priority') as HTMLSelectElement).value).toBe('urgent');
+    expect(propertyValue(inspector, 'Priority')).toBe('Urgent');
   }, 20000);
 
   it('groups by team, saves a board view and restores it while timeline stays consistent', async () => {

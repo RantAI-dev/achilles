@@ -5,8 +5,7 @@ import { Checkbox } from '../../../components/ui/checkbox';
 import { cn } from '../../../lib/cn';
 import type { TaskItem, TaskProject, UserProfile } from '../../../types/achilles';
 import { Prop, Section } from '../taskDetailParts';
-import { propInputClass } from '../workDetail/detailStyles';
-import { inputClass } from './formStyles';
+import { PropertyPicker } from '../workDetail/PropertyPicker';
 import { isTaskArchived } from './workRules';
 import {
   blockerCandidates,
@@ -76,22 +75,20 @@ export const InspectorStructure: React.FC<InspectorStructureProps> = ({
       <Section title="Parent & children">
         <dl className="grid grid-cols-[72px_minmax(0,1fr)] gap-x-3 gap-y-0.5">
           <Prop label="Parent">
-            <select
-              aria-label="Parent"
-              value={parent?.id ?? ''}
+            <PropertyPicker
+              label="Parent"
+              value={parent?.id ?? '__none__'}
               disabled={readOnly || item.issueType === 'epic'}
-              onChange={(event) => patch({ parentId: event.target.value || undefined })}
-              className={propInputClass}
-            >
-              <option value="">No parent</option>
-              {parentOptions.map((option) => (
-                <option key={option.id} value={option.id}>
-                  {option.key ? `${option.key} · ` : ''}
-                  {option.title}
-                  {option.completed && option.issueType !== 'epic' ? ' (done)' : ''}
-                </option>
-              ))}
-            </select>
+              searchable
+              onChange={(next) => patch({ parentId: next === '__none__' ? undefined : next })}
+              options={[
+                { value: '__none__', label: 'No parent' },
+                ...parentOptions.map((option) => ({
+                  value: option.id,
+                  label: `${option.key ? `${option.key} · ` : ''}${option.title}${option.completed && option.issueType !== 'epic' ? ' (done)' : ''}`,
+                })),
+              ]}
+            />
           </Prop>
         </dl>
         {isEpic(item) && <p className="mt-1 text-xs text-fg-3">An epic stays at the top level. Progress follows child work.</p>}
@@ -165,21 +162,20 @@ export const InspectorStructure: React.FC<InspectorStructureProps> = ({
       <Section title="Dependencies">
         <dl className="grid grid-cols-[72px_minmax(0,1fr)] gap-x-3 gap-y-0.5">
           <Prop label="Blocker">
-            <select
-              aria-label="Blocker"
-              value={item.blockedByKey ?? ''}
+            <PropertyPicker
+              label="Blocker"
+              value={item.blockedByKey ?? '__none__'}
               disabled={readOnly}
-              onChange={(event) => patch({ blockedByKey: event.target.value || undefined })}
-              className={propInputClass}
-            >
-              <option value="">No prerequisite</option>
-              {blockerOptions.map((option) => (
-                <option key={option.id} value={option.key ?? option.id}>
-                  {option.key ? `${option.key} · ` : ''}
-                  {option.title}
-                </option>
-              ))}
-            </select>
+              searchable
+              onChange={(next) => patch({ blockedByKey: next === '__none__' ? undefined : next })}
+              options={[
+                { value: '__none__', label: 'No prerequisite' },
+                ...blockerOptions.map((option) => ({
+                  value: option.key ?? option.id,
+                  label: `${option.key ? `${option.key} · ` : ''}${option.title}`,
+                })),
+              ]}
+            />
           </Prop>
         </dl>
         {blocker ? (
@@ -313,20 +309,21 @@ export const InspectorStructure: React.FC<InspectorStructureProps> = ({
             })}
           </div>
         </fieldset>
-        <label className="mt-3 flex flex-col gap-1.5 text-xs font-medium text-muted-foreground">
-          <span>Repeat after completion</span>
-          <select
-            aria-label="Repeat after completion"
-            value={item.repeat ?? ''}
-            disabled={readOnly || (!repeatEligible && !item.repeat)}
-            onChange={(event) => patch({ repeat: (event.target.value || undefined) as TaskItem['repeat'] })}
-            className={cn(inputClass, 'h-9')}
-          >
-            <option value="">Never</option>
-            <option value="weekly">Weekly</option>
-            <option value="monthly">Monthly</option>
-          </select>
-        </label>
+        <dl className="mt-3 grid grid-cols-[72px_minmax(0,1fr)] gap-x-3 gap-y-0.5">
+          <Prop label="Repeat">
+            <PropertyPicker
+              label="Repeat after completion"
+              value={item.repeat ?? '__none__'}
+              disabled={readOnly || (!repeatEligible && !item.repeat)}
+              onChange={(next) => patch({ repeat: (next === '__none__' ? undefined : next) as TaskItem['repeat'] })}
+              options={[
+                { value: '__none__', label: 'Never' },
+                { value: 'weekly', label: 'Weekly' },
+                { value: 'monthly', label: 'Monthly' },
+              ]}
+            />
+          </Prop>
+        </dl>
         {!repeatEligible && (
           <p className="mt-1 text-xs text-fg-3">Weekly or monthly repeat applies to standalone tasks with a due date.</p>
         )}
