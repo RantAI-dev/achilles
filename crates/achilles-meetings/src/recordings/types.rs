@@ -109,11 +109,13 @@ impl RecorderBackend {
         }
     }
 
-    /// Whether the recorder works from the stored answers. A client offers taking an answer back
-    /// only when it does.
+    /// Whether a page may leave the devices on before the person has answered, and offer taking the
+    /// answer back. Every recording asks before the devices are on, so no recorder says yes.
     #[must_use]
     pub const fn enforces_consent(self) -> bool {
-        matches!(self, Self::Rust)
+        match self {
+            Self::Egress | Self::Rust => false,
+        }
     }
 }
 
@@ -315,7 +317,7 @@ mod tests {
         }
         assert_eq!(RecorderBackend::parse("unknown"), None);
         assert!(!RecorderBackend::Egress.enforces_consent());
-        assert!(RecorderBackend::Rust.enforces_consent());
+        assert!(!RecorderBackend::Rust.enforces_consent());
 
         for reason in [
             RecordingEndReason::HostStopped,

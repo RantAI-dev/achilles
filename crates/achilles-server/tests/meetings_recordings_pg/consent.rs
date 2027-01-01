@@ -672,7 +672,7 @@ async fn is_consent_enforced_is_in_every_answer_with_an_active_recording() {
     w.insert_rust_recording().await;
     assert_eq!(
         w.enforced_in_answers().await,
-        [json!(true), json!(true), json!(true)]
+        [json!(false), json!(false), json!(false)]
     );
     w.db.finish().await;
 }

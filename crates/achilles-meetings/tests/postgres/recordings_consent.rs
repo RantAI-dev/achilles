@@ -653,7 +653,7 @@ async fn a_start_stores_the_hosts_stay_only_with_a_connection_id() {
 }
 
 #[tokio::test]
-async fn is_consent_enforced_follows_the_recorder_in_the_answer_and_in_the_event() {
+async fn is_consent_enforced_is_false_for_every_recorder_in_the_answer_and_in_the_event() {
     let db = TestDb::new().await;
     let fix = setup_live_meeting(&db.pool, false).await;
     let host_c = caller(fix.org_id, fix.host_id, OrgRole::Member);
@@ -685,16 +685,16 @@ async fn is_consent_enforced_follows_the_recorder_in_the_answer_and_in_the_event
         .get_meeting(&host_c, fix.meeting_id)
         .await
         .unwrap();
-    assert_eq!(active(detail), (rust, true));
+    assert_eq!(active(detail), (rust, false));
     let joined = fix
         .service
         .join_meeting(&host_c, fix.meeting_id)
         .await
         .unwrap();
-    assert!(joined.active_recording.unwrap().is_consent_enforced);
+    assert!(!joined.active_recording.unwrap().is_consent_enforced);
     assert_eq!(
         last_changed_payload(&db.pool, rust).await["isConsentEnforced"],
-        true
+        false
     );
     db.finish().await;
 }
