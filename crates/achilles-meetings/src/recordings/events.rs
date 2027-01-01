@@ -21,6 +21,21 @@ struct MeetingRecordingReadyData<'a> {
     recording: &'a MeetingRecording,
 }
 
+const RECORDING_CHANGED: &str = "meeting.recording_changed";
+
+/// What the pages get of an event. Whether a page may leave the devices on is this server's answer
+/// (`RecorderBackend::enforces_consent`), as in every response of the API, also for a row that another
+/// version of the program wrote.
+#[must_use]
+pub fn recording_event_for_pages(event_type: &str, mut data: Value) -> Value {
+    if event_type == RECORDING_CHANGED
+        && let Some(is_enforced) = data.get_mut("isConsentEnforced")
+    {
+        *is_enforced = json!(RecorderBackend::Rust.enforces_consent());
+    }
+    data
+}
+
 /// Inserts targeted `meeting.recording_changed` outbox rows for every non-rejected participant of
 /// the recording's meeting (host, admitted, pending, and waiting).
 ///
@@ -93,7 +108,7 @@ pub(crate) async fn emit_recording_changed(
             &NewOutboxEvent {
                 id: Uuid::now_v7(),
                 org_id: Some(org_id),
-                event_type: "meeting.recording_changed".to_owned(),
+                event_type: RECORDING_CHANGED.to_owned(),
                 aggregate_type: "meeting".to_owned(),
                 aggregate_id: meeting_id,
                 delivery_mode: DeliveryMode::Targeted,
@@ -294,4 +309,30 @@ pub(crate) async fn deliver_recording_deleted(
             data: data.clone(),
         })
         .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_page_gets_the_answer_of_this_server_whoever_wrote_the_event() {
+        let written = |is_enforced: bool| json!({ "recordingId": "r", "status": "recording", "isConsentEnforced": is_enforced });
+        for is_enforced in [true, false] {
+            assert_eq!(
+                recording_event_for_pages("meeting.recording_changed", written(is_enforced)),
+                written(false)
+            );
+        }
+        // Nothing is added, and no other event is touched.
+        let without = json!({ "recordingId": "r" });
+        assert_eq!(
+            recording_event_for_pages("meeting.recording_changed", without.clone()),
+            without
+        );
+        assert_eq!(
+            recording_event_for_pages("meeting.updated", written(true)),
+            written(true)
+        );
+    }
 }

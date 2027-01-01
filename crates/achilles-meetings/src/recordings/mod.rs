@@ -30,6 +30,7 @@ pub use control::{
     ConsentView, ConsentWithdrawal, ControlError, Lease, LimitKind, LogObjectMeta, Missing,
     RecorderControl, StoredLogObject,
 };
+pub use events::recording_event_for_pages;
 pub use hash_worker::{
     HashOutcome, RecordingHashDeps, drain_orphan_recording_keys, hash_once,
     run_recording_hash_worker,
