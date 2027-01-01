@@ -156,9 +156,10 @@ describe('Work inspector', () => {
 
     const watcher = app().users.find((user) => user.id !== app().currentUser.id)!;
     const user = userEvent.setup();
-    const watcherBox = within(screen.getByText('Watchers').closest('fieldset')!).getByRole('checkbox', { name: watcher.name });
-    await user.click(watcherBox);
+    await user.click(within(aside).getByRole('button', { name: /watchers/ }));
+    await user.click(within(await screen.findByRole('listbox', { name: 'Watchers' })).getByRole('option', { name: watcher.name }));
     await waitFor(() => expect(app().tasks.find((task) => task.id === id)?.watcherIds).toContain(watcher.id));
+    expect(within(within(aside).getByRole('list', { name: 'Watchers' })).getByTitle(watcher.name)).toBeTruthy();
     const stepInput = screen.getByLabelText('Add step');
     fireEvent.change(stepInput, { target: { value: 'Promote this step' } });
     fireEvent.submit(stepInput.closest('form')!);
