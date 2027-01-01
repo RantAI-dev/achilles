@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { cn } from '../../../lib/cn';
 import { leaveOverlay, usePhoneBack } from '../../../lib/usePhoneBack';
 import { workChangeError } from '../../../lib/workHierarchy';
 import { useAchilles } from '../../../store/AchillesContext';
@@ -6,6 +7,7 @@ import type { TaskItem, TaskStatus } from '../../../types/achilles';
 import type { ItemSurfaceProps } from '../workSurface';
 import { GrowingText } from '../taskDetailParts';
 import { detailGridClass, detailRestClass } from '../workDetail/detailStyles';
+import { useNarrowPanel } from '../workDetail/useNarrowPanel';
 import { isEditableElement } from '../workDetail/editableFocus';
 import { WorkDrawer } from '../workDetail/WorkDrawer';
 import { CreateWorkDialog } from './CreateWorkDialog';
@@ -232,6 +234,22 @@ export const WorkInspector: React.FC<WorkInspectorProps> = (props) => {
   const reporter = item.reporterId ? app.getUserById(item.reporterId) : undefined;
   const repeatBlocked = repeatBlockReason(item, allItems);
   const repeatEligible = repeatBlocked === null;
+  const widthRef = useRef<HTMLDivElement>(null);
+  const narrow = useNarrowPanel(widthRef);
+  const [tab, setTab] = useState<'details' | 'activity'>('details');
+  const activityCount = (item.comments?.length ?? 0) + (item.activityLog?.length ?? 0);
+  const activityFeed = (
+    <InspectorActivity
+      item={item}
+      currentUser={app.currentUser}
+      users={app.users}
+      projects={app.projects}
+      teams={app.teams}
+      getUser={app.getUserById}
+      readOnly={!canComment}
+      onComment={postComment}
+    />
+  );
 
   const parent = parentOf(item, allItems);
   const add = useAddRow(item.id, {
@@ -249,6 +267,7 @@ export const WorkInspector: React.FC<WorkInspectorProps> = (props) => {
       itemKey={item.key ?? 'Work'}
       onClose={onClose}
     >
+      <div ref={widthRef} aria-hidden="true" className="h-0" />
       {readOnlyReason && (
         <p className="cal-tone-orange mb-3 mt-3 rounded-md bg-[var(--ce-bg)] px-3 py-2 text-xs text-[var(--ce-text)]">
           {readOnlyReason}
@@ -286,7 +305,38 @@ export const WorkInspector: React.FC<WorkInspectorProps> = (props) => {
         {liveMessage}
       </p>
 
-      <div className={detailGridClass}>
+      {narrow && (
+        <div role="tablist" aria-label="Work details" className="mt-4 flex gap-5 border-b border-border">
+          {(['details', 'activity'] as const).map((key) => (
+            <button
+              key={key}
+              type="button"
+              role="tab"
+              id={`work-tab-${key}`}
+              aria-selected={tab === key}
+              onClick={() => setTab(key)}
+              className={cn(
+                '-mb-px inline-flex h-9 cursor-pointer items-center gap-1.5 border-b-2 text-[13px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 max-md:h-11',
+                tab === key ? 'border-foreground text-foreground' : 'border-transparent text-fg-3 hover:text-foreground',
+              )}
+            >
+              {key === 'details' ? 'Details' : 'Activity'}
+              {key === 'activity' && activityCount > 0 && <span className="text-xs tabular-nums text-fg-3">{activityCount}</span>}
+            </button>
+          ))}
+        </div>
+      )}
+      {narrow && tab === 'activity' && (
+        <div role="tabpanel" aria-labelledby="work-tab-activity">
+          {activityFeed}
+        </div>
+      )}
+      <div
+        className={cn(detailGridClass, narrow && tab === 'activity' && 'hidden')}
+        hidden={narrow && tab === 'activity'}
+        role={narrow ? 'tabpanel' : undefined}
+        aria-labelledby={narrow ? 'work-tab-details' : undefined}
+      >
         <InspectorFields
           item={item}
           projects={projects}
@@ -331,6 +381,7 @@ export const WorkInspector: React.FC<WorkInspectorProps> = (props) => {
           reporter={reporter}
           currentUserId={app.currentUser.id}
           shown={add.shown}
+          compact={narrow}
           product={product}
           attachments={
             attachments ?? (
@@ -381,16 +432,7 @@ export const WorkInspector: React.FC<WorkInspectorProps> = (props) => {
           />
           {!readOnly && <InspectorAddRow keys={add.hidden} onAdd={add.reveal} />}
 
-          <InspectorActivity
-            item={item}
-            currentUser={app.currentUser}
-            users={app.users}
-            projects={app.projects}
-            teams={app.teams}
-            getUser={app.getUserById}
-            readOnly={!canComment}
-            onComment={postComment}
-          />
+          {!narrow && activityFeed}
         </div>
       </div>
 

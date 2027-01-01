@@ -596,4 +596,36 @@ describe('Work inspector', () => {
     await waitFor(() => expect(app().tasks.find((task) => task.id === id)?.status).toBe('todo'));
     expect(app().tasks.find((task) => task.id === id)?.completed).toBe(false);
   }, 20000);
+  it('splits a narrow panel into Details and Activity tabs, with properties first', async () => {
+    const original = HTMLElement.prototype.getBoundingClientRect;
+    HTMLElement.prototype.getBoundingClientRect = function () {
+      return { width: 480, height: 0, top: 0, left: 0, right: 480, bottom: 0, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+    };
+    try {
+      const { app, control } = mountInspector();
+      await ready(app);
+      let id = '';
+      act(() => {
+        id = app().addTask({ title: 'Narrow panel item', projectId: undefined, assigneeId: app().currentUser.id });
+      });
+      await waitFor(() => expect(app().tasks.some((task) => task.id === id)).toBe(true));
+      act(() => control.select?.(id));
+      const aside = await screen.findByRole('complementary');
+      const tabs = await within(aside).findByRole('tablist', { name: 'Work details' });
+      expect(within(tabs).getByRole('tab', { name: 'Details' }).getAttribute('aria-selected')).toBe('true');
+      const assignee = within(aside).getByRole('combobox', { name: 'Assignee' });
+      const description = within(aside).getByRole('heading', { name: 'Description' });
+      expect(Boolean(assignee.compareDocumentPosition(description) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+      expectAbsent(within(aside).queryByLabelText('Comment'));
+      expectAbsent(within(aside).queryByRole('combobox', { name: 'Repeat after completion' }));
+      fireEvent.click(within(aside).getByRole('button', { name: 'More properties' }));
+      expect(within(aside).getByRole('combobox', { name: 'Repeat after completion' })).toBeTruthy();
+
+      fireEvent.click(within(tabs).getByRole('tab', { name: /Activity/ }));
+      expect(within(aside).getByLabelText('Comment')).toBeTruthy();
+      expectAbsent(within(aside).queryByRole('combobox', { name: 'Assignee' }));
+    } finally {
+      HTMLElement.prototype.getBoundingClientRect = original;
+    }
+  }, 20000);
 });
