@@ -7,6 +7,7 @@ import { useCallPeople } from './useCallPeople';
 import { useCalls } from './callsContext';
 import { startRingTone } from './ringTone';
 import { INITIAL_CALL_VIEW, callViewReducer } from './state/callView';
+import { setActiveCallWindowCorner } from './state/callWindowCorner';
 
 /** Mounted once in the shell, outside <main>, so a ring or a call survives module navigation. */
 export function CallLayer() {
@@ -38,6 +39,12 @@ export function CallLayer() {
   const call = state.call;
   const dockPhase =
     state.phase === 'connecting' || state.phase === 'live' || state.phase === 'rejoinable' ? state.phase : null;
+
+  // A meeting window seen from another module sits away from this corner while the window floats.
+  useEffect(() => {
+    setActiveCallWindowCorner(call && dockPhase && viewState.mode === 'floating' ? viewState.corner : null);
+    return () => setActiveCallWindowCorner(null);
+  }, [call, dockPhase, viewState]);
 
   return (
     <>
