@@ -31,16 +31,21 @@ class FakeSender {
   readonly history: (string | null)[];
   /** How many more times the browser refuses to put a track on it. */
   refusals = 0;
+  /** The browser also refuses to empty it. */
+  isStuck = false;
+  /** What the browser waits for before the next change. */
+  until: Promise<void> | null = null;
   private last: Promise<void> = Promise.resolve();
   constructor(public track: { id: string } | null) { this.history = [track?.id ?? null]; }
   getParameters() { return { encodings: [] }; }
   async setParameters() {}
   replaceTrack(next: { id: string } | null): Promise<void> {
-    this.last = this.last.catch(() => undefined).then(() => {
+    this.last = this.last.catch(() => undefined).then(() => this.until).then(() => {
       if (next && this.refusals > 0) {
         this.refusals -= 1;
         throw new Error('InvalidModificationError');
       }
+      if (!next && this.isStuck) throw new Error('InvalidStateError');
       this.track = next;
       this.history.push(next?.id ?? null);
     });

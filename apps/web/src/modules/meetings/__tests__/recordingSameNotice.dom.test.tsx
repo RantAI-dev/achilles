@@ -133,6 +133,37 @@ describe('a sender that keeps its track when the notice opens', () => {
   }
 });
 
+describe('a sender that the browser does not change after Stay either', () => {
+  async function stayed() {
+    const page = await allOn();
+    const held = Promise.withResolvers<void>();
+    FakeRoom.senderReady = held.promise;
+    page.serverSays(REC_1);
+    await page.event('rec-1', 'recording', 2, false);
+    await page.pressStay();
+    await page.pass(12_000);
+    return { page, late: async () => { FakeRoom.senderReady = null; held.resolve(); await settle(); await page.pass(3_000); } };
+  }
+
+  it('holds no device back, and its late answer changes nothing', async () => {
+    const { page, late } = await stayed();
+    const now = [page.sending(), page.live(), page.notice(), page.line()];
+    expect(now).toEqual(['mic camera', 'mic camera', 'none', '']);
+    await late();
+    expect([page.sending(), page.live(), page.notice(), page.line()]).toEqual(now);
+    page.stop();
+  });
+
+  it('puts nothing on a device that is off when it answers', async () => {
+    const { page, late } = await stayed();
+    await page.turn('mic', false);
+    await page.turn('camera', false);
+    await late();
+    expect([page.sending(), page.live()]).toEqual(['nothing', 'nothing']);
+    page.stop();
+  });
+});
+
 describe('a recording that the page first learns of when the signalling is back', () => {
   for (const end of ['goOff', 'fail'] as const) {
     it(`stops every device in that step, however long the client takes (${end})`, async () => {

@@ -506,6 +506,59 @@ describe('devices that are turned off for a notice', () => {
     await session.leave();
   });
 
+  it('capture a camera anew whose capture has ended on a sender that the browser does not empty', async () => {
+    const { session } = await join();
+    const camera = client.captured.findLast(({ source }) => source === 'camera')!;
+    const [before, sender] = [track('camera').mediaStreamTrack, client.sender('camera')];
+    sender.isStuck = true;
+    camera.mute = async () => { before.stop(); throw new Error('not turned off'); };
+    await disableLocalSessionTracks(session, { every: true });
+    await settle();
+    expect([sender.track?.id, before.readyState]).toEqual([before.id, 'ended']);
+    await restoreSessionTracks(session, { micOn: true, cameraOn: true }, () => true);
+    await settle();
+    const now = track('camera').mediaStreamTrack;
+    expect([carries('camera'), now.readyState, now.id === before.id, local(session)[1]]).toEqual([now.id, 'live', false, true]);
+    await session.leave();
+  });
+
+  it('come back without the one whose sender the browser never changes, which fails until it has a new one', async () => {
+    const { session } = await join();
+    const sender = client.sender('camera');
+    const answer = Promise.withResolvers<void>();
+    sender.until = answer.promise;
+    await disableLocalSessionTracks(session, { every: true });
+    const { createTracks } = client.participant;
+    client.participant.createTracks = () => Promise.reject(new Error('NotReadableError'));
+    let notBack: object | null = null;
+    await restoreSessionTracks(session, { micOn: true, cameraOn: true }, () => true, (failed) => { notBack = failed; });
+    await settle();
+    expect([notBack as unknown, local(session).slice(0, 2)]).toEqual([{ mic: false, camera: true, screenShare: false }, [true, false]]);
+    expect(carries('microphone')).toBe(track('microphone').mediaStreamTrack.id);
+    client.participant.createTracks = createTracks;
+    await session.setCamera(true);
+    await settle();
+    const now = track('camera').mediaStreamTrack.id;
+    expect([client.sender('camera') === sender, carries('camera'), local(session)[1]]).toEqual([false, now, true]);
+    answer.resolve();
+    await settle();
+    expect([sender.track, carries('camera')]).toEqual([null, now]);
+    await session.leave();
+  }, 15_000);
+
+  it('end the capture of a share that was paused before', async () => {
+    const { session } = await join();
+    await session.setScreenShare(true);
+    await Promise.all(SHARE.map((source) => (track(source) as unknown as { pauseUpstream(): Promise<void> }).pauseUpstream()));
+    await settle();
+    expect([SHARE.map(carries), live(SHARE)]).toEqual([[null, null], 2]);
+    for (const source of SHARE) client.unpublishing.set(source, new Promise(() => undefined));
+    void disableLocalSessionTracks(session, { every: true });
+    expect(live(SHARE)).toBe(0);
+    client.unpublishing.clear();
+    await session.leave();
+  });
+
   for (const [name, source, turnOn] of [
     ['microphone', 'microphone', (session) => session.setMicrophone(true)],
     ['camera', 'camera', (session) => session.setCamera(true)],
