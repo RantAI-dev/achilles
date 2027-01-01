@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Plus, Video } from 'lucide-react';
 import { useAccess } from '../../api/AccessProvider';
 import { useMeetingDetail, useMeetingsList } from '../../api/queries/useMeetings';
@@ -37,6 +38,11 @@ import { detailPollMs } from './state/detailPoll';
 import { describeMeeting, graceNoticeText } from './state/meetingPresentation';
 import { setActiveMeetingId } from './state/meetingsNav';
 import { formatMeetingStatusLabel } from './state/statusLabel';
+import { useInlineError } from '../calls/CallControls';
+import { MeetingAwayWindow } from './MeetingAwayWindow';
+import { MeetingSwitchDialog } from './MeetingSwitchDialog';
+import { MeetingPlacementContext } from './state/meetingPlacement';
+import { useMeetingAwayEffects } from './state/useMeetingAwayEffects';
 import { useMeetingHostActions } from './state/useMeetingHostActions';
 import { useMeetingRecording } from './state/useMeetingRecording';
 import { formatRecordingStartError } from './state/recordingState';
@@ -61,6 +67,8 @@ export const MeetingsModule: React.FC = () => {
     navigateToEntity,
   } = useAchilles();
   const { canAccess } = useAccess();
+  const placement = useContext(MeetingPlacementContext);
+  const away = placement.away;
   const { activeMeetingId, createDialogOpen } = useMeetingsNav();
   // On a phone the page hides behind the list until a meeting is opened; its camera waits until then.
   const isPhone = useIsPhone();
@@ -73,8 +81,12 @@ export const MeetingsModule: React.FC = () => {
   const { data: allMeetings = [] } = useMeetingsList({ enabled: canAccess('meetings') });
   // The default pick is a room or schedule item; a call opened by id still resolves below.
   const listedMeetings = allMeetings.filter(isListedMeeting);
+  // A live session pins its meeting: list picks and reordering never move the session.
   const resolvedId =
-    allMeetings.find((m) => m.id === activeMeetingId)?.id ?? listedMeetings[0]?.id ?? null;
+    placement.pinnedId ??
+    allMeetings.find((m) => m.id === activeMeetingId)?.id ??
+    listedMeetings[0]?.id ??
+    null;
 
   // Poll detail on a 3s/5s cadence depending on waiting state or host lobby/live state.
   // First fetch without polling; once detail + session state are known, pollMs adjusts.
@@ -170,14 +182,30 @@ export const MeetingsModule: React.FC = () => {
     meeting,
     currentUserId: currentUser.id,
     messages: chat.messages,
-    panelOpen: panel === 'chat',
+    panelOpen: panel === 'chat' && !away,
     atBottom: chatAtBottom,
   });
+
+  const inline = useInlineError();
+  const { suppressPreviewId, connectedAtMs, switchTarget } = useMeetingAwayEffects({
+    placement,
+    meetingId: meeting?.id,
+    phase: sessionState.phase,
+    liveMessageId: chat.lastLive?.message?.id ?? null,
+    activeMeetingId,
+    hasConsentPrompt: Boolean(sessionState.consentPrompt),
+    showToast,
+    onAway: () => setAddPeopleOpen(false),
+  });
+  const previewLiveMessage =
+    chat.lastLive?.message && chat.lastLive.message.id !== suppressPreviewId
+      ? chat.lastLive.message
+      : null;
 
   // Escape closes the desktop panel and returns focus to its bar button. A menu or dialog open
   // inside the stage owns Escape first.
   useEffect(() => {
-    if (!panel || !wide) return;
+    if (!panel || !wide || away) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
       if (document.querySelector('[role="menu"], [role="dialog"], [role="alertdialog"]')) return;
@@ -186,7 +214,7 @@ export const MeetingsModule: React.FC = () => {
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [panel, wide]);
+  }, [panel, wide, away]);
   const stageView = useStageViewState();
 
   // The fullscreen element is the stage area (the stage, the bar and the side panel). It provides
@@ -200,13 +228,14 @@ export const MeetingsModule: React.FC = () => {
   const fullscreen = useFullscreen(stageRef);
   const controlsVisible = useIdleControls(stageRef, { enabled: fullscreen.isFullscreen });
   const connected = sessionState.phase === 'connected';
-  const pip = usePictureInPicture(stageRef, connected);
+  const pip = usePictureInPicture(stageRef, connected && !away);
   // A floating call window must not cover this bar while the meeting is connected.
   const barRef = useRef<HTMLDivElement | null>(null);
-  useReserveCallWindowBottom(barRef, connected);
+  useReserveCallWindowBottom(barRef, connected && !away);
 
+  let page: React.ReactNode;
   if (!meeting) {
-    return (
+    page = (
       <div className="h-full flex flex-col items-center justify-center bg-muted/25 p-6 text-center gap-3">
         <div className="h-11 w-11 rounded-xl border border-border bg-card flex items-center justify-center text-muted-foreground">
           <Video className="h-5 w-5" />
@@ -233,7 +262,7 @@ export const MeetingsModule: React.FC = () => {
         />
       </div>
     );
-  }
+  } else {
 
   const presentation = describeMeeting(meeting, { joinRefused: sessionState.joinRefused ?? false });
   // Add people is the host's, on a meeting that is not closed and not tied to a calendar event or a call.
@@ -335,7 +364,7 @@ export const MeetingsModule: React.FC = () => {
     recordings: recordingsNode,
   };
 
-  return (
+    page = (
     <div className="h-full flex flex-col bg-muted/25 overflow-hidden">
       {/* On a phone the page before joining and the call draw their own top. */}
       {(!isPhone || pastPage) && (
@@ -447,7 +476,7 @@ export const MeetingsModule: React.FC = () => {
                 {meeting.kind !== 'call' && (
                   <MeetingChatPreview
                     key={`${currentUser.id}:${meeting.id}`}
-                    liveMessage={chat.lastLive?.message ?? null}
+                    liveMessage={previewLiveMessage}
                     currentUserId={currentUser.id}
                     panelOpen={panel === 'chat'}
                     canPreview={chat.access.canRead}
@@ -491,13 +520,6 @@ export const MeetingsModule: React.FC = () => {
 
           {panel && wide && <MeetingSidePanel {...sidePanelProps} panel={panel} />}
           {!wide && <MeetingSidePanelDrawer {...sidePanelProps} panel={panel} />}
-          <StageAudio session={sessionState.session} />
-          <RecordingConsentDialog
-            prompt={sessionState.consentPrompt}
-            afterWithdrawal={sessionState.consentControls?.afterWithdrawal}
-            onStay={() => sessionState.acceptConsent()}
-            onLeave={() => sessionState.declineConsent()}
-          />
         </PortalContainerContext.Provider>
       </div>
 
@@ -509,5 +531,54 @@ export const MeetingsModule: React.FC = () => {
         <AddPeopleDialog meeting={meeting} open={addPeopleOpen} onOpenChange={setAddPeopleOpen} />
       )}
     </div>
+    );
+  }
+
+  const meetingStartedAtMs = meeting?.startedAt ? Date.parse(meeting.startedAt) : Number.NaN;
+  const awayStartedAtMs = Number.isFinite(meetingStartedAtMs)
+    ? meetingStartedAtMs
+    : (connectedAtMs ?? Date.now());
+  const pinnedId = placement.pinnedId;
+
+  // Audio and the recording notice stay at this position while the page portals in and out,
+  // so going away neither drops the sound nor closes a notice that is already open.
+  return (
+    <>
+      {placement.inline ? page : !placement.away && placement.slot ? createPortal(page, placement.slot) : null}
+      <StageAudio session={sessionState.session} />
+      <PortalContainerContext.Provider value={placement.away ? (placement.noticeHost ?? stageBox) : stageBox}>
+        <RecordingConsentDialog
+          prompt={sessionState.consentPrompt}
+          afterWithdrawal={sessionState.consentControls?.afterWithdrawal}
+          onStay={() => sessionState.acceptConsent()}
+          onLeave={() => sessionState.declineConsent()}
+        />
+      </PortalContainerContext.Provider>
+      {placement.away && meeting && (
+        <MeetingAwayWindow
+          meeting={meeting}
+          phase={sessionState.phase}
+          snapshot={sessionState.snapshot}
+          session={sessionState.session}
+          stage={stageView.view}
+          onStageChange={stageView.setView}
+          userOf={getUserById}
+          noticeBase={inline.message ?? sessionState.errorMessage}
+          onError={inline.report}
+          effectiveRecording={recording.effectiveRecording}
+          consentControls={sessionState.consentControls}
+          startedAtMs={awayStartedAtMs}
+          onReturnToMeeting={placement.onReturnToMeeting}
+          onLeave={() => void sessionState.leave()}
+        />
+      )}
+      {switchTarget && meeting && pinnedId && (
+        <MeetingSwitchDialog
+          currentTitle={meeting.title}
+          onStay={() => setActiveMeetingId(pinnedId)}
+          onLeave={() => void sessionState.leave()}
+        />
+      )}
+    </>
   );
 };

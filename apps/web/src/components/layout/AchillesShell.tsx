@@ -37,6 +37,7 @@ import { useContactsPageOpen } from '../../modules/contacts/contactsPageState';
 import { useTaskPageOpen } from '../../modules/tasks/taskPageState';
 import { NotificationSyncBridge } from './NotificationSyncBridge';
 import { MeetingRosterSync } from '../../modules/meetings/state/MeetingRosterSync';
+import { MeetingLayer } from '../../modules/meetings/MeetingLayer';
 import { TopBar } from './TopBar';
 import { toasterPlacement } from './toasterPlacement';
 import { useNotificationActors } from './useNotificationActors';
@@ -70,9 +71,6 @@ const HomeModule = lazy(() =>
 );
 const MailModule = lazy(() =>
   import('../../modules/mail/MailModule').then((m) => ({ default: m.MailModule }))
-);
-const MeetingsModule = lazy(() =>
-  import('../../modules/meetings/MeetingsModule').then((m) => ({ default: m.MeetingsModule }))
 );
 const TasksModule = lazy(() =>
   import('../../modules/tasks/TasksModule').then((m) => ({ default: m.TasksModule }))
@@ -181,6 +179,8 @@ export const AchillesShell: React.FC = () => {
   const swipe = usePhoneSwipeOpen(isPhone && !phoneDetail && !drawerOpen, () => setDrawerOpen(true));
   // The expanded call view portals into this element (see CallStageHostContext).
   const [callStageHost, setCallStageHost] = useState<HTMLDivElement | null>(null);
+  // The meetings page portals into this element while it shows (see MeetingLayer).
+  const [meetingSlot, setMeetingSlot] = useState<HTMLDivElement | null>(null);
   // The opener lives only while the Workspace module is on screen: leaving it for another module,
   // Docs, a Drive section or Space, a file, or another person drops the token for good, so coming
   // back never opens the link again.
@@ -243,7 +243,7 @@ export const AchillesShell: React.FC = () => {
                             {effectiveModule === 'agents' && <AgentsModule />}
                             {effectiveModule === 'chat' && <ChatModule />}
                             {effectiveModule === 'calendar' && <CalendarModule />}
-                            {effectiveModule === 'meetings' && <MeetingsModule />}
+                            {effectiveModule === 'meetings' && <div ref={setMeetingSlot} data-meeting-slot className="h-full w-full" />}
                             {effectiveModule === 'workspace' && <WorkspaceModule />}
                             {effectiveModule === 'tasks' && <TasksModule />}
                             {effectiveModule === 'approvals' && <ApprovalsModule />}
@@ -274,6 +274,12 @@ export const AchillesShell: React.FC = () => {
             <CallStageHostContext.Provider value={callStageHost}>
               <CallLayer />
             </CallStageHostContext.Provider>
+            <MeetingLayer
+              slot={meetingSlot}
+              active={effectiveAppMode === 'prototype' && effectiveModule === 'meetings'}
+              allowed={shellModules.includes('meetings')}
+              phoneDetailOpen={openItem.meetingOpen}
+            />
             {canWorkspace && <BaseTemplateModal />}
             {canTasks && <ProjectDialog />}
             {canAgents && <AgentDialog />}
