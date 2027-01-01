@@ -8,7 +8,7 @@ import { signInOn, spawnServer } from "./calendar-rsvp-fixtures.ts";
 import { freshIp, WEB_ORIGIN } from "./fixtures.ts";
 import { describeContract, expectErrorEnvelope, type ErrorEnvelope } from "./harness.ts";
 import { api, json, person, type Person } from "./org-fixtures.ts";
-import { syncOrgTuples, trashAsset } from "./workspace-fixtures.ts";
+import { oldAsset, syncOrgTuples, trashAsset } from "./workspace-fixtures.ts";
 import {
   ASSETS_PATH,
   attachedFile,
@@ -132,8 +132,8 @@ describeContract("workspace-files", (target) => {
   test("15: upload-init for a Doc or Slide the caller edits succeeds", async () => {
     const org = await freshOrg(target());
     const space = await editSpace(target(), org.owner);
-    const doc = await createAssetAs(target(), org.owner, { kind: "doc", title: "Plan", spaceId: space.id });
-    const slide = await createAssetAs(target(), org.owner, { kind: "slide", title: "Deck", spaceId: space.id });
+    const doc = await oldAsset(target(), org.owner, "doc", "Plan", space.id);
+    const slide = await oldAsset(target(), org.owner, "slide", "Deck", space.id);
     const bytes = bytesOf("embedded image");
 
     await expectCreatedUpload(
@@ -151,7 +151,7 @@ describeContract("workspace-files", (target) => {
   test("15: upload-init for a Doc the caller only views is 403 permission_denied", async () => {
     const org = await freshOrg(target());
     const space = await viewSpace(target(), org.owner);
-    const doc = await createAssetAs(target(), org.owner, { kind: "doc", title: "Plan", spaceId: space.id });
+    const doc = await oldAsset(target(), org.owner, "doc", "Plan", space.id);
 
     await expectErrorEnvelope(
       await initUpload(target(), org.member, { filename: "img.png", contentType: "image/png", bytes: bytesOf("img"), assetId: doc.id }),
@@ -162,7 +162,7 @@ describeContract("workspace-files", (target) => {
   test("15: upload-init for a Doc the caller cannot see is 404 not_found (its owner still can)", async () => {
     const org = await freshOrg(target());
     const space = await hiddenSpace(target(), org.owner);
-    const doc = await createAssetAs(target(), org.owner, { kind: "doc", title: "Secret plan", spaceId: space.id });
+    const doc = await oldAsset(target(), org.owner, "doc", "Secret plan", space.id);
     const opts = { filename: "img.png", contentType: "image/png", bytes: bytesOf("img"), assetId: doc.id };
 
     await expectErrorEnvelope(await initUpload(target(), org.member, opts), "not_found");
@@ -185,7 +185,7 @@ describeContract("workspace-files", (target) => {
 
   test("15: upload-init with a sheet assetId is 409 conflict (another kind)", async () => {
     const org = await freshOrg(target());
-    const sheet = await createAssetAs(target(), org.owner, { kind: "sheet", title: "Forecast" });
+    const sheet = await oldAsset(target(), org.owner, "sheet", "Forecast");
 
     await expectErrorEnvelope(
       await initUpload(target(), org.owner, { filename: "img.png", contentType: "image/png", bytes: bytesOf("img"), assetId: sheet.id }),
@@ -196,7 +196,7 @@ describeContract("workspace-files", (target) => {
   test("15: spaceId and assetId together is 400 invalid_request", async () => {
     const org = await freshOrg(target());
     const space = await editSpace(target(), org.owner);
-    const doc = await createAssetAs(target(), org.owner, { kind: "doc", title: "Plan", spaceId: space.id });
+    const asset = await createAssetAs(target(), org.owner, { kind: "base", title: "Plan", spaceId: space.id });
 
     await expectErrorEnvelope(
       await initUpload(target(), org.owner, {
@@ -204,7 +204,7 @@ describeContract("workspace-files", (target) => {
         contentType: "image/png",
         bytes: bytesOf("img"),
         spaceId: space.id,
-        assetId: doc.id,
+        assetId: asset.id,
       }),
       "invalid_request",
     );
@@ -773,33 +773,32 @@ describeContract("workspace-files", (target) => {
     expect(drive.data).toHaveLength(0);
   });
 
-  test("11: a new doc in a full org is 409 workspace_storage_limit_reached", async () => {
+  test("11: a new base in a full org is 409 workspace_storage_limit_reached", async () => {
     const org = await freshOrg(target());
     await setOrgStorage(target(), org.orgId, ORG_QUOTA_LIMIT, 0, 0);
 
     await expectErrorEnvelope(
-      await api(target(), "POST", ASSETS_PATH, { cookie: org.owner.cookie, body: { kind: "doc", title: "No room" } }),
+      await api(target(), "POST", ASSETS_PATH, { cookie: org.owner.cookie, body: { kind: "base", title: "No room" } }),
       "workspace_storage_limit_reached",
     );
   });
 
-  test("11: duplicating a doc in a full org is 409 workspace_storage_limit_reached", async () => {
+  test("11: duplicating a base in a full org is 409 workspace_storage_limit_reached", async () => {
     const org = await freshOrg(target());
-    const doc = await createAssetAs(target(), org.owner, { kind: "doc", title: "Plan" });
+    const base = await createAssetAs(target(), org.owner, { kind: "base", title: "Plan" });
     await setOrgStorage(target(), org.orgId, ORG_QUOTA_LIMIT, 0, 0);
 
     await expectErrorEnvelope(
-      await api(target(), "POST", `${ASSETS_PATH}/${doc.id}/duplicate`, { cookie: org.owner.cookie, body: {} }),
+      await api(target(), "POST", `${ASSETS_PATH}/${base.id}/duplicate`, { cookie: org.owner.cookie, body: {} }),
       "workspace_storage_limit_reached",
     );
   });
 
-  test("11: a new and a duplicated doc succeed once an expired reservation in the org is pruned", async () => {
+  test("11: a new base and a new form succeed once an expired reservation in the org is pruned", async () => {
     const org = await freshOrg(target());
-    const doc = await createAssetAs(target(), org.owner, { kind: "doc", title: "Plan" });
     const bodies = [
-      { path: ASSETS_PATH, body: { kind: "doc", title: "Room again" } },
-      { path: `${ASSETS_PATH}/${doc.id}/duplicate`, body: {} },
+      { path: ASSETS_PATH, body: { kind: "base", title: "Room again" } },
+      { path: ASSETS_PATH, body: { kind: "form", title: "Room again" } },
     ];
     for (const { path, body } of bodies) {
       const stale = await readyPlainBlob(target(), org.member, {
@@ -818,9 +817,9 @@ describeContract("workspace-files", (target) => {
 
   test("guest duplicate: in a full org a guest viewer still gets 403, not the quota answer", async () => {
     const org = await freshOrg(target());
-    const doc = await createAssetAs(target(), org.owner, { kind: "doc", title: "Plan" });
+    const file = await attachedFile(target(), org.owner, { filename: "plan.txt", contentType: "text/plain", bytes: bytesOf("plan") });
     await json(
-      await api(target(), "POST", `${ASSETS_PATH}/${doc.id}/grants`, {
+      await api(target(), "POST", `${ASSETS_PATH}/${file.id}/grants`, {
         cookie: org.owner.cookie,
         body: { email: org.guest.email, role: "viewer" },
       }),
@@ -829,14 +828,14 @@ describeContract("workspace-files", (target) => {
     await setOrgStorage(target(), org.orgId, ORG_QUOTA_LIMIT, 0, 0);
 
     await expectErrorEnvelope(
-      await api(target(), "POST", `${ASSETS_PATH}/${doc.id}/duplicate`, { cookie: org.guest.cookie, body: {} }),
+      await api(target(), "POST", `${ASSETS_PATH}/${file.id}/duplicate`, { cookie: org.guest.cookie, body: {} }),
       "permission_denied",
     );
   });
 
   test("trashed: upload-init for a trashed Doc is 409 asset_trashed and reserves nothing", async () => {
     const org = await freshOrg(target());
-    const doc = await createAssetAs(target(), org.member, { kind: "doc", title: "Trashed plan" });
+    const doc = await oldAsset(target(), org.member, "doc", "Trashed plan");
     await trashAsset(target(), doc.id);
     const before = await orgStorage(target(), org.orgId);
 
@@ -855,7 +854,7 @@ describeContract("workspace-files", (target) => {
   test("15: a viewer on a trashed Doc gets 403 permission_denied on upload-init (the editor gets asset_trashed)", async () => {
     const org = await freshOrg(target());
     const space = await viewSpace(target(), org.owner);
-    const doc = await createAssetAs(target(), org.owner, { kind: "doc", title: "Trashed view doc", spaceId: space.id });
+    const doc = await oldAsset(target(), org.owner, "doc", "Trashed view doc", space.id);
     await trashAsset(target(), doc.id);
     const opts = {
       filename: "embedded.png",
