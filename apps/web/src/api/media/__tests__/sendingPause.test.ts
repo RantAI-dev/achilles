@@ -546,6 +546,28 @@ describe('devices that are turned off for a notice', () => {
     await session.leave();
   }, 15_000);
 
+  for (const [index, source, turnOn] of [
+    [0, 'microphone', (session) => session.setMicrophone(true)],
+    [1, 'camera', (session) => session.setCamera(true)],
+  ] as [number, Source, (session: Joined) => Promise<void>][]) {
+    it(`read as they are after a press that failed, when they could not be turned off (${source})`, async () => {
+      const { session } = await join();
+      const device = client.captured.findLast((each) => each.source === source)! as unknown as { mute(): Promise<unknown>; unmute(): Promise<unknown> };
+      device.mute = () => Promise.reject(new Error('not turned off'));
+      await disableLocalSessionTracks(session, { every: true });
+      expect([carries(source), local(session)[index]]).toEqual([null, false]);
+      device.unmute = () => Promise.reject(new Error('not turned on'));
+      expect(await turnOn(session).then(() => 'on', () => 'failed')).toBe('failed');
+      let named: object | null = null;
+      await restoreSessionTracks(session, { micOn: index === 0, cameraOn: index === 1 }, () => true, (notBack) => { named = notBack; });
+      expect(named as object | null).toBeNull();
+      await settle();
+      const isSending = carries(source) !== null && track(source).mediaStreamTrack.enabled;
+      expect([isSending, local(session)[index]]).toEqual([true, true]);
+      await session.leave();
+    });
+  }
+
   it('end the capture of a share that was paused before', async () => {
     const { session } = await join();
     await session.setScreenShare(true);
