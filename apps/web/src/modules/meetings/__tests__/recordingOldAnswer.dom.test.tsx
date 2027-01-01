@@ -3,7 +3,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, jest, mock } fro
 import { cleanup } from '@testing-library/react';
 import { resetRecordingConsentSend } from '../state/recordingConsentSend';
 import { resetRecordingConsent } from '../state/recordingState';
-import { agreedToRec1, clock, fakeLivekitClient, realLivekitClient, REC_2, type Page } from './recordingRoomHarness';
+import { agreedToRec1, clock, fakeLivekitClient, openPage, realLivekitClient, REC_2, type Page } from './recordingRoomHarness';
 
 mock.module('livekit-client', fakeLivekitClient);
 afterAll(() => { mock.module('livekit-client', () => realLivekitClient); });
@@ -162,6 +162,24 @@ describe('an event about the recording that ended', () => {
     expect([page.live(), page.notice()]).toEqual(['nothing', 'rec-2']);
     page.stop();
   });
+
+  for (const roomRecords of [true, false]) {
+    it(`leaves the notice of the next one open (the room ${roomRecords ? 'records' : 'does not record yet'})`, async () => {
+      const page = await openPage(null, false);
+      await page.join();
+      page.serverSays(REC_2);
+      await page.event('rec-2', 'starting', 20, false);
+      if (roomRecords) await page.flag(true);
+      expect([page.live(), page.notice()]).toEqual(['nothing', 'rec-2']);
+      await page.event('rec-1', 'processing', 25);
+      await page.pass(1_000);
+      expect([page.live(), page.notice()]).toEqual(['nothing', 'rec-2']);
+      page.serverSays(null);
+      await page.event('rec-2', 'processing', 30);
+      expect([page.live(), page.notice()]).toEqual(['mic camera', 'none']);
+      page.stop();
+    });
+  }
 
   it('is no answer of the server, also when it ends the recording the page knew', async () => {
     const page = await agreedToRec1();

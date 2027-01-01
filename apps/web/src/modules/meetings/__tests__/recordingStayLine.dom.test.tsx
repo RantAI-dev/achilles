@@ -17,7 +17,7 @@ beforeEach(() => { jest.useFakeTimers(); clock.advance = (ms) => { jest.advanceT
 afterEach(() => { cleanup(); reset(); jest.useRealTimers(); });
 
 const NOT_STORED = 'Your answer could not be stored, so you are not being recorded.';
-const NOT_CONFIRMED = 'We could not confirm that your answer was stored. You may be in the recording.';
+const NOT_CONFIRMED = 'We could not confirm your answer. You are still in the meeting and may be recorded, but you may also be missing from the recording.';
 const CANNOT_WITHDRAW =
   'Could not withdraw your consent. Your microphone, camera and screen share are not being sent. Leave the meeting if you no longer want to be recorded.';
 const STAY = 'Stay in the recording';

@@ -26,8 +26,8 @@ export interface RecordingConsentControlsState {
   isWithdrawing: boolean;
   withdrawFailure: ConnectionConsent['withdrawFailure'];
   /**
-   * Set only while the recorder enforces consent: the person agreed and no row says so. `not_stored` when the server
-   * has said that, or when no device is on; `not_confirmed` when it can have stored the Stay all the same.
+   * The person agreed and no stored answer says so. `not_stored` only for a recording with `isConsentEnforced` true:
+   * the server has said that it is not stored, or no device is on. `not_confirmed` in every other case.
    */
   stayLine: 'not_stored' | 'not_confirmed' | null;
   isStoring: boolean;

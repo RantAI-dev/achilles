@@ -435,6 +435,43 @@ describe('devices that are turned off for a notice', () => {
     await session.leave();
   });
 
+  it('leave their senders at once, a share with its sound, while the client is still turning them off', async () => {
+    const { session } = await join();
+    await session.setScreenShare(true);
+    const senders = ALL.map((source) => client.sender(source));
+    expect(ALL.map(carries)).not.toContain(null);
+    const isGone = Promise.withResolvers<void>();
+    for (const source of SHARE) client.unpublishing.set(source, isGone.promise);
+    mayPublish = false;
+    const off = disableLocalSessionTracks(session, { every: true });
+    await settle();
+    expect(senders.map((sender) => sender.track)).toEqual([null, null, null, null]);
+    isGone.resolve();
+    await off;
+    // With Stay both get the capture back that they have by then, on the senders that they had.
+    mayPublish = true;
+    await restoreSessionTracks(session, { micOn: true, cameraOn: true }, () => true);
+    await settle();
+    expect([carries('microphone'), carries('camera')]).toEqual([track('microphone').mediaStreamTrack.id, track('camera').mediaStreamTrack.id]);
+    expect([client.sender('microphone'), client.sender('camera')]).toEqual(senders.slice(0, 2));
+    await session.leave();
+  });
+
+  it('read as off when a share could not be turned off, and the next share goes out', async () => {
+    const { session } = await join();
+    await session.setScreenShare(true);
+    const fails = Promise.reject(new Error('not turned off'));
+    fails.catch(() => undefined);
+    for (const source of SHARE) client.unpublishing.set(source, fails);
+    await disableLocalSessionTracks(session, { every: true });
+    expect([SHARE.map(carries), local(session)]).toEqual([[null, null], [false, false, false, false]]);
+    client.unpublishing.clear();
+    await session.setScreenShare(true);
+    await settle();
+    expect([SHARE.map(carries).includes(null), local(session)]).toEqual([false, [false, false, true, true]]);
+    await session.leave();
+  });
+
   /** The server has not confirmed the share yet, so the snapshot does not name it. */
   async function sharing() {
     const joined = await join();

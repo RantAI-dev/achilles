@@ -104,16 +104,17 @@ class FakeLocalParticipant {
     track.sender = new FakeSender(track.mediaStreamTrack);
     for (const fn of this.senderListeners) fn(track.sender, track);
   }
-  private changed(source: Source, on: boolean) {
-    if (on && !this.tracks[source]?.sender) this.createSender((this.tracks[source] = new FakeTrack(source)));
+  /** As in the kit: a device that has no track yet goes out through `publish`, one that was muted only changes its state. */
+  private async changed(source: Source, on: boolean) {
+    if (on && !this.tracks[source]?.sender) return this.publishTrack(new FakeTrack(source));
+    this[FLAGS[source]] = on;
     this.room.emit(on ? RoomEvent.LocalTrackPublished : RoomEvent.LocalTrackUnpublished);
   }
   private off(source: Source) { if (this[FLAGS[source]]) FakeRoom.timesOff += 1; }
   async setMicrophoneEnabled(on: boolean) {
     if (on) await FakeRoom.micOn;
-    else { this.off('microphone'); FakeRoom.micAskedOff += 1; }
-    this.isMicrophoneEnabled = on;
-    this.changed('microphone', on);
+    else { this.off('microphone'); FakeRoom.micAskedOff += 1; if (FakeRoom.micOff) await FakeRoom.micOff; }
+    await this.changed('microphone', on);
   }
   async setCameraEnabled(on: boolean) {
     await (on ? FakeRoom.cameraOn : FakeRoom.cameraOff);
@@ -122,14 +123,14 @@ class FakeLocalParticipant {
       this.off('camera');
       if (this.isCameraEnabled) camera?.stop();
     } else if (camera?.sender && !this.isCameraEnabled) await camera.captureAgain();
-    this.isCameraEnabled = on;
-    this.changed('camera', on);
+    await this.changed('camera', on);
   }
   /** The share that the server has not confirmed yet. Turned off, the kit waits for it. */
   private sharing: Promise<unknown> | null = null;
   async setScreenShareEnabled(on: boolean) {
     if (on) return void (await (this.sharing = this.publishTrack(new FakeTrack('screen_share'))));
     this.off('screen_share');
+    if (FakeRoom.shareOff) await FakeRoom.shareOff;
     await this.sharing;
     const share = this.tracks.screen_share;
     if (share) await this.unpublishTrack(share);
@@ -186,8 +187,10 @@ class FakeLocalParticipant {
 export class FakeRoom {
   static last: FakeRoom;
   static recordingAtConnect = false;
-  /** Holds back the camera on its way off. */
+  /** Each holds back a device on its way off. A rejection fails the call and leaves the device on. */
   static cameraOff: Promise<void> | null = null;
+  static micOff: Promise<void> | null = null;
+  static shareOff: Promise<void> | null = null;
   /** Holds back the camera on its way on, as while the browser asks for permission. */
   static cameraOn: Promise<void> | null = null;
   static micOn: Promise<void> | null = null;
@@ -269,6 +272,8 @@ type Detail = WithActiveRecording<MeetingDetail>;
 export async function openPage(atStart: ServerSays, roomIsRecording: boolean, holdAtStart?: boolean, kind: MeetingDetail['kind'] = 'instant') {
   FakeRoom.recordingAtConnect = roomIsRecording;
   FakeRoom.cameraOff = null;
+  FakeRoom.micOff = null;
+  FakeRoom.shareOff = null;
   FakeRoom.cameraOn = null;
   FakeRoom.micOn = null;
   FakeRoom.senderReady = null;
@@ -293,6 +298,7 @@ export async function openPage(atStart: ServerSays, roomIsRecording: boolean, ho
   let gate: Promise<void> | null = null;
   let joinGate: Promise<void> | null = null;
   let asked = 0;
+  let polls = 0;
   let patched: object = {};
   let state!: State;
   const storeAsSent = (call: ConsentCall): unknown => ({ ...call, decidedAt: minute(0) });
@@ -404,7 +410,9 @@ export async function openPage(atStart: ServerSays, roomIsRecording: boolean, ho
       gate = new Promise((resolve) => { release = resolve; });
       return async () => { gate = null; release(); await settle(); };
     },
-    poll: () => during(fetchDetail),
+    poll: () => { polls += 1; return during(fetchDetail); },
+    /** How often the page heard the answer to a poll. */
+    polls: () => polls,
     /** A poll leaves now with the server's answer of now. It arrives when the returned function is called. */
     async pollLeaves() {
       const answer = server;
@@ -436,7 +444,7 @@ export async function openPage(atStart: ServerSays, roomIsRecording: boolean, ho
       await act(async () => { h.qc.setQueryData(queryKey, meetingWith(says)); await flush(); });
     },
     async event(id: string, status: Parameters<typeof wsRec>[2], at: number, isConsentEnforced?: boolean | null) {
-      await during(() => h.receiveWs(wsRec(`ev-${id}-${status}-${at}`, id, status, minute(at), {
+      await during(() => h.receiveWs(wsRec(`ev-${id}-${status}-${at}-${isConsentEnforced}`, id, status, minute(at), {
         startedAt: id === 'rec-2' ? minute(20) : undefined, isConsentEnforced,
       })));
       await settle();
