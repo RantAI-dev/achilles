@@ -207,4 +207,30 @@ describeContract("doc-conversation-grants", (target) => {
       joined.socket.close();
     }
   });
+
+  test("being removed from the chat closes the member's document socket with 4403", async () => {
+    const { creator, member, channel } = await launchRoom(target());
+    const { assetId } = await docWithChatGrant(target(), creator, channel.id);
+    const joined = await join(target(), member, assetId);
+    try {
+      expect(joined.sync.role).toBe("editor");
+      expect((await removeMember(target(), creator, channel.id, member.userId)).status).toBe(204);
+      await joined.socket.expectClose(4403, 3000);
+    } finally {
+      joined.socket.close();
+    }
+  });
+
+  test("dissolving the chat closes the member's document socket with 4403", async () => {
+    const { creator, member, channel } = await launchRoom(target());
+    const { assetId } = await docWithChatGrant(target(), creator, channel.id);
+    const joined = await join(target(), member, assetId);
+    try {
+      expect(joined.sync.role).toBe("editor");
+      expect((await dissolve(target(), creator, channel.id)).status).toBe(204);
+      await joined.socket.expectClose(4403, 3000);
+    } finally {
+      joined.socket.close();
+    }
+  });
 });
