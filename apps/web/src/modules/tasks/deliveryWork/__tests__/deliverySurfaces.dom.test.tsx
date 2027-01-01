@@ -141,18 +141,30 @@ const clickRowAction = (title: string, action: string) =>
   });
 
 describe('delivery surfaces', () => {
-  it('renders portfolio health, progress, objectives and opens projects', async () => {
+  it('renders portfolio health and progress and opens projects', async () => {
     const open = mock();
     mount(<SurfaceHost surface="portfolio" open={open} />);
     await ready();
     expect(await screen.findByRole('heading', { name: 'Portfolio' })).toBeTruthy();
-    expect(await screen.findByText('Q4 Launch')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: /Q4 Launch/ }));
-    expect(open).toHaveBeenCalledWith(
-      expect.objectContaining({ kind: 'project', tab: 'overview' })
-    );
-    fireEvent.click(screen.getByRole('tab', { name: 'Objectives' }));
-    expect(await screen.findByText(/Achilles/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: /At risk/ })).toBeTruthy();
+    fireEvent.click(await screen.findByRole('button', { name: /Q4 Launch/ }));
+    expect(open).toHaveBeenCalledWith(expect.objectContaining({ kind: 'project', tab: 'overview' }));
+  });
+
+  it('switches portfolio views, groups the table by product and filters by product', async () => {
+    mount(<SurfaceHost surface="portfolio" open={mock()} />);
+    await ready();
+    await screen.findByText('Q4 Launch');
+    fireEvent.click(screen.getByRole('tab', { name: 'Gallery' }));
+    expect(await screen.findByRole('button', { name: 'Q4 Launch, At risk' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('tab', { name: 'Table' }));
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: /^Group by: / }));
+    await user.click(await screen.findByRole('menuitemradio', { name: 'Product' }));
+    // No project is linked to a product in this host yet, so every project sits under "No product".
+    expect(await screen.findByRole('button', { name: /^No product/ })).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: /^Product: / }));
+    expect(await screen.findByRole('menuitemradio', { name: 'Achilles' })).toBeTruthy();
   });
 
   it('shows the workload by person and day', async () => {
