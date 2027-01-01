@@ -8,7 +8,7 @@ import { StageView } from '../meetings/stage/StageView';
 import { ControlButton } from '../meetings/stage/controls/ControlButton';
 import type { StageViewState } from '../meetings/stage/stageLayout';
 import { usePictureInPicture } from '../meetings/stage/usePictureInPicture';
-import { CallDeviceButtons, CallHangUp, type CallBarState } from './CallControls';
+import { CallDeviceButtons, CallHangUp, type FloatingCallBarState } from './CallControls';
 import { nextCorner, snapCorner, type CallCorner } from './state/callView';
 import { useCallWindowBottomInset } from './state/callWindowInset';
 
@@ -37,9 +37,15 @@ export interface CallFloatingWindowProps {
   userOf: (userId: string) => UserProfile;
   stage: StageViewState;
   onStageChange: (next: StageViewState) => void;
-  bar: CallBarState;
+  bar: FloatingCallBarState;
   onCorner: (corner: CallCorner) => void;
   onExpand: () => void;
+  /** Accessible names for the window chrome; each falls back to the call wording. */
+  labels?: { window?: string; move?: string; expand?: string; leave?: string; leaveText?: string };
+  /** Extra status shown in the header, beside the title (a recording mark). */
+  status?: React.ReactNode;
+  /** Extra content above the footer (recording consent lines). */
+  children?: React.ReactNode;
   /** Opens Chat on the call's conversation. Absent hides the button (no Chat access, the conversation is not in the list, or Chat already shows it). */
   onOpenChat?: () => void;
 }
@@ -61,7 +67,15 @@ export const CallFloatingWindow: React.FC<CallFloatingWindowProps> = ({
   onCorner,
   onExpand,
   onOpenChat,
+  labels,
+  status,
+  children,
 }) => {
+  const windowLabel = labels?.window ?? 'Call window';
+  const moveLabel = labels?.move ?? 'Move call window';
+  const expandLabel = labels?.expand ?? 'Expand call';
+  const leaveLabel = labels?.leave ?? 'Hang up';
+  const leaveText = labels?.leaveText ?? 'Hang up';
   const cardRef = useRef<HTMLElement | null>(null);
   const drag = useRef<{ pointerId: number; x: number; y: number } | null>(null);
   const [offset, setOffset] = useState<{ x: number; y: number } | null>(null);
@@ -126,7 +140,7 @@ export const CallFloatingWindow: React.FC<CallFloatingWindowProps> = ({
   return (
     <section
       ref={cardRef}
-      aria-label="Call window"
+      aria-label={windowLabel}
       style={{
         ...(offset ? { transform: `translate3d(${offset.x}px, ${offset.y}px, 0)` } : {}),
         ...(liftsAboveStrip ? { bottom: bottomInset } : {}),
@@ -141,7 +155,7 @@ export const CallFloatingWindow: React.FC<CallFloatingWindowProps> = ({
       <header className="flex items-center gap-2 px-3 pb-1.5 pt-2.5">
         <ControlButton
           icon={GripVertical}
-          aria-label="Move call window"
+          aria-label={moveLabel}
           className="h-8 w-8 touch-none cursor-grab active:cursor-grabbing"
           {...handleProps}
         />
@@ -152,7 +166,8 @@ export const CallFloatingWindow: React.FC<CallFloatingWindowProps> = ({
         {onOpenChat && (
           <ControlButton icon={MessageSquare} aria-label="Open chat" className="h-8 w-8" onClick={onOpenChat} />
         )}
-        <ControlButton icon={Maximize2} aria-label="Expand call" className="h-8 w-8" onClick={onExpand} />
+        {status}
+        <ControlButton icon={Maximize2} aria-label={expandLabel} className="h-8 w-8" onClick={onExpand} />
       </header>
       <div className="relative aspect-video w-full">
         <div className="absolute inset-0">
@@ -177,9 +192,10 @@ export const CallFloatingWindow: React.FC<CallFloatingWindowProps> = ({
           {bar.notice}
         </p>
       )}
+      {children}
       <footer className="flex items-center justify-between gap-2 px-3 pb-3 pt-2.5">
         <CallDeviceButtons bar={bar} compact />
-        <CallHangUp onHangUp={bar.onHangUp} />
+        <CallHangUp onHangUp={bar.onHangUp} label={leaveLabel} text={leaveText} />
       </footer>
     </section>
   );

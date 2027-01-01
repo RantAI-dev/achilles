@@ -1,6 +1,5 @@
 import { useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { PhoneOff } from 'lucide-react';
 import type { CallSnapshot } from '../../api/clients/calls';
 import type { MeetingReaction } from '../../api/media/mediaSession';
 import { useMeetingDetail } from '../../api/queries/useMeetings';
@@ -11,6 +10,7 @@ import { DEVICE_CHANGE_FAILED } from '../meetings/stage/controls/DeviceToggleBut
 import { useStageViewState } from '../meetings/stage/useStageViewState';
 import { useMeetingSession } from '../meetings/state/useMeetingSession';
 import { CallFloatingWindow } from './CallFloatingWindow';
+import { FloatingStatusPill } from './FloatingStatusPill';
 import { CallFullView } from './CallFullView';
 import { useInlineError, type CallBarState } from './CallControls';
 import { useCallStageHost } from './CallStageHostContext';
@@ -124,23 +124,21 @@ export function CallDock(props: CallDockProps) {
   if (sessionPhase !== 'connected' || !snapshot || !media) {
     const waiting = phase === 'connecting' || sessionPhase === 'joining' || sessionPhase === 'waiting';
     return (
-      <section aria-label="Call" style={bottomInset > 0 ? { bottom: bottomInset } : undefined} className="fixed bottom-4 right-4 z-40 flex max-w-[calc(100vw-2rem)] items-center gap-3 rounded-full border border-border bg-card px-4 py-2 shadow-lg">
-        {waiting ? (
-          <span className="text-sm text-muted-foreground">Connecting…</span>
-        ) : (
-          <>
-            <span className="truncate text-sm text-foreground">You&apos;re in a call with {title}</span>
+      <FloatingStatusPill
+        ariaLabel="Call"
+        statusText={waiting ? 'Connecting…' : `You're in a call with ${title}`}
+        primary={
+          waiting ? undefined : (
             <Button size="sm" aria-label="Rejoin call" onClick={onRejoin}>
               Rejoin
             </Button>
-          </>
-        )}
-        <Button variant="destructive" size="sm" aria-label="Hang up" onClick={() => void hangUp()}>
-          <PhoneOff className="h-3.5 w-3.5" />
-          Hang up
-        </Button>
-        {session.errorMessage && <span className="sr-only">{session.errorMessage}</span>}
-      </section>
+          )
+        }
+        leaveLabel="Hang up"
+        onLeave={() => void hangUp()}
+        bottomInset={bottomInset}
+        errorMessage={session.errorMessage}
+      />
     );
   }
 

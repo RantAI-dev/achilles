@@ -1,17 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Plus, Video } from 'lucide-react';
 import { useAccess } from '../../api/AccessProvider';
-import {
-  useAdmitParticipant,
-  useDenyParticipant,
-  useEndMeeting,
-  useKickParticipant,
-  useMeetingDetail,
-  useMeetingsList,
-  useMuteAllParticipants,
-  useMuteParticipant,
-  usePatchMeeting,
-} from '../../api/queries/useMeetings';
+import { useMeetingDetail, useMeetingsList } from '../../api/queries/useMeetings';
 import { formatUserFacingError, isRefused } from '../../api/errors';
 import { useWorkspaceAsset } from '../../api/queries/useWorkspaceAssets';
 import { Button, buttonVariants } from '../../components/ui/button';
@@ -21,7 +11,7 @@ import { useMediaQuery } from '../../lib/useMediaQuery';
 import { useAchilles } from '../../store/AchillesContext';
 import { MeetingControlBar } from './MeetingControlBar';
 import { MeetingHeader } from './MeetingHeader';
-import { HostMenu, showsHostMenu, type MeetingHostActions } from './HostMenu';
+import { HostMenu, showsHostMenu } from './HostMenu';
 import { LobbyPanelButtons, MeetingLobby } from './MeetingLobby';
 import { MeetingPastView, RecordingsSection } from './MeetingPastView';
 import { MeetingPhoneCallTop } from './MeetingPhoneCallTop';
@@ -47,6 +37,7 @@ import { detailPollMs } from './state/detailPoll';
 import { describeMeeting, graceNoticeText } from './state/meetingPresentation';
 import { setActiveMeetingId } from './state/meetingsNav';
 import { formatMeetingStatusLabel } from './state/statusLabel';
+import { useMeetingHostActions } from './state/useMeetingHostActions';
 import { useMeetingRecording } from './state/useMeetingRecording';
 import { formatRecordingStartError } from './state/recordingState';
 import { useMeetingSession } from './state/useMeetingSession';
@@ -140,13 +131,10 @@ export const MeetingsModule: React.FC = () => {
       : undefined;
   const canViewLinkedAsset = Boolean(linkedAsset);
 
-  const patchMeeting = usePatchMeeting();
-  const admitParticipant = useAdmitParticipant();
-  const denyParticipant = useDenyParticipant();
-  const kickParticipant = useKickParticipant();
-  const muteParticipant = useMuteParticipant();
-  const muteAllParticipants = useMuteAllParticipants();
-  const endMeeting = useEndMeeting();
+  const { hostActions, isHostBusy, onAdmit, onDeny, onMute, onRemove } = useMeetingHostActions(
+    meeting,
+    showToast
+  );
 
   useEffect(() => {
     if (sessionState.errorMessage) {
@@ -217,14 +205,6 @@ export const MeetingsModule: React.FC = () => {
   const barRef = useRef<HTMLDivElement | null>(null);
   useReserveCallWindowBottom(barRef, connected);
 
-  const runHostAction = async (fn: () => Promise<unknown>, fallbackMessage: string) => {
-    try {
-      await fn();
-    } catch {
-      showToast('Action failed', fallbackMessage, 'info');
-    }
-  };
-
   if (!meeting) {
     return (
       <div className="h-full flex flex-col items-center justify-center bg-muted/25 p-6 text-center gap-3">
@@ -275,52 +255,6 @@ export const MeetingsModule: React.FC = () => {
     navigateToEntity('calendar');
   };
 
-  const isHostBusy =
-    patchMeeting.isPending ||
-    admitParticipant.isPending ||
-    denyParticipant.isPending ||
-    kickParticipant.isPending ||
-    muteParticipant.isPending ||
-    muteAllParticipants.isPending ||
-    endMeeting.isPending;
-
-  const hostActions: MeetingHostActions = {
-    isBusy: isHostBusy,
-    onToggleLock: () =>
-      void runHostAction(
-        () => patchMeeting.mutateAsync({ id: meeting.id, patch: { isLocked: !meeting.isLocked } }),
-        'Could not update the meeting lock setting.'
-      ),
-    onToggleLobby: () =>
-      void runHostAction(
-        () =>
-          patchMeeting.mutateAsync({
-            id: meeting.id,
-            patch: { isLobbyEnabled: !meeting.isLobbyEnabled },
-          }),
-        'Could not update the lobby setting.'
-      ),
-    onToggleChat: () =>
-      void runHostAction(
-        () =>
-          patchMeeting.mutateAsync({
-            id: meeting.id,
-            patch: { isChatEnabled: !meeting.isChatEnabled },
-          }),
-        'Could not update the chat setting.'
-      ),
-    onMuteAll: () =>
-      void runHostAction(
-        () => muteAllParticipants.mutateAsync(meeting.id),
-        'Could not mute everyone.'
-      ),
-    onEndForAll: () =>
-      void runHostAction(
-        () => endMeeting.mutateAsync(meeting.id),
-        'Could not end this meeting.'
-      ),
-  };
-
   const participantsNode = (
     <MeetingParticipantsPanel
       meeting={meeting}
@@ -328,30 +262,10 @@ export const MeetingsModule: React.FC = () => {
       isBusy={isHostBusy}
       snapshot={sessionState.snapshot}
       getUserById={getUserById}
-      onAdmit={(userId) =>
-        void runHostAction(
-          () => admitParticipant.mutateAsync({ id: meeting.id, userId }),
-          'Could not admit this participant.'
-        )
-      }
-      onDeny={(userId) =>
-        void runHostAction(
-          () => denyParticipant.mutateAsync({ id: meeting.id, userId }),
-          'Could not deny this participant.'
-        )
-      }
-      onMute={(userId) =>
-        void runHostAction(
-          () => muteParticipant.mutateAsync({ id: meeting.id, userId }),
-          'Could not mute this participant.'
-        )
-      }
-      onRemove={(userId) =>
-        void runHostAction(
-          () => kickParticipant.mutateAsync({ id: meeting.id, userId }),
-          'Could not remove this participant.'
-        )
-      }
+      onAdmit={onAdmit}
+      onDeny={onDeny}
+      onMute={onMute}
+      onRemove={onRemove}
       onAddPeople={canAddPeople ? () => setAddPeopleOpen(true) : undefined}
       onOpenCalendarEvent={meeting.calendarEventId ? openCalendarEvent : undefined}
       joinRefused={sessionState.joinRefused ?? false}

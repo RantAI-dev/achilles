@@ -43,8 +43,14 @@ export function useInlineError(ms = INLINE_ERROR_MS): { message: string | null; 
   return { message, report };
 }
 
+/** The slice of the bar a floating window needs; a meeting window has no share or react actions. */
+export type FloatingCallBarState = Pick<
+  CallBarState,
+  'media' | 'videoCall' | 'micOn' | 'camOn' | 'notice' | 'onError' | 'onToggleMic' | 'onToggleCamera' | 'onHangUp'
+>;
+
 /** The mic and camera toggles. `compact` hides their labels, for the narrow floating window. */
-export const CallDeviceButtons: React.FC<{ bar: CallBarState; compact?: boolean }> = ({ bar, compact = false }) => (
+export const CallDeviceButtons: React.FC<{ bar: FloatingCallBarState; compact?: boolean }> = ({ bar, compact = false }) => (
   <div className={cn('flex items-center gap-2', compact && '[&_span]:sr-only')}>
     <DeviceToggleButton
       kind="microphone"
@@ -67,9 +73,13 @@ export const CallDeviceButtons: React.FC<{ bar: CallBarState; compact?: boolean 
   </div>
 );
 
-export const CallHangUp: React.FC<{ onHangUp: () => void }> = ({ onHangUp }) => (
-  <Button variant="destructive" size="sm" aria-label="Hang up" onClick={onHangUp}>
+export const CallHangUp: React.FC<{ onHangUp: () => void; label?: string; text?: string }> = ({
+  onHangUp,
+  label = 'Hang up',
+  text,
+}) => (
+  <Button variant="destructive" size="sm" aria-label={label} onClick={onHangUp}>
     <PhoneOff className="h-3.5 w-3.5" />
-    Hang up
+    {text ?? label}
   </Button>
 );
