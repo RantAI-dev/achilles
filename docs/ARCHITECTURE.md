@@ -260,8 +260,8 @@ Achilles membangun **Chat Engine native di Rust** menggunakan pendekatan **Clean
 `achilles-crdt` menyimpan hook penyimpanan dari tabel `crdt_*` yang ditulis migrasi. Server memasangnya saat boot:
 
 - **`CrdtQuotaContributor`:** menjumlahkan byte snapshot `crdt_snapshots` dan `size` blob terpin yang belum dihitung oleh referensi file atau reservasi unggahan, sekali per `blob_id` per organisasi.
-- **`CrdtPurgeHook`:** saat aset dihapus permanen, menghapus baris head, snapshot, payload, update, dan pin miliknya dalam transaksi yang sama, lalu mengantrekan kunci objek yatim dan reclaim untuk setiap blob yang pinnya ikut terhapus.
-- **`CrdtDuplicateHook`:** saat aset digandakan, menyalin snapshot aktif (byte dan SHA-256 diperiksa terhadap metadata sumbernya) dan update yang tertunda dari generasi sumber ke aset baru, dengan head baru pada generasi awal. Updatenya adalah baris terkait, bukan hasil merge.
+- **`CrdtPurgeHook`:** saat aset dihapus permanen, menghapus baris head, snapshot, payload, update, dan pin miliknya dalam transaksi yang sama, lalu mengantrekan reclaim untuk setiap blob yang pinnya ikut terhapus. Kunci objek yatim dicatat oleh trigger database `trg_crdt_snapshots_orphan_key_on_delete`.
+- **`CrdtDuplicateHook`:** saat aset digandakan, menyalin snapshot aktif (byte dan SHA-256 diperiksa terhadap metadata sumbernya) dan update yang tertunda dari generasi sumber ke aset baru, dengan head baru pada generasi awal. Update itu disalin baris demi baris, bukan hasil merge.
 
 Kunci barisnya adalah urutan kanonik: organisasi (`FOR KEY SHARE`), lalu head aset (`FOR UPDATE` untuk purge, `FOR KEY SHARE` untuk duplicate), mengikuti urutan yang dipakai penghapusan organisasi. Payload snapshot disimpan di PostgreSQL (`crdt_snapshot_payloads`); baris bermedia objek (`storage_backend = 's3'`) ditolak oleh hook duplicate.
 
@@ -295,7 +295,7 @@ Sesuai keputusan PRD (**Pisah di UI, Satu di Engine**) dengan batas crate tanpa 
 
 - **Semafor job terbatas:** konkurensi maksimum yang dikonfigurasi, tunggu antrean 10 detik lalu `503 unavailable` dengan `Retry-After: 10`.
 - **Pengaman ZIP/XML streaming:** penghitung byte dekompresi lintas seluruh entri tanpa mempercayai ukuran di header ZIP, batas entri dan rasio ekspansi, serta DTD dan ekspansi entitas XML yang dimatikan.
-- **Runner job `202`:** klaim, lease, penyelesaian dalam satu transaksi yang memeriksa ulang hak pemanggil atas Space tujuan, dan pembatalan; status `queued | running | succeeded | failed | cancelled`.
+- **Runner job `202`:** klaim, lease, penyelesaian dalam satu transaksi bersama callback `commit` milik format, yang wajib memeriksa ulang hak pemanggil atas Space tujuan, dan pembatalan; status `queued | running | succeeded | failed | cancelled`.
 
 ---
 
