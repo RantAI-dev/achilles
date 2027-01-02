@@ -226,7 +226,7 @@ fi
 # Which parts run. In --changed mode this fails closed: a shared or unknown file selects them all.
 # grep -q exits on the first match and the producer then dies of SIGPIPE, which pipefail reports as a
 # failure. A here-string reads the producer to the end first, so grep -q never closes a pipe.
-present() { local var="$1_paths"; grep -Eq "${!var}" <<<"$(git ls-files)"; }
+present() { local var="$1_paths"; grep -Eq "${!var}" <<<"$(git ls-files --cached --others --exclude-standard)"; }
 claims()  { local var="$1_paths"; grep -Eq "${!var}" <<<"$2"; }
 selected=()
 if [ "$mode" = changed ]; then
@@ -488,6 +488,13 @@ run_repo_checks() {
   echo errors >>"$work/repo.ran"
   if [ -f .agents/error-codes.tsv ]; then repo_step errors scripts/error-codes.sh
   else repo_step errors repo_fail "check: .agents/error-codes.tsv is missing"; fi
+  # Specs and feature map: every spec has checkable examples and no open question, and every
+  # feature on the map names a flow that exists. Skipped in the fast pre-commit mode, so a spec
+  # can be committed while it is still being written.
+  if [ "$mode" != staged ]; then
+    echo specs >>"$work/repo.ran"; repo_step specs scripts/spec.sh check
+    echo features >>"$work/repo.ran"; repo_step features scripts/feature-map.sh check
+  fi
   # Copied code: every copy in vendor/ is upstream's files plus our patches.
   echo copies >>"$work/repo.ran"; repo_step copies scripts/vendor-copy.sh
   # The commit-msg hook: its own cases, so a rule change cannot silently stop rejecting what it should.

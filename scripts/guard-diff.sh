@@ -49,10 +49,14 @@ blocks=0; warns=0
 block() { echo "BLOCK $1"; blocks=$((blocks + 1)); }
 warn()  { echo "WARN  $1"; warns=$((warns + 1)); }
 
-test_file='(\.|_)(test|spec)\.[a-z]+$|(^|/)tests?/|(^|/)test_[^/]+\.py$|_test\.(go|rs|py)$'
+test_file='(\.|_)(test|spec)\.[a-z]+$|(^|/)tests?/|^(verify|e2e)/|(^|/)test_[^/]+\.py$|_test\.(go|rs|py)$'
+flow_file='^(verify|e2e)/'
+note_file='^(verify|e2e)/.*\.md$'
 test_decl='^\s*((test|it|describe)(\.each)?\(|#\[(tokio::)?test|def test_|func Test)'
+# Counted on its own: a new #[sqlx::test] must not make up for a removed test of another kind.
+sqlx_decl='^\s*#\[sqlx::test'
 skip_pat='\.(skip|only|todo)\(|\b(xit|xdescribe|xtest)\(|#\[ignore|@pytest\.mark\.(skip|xfail)|\bt\.Skip\('
-suppress_pat='(eslint|oxlint)-disable|biome-ignore|@ts-(ignore|expect-error|nocheck)|#!?\[allow\(|# *type: *ignore|# *noqa|\bas any\b|--no-verify'
+suppress_pat='(eslint|oxlint)-disable|biome-ignore|@ts-(ignore|expect-error|nocheck)|#!?\[(allow|expect)\(|cfg_attr\(.*\b(allow|expect)\(|\bshape-allow\b|jscpd:ignore|# *type: *ignore|# *noqa|\bas any\b|--no-verify'
 secret_pat='AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY|\bsk-[A-Za-z0-9_-]{24,}|\bghp_[A-Za-z0-9]{36}|\bxox[baprs]-[A-Za-z0-9-]{10,}'
 deps_file='(^|/)(package\.json|bun\.lock|pnpm-lock\.yaml|package-lock\.json|Cargo\.toml|Cargo\.lock|pyproject\.toml|uv\.lock|requirements[^/]*\.txt|go\.(mod|sum)|\.gitmodules)$'
 
@@ -65,7 +69,7 @@ lane_read() {
   git -c core.attributesFile=/dev/null --attr-source="$attr_tree" diff "${pins[@]}" "$@" "$mb" HEAD -- >"$out" 2>"$work/err" || {
     echo "guard: git diff failed: $(head -n 1 "$work/err")" >&2; exit 2; }
 }
-# test_cases <rev> <path>: the test declarations in the file at <rev>, zero when the path is
+# test_cases <rev> <path> <pattern>: the declarations in the file at <rev>, zero when the path is
 # missing or not a regular file. Counted from the two blobs, so a diff's alignment cannot hide a
 # lost test. A regular file that cannot be read fails (the caller stops with exit 2).
 test_cases() {
@@ -77,9 +81,22 @@ test_cases() {
   [ "$shown" = "$2" ] || { echo 0; return 0; }
   case "$mode" in 100644|100755) ;; *) echo 0; return 0 ;; esac
   git cat-file blob "$1:$2" > "$work/blob" || return 1
-  grep -acE -- "$test_decl" "$work/blob" > "$work/count"; rc=$?
+  grep -acE -- "$3" "$work/blob" > "$work/count"; rc=$?
   [ "$rc" -le 1 ] || return 1
   cat "$work/count"
+}
+# file_lines <rev> <path>: line count of the regular file at <rev>, zero when missing or not a
+# regular file. Counted from the two blobs, so diff alignment or attributes cannot hide a shortened flow.
+file_lines() {
+  local entry mode shown
+  git ls-tree -z "$1" -- "$2" > "$work/tree" || return 1
+  [ -s "$work/tree" ] || { echo 0; return 0; }
+  IFS= read -r -d '' entry < "$work/tree" || return 1
+  mode="${entry%% *}"; shown="${entry#*$'\t'}"
+  [ "$shown" = "$2" ] || { echo 0; return 0; }
+  case "$mode" in 100644|100755) ;; *) echo 0; return 0 ;; esac
+  git cat-file blob "$1:$2" > "$work/blob" || return 1
+  awk 'END { print NR + 0 }' "$work/blob"
 }
 # name_grep <out> <in> <grep args...>: filters a NUL-separated name list into <out>. A grep
 # failure past "no match" stops the guard, instead of reading as "nothing matched".
@@ -127,13 +144,27 @@ fi
 # deleted here. A type change (a regular file replaced by a symlink) counts as a change to keep its cases.
 lane_read "$work/deleted" -z --name-only --diff-filter=D
 name_grep "$work/hits" "$work/deleted" -- "$test_file"
-while IFS= read -r -d '' f; do block "tests: $f was deleted"; done < "$work/hits"
+# A note beside the flows is not a test: settling the last finding may delete verify/findings.md.
+name_grep "$work/gone-tests" "$work/hits" -v -- "$note_file"
+while IFS= read -r -d '' f; do block "tests: $f was deleted"; done < "$work/gone-tests"
 lane_read "$work/changed-tests" -z --name-only --diff-filter=MT
 name_grep "$work/hits" "$work/changed-tests" -- "$test_file"
 while IFS= read -r -d '' f; do
-  before="$(test_cases "$mb" "$f")" || { echo "guard: cannot count the test cases in $f at the base" >&2; exit 2; }
-  after="$(test_cases HEAD "$f")" || { echo "guard: cannot count the test cases in $f at the head" >&2; exit 2; }
-  [ "$before" -gt "$after" ] && block "tests: $f lost $((before - after)) test case(s)"
+  lost=0
+  for decl in "$test_decl" "$sqlx_decl"; do
+    before="$(test_cases "$mb" "$f" "$decl")" || { echo "guard: cannot count the test cases in $f at the base" >&2; exit 2; }
+    after="$(test_cases HEAD "$f" "$decl")" || { echo "guard: cannot count the test cases in $f at the head" >&2; exit 2; }
+    [ "$before" -le "$after" ] || lost=$((lost + before - after))
+  done
+  [ "$lost" -eq 0 ] || block "tests: $f lost $lost test case(s)"
+  # A flow has no test declarations to count, so count its lines: one that got shorter checks less.
+  printf '%s\n' "$f" > "$work/fname" || { echo "guard: cannot write changed file name" >&2; exit 2; }
+  # Notes beside the flows, such as verify/findings.md, are not flows.
+  if [[ "$f" != *.md ]] && grep -aEq -- "$flow_file" "$work/fname"; then
+    before_lines="$(file_lines "$mb" "$f")" || { echo "guard: cannot count the lines in $f at the base" >&2; exit 2; }
+    after_lines="$(file_lines HEAD "$f")" || { echo "guard: cannot count the lines in $f at the head" >&2; exit 2; }
+    [ "$before_lines" -gt "$after_lines" ] && block "tests: the flow $f got shorter by $((before_lines - after_lines)) line(s) (a flow that checks less needs the owner's sign-off)"
+  fi
 done < "$work/hits"
 
 # 4-6. Added lines: skips, suppressions, secrets. Inside a hunk a line that starts with "+++ " is

@@ -270,6 +270,15 @@ run_migrations "$fix" origin/main
 check "no merge base with the base fails" 1 "$mig_rc"
 check "no merge base is explained" 1 "$(named "$mig_out" "cannot find a merge base")"
 
+# present: a part is there when a file of it is on disk, committed or not, and not ignored.
+sed -n '/^present()/p' "$root/scripts/check.sh" >"$work/present.sh"
+fix="$work/present"; new_mig_repo "$fix"; printf 'ignored/\n' >"$fix/.gitignore"; commit_main "$fix"
+present_in() { (cd "$fix" && bash -c '. "$1"; demo_paths="^$2/"; present demo' _ "$work/present.sh" "$1" >/dev/null 2>&1 && echo 1 || echo 0); }
+mkdir -p "$fix/new" "$fix/ignored"; printf 'x\n' >"$fix/new/a"; printf 'x\n' >"$fix/ignored/a"
+check "a part with only an untracked file is present" 1 "$(present_in new)"
+check "an ignored file does not make a part present" 0 "$(present_in ignored)"
+check "a part with no file is absent" 0 "$(present_in none)"
+
 # ---- Part 2: run_repo_checks + report_repo_checks with stubs ----
 sed -n '/^run_repo_checks()/,/^}/p' "$root/scripts/check.sh" >"$work/run_repo_checks.sh"
 sed -n '/^report_repo_checks()/,/^}/p' "$root/scripts/check.sh" >"$work/report_repo_checks.sh"
@@ -286,7 +295,7 @@ make_fixture() { # make_fixture <dir>: a git repo whose every repo step passes
   git -C "$fix" config user.name "Repo Checks Test"
   git -C "$fix" config user.email "repo-checks@example.invalid"
   git -C "$fix" config commit.gpgsign false
-  for p in scripts/file-size.sh scripts/error-codes.sh scripts/vendor-copy.sh scripts/ratchet.sh tests/hooks/commit_msg_test.sh "${script_list[@]}"; do
+  for p in scripts/file-size.sh scripts/error-codes.sh scripts/spec.sh scripts/feature-map.sh scripts/vendor-copy.sh scripts/ratchet.sh tests/hooks/commit_msg_test.sh "${script_list[@]}"; do
     stub_file "$fix/$p"
   done
   printf 'dummy_metric\techo 0\n' >"$fix/.agents/ratchet.tsv"
@@ -314,14 +323,14 @@ any_failure() { if grep -qE '^FAILURES: .' <<<"$repo_out"; then echo 1; else ech
 fix="$work/p2-ok"; copy_fixture "$fix"
 run_repo "$fix" changed
 check "all stubs present: no step failed" 0 "$(any_failure)"
-check "all stubs present: steps ran in order" "size errors copies hooks scripts rules ratchet migrations target" "$repo_ran"
+check "all stubs present: steps ran in order" "size errors specs features copies hooks scripts rules ratchet migrations target" "$repo_ran"
 
 run_repo "$fix" staged
 check "staged mode: no step failed" 0 "$(any_failure)"
-# Only ratchet and migrations are skipped; every other step still runs.
-check "staged mode: every step but ratchet, migrations and the merge lane test runs" "size errors copies hooks scripts rules target" "$repo_ran"
+# Only specs, features, ratchet and migrations are skipped; every other step still runs.
+check "staged mode: every step but specs, features, ratchet, migrations and the merge lane test runs" "size errors copies hooks scripts rules target" "$repo_ran"
 
-stub_paths=(scripts/file-size.sh scripts/error-codes.sh scripts/vendor-copy.sh scripts/ratchet.sh tests/hooks/commit_msg_test.sh "${script_list[@]}")
+stub_paths=(scripts/file-size.sh scripts/error-codes.sh scripts/spec.sh scripts/feature-map.sh scripts/vendor-copy.sh scripts/ratchet.sh tests/hooks/commit_msg_test.sh "${script_list[@]}")
 all_paths=("${stub_paths[@]}" .agents/error-codes.tsv .agents/ratchet.tsv .agents/risky-paths .agents/protected-paths)
 i=0
 for p in "${all_paths[@]}"; do
@@ -331,7 +340,7 @@ for p in "${all_paths[@]}"; do
   check "deleted $p: the output names it" 1 "$(named "$repo_out" "$p")"
 done
 
-for p in scripts/file-size.sh scripts/error-codes.sh scripts/vendor-copy.sh scripts/ratchet.sh; do
+for p in scripts/file-size.sh scripts/error-codes.sh scripts/spec.sh scripts/feature-map.sh scripts/vendor-copy.sh scripts/ratchet.sh; do
   i=$((i + 1)); fix="$work/p2-x-$i"; copy_fixture "$fix"; chmod -x "$fix/$p"
   run_repo "$fix" changed
   check "non-executable $p: a step failed" 1 "$(any_failure)"
@@ -379,10 +388,10 @@ make_barrier_fixture() { # make_barrier_fixture <fixture> <marker count>
 }
 # Parallel proof: every stub creates its marker, then waits for all the others. Run one after
 # another, the first stub never sees them and fails after its 10 s poll; side by side they pass.
-# The barrier wants 16 markers in changed mode and 14 in staged mode, where fewer stubs run
-# (ratchet and the merge lane test are skipped there, and migrations is a function).
+# The barrier wants 18 markers in changed mode and 14 in staged mode, where fewer stubs run
+# (specs, features, ratchet and the merge lane test are skipped there, and migrations is a function).
 barrier_dir="$work/barrier-changed"
-make_barrier_fixture "$work/p2-barrier-changed" 16
+make_barrier_fixture "$work/p2-barrier-changed" 18
 run_repo "$work/p2-barrier-changed" changed
 check "parallel steps (changed): no step failed" 0 "$(any_failure)"
 
