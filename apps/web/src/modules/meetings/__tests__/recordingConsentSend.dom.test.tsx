@@ -88,7 +88,7 @@ describe('the page sends the answer to the recording notice', () => {
     h.stop();
   });
 
-  it('keeps a stay chosen before there is a recording id and sends it when there is one', async () => {
+  it('sends no stay that was chosen before there was a recording id, and asks when there is one', async () => {
     const h = createHarness({ meeting: makeMeeting(), connectionId: 'PA_1' });
     await h.openSocket();
     await click('Join');
@@ -99,6 +99,10 @@ describe('the page sends the answer to the recording notice', () => {
     await settle();
     expect(h.getConsentCalls()).toHaveLength(0);
     await h.receiveWs(wsRec('ev-1', 'rec-1', 'recording'));
+    await waitFor(() => expect(text('prompt-id')).toBe('rec-1'));
+    await settle();
+    expect(h.getConsentCalls()).toHaveLength(0);
+    await click('Stay');
     await waitFor(() => expect(rows(h)).toEqual([['rec-1', 'PA_1', 'stay', 1]]));
     h.stop();
   });

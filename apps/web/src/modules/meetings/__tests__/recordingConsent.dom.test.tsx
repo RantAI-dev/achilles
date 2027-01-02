@@ -220,11 +220,11 @@ describe('recording consent state machine', () => {
     h.stop();
   });
 
-  it('already connected when recording starts: prompts non-initiating participant, binds LiveKit sentinel without double prompt, and holds initiating host tab for its own id only', async () => {
+  it('already connected when recording starts: prompts non-initiating participant, asks again once the recording has a name, and holds initiating host tab for its own id only', async () => {
     const user = userEvent.setup();
     const unexpected: string[] = [];
 
-    // 1) Non-initiating participant with LiveKit flag arriving first -> Stay -> WS rec-1 arrives -> no double prompt.
+    // 1) Non-initiating participant with LiveKit flag arriving first -> Stay -> WS rec-1 arrives -> the notice asks about rec-1.
     const guest = createHarness({ meeting: makeMeeting(), currentUserId: USER_ID });
     await guest.openSocket();
     await user.click(screen.getByRole('button', { name: 'Join' }));
@@ -239,8 +239,10 @@ describe('recording consent state machine', () => {
     await user.click(screen.getByRole('button', { name: 'Stay' }));
     expect(screen.getByTestId('prompt-reason').textContent).toBe('none');
 
-    // WS arrives for the continuous recording -> automatically bound to rec-lk-1, NO second prompt.
+    // The Stay was for a recording without a name, so it is no answer for rec-lk-1.
     await guest.receiveWs(wsRec('ev-rec-1', 'rec-lk-1', 'recording'));
+    expect(screen.getByTestId('prompt-id').textContent).toBe('rec-lk-1');
+    await user.click(screen.getByRole('button', { name: 'Stay' }));
     expect(screen.getByTestId('prompt-reason').textContent).toBe('none');
     expect(screen.getByTestId('effective-id').textContent).toBe('rec-lk-1');
 
@@ -796,6 +798,7 @@ describe('recording consent state machine', () => {
     // #6: LiveKit-only consent and r1 processing teardown keep isRecordingConsented(true) true.
     expect(h.getConnectCalls()[0].isRecordingConsented?.(true)).toBe(true);
     await h.receiveWs(wsRec('e5-1', 'r1', 'recording'));
+    await user.click(screen.getByRole('button', { name: 'Stay' }));
     await h.receiveWs(wsRec('e5-2', 'r1', 'processing', T3, { endReason: 'host_stopped', endedAt: T3 }));
     // The event makes the page fetch the meeting again, and that answer says that nothing is being recorded.
     expect(h.getConnectCalls()[0].isRecordingConsented?.(true)).toBe(false);

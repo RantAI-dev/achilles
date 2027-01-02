@@ -22,11 +22,11 @@ import {
   clearDevicesBack, endHold, followHeldDevices, forgetDevicesThatAreOn, noteDevicesBack, noteDevicesNotBack, noteShareStopped, notifyRoomCheck, startRoomCheck, waitsForAnswer, type RoomAnswers, type RoomCheck,
 } from './recordingRoomCheck';
 import { hasOpenWithdrawal, openWithdrawals } from './recordingConsentSend';
-import { namedAt, noteJoin, noteNamed, noteNotOptIn } from './recordingNaming';
+import { namedAt, noteJoin, noteNamed } from './recordingNaming';
 import { holdsAfterReconnect, noteReconnectHold } from './recordingReconnectHold';
 import {
   getDetailFetchedStamp, getEffectiveActiveRecording, getTerminalRecordingSeq,
-  hasRecordingEnded, isEndedSince, isHostRecordingStartPending, markDetailFetchSucceeded, nextRecordingClockSeq, recordRecordingChange,
+  hasRecordingEnded, isEndedSince, isHostRecordingStartPending, markDetailFetchSucceeded, nextRecordingClockSeq, noteIsOptIn, recordRecordingChange,
   type DetailFetchStamp,
 } from './recordingState';
 
@@ -63,7 +63,10 @@ async function askForMeeting(params: QuestionParams): Promise<{ fresh: MeetingDe
   // A poll that left earlier must not land on top of this answer.
   void queryClient.cancelQueries({ queryKey: meetingKeys.detail(epoch, meetingId) });
   const asked = { atMs: Date.now(), seq: nextRecordingClockSeq() };
-  return { fresh: await withAnswerTimeout((signal) => getMeeting(transport, meetingId, signal)), asked };
+  const fresh = await withAnswerTimeout((signal) => getMeeting(transport, meetingId, signal));
+  const active = getActiveRecording(fresh);
+  if (active) noteIsOptIn(epoch, meetingId, active.id, active.isOptIn);
+  return { fresh, asked };
 }
 
 /** Keeps a recording that an answer of the server names, as of when that answer was asked for. */
@@ -91,13 +94,11 @@ function storeAnswer(
   const queryKey = meetingKeys.detail(epoch, meetingId);
   const stamped = getDetailFetchedStamp(epoch, meetingId);
   const cached = queryClient.getQueryData<MeetingDetail>(queryKey);
-  const active = getActiveRecording(fresh);
-  if (active?.isOptIn === false) noteNotOptIn(epoch, meetingId, active.id);
   // A poll that was asked later has already answered.
   if (cached && stamped?.fromFetchStart && stamped.seq > asked.seq) return { meeting: cached, stamp: stamped };
   queryClient.setQueryData(queryKey, fresh);
   noteReconnectHold(epoch, meetingId, fresh);
-  markDetailFetchSucceeded(epoch, meetingId, asked, active);
+  markDetailFetchSucceeded(epoch, meetingId, asked, getActiveRecording(fresh));
   return { meeting: fresh, stamp: { ...asked, fromFetchStart: true } };
 }
 

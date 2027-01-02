@@ -7,7 +7,6 @@ import {
   hasRecordingConsent,
   isHostRecordingStartPending,
   isStampAfterRose,
-  markRecordingConsented,
   nextRecordingClockSeq,
   type EffectiveActiveRecording,
 } from './recordingState';
@@ -18,8 +17,6 @@ export interface LivekitConsentToken {
   livekitRunId: number;
   bound: boolean;
   createdAtTerminalSeq: number;
-  /** When the person pressed Stay, by this computer's clock. */
-  pressedAtMs: number;
 }
 
 export interface LivekitRunTracker {
@@ -151,15 +148,6 @@ export function isUnconsentedRecording(
   return !isLivekitTokenActive(livekitToken, meetingId, epoch, livekitRunId);
 }
 
-/**
- * A Stay on a notice without a name is for the recording that ran then. The first name that comes may be that of a later
- * one: it counts only when it comes soon after the press and its recording had begun before it. Otherwise the page asks again.
- */
-function isForRecording(token: LivekitConsentToken, effective: EffectiveActiveRecording): boolean {
-  const age = Date.now() - token.pressedAtMs;
-  return age >= 0 && age <= RECENT_ANSWER_MS && Date.parse(effective.startedAt ?? '') <= token.pressedAtMs;
-}
-
 export function bindLivekitConsentIfReady(params: {
   effective: EffectiveActiveRecording;
   livekitToken: LivekitConsentToken | null;
@@ -180,13 +168,8 @@ export function bindLivekitConsentIfReady(params: {
     if (runId > 0 && !tracker.boundByRun.has(runId)) tracker.boundByRun.set(runId, '__terminal__');
     return null;
   }
-  if (effective.isActive && effective.recordingId) {
-    if (!isForRecording(livekitToken!, effective)) return null;
-    markRecordingConsented(effective.recordingId, meetingId);
-    if (runId > 0) tracker.boundByRun.set(runId, effective.recordingId);
-    return null;
-  }
-  return effective.isActive ? livekitToken : null;
+  // Nobody can tell whether the name that comes is that of the recording that ran at the press, so the page asks about it.
+  return effective.isActive && !effective.recordingId ? livekitToken : null;
 }
 
 export function isRoomRecordingConsented(params: {
