@@ -67,13 +67,13 @@ flowchart TB
     API --> AuthPerm
     WS --> AuthPerm
     AuthPerm --> Domain
-    WS <--> CRDT
     Domain <--> EventBus
     EventBus --> Search
     EventBus --> Jobs
     EventBus --> AI
 
     Domain <--> PG
+    Domain --> CRDT
     CRDT <--> PG
     Domain <--> S3
     Search -.->|"Mode B / indeks file unggahan"| S3
