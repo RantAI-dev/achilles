@@ -148,7 +148,7 @@ describe('Requests catalog, intake, and triage', () => {
     const row = await screen.findByRole('button', { name: /Review assets/ });
     await user.click(row);
     await pick(user, 'Priority', 'High');
-    await user.click(screen.getByRole('button', { name: 'Accept & create work' }));
+    await user.click(screen.getByRole('button', { name: 'Accept' }));
 
     const tasks = shell.tasks.filter((t) => t.sourceEntityId === created.id);
     expect(tasks).toHaveLength(1);
@@ -176,7 +176,8 @@ describe('Requests catalog, intake, and triage', () => {
 
     await user.click(screen.getByRole('tab', { name: 'Team inbox' }));
     await user.click(await screen.findByRole('button', { name: /Check launch FAQ/ }));
-    await user.click(screen.getByRole('button', { name: 'Request revision' }));
+    await user.click(screen.getByRole('button', { name: 'More decisions' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Request revision' }));
     changeValue(
       screen.getByLabelText('What should the reporter revise?'),
       'Add the FAQ link.'
@@ -212,13 +213,15 @@ describe('Requests catalog, intake, and triage', () => {
 
     await user.click(screen.getByRole('tab', { name: 'Team inbox' }));
     await user.click(await screen.findByRole('button', { name: /Audit onboarding emails/ }));
-    await user.click(screen.getByRole('button', { name: 'Move queue' }));
+    await user.click(screen.getByRole('button', { name: 'More decisions' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Move to another team' }));
     await pick(user, 'Destination team', 'Finance & Ops');
     changeValue(screen.getByLabelText('Reason for moving'), 'Finance owns the sender.');
     await user.click(screen.getByRole('button', { name: 'Move to team' }));
 
     await user.click(await screen.findByRole('button', { name: /Audit onboarding emails/ }));
-    await user.click(screen.getByRole('button', { name: 'Duplicate' }));
+    await user.click(screen.getByRole('button', { name: 'More decisions' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Mark as duplicate' }));
     await user.click(screen.getByRole('button', { name: 'Mark duplicate' }));
     expect(shell.tasks.length).toBe(before);
 
@@ -416,7 +419,7 @@ describe('Requests approvals and fulfillment', () => {
     act(() => shell.switchCurrentUser(userId('Jordan Lee')));
     await user.click(screen.getByRole('tab', { name: 'Team inbox' }));
     await user.click(await screen.findByRole('button', { name: /Rotation checklist/ }));
-    await user.click(screen.getByRole('button', { name: 'Accept & create work' }));
+    await user.click(screen.getByRole('button', { name: 'Accept' }));
     const task = shell.tasks.find((t) => t.sourceEntityId === created.id)!;
     expect(task.reporterId).toBe(userId('Alex Morgan'));
     expect(task.assigneeId).toBe(userId('Jordan Lee'));
