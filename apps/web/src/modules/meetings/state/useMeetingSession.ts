@@ -460,21 +460,23 @@ export function useMeetingSession(
   }, [connectWithJoin, handleJoinFailure, setPrompt, getDetailFetched, deviceChoice]);
 
   const declineConsent = useCallback(async () => {
-    const prompt = consentRef.current.prompt;
+    const { prompt } = consentRef.current;
+    const visit = visitRef.current, activeSession = sessionRef.current;
     setPrompt(null);
-    consentRef.current.pendingConnectRestore = null;
-    consentRef.current.pendingReconnectRestore = null;
+    consentRef.current.pendingConnectRestore = consentRef.current.pendingReconnectRestore = null;
     if (!prompt) return;
     if (prompt.reason === 'pre_join' || prompt.reason === 'lobby' || prompt.reason === 'post_join') {
       setPhase('idle');
-      await finishVisit();
-      return;
+      return void (await finishVisit());
     }
-    if (sessionRef.current) {
+    if (activeSession) {
       consentRef.current.isLeaving = true;
       // The devices may still be on their way off since a live notice opened, whatever the snapshot says.
       const isLive = prompt.reason === 'live_start';
-      await disableLocalSessionTracks(sessionRef.current, { every: isLive, isWaitingForAll: isLive });
+      await disableLocalSessionTracks(activeSession, { every: isLive, isWaitingForAll: isLive });
+      if (visitRef.current !== visit || sessionRef.current !== activeSession) {
+        return void (await activeSession.leave().catch(() => {}));
+      }
     }
     await leave();
   }, [leave, setPrompt, finishVisit]);

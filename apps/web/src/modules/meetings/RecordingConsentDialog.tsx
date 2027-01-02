@@ -49,10 +49,23 @@ export const RecordingConsentDialog: React.FC<RecordingConsentDialogProps> = ({
   const cameFrom = useRef<Element | null>(null);
   const [pending, setPending] = useState(false);
   const open = prompt !== null;
+  const recordingKey = prompt?.recordingId ?? '';
+  const lastRecordingKey = useRef(recordingKey);
+  const keyOrigin = useRef<string | null>(null);
+  const skipNextClick = useRef(false);
 
   useLayoutEffect(() => {
     if (open) focused.current = null;
   }, [open]);
+
+  // Keyed buttons remount when the recording changes or gains a name; keep keyboard focus on the same choice.
+  useLayoutEffect(() => {
+    if (lastRecordingKey.current === recordingKey) return;
+    lastRecordingKey.current = recordingKey;
+    if (!open || !focused.current) return;
+    const button = focused.current === 'leave' ? leaveRef.current : stayRef.current;
+    button?.focus();
+  }, [open, recordingKey]);
 
   // The two forms of the notice are two dialogs: the next one starts where the focus was in the one before.
   const startFocus = () => {
@@ -78,6 +91,34 @@ export const RecordingConsentDialog: React.FC<RecordingConsentDialogProps> = ({
     }
   };
 
+  const onChoiceKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>) => {
+    if (event.key !== ' ' && event.key !== 'Enter') return;
+    if (event.repeat) {
+      event.preventDefault();
+      return;
+    }
+    keyOrigin.current = recordingKey;
+    skipNextClick.current = false;
+  };
+
+  const onChoiceKeyUp = (event: React.KeyboardEvent<HTMLButtonElement>) => {
+    if (event.key !== ' ' && event.key !== 'Enter') return;
+    const fromOther = keyOrigin.current !== null && keyOrigin.current !== recordingKey;
+    keyOrigin.current = null;
+    if (fromOther) {
+      event.preventDefault();
+      skipNextClick.current = true;
+    }
+  };
+
+  const onChoiceClick = (action: () => Promise<void> | void) => {
+    if (skipNextClick.current) {
+      skipNextClick.current = false;
+      return;
+    }
+    void run(action);
+  };
+
   const disabled = pending || busy;
   const devices = prompt ? deviceCopy(prompt) : null;
   const leftOut = Boolean(prompt?.leftOutUntilStay);
@@ -98,7 +139,7 @@ export const RecordingConsentDialog: React.FC<RecordingConsentDialogProps> = ({
             role="alertdialog"
             initialFocus={startFocus}
             onFocus={(event) => { focused.current = leaveRef.current?.contains(event.target) ? 'leave' : 'stay'; }}
-            onBlur={() => { focused.current = null; }}
+            onBlur={() => { if (lastRecordingKey.current === recordingKey) focused.current = null; }}
             className={cn(
               'pointer-events-auto relative w-full max-w-md rounded-lg border border-border bg-popover text-popover-foreground shadow-lg outline-none',
               leftOut && 'flex max-h-[calc(100dvh-14rem)] flex-col'
@@ -129,23 +170,29 @@ export const RecordingConsentDialog: React.FC<RecordingConsentDialogProps> = ({
             </div>
             <div className="flex shrink-0 justify-end gap-2 border-t border-border px-5 py-4">
               <Button
+                key={`leave:${recordingKey}`}
                 ref={leaveRef}
                 type="button"
                 variant="outline"
                 size="sm"
                 className="text-destructive hover:text-destructive"
                 disabled={disabled}
-                onClick={() => void run(onLeave)}
+                onKeyDown={onChoiceKeyDown}
+                onKeyUp={onChoiceKeyUp}
+                onClick={() => onChoiceClick(onLeave)}
               >
                 Leave
               </Button>
               <Button
+                key={`stay:${recordingKey}`}
                 ref={stayRef}
                 type="button"
                 variant="default"
                 size="sm"
                 disabled={disabled}
-                onClick={() => void run(onStay)}
+                onKeyDown={onChoiceKeyDown}
+                onKeyUp={onChoiceKeyUp}
+                onClick={() => onChoiceClick(onStay)}
               >
                 Stay
               </Button>
