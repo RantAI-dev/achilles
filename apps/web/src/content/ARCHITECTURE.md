@@ -143,7 +143,7 @@ achilles/
 │   ├── achilles-crdt/              # Y-Rust (yrs) real-time collaboration & snapshot compaction [W4]
 │   ├── achilles-collab/            # Per-document WebSocket rooms, limits (max_rooms, max_rooms_per_org), revocation & checkpointing [W4]
 │   ├── achilles-docs/              # Docs helpers, relative-position comments & mentions [W4]
-│   ├── achilles-doc-codec/         # Pure Rust doc schema, validation, Markdown codec[W4]
+│   ├── achilles-doc-codec/         # Pure Rust doc schema, validation, Markdown codec [W4]
 │   ├── achilles-base/              # Unified Engine for Multi-Table Relational Base, Forms, Schema, Rollups & aggregate API [W6]
 │   ├── achilles-flow/              # Unified Workflow Engine: Automation Runner + Approvals State Machine [W6]
 │   ├── achilles-ai/                # Rig LLM Orchestrator, Permission-Aware RAG, Agents, AI Fields, AI Minutes [W7]

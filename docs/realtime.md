@@ -210,7 +210,7 @@ It keeps one queue of the edits that have no ACK yet.
 
 ## Load check, 2026-12-19
 
-Measured with `scripts/crdt-load.ts`: real document sockets (ticket, state, auth, HELLO, SYNC),
+Measured with real document sockets (ticket, state, auth, HELLO, SYNC),
 small text edits at a steady rate, ACK and first-peer-arrival latency per edit, and a convergence
 check at the end of each step. This section lives here rather than in the staging runbook because
 the limits it ends at are protocol constants defined above; the runbook stays procedure.
