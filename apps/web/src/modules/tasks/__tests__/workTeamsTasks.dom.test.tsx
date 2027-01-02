@@ -12,6 +12,7 @@ import { ProjectScopeMenu } from '../../../components/layout/ProjectScopeMenu';
 import { TooltipProvider } from '../../../components/ui/tooltip';
 import { TasksModule } from '../TasksModule';
 import { TasksSidebarSection } from '../TasksSidebarSection';
+import { pickProperty, propertyName } from '../registryWork/__tests__/pickProperty';
 import { useWorkTeams } from '../workTeams/useWorkTeams';
 import { setPeekMode } from '../workDetail/workPeek';
 
@@ -107,13 +108,13 @@ describe('WorkTeams tasks integration', () => {
     expect(await screen.findByRole('complementary', { name: /details$/ })).toBeTruthy();
 
     await user.click(screen.getByRole('button', { name: 'Partner brief' }));
-    const owningTeam = await screen.findByRole('combobox', { name: 'Owning team' });
-    expect((owningTeam as HTMLSelectElement).selectedOptions[0]?.textContent).toContain('Engineering');
-    await user.selectOptions(owningTeam, PRODUCT_DESIGN);
+    const owningTeam = await screen.findByRole('combobox', { name: propertyName('Owning team') });
+    expect(owningTeam.textContent).toContain('Engineering');
+    await pickProperty(document, 'Owning team', 'Product & Design');
     await waitFor(() => expect(screen.getByTestId('task-probe').dataset.tasks).toBe(`Partner brief=${PRODUCT_DESIGN}`));
-    await user.selectOptions(owningTeam, '__none__');
+    await pickProperty(document, 'Owning team', 'No team');
     await waitFor(() => expect(screen.getByTestId('task-probe').dataset.tasks).toBe('Partner brief='));
-    await user.selectOptions(owningTeam, ENGINEERING);
+    await pickProperty(document, 'Owning team', 'Engineering');
     await waitFor(() => expect(screen.getByTestId('task-probe').dataset.tasks).toBe(`Partner brief=${ENGINEERING}`));
 
     await user.click(screen.getByRole('button', { name: 'Engineering details' }));

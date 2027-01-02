@@ -14,6 +14,7 @@ import { expectAbsent } from '../../../../test/expectAbsent';
 import { useWorkTeams } from '../../workTeams/useWorkTeams';
 import { WorkInspector } from '../index';
 import { setPeekMode, WorkPeekContext, type PeekMode } from '../../workDetail/workPeek';
+import { pickDay, pickProperty, propertyName, propertyOptions, propertyValue } from './pickProperty';
 
 type App = ReturnType<typeof useAchilles>;
 type Control = { select?: (id: string | null) => void; peek?: (mode: PeekMode | null) => void; app?: App };
@@ -145,12 +146,12 @@ describe('Work inspector', () => {
     fireEvent.click(within(aside).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(app().tasks.find((task) => task.id === id)?.notes).toBe('Keep the streak'));
     fireEvent.change(screen.getByLabelText('Acceptance criteria'), { target: { value: 'Done every week' } });
-    fireEvent.change(screen.getByLabelText('Priority'), { target: { value: 'high' } });
+    await pickProperty(aside, 'Priority', 'High');
     await waitFor(() => expect(app().tasks.find((task) => task.id === id)?.priority).toBe('high'));
-    fireEvent.change(screen.getByLabelText('Due date'), { target: { value: '2026-11-30' } });
+    await pickDay(aside, 'Due date', '2026-11-30');
     expect(screen.getByRole('alert').textContent).toMatch(/Start date must be on or before/i);
     expect(app().tasks.find((task) => task.id === id)?.dueDate).toBe('2026-12-10');
-    fireEvent.change(screen.getByLabelText('Due date'), { target: { value: '2026-12-12' } });
+    await pickDay(aside, 'Due date', '2026-12-12');
     await waitFor(() => expect(app().tasks.find((task) => task.id === id)?.dueDate).toBe('2026-12-12'));
 
     const watcher = app().users.find((user) => user.id !== app().currentUser.id)!;
@@ -207,15 +208,14 @@ describe('Work inspector', () => {
     });
     await waitFor(() => expect(app().tasks.some((task) => task.id === repeatId)).toBe(true));
     act(() => control.select?.(repeatId));
-    fireEvent.change(screen.getByLabelText('Repeat after completion'), { target: { value: 'weekly' } });
+    await pickProperty(document, 'Repeat after completion', 'Weekly');
     await waitFor(() => expect(app().tasks.find((task) => task.id === repeatId)?.repeat).toBe('weekly'));
-    const status = screen.getByLabelText('Status') as HTMLSelectElement;
-    fireEvent.change(status, { target: { value: 'done' } });
+    await pickProperty(document, 'Status', 'Done');
     await waitFor(() => expect(app().tasks.find((task) => task.id === repeatId)?.status).toBe('done'));
     await waitFor(() => expect(app().tasks.filter((task) => task.previousOccurrenceId === repeatId).length).toBe(1));
-    fireEvent.change(screen.getByLabelText('Status'), { target: { value: 'in_review' } });
+    await pickProperty(document, 'Status', 'In review');
     await waitFor(() => expect(app().tasks.find((task) => task.id === repeatId)?.status).toBe('in_review'));
-    fireEvent.change(screen.getByLabelText('Status'), { target: { value: 'done' } });
+    await pickProperty(document, 'Status', 'Done');
     await waitFor(() => expect(app().tasks.find((task) => task.id === repeatId)?.status).toBe('done'));
     expect(app().tasks.filter((task) => task.previousOccurrenceId === repeatId).length).toBe(1);
   }, 25000);
@@ -272,15 +272,14 @@ describe('Work inspector', () => {
     });
     await waitFor(() => expect(app().tasks.find((task) => task.id === childId)?.blockedByKey).toBe(prereq.key));
     act(() => control.select?.(childId));
-    const parentSelect = (await screen.findByLabelText('Parent')) as HTMLSelectElement;
-    const options = [...parentSelect.options].map((option) => option.textContent ?? '');
+    await screen.findByRole('combobox', { name: propertyName('Parent') });
+    const options = await propertyOptions(document, 'Parent');
+    const grand = app().tasks.find((task) => task.id === grandId)!;
     expect(options.some((text) => text.includes('Root work'))).toBe(true);
     expect(options.some((text) => text.includes('Child work') && !text.includes('Root work') && text !== 'No parent')).toBe(false);
-    expect([...parentSelect.options].map((option) => option.value)).not.toContain(grandId);
-    expect([...parentSelect.options].map((option) => option.value)).not.toContain(childId);
-    const blockerSelect = screen.getByLabelText('Blocker') as HTMLSelectElement;
-    expect([...blockerSelect.options].some((option) => option.textContent?.includes('Prerequisite work'))).toBe(true);
-    fireEvent.change(screen.getByLabelText('Status'), { target: { value: 'in_progress' } });
+    expect(options.some((text) => text.includes(grand.title))).toBe(false);
+    expect((await propertyOptions(document, 'Blocker')).some((text) => text.includes('Prerequisite work'))).toBe(true);
+    await pickProperty(document, 'Status', 'In progress');
     await waitFor(() => expect(screen.getByRole('alert').textContent).toMatch(/Resolve the prerequisite/i));
     expect(app().tasks.find((task) => task.id === childId)?.status).toBe('todo');
     const lockedParent = app().tasks.find((task) => task.id === rootId)!;
@@ -306,7 +305,7 @@ describe('Work inspector', () => {
     act(() => control.select?.(id));
     expect(await screen.findByText('Read-only · Archived project')).toBeTruthy();
     expect((screen.getByLabelText('Title') as HTMLTextAreaElement).disabled).toBe(true);
-    expect((screen.getByLabelText('Status') as HTMLSelectElement).disabled).toBe(true);
+    expect((screen.getByRole('combobox', { name: propertyName('Status') }) as HTMLButtonElement).disabled).toBe(true);
     expectAbsent(screen.queryByRole('button', { name: 'Edit' }));
     expectAbsent(screen.queryByRole('textbox', { name: 'Description' }));
     expect((screen.getByLabelText('Comment') as HTMLTextAreaElement).disabled).toBe(true);
@@ -328,13 +327,17 @@ describe('Work inspector', () => {
     });
     await waitFor(() => expect(app().tasks.some((task) => task.id === id)).toBe(true));
     act(() => control.select?.(id));
-    const select = (await screen.findByLabelText('Assignee')) as HTMLSelectElement;
-    expect(select.options[0]?.textContent).toBe('Unassigned');
-    expect(select.value).toBe('');
-    fireEvent.click(screen.getByRole('button', { name: 'Assign to me' }));
-    expect(document.activeElement?.getAttribute('aria-label')).toBe('Assignee');
+    await screen.findByRole('combobox', { name: propertyName('Assignee') });
+    expect((await propertyOptions(document, 'Assignee'))[0]).toBe('Unassigned');
+    expect(propertyValue(document, 'Assignee')).toBe('Unassigned');
+    // Start with the focus elsewhere, so the check proves the button moved it to the field.
+    const assignToMe = screen.getByRole('button', { name: 'Assign to me' });
+    assignToMe.focus();
+    expect(document.activeElement === assignToMe).toBe(true);
+    fireEvent.click(assignToMe);
+    await waitFor(() => expect(document.activeElement?.getAttribute('aria-label')).toMatch(propertyName('Assignee')));
     await waitFor(() => expect(app().tasks.find((task) => task.id === id)?.assigneeId).toBe(app().currentUser.id));
-    fireEvent.change(select, { target: { value: '' } });
+    await pickProperty(document, 'Assignee', 'Unassigned');
     await waitFor(() => expect(app().tasks.find((task) => task.id === id)?.assigneeId).toBeNull());
   }, 20000);
 
@@ -396,7 +399,7 @@ describe('Work inspector', () => {
     // Switch back to item 1, assign coworker -> triggers work_assigned; change status -> work_status.
     act(() => control.select?.(id1));
     await within(aside).findByRole('link', { name: 'Read guide' });
-    fireEvent.change(within(aside).getByLabelText('Assignee'), { target: { value: coworker.id } });
+    await pickProperty(aside, 'Assignee', coworker.name);
     await waitFor(() =>
       expect(
         notifications.some(
@@ -404,7 +407,7 @@ describe('Work inspector', () => {
         ),
       ).toBe(true),
     );
-    fireEvent.change(within(aside).getByLabelText('Status'), { target: { value: 'in_progress' } });
+    await pickProperty(aside, 'Status', 'In progress');
     await waitFor(() =>
       expect(
         notifications.some((n) => n.kind === 'work_status' && n.recipientId === coworker.id),
@@ -505,9 +508,8 @@ describe('Work inspector', () => {
     act(() => app().switchCurrentUser(guest.id));
     await waitFor(() => expect(app().currentUser.id).toBe(guest.id));
     act(() => control.select?.(id));
-    const select = (await screen.findByLabelText('Owning team')) as HTMLSelectElement;
-    const selectedOption = select.selectedOptions[0];
-    expect(selectedOption?.value).toBe(hiddenTeam.id);
-    expect(selectedOption?.textContent).toBe('Team not available');
+    await screen.findByRole('combobox', { name: propertyName('Owning team') });
+    expect(propertyValue(document, 'Owning team')).toBe('Team not available');
+    expect(await propertyOptions(document, 'Owning team')).not.toContain(hiddenTeam.name);
   }, 20000);
 });

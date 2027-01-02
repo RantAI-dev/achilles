@@ -1,12 +1,16 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUpRight } from 'lucide-react';
 import { Button } from '../../../components/ui/button';
+import { DatePicker } from '../../../components/ui/date-picker';
+import { UserAvatar } from '../../../components/ui/UserAvatar';
 import { isTeamMember } from '../../../lib/permissions';
+import { formatTaskDueDate, WORKSPACE_TODAY_ISO } from '../../../lib/taskDates';
 import { useAchilles } from '../../../store/AchillesContext';
 import type { TaskItem, TaskProject, TaskSprint, TaskStatus, Team, UserProfile } from '../../../types/achilles';
 import { useGuestCollaboratorIds } from '../../chat/useGuestCollaboratorIds';
 import { Prop, Section } from '../taskDetailParts';
 import { detailAboutClass, detailSideClass, propInputClass, propListClass } from '../workDetail/detailStyles';
+import { PropertyPicker, type PickOption } from '../workDetail/PropertyPicker';
 import { MAX_DESCRIPTION_LENGTH, WorkDescriptionField } from '../workDetail/WorkDescriptionField';
 import { useCarriedState } from '../workDetail/carriedState';
 import { textareaClass } from './formStyles';
@@ -30,6 +34,11 @@ import { projectOptions } from './workRules';
 
 const PRIORITIES: TaskItem['priority'][] = ['low', 'medium', 'high', 'urgent'];
 const POINTS = ['1', '2', '3', '5', '8', '13'];
+
+const dayLabel = (iso: string) => formatTaskDueDate(iso);
+
+const dotFor = (color: string | undefined) =>
+  color ? <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: color }} aria-hidden="true" /> : undefined;
 
 export interface ProductLink {
   key: string;
@@ -151,6 +160,13 @@ export const InspectorFields: React.FC<InspectorFieldsProps> = ({
   if (item.projectId && !projectChoices.some((option) => option.value === item.projectId)) {
     projectChoices.push({ value: item.projectId, label: project?.name ?? item.projectId });
   }
+  const assigneeOptions: PickOption[] = [
+    { value: '__none__', label: 'Unassigned' },
+    ...(item.assigneeId && !visibleUsers.some((user) => user.id === item.assigneeId)
+      ? [{ value: item.assigneeId, label: item.assigneeId }]
+      : []),
+    ...visibleUsers.map((user) => ({ value: user.id, label: user.name, icon: <UserAvatar user={user} size="xs" /> })),
+  ];
   const sprintChoices = sprints.filter((sprint) => sprint.projectId === item.projectId);
   const updateCustom = (key: string, value: string) => {
     const next = { ...(item.customFields ?? {}) };
@@ -239,62 +255,46 @@ export const InspectorFields: React.FC<InspectorFieldsProps> = ({
         <Section title="Properties">
           <dl className={propListClass}>
             <Prop label="Type">
-              <select
-                aria-label="Type"
+              <PropertyPicker
+                label="Type"
                 value={kind}
                 disabled={readOnly}
-                onChange={(event) => patch(applyTypePatch(event.target.value, customTypes))}
-                className={propInputClass}
-              >
-                {typeChoices.map((option) => (
-                  <option key={option.name} value={option.name}>
-                    {option.name}
-                  </option>
-                ))}
-                {!typeChoices.some((option) => option.name === kind) && <option value={kind}>{kind}</option>}
-              </select>
+                onChange={(next) => patch(applyTypePatch(next, customTypes))}
+                options={[
+                  ...typeChoices.map((option) => ({ value: option.name, label: option.name })),
+                  ...(typeChoices.some((option) => option.name === kind) ? [] : [{ value: kind, label: kind }]),
+                ]}
+              />
             </Prop>
             <Prop label="Project">
-              <select
-                aria-label="Project"
+              <PropertyPicker
+                label="Project"
                 value={item.projectId ?? '__none__'}
                 disabled={readOnly}
-                onChange={(event) =>
+                onChange={(next) =>
                   patch({
-                    projectId: event.target.value === '__none__' ? undefined : event.target.value,
+                    projectId: next === '__none__' ? undefined : next,
                     parentId: undefined,
                     epicId: undefined,
                     sprintId: undefined,
                   })
                 }
-                className={propInputClass}
-              >
-                {projectChoices.map((option) => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
+                options={projectChoices.map((option) => ({
+                  value: option.value,
+                  label: option.label,
+                  icon: dotFor(projects.find((row) => row.id === option.value)?.color),
+                }))}
+              />
             </Prop>
             <Prop label="Assignee">
               <div className="w-full space-y-1.5">
-                <select
-                  aria-label="Assignee"
-                  value={item.assigneeId ?? ''}
+                <PropertyPicker
+                  label="Assignee"
+                  value={item.assigneeId ?? '__none__'}
                   disabled={readOnly}
-                  onChange={(event) => patch({ assigneeId: event.target.value || null })}
-                  className={propInputClass}
-                >
-                  <option value="">Unassigned</option>
-                  {item.assigneeId && !visibleUsers.some((user) => user.id === item.assigneeId) && (
-                    <option value={item.assigneeId}>{item.assigneeId}</option>
-                  )}
-                  {visibleUsers.map((user) => (
-                    <option key={user.id} value={user.id}>
-                      {user.name}
-                    </option>
-                  ))}
-                </select>
+                  onChange={(next) => patch({ assigneeId: next === '__none__' ? null : next })}
+                  options={assigneeOptions}
+                />
                 {!item.assigneeId && !readOnly && currentUserId && (
                   <Button
                     type="button"
@@ -302,7 +302,7 @@ export const InspectorFields: React.FC<InspectorFieldsProps> = ({
                     size="sm"
                     onClick={(event) => {
                       // The button goes away once assigned, so focus moves to the field it fills.
-                      event.currentTarget.parentElement?.querySelector('select')?.focus();
+                      event.currentTarget.parentElement?.querySelector<HTMLElement>('[role="combobox"]')?.focus();
                       patch({ assigneeId: currentUserId });
                     }}
                     className="h-7 px-2 text-xs max-md:h-11"
@@ -313,112 +313,95 @@ export const InspectorFields: React.FC<InspectorFieldsProps> = ({
               </div>
             </Prop>
             <Prop label="Owning team">
-              <select
-                aria-label="Owning team"
+              <PropertyPicker
+                label="Owning team"
                 value={item.teamId ?? '__none__'}
                 disabled={readOnly}
-                onChange={(event) => onTeamChange(event.target.value === '__none__' ? null : event.target.value)}
-                className={propInputClass}
-              >
-                <option value="__none__">No team</option>
-                {item.teamId && !visibleTeams.some((team) => team.id === item.teamId) && (
-                  <option value={item.teamId}>Team not available</option>
-                )}
-                {visibleTeams.map((team) => (
-                  <option key={team.id} value={team.id}>
-                    {team.name}
-                  </option>
-                ))}
-              </select>
+                onChange={(next) => onTeamChange(next === '__none__' ? null : next)}
+                options={[
+                  { value: '__none__', label: 'No team' },
+                  ...(item.teamId && !visibleTeams.some((team) => team.id === item.teamId)
+                    ? [{ value: item.teamId, label: 'Team not available' }]
+                    : []),
+                  ...visibleTeams.map((team) => ({ value: team.id, label: team.name })),
+                ]}
+              />
             </Prop>
             <Prop label="Status">
-              <select
-                aria-label="Status"
+              <PropertyPicker
+                label="Status"
                 value={item.status}
                 disabled={readOnly || !!locked}
-                onChange={(event) => onStatusChange(event.target.value as TaskStatus)}
-                className={propInputClass}
-              >
-                {statusChoices.map((choice) => (
-                  <option key={choice.value} value={choice.value}>
-                    {choice.label}
-                  </option>
-                ))}
-              </select>
+                onChange={(next) => onStatusChange(next as TaskStatus)}
+                options={statusChoices}
+              />
             </Prop>
             <Prop label="Priority">
-              <select
-                aria-label="Priority"
+              <PropertyPicker
+                label="Priority"
                 value={item.priority}
                 disabled={readOnly}
-                onChange={(event) => patch({ priority: event.target.value as TaskItem['priority'] })}
-                className={propInputClass}
-              >
-                {PRIORITIES.map((priority) => (
-                  <option key={priority} value={priority}>
-                    {priority[0].toUpperCase() + priority.slice(1)}
-                  </option>
-                ))}
-              </select>
+                onChange={(next) => patch({ priority: next as TaskItem['priority'] })}
+                options={PRIORITIES.map((priority) => ({ value: priority, label: priority[0].toUpperCase() + priority.slice(1) }))}
+              />
             </Prop>
             <Prop label="Start date">
-              <input
-                type="date"
+              <DatePicker
+                variant="property"
+                formatLabel={dayLabel}
+                nameWithValue
+                todayIso={WORKSPACE_TODAY_ISO}
                 aria-label="Start date"
                 value={item.startDate ?? ''}
                 disabled={readOnly}
-                onChange={(event) => patch({ startDate: event.target.value })}
-                className={propInputClass}
+                clearable
+                placeholder="None"
+                onValueChange={(next) => patch({ startDate: next || undefined })}
+                className="mx-0 px-1.5 max-md:h-11"
               />
             </Prop>
             <Prop label="Due date">
-              <input
-                type="date"
+              <DatePicker
+                variant="property"
+                formatLabel={dayLabel}
+                nameWithValue
+                todayIso={WORKSPACE_TODAY_ISO}
                 aria-label="Due date"
                 value={item.dueDate ?? ''}
                 disabled={readOnly}
-                onChange={(event) => patch({ dueDate: event.target.value })}
-                className={propInputClass}
+                clearable
+                placeholder="None"
+                onValueChange={(next) => patch({ dueDate: next || undefined })}
+                className="mx-0 px-1.5 max-md:h-11"
               />
             </Prop>
             <Prop label="Estimate">
-              <select
-                aria-label="Estimate"
+              <PropertyPicker
+                label="Estimate"
                 value={item.storyPoints !== undefined ? String(item.storyPoints) : '__none__'}
                 disabled={readOnly}
-                onChange={(event) =>
-                  patch({
-                    storyPoints:
-                      event.target.value === '__none__' ? undefined : Number.parseInt(event.target.value, 10),
-                  })
-                }
-                className={propInputClass}
-              >
-                <option value="__none__">None</option>
-                {POINTS.map((point) => (
-                  <option key={point} value={point}>
-                    {point} {point === '1' ? 'point' : 'points'}
-                  </option>
-                ))}
-              </select>
+                onChange={(next) => patch({ storyPoints: next === '__none__' ? undefined : Number.parseInt(next, 10) })}
+                options={[
+                  { value: '__none__', label: 'None' },
+                  ...POINTS.map((point) => ({ value: point, label: `${point} ${point === '1' ? 'point' : 'points'}` })),
+                ]}
+              />
             </Prop>
             {item.projectId && item.issueType !== 'epic' && (
               <Prop label="Sprint">
-                <select
-                  aria-label="Sprint"
-                  value={item.sprintId ?? ''}
+                <PropertyPicker
+                  label="Sprint"
+                  value={item.sprintId ?? '__none__'}
                   disabled={readOnly}
-                  onChange={(event) => patch({ sprintId: event.target.value || undefined })}
-                  className={propInputClass}
-                >
-                  <option value="">Backlog</option>
-                  {sprintChoices.map((sprint) => (
-                    <option key={sprint.id} value={sprint.id}>
-                      {sprint.name}
-                      {sprint.status === 'active' ? ' · active' : ''}
-                    </option>
-                  ))}
-                </select>
+                  onChange={(next) => patch({ sprintId: next === '__none__' ? undefined : next })}
+                  options={[
+                    { value: '__none__', label: 'Backlog' },
+                    ...sprintChoices.map((sprint) => ({
+                      value: sprint.id,
+                      label: `${sprint.name}${sprint.status === 'active' ? ' · active' : ''}`,
+                    })),
+                  ]}
+                />
               </Prop>
             )}
             <Prop label="Labels">
@@ -446,18 +429,17 @@ export const InspectorFields: React.FC<InspectorFieldsProps> = ({
           <Section title="Bug fields">
             <dl className={propListClass}>
               <Prop label="Severity">
-                <select
-                  aria-label="Severity"
-                  value={item.customFields?.severity ?? ''}
+                <PropertyPicker
+                  label="Severity"
+                  value={item.customFields?.severity ?? '__none__'}
                   disabled={readOnly}
-                  onChange={(event) => updateCustom('severity', event.target.value)}
-                  className={propInputClass}
-                >
-                  <option value="">Not set</option>
-                  <option value="Minor">Minor</option>
-                  <option value="Major">Major</option>
-                  <option value="Critical">Critical</option>
-                </select>
+                  placeholder="Not set"
+                  onChange={(next) => updateCustom('severity', next === '__none__' ? '' : next)}
+                  options={[
+                    { value: '__none__', label: 'Not set' },
+                    ...['Minor', 'Major', 'Critical'].map((level) => ({ value: level, label: level })),
+                  ]}
+                />
               </Prop>
               <Prop label="Environment">
                 <input
@@ -498,13 +480,18 @@ export const InspectorFields: React.FC<InspectorFieldsProps> = ({
                 />
               </Prop>
               <Prop label="Publish date">
-                <input
-                  type="date"
+                <DatePicker
+                  variant="property"
+                formatLabel={dayLabel}
+                nameWithValue
+                todayIso={WORKSPACE_TODAY_ISO}
                   aria-label="Publish date"
                   value={item.publishDate ?? ''}
                   disabled={readOnly}
-                  onChange={(event) => patch({ publishDate: event.target.value || undefined })}
-                  className={propInputClass}
+                  clearable
+                  placeholder="Not set"
+                  onValueChange={(next) => patch({ publishDate: next || undefined })}
+                  className="mx-0 px-1.5 max-md:h-11"
                 />
               </Prop>
             </dl>
@@ -545,8 +532,23 @@ export const InspectorFields: React.FC<InspectorFieldsProps> = ({
           <Section title={`${item.workType ?? 'Custom'} fields`}>
             <dl className={propListClass}>
               <Prop label={customField.label}>
+                {customField.type === 'date' ? (
+                  <DatePicker
+                    variant="property"
+                formatLabel={dayLabel}
+                nameWithValue
+                todayIso={WORKSPACE_TODAY_ISO}
+                    aria-label={customField.label}
+                    value={item.customFields?.[customField.label] ?? ''}
+                    disabled={readOnly}
+                    clearable
+                    placeholder="Not set"
+                    onValueChange={(next) => updateCustom(customField.label, next)}
+                    className="mx-0 px-1.5 max-md:h-11"
+                  />
+                ) : (
                 <input
-                  type={customField.type === 'number' ? 'number' : customField.type === 'date' ? 'date' : 'text'}
+                  type={customField.type === 'number' ? 'number' : 'text'}
                   aria-label={customField.label}
                   value={item.customFields?.[customField.label] ?? ''}
                   disabled={readOnly}
@@ -554,6 +556,7 @@ export const InspectorFields: React.FC<InspectorFieldsProps> = ({
                   placeholder="Not set"
                   className={propInputClass}
                 />
+                )}
               </Prop>
             </dl>
           </Section>
