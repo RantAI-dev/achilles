@@ -39,7 +39,7 @@ const SentencePick: React.FC<{
   const [open, setOpen] = useState(false);
   return (
     <MenuRoot open={open} onOpenChange={setOpen}>
-      <MenuTrigger aria-label={ariaLabel} className={cn(pickClass, set ? 'bg-brand-soft hover:bg-brand-soft-2' : 'bg-hover hover:bg-brand-soft')}>
+      <MenuTrigger aria-label={`${ariaLabel}: ${label}`} className={cn(pickClass, set ? 'bg-brand-soft hover:bg-brand-soft-2' : 'bg-hover hover:bg-brand-soft')}>
         <span className="inline-flex shrink-0 text-fg-2">{icon}</span>
         <span className="truncate">{label}</span>
         <ChevronDown className="h-3.5 w-3.5 shrink-0 text-fg-3" aria-hidden="true" />
@@ -127,6 +127,19 @@ export interface MyWorkHeaderProps {
   projects: TaskProject[];
 }
 
+/** Left, Right, Home and End move between the view tabs, as in any tab list. */
+const moveBetweenTabs = (event: React.KeyboardEvent<HTMLElement>) => {
+  const tabs = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('[role="tab"]'));
+  const at = tabs.indexOf(document.activeElement as HTMLElement);
+  if (at < 0) return;
+  const next = { ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: tabs.length - 1 }[event.key];
+  if (next === undefined) return;
+  event.preventDefault();
+  const tab = tabs[(next + tabs.length) % tabs.length];
+  tab.focus();
+  tab.click();
+};
+
 /** Title, search and New work on one row; the view tabs and the view's filter sentence under it. */
 export const MyWorkHeader: React.FC<MyWorkHeaderProps> = ({ title, count, query, onQuery, onCreate, views, current, onSelect, onChangeView, projects }) => (
   <div className="shrink-0 px-6 pt-4 @container/head">
@@ -142,7 +155,7 @@ export const MyWorkHeader: React.FC<MyWorkHeaderProps> = ({ title, count, query,
       </Button>
     </div>
     <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2 shadow-[inset_0_-1px_0_var(--border)]">
-      <div role="tablist" aria-label="Views" className="flex min-w-0 items-center gap-1">
+      <div role="tablist" aria-label="Views" onKeyDown={moveBetweenTabs} className="flex min-w-0 items-center gap-1">
         {views.map((v) => {
           const Icon = VIEW_ICON[v.type];
           const on = v.id === current.id;
@@ -152,6 +165,7 @@ export const MyWorkHeader: React.FC<MyWorkHeaderProps> = ({ title, count, query,
               type="button"
               role="tab"
               aria-selected={on}
+              tabIndex={on ? 0 : -1}
               onClick={() => onSelect(v.id)}
               className={cn(
                 'relative inline-flex h-10 items-center gap-1.5 whitespace-nowrap rounded-md px-2 text-[13px] font-medium transition-colors duration-150 cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring/40',
