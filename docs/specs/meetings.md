@@ -19,7 +19,7 @@ Teams run instant and scheduled video meetings with screen sharing, lobby/host c
 
 - AI minutes and live transcription (planned for a later wave).
 - Breakout rooms, virtual backgrounds, co-viewing, and `.ics` calendar import/export.
-- Ringing 1:1 / group Calls from Chat DMs (their own routes; this spec only pins that meetings-only endpoints refuse `kind: "call"` IDs with `409 conflict`).
+- Ringing 1:1 / group Calls from Chat DMs (their own routes; this spec only pins that meetings-only endpoints refuse `kind: "call"` IDs with `409 conflict`, after the `404`/`403` access checks).
 
 ## Decisions
 
