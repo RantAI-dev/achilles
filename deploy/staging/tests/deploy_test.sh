@@ -474,6 +474,41 @@ lacks '^iptables -[NFXAID] '
 cmp -s "$T/rules-before" "$FAKE_DIR/iptables" || fail "the rules changed on a second apply"
 teardown
 
+setup "packets with the router's own address are dropped before every rule that lets one in"
+printf -- '-N DOCKER-USER\n-A DOCKER-USER -j RETURN\n' >"$FAKE_DIR/iptables"
+fw_env; run firewall.sh; expect_rc 0
+printf 'ACHILLES_LAN_ROUTER=192.168.18.1\n' >>"$T/etc/staging.env"
+run firewall.sh --check; expect_rc_nonzero
+: >"$FAKE_DIR/log"; run firewall.sh; expect_rc 0
+[ "$(grep -E -- '^iptables -[AIDF] ACHILLES-STAGING' "$FAKE_DIR/log" | head -1)" = "iptables -I ACHILLES-STAGING 1 -j DROP" ] \
+  || fail "the rewrite does not start by putting DROP first: $(tr '\n' '|' <"$FAKE_DIR/log")"
+printf -- '-A ACHILLES-STAGING %s\n' '-s 192.168.18.1/32 -j DROP' \
+  '-m conntrack --ctstate RELATED,ESTABLISHED -j RETURN' '-s 192.168.18.0/24 -j RETURN' '-s 10.203.71.0/24 -j RETURN' '-j DROP' >"$T/want-chain"
+grep -E -- '^-A ACHILLES-STAGING ' "$FAKE_DIR/iptables" | diff -u "$T/want-chain" - \
+  || fail "the chain is not the five expected rules in order"
+fw_expect_jumps
+run firewall.sh --check; expect_rc 0
+run firewall.sh --print; expect_rc 0
+grep -qxF -- 'iptables -w -I ACHILLES-STAGING 1 -s 192.168.18.1/32 -j DROP' "$T/out" \
+  || fail "--print does not show the router rule: $(tr '\n' '|' <"$T/out")"
+# Without the setting the rule goes again.
+sed -i '/^ACHILLES_LAN_ROUTER=/d' "$T/etc/staging.env"
+run firewall.sh --check; expect_rc_nonzero
+run firewall.sh; expect_rc 0
+grep -q -- '192\.168\.18\.1/32' "$FAKE_DIR/iptables" && fail "the router rule is left: $(tr '\n' '|' <"$FAKE_DIR/iptables")"
+run firewall.sh --check; expect_rc 0
+teardown
+
+setup "a router setting that is not one address changes no rule"
+for bad in 192.168.18.0/24 192.168.18.256 192.168.018.1 192.168.18.010 192.168.18 router '192.168.18.1 -j RETURN'; do
+  printf -- '-N DOCKER-USER\n-A DOCKER-USER -j RETURN\n' >"$FAKE_DIR/iptables"
+  cp "$FAKE_DIR/iptables" "$T/rules-before"
+  : >"$T/etc/staging.env"; fw_env; printf 'ACHILLES_LAN_ROUTER=%s\n' "$bad" >>"$T/etc/staging.env"
+  run firewall.sh; expect_rc_nonzero
+  cmp -s "$T/rules-before" "$FAKE_DIR/iptables" || fail "the rules changed for '$bad'"
+done
+teardown
+
 setup "firewall.sh --print lists every target"
 run firewall.sh --print --cidr 192.168.18.0/24
 expect_rc 0
