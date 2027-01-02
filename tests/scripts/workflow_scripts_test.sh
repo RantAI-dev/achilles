@@ -120,6 +120,12 @@ check "a P id in Risks is refused" 1 "$rc"
 repo; spec; not_built '| P1 | negative | later → no | test |'; edit 's/| E1 E2 | - |/| E1 E2 P1 | - |/'; run scripts/spec.sh check
 check "a P id in Slices is refused" 1 "$rc"
 
+repo; spec; not_built '| E3 | negative | later → it is refused | test |'; run scripts/spec.sh check
+check "a row under Not built yet without a P id is refused" 1 "$rc"
+repo; spec; not_built '| | negative | later → it is refused | test |'; run scripts/spec.sh check
+check "a row under Not built yet with no id is refused" 1 "$rc"
+repo; spec; edit 's/^| Access: who may not | E2 |/| Access: who may not | E2 P8 |/'; run scripts/spec.sh check
+check "a P id beside examples in Risks is refused without a P row" 1 "$rc"
 repo; spec; edit 's/| E1 E2 | - |/| E1 | S2 |/'; echo '| S2 | Undo it | E2 | S1 |' >>docs/specs/good.md; run scripts/spec.sh check
 check "two slices that depend on each other are refused" 1 "$rc"
 
@@ -164,10 +170,15 @@ traced "trace: a name at the start of a line covers" 0 'good_e1() { true; }'
 traced "trace: a comment behind code does not cover" 1 'setup(); // good E1'
 traced "trace: a shell comment behind code does not cover" 1 'true # good E1'
 traced "trace: a skipped test does not cover" 1 'test.skip("good E1: done", () => {});'
+traced "trace: a skipped test with a space does not cover" 1 'test.skip ("good E1: done", () => {});'
 traced "trace: a todo does not cover" 1 'test.todo("good E1: done");'
 traced "trace: an xit does not cover" 1 'xit("good E1: done", () => {});'
 traced "trace: another spec's name does not cover" 1 'test("not-good E1: done", () => {});'
 traced "trace: a URL in the name does not hide it" 0 'test("good E1: opens a // b", () => {});'
+
+repo; spec; mkdir -p tests; echo '- good E1 good E2 failed' >tests/findings.md; run scripts/spec.sh trace good
+check "trace: a note in a Markdown file does not cover" 1 "$rc"
+check "trace: and neither example counts" 1 "$(has "$out" "0 covered, 2 missing")"
 
 # ready: a new flow is approved with its images, so they are on the base branch.
 flow_spec() { spec; edit 's|^- Kind: none|- Kind: new flow\n- ![empty](good/empty.png)|'; mkdir -p docs/specs/good; }
@@ -175,6 +186,10 @@ repo; flow_spec; commit; echo png >docs/specs/good/empty.png; run scripts/spec.s
 check "ready: a design image that is not committed is refused" 1 "$rc"
 repo; flow_spec; echo png >docs/specs/good/empty.png; commit; run scripts/spec.sh ready good
 check "ready: a design image on the base branch passes" 0 "$rc"
+repo; flow_spec; mkdir docs/specs/good/empty.png; echo png >docs/specs/good/empty.png/a; commit; run scripts/spec.sh ready good
+check "ready: a folder is not a design image" 1 "$rc"
+repo; flow_spec; echo png >docs/specs/good/real; ln -s real docs/specs/good/empty.png; commit; run scripts/spec.sh ready good
+check "ready: a link is not a design image" 1 "$rc"
 
 # A failing find, or a folder that cannot be read, is not "no specs".
 repo; spec; edit 's/^None\.$/Who decides?/'; mkdir bin; printf '#!/bin/sh\nexit 1\n' >bin/find; chmod +x bin/find
@@ -205,6 +220,10 @@ mapped "feature map: a folder under verify/ is refused" 1 'verify/'
 mapped "feature map: a symlink is refused" 1 'verify/link.sh'
 mapped "feature map: a path that leaves verify/ is refused" 1 'verify/../notes.md'
 mapped "feature map: a spec outside docs/specs/ is refused" 1 'none yet' 'notes.md'
+repo; feature 'verify/link/x.sh'; mkdir other; echo true >other/x.sh; ln -s ../other verify/link; run scripts/feature-map.sh check
+check "feature map: a flow through a linked folder is refused" 1 "$rc"
+repo; feature 'none yet' 'docs/specs/link/x.md'; mkdir other; echo x >other/x.md; ln -s ../../other docs/specs/link; run scripts/feature-map.sh check
+check "feature map: a spec through a linked folder is refused" 1 "$rc"
 repo; feature 'verify/missing.sh'; mkdir bin; printf '#!/bin/sh\nexit 1\n' >bin/find; chmod +x bin/find
 run env PATH="$PWD/bin:$PATH" scripts/feature-map.sh check
 check "a failing find does not pass a broken feature map" 1 "$rc"
@@ -273,6 +292,35 @@ check "verify: and the manifest says fail" 1 "$(has "$(cat .evidence/MANIFEST.tx
 verifiable; sed -i 's|^verify_run()   .*|verify_run()   { :; }|' scripts/verify.sh; run scripts/verify.sh
 check "verify: a flow that leaves nothing fails" 1 "$rc"
 check "verify: and its manifest says fail" 1 "$(has "$(cat .evidence/MANIFEST.txt)" "result: fail")"
+
+# A folder this script did not fill may hold somebody's work.
+verifiable; mkdir drafts; echo mine >drafts/a.md; run env EVIDENCE_DIR=drafts scripts/verify.sh
+check "verify: a folder it did not make is refused" 2 "$rc"
+check "verify: the draft is still there" 1 "$(there drafts/a.md)"
+verifiable; mkdir empty; run env EVIDENCE_DIR=empty scripts/verify.sh
+check "verify: an empty folder is used" 0 "$rc"
+run env EVIDENCE_DIR=empty scripts/verify.sh
+check "verify: its own folder is used again" 0 "$rc"
+verifiable; cp scripts/verify.sh verify.keep
+sed -i 's|^verify_run()   .*|verify_run()   { echo half >"$EVIDENCE_DIR/a.txt"; kill -9 $$; }|' scripts/verify.sh
+run scripts/verify.sh; cp verify.keep scripts/verify.sh; run scripts/verify.sh
+check "verify: a folder left by a run that was cut off is used again" 0 "$rc"
+verifiable; echo 'result: pass' >docs/MANIFEST.txt; git rm -q --cached docs/tracked.md; run env EVIDENCE_DIR=docs scripts/verify.sh
+check "verify: a folder with committed files that left the index is refused" 2 "$rc"
+check "verify: the committed file is still there" 1 "$(there docs/tracked.md)"
+
+# What cannot be emptied, made or written down is not a pass.
+verifiable; sed -i 's|^verify_run()   .*|verify_run()   { echo seen >"$EVIDENCE_DIR/a.txt"; rm -f "$EVIDENCE_DIR/MANIFEST.txt"; mkdir "$EVIDENCE_DIR/MANIFEST.txt"; }|' scripts/verify.sh
+run scripts/verify.sh
+check "verify: a manifest that cannot be written exits 2" 2 "$rc"
+check "verify: and is not a pass" 0 "$(has "$out" "verify: PASS")"
+if [ "$(id -u)" -ne 0 ]; then
+  verifiable; run scripts/verify.sh; echo old >.evidence/stale; chmod 555 .evidence; run scripts/verify.sh; chmod 755 .evidence
+  check "verify: a folder that cannot be emptied exits 2" 2 "$rc"
+  check "verify: and old evidence is not a pass" 0 "$(has "$out" "verify: PASS")"
+  verifiable; mkdir ro; chmod 555 ro; run env EVIDENCE_DIR=ro/ev scripts/verify.sh; chmod 755 ro
+  check "verify: a folder that cannot be made exits 2" 2 "$rc"
+fi
 
 echo "workflow_scripts_test: $passed passed, $failures failed"
 [ "$failures" -eq 0 ]
