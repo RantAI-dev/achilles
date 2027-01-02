@@ -144,7 +144,7 @@ export const RoomsFilterBar: React.FC<RoomsFilterBarProps> = ({
           />
         </div>
         <div className="ml-auto flex shrink-0 items-center gap-3 text-xs text-muted-foreground">
-          {holiday && <HolidayBadge holiday={holiday} className="hidden md:inline-flex" />}
+          {holiday && <HolidayBadge holiday={holiday} className="hidden lg:inline-flex" />}
           <span className="tabular-nums" data-rooms-count>
             <span className="inline-block text-right" style={{ minWidth: `${digits}ch` }}>
               <NumberFlow value={shown} />
@@ -153,9 +153,9 @@ export const RoomsFilterBar: React.FC<RoomsFilterBarProps> = ({
           </span>
         </div>
       </div>
-      {/* No room for the badge beside the sentence on a phone, so the holiday gets its own thin line. */}
+      {/* No room for the badge beside the sentence below lg (phones and tablets), so the holiday gets its own thin line. */}
       {holiday && (
-        <div className="flex shrink-0 border-b border-border px-4 py-1.5 md:hidden">
+        <div className="flex shrink-0 border-b border-border px-4 py-1.5 lg:hidden">
           <HolidayBadge holiday={holiday} className="inline-flex" />
         </div>
       )}
