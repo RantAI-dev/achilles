@@ -378,7 +378,7 @@ describe('control bar tiers at desktop widths', () => {
     };
     const host = { isBusy: false, onToggleLock: () => {}, onToggleLobby: () => {}, onToggleChat: () => {}, onMuteAll: () => {}, onEndForAll: () => {} };
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    render(
+    const result = render(
       <QueryClientProvider client={qc}>
         <TooltipProvider>
           <AchillesProvider dataSource={dataSourceForUser(ALEX_ID)}>
@@ -403,6 +403,7 @@ describe('control bar tiers at desktop widths', () => {
       </QueryClientProvider>
     );
     expect(barWidth).toBeGreaterThan(0);
+    return result;
   }
 
   /** One row means: no wrap, the title zone visible, and the clock + people count showing. */
@@ -458,4 +459,97 @@ describe('control bar tiers at desktop widths', () => {
       }
     });
   }
+
+  it('stays on one row at 594 px (1280 px viewport, panel open): more-compact hides the title, never wraps', () => {
+    const restore = stubBarLayout(594);
+    try {
+      renderTierBar(594, { isHost: true, recording: true, panelOpen: true });
+      const el = bar();
+      expect(el.className).not.toContain('flex-wrap');
+      expect(within(el).getByRole('button', { name: 'More' })).toBeTruthy();
+      expectAbsent(within(el).queryByRole('button', { name: 'Share screen' }));
+      const title = within(el).getByText('2 people').parentElement as HTMLElement;
+      expect(title.parentElement?.className).toContain('hidden');
+      expectEveryButtonNamed(el);
+    } finally {
+      restore();
+    }
+  });
+
+  it('keeps the More button mounted and focused when hand, mic or recording labels change in the more tier', async () => {
+    const user = userEvent.setup();
+    const restore = stubBarLayout(840);
+    try {
+      const view = renderTierBar(840, { isHost: true, recording: true, panelOpen: true });
+      expectOneRow();
+      const moreBefore = within(bar()).getByRole('button', { name: 'More' });
+      await user.click(moreBefore);
+      await user.click(await screen.findByRole('menuitem', { name: 'Raise hand' }));
+
+      // The session then emits the new snapshot: hand raised, mic and camera off. None of these
+      // change the compact centre, so MeetingBarMore must not unmount.
+      const raised: MediaSessionSnapshot = {
+        ...tierSnapshot,
+        participants: tierSnapshot.participants.map((p, i) => (i === 0 ? { ...p, handRaised: true, micOn: false, cameraOn: false } : p)),
+      };
+      const session = {
+        getSnapshot: () => raised,
+        subscribe: () => () => {},
+        attach: () => () => {},
+        leave: () => Promise.resolve(),
+        setMicrophone: () => Promise.resolve(),
+        setCamera: () => Promise.resolve(),
+        setScreenShare: () => Promise.resolve(),
+        setHandRaised: () => Promise.resolve(),
+        sendReaction: () => Promise.resolve(),
+        listDevices: () => Promise.resolve([]),
+        getActiveDevice: () => undefined,
+        switchDevice: () => Promise.resolve(),
+      } as unknown as MediaSession;
+      const meeting = { status: 'live', kind: 'instant', title: 'Tiers', participants: [{ admissionState: 'admitted' }] } as unknown as MeetingDetail;
+      const sessionState: MeetingSessionState = {
+        phase: 'connected',
+        session,
+        snapshot: raised,
+        errorMessage: null,
+        join: () => Promise.resolve(),
+        leave: () => Promise.resolve(),
+        resetPhase: () => {},
+      };
+      const host = { isBusy: false, onToggleLock: () => {}, onToggleLobby: () => {}, onToggleChat: () => {}, onMuteAll: () => {}, onEndForAll: () => {} };
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const sameMore = within(bar()).getByRole('button', { name: 'More' });
+      sameMore.focus();
+      view.rerender(
+        <QueryClientProvider client={qc}>
+          <TooltipProvider>
+            <AchillesProvider dataSource={dataSourceForUser(ALEX_ID)}>
+              <Toaster />
+              <MeetingControlBar
+                meeting={meeting}
+                sessionState={sessionState}
+                isHost
+                host={host}
+                canRecord
+                recordingActive
+                recordingStarting
+                recordingStatus="stopping"
+                onStartRecording={() => {}}
+                onStopRecording={() => {}}
+                panel="participants"
+                onPanelChange={() => {}}
+                notesAvailable
+                view={{ mode: 'auto', pinnedIdentity: null, hideSelf: false }}
+                onViewChange={() => {}}
+              />
+            </AchillesProvider>
+          </TooltipProvider>
+        </QueryClientProvider>
+      );
+      expect(within(bar()).getByRole('button', { name: 'More' })).toBe(sameMore);
+      expect(document.activeElement).toBe(sameMore);
+    } finally {
+      restore();
+    }
+  });
 });

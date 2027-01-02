@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { MediaParticipantState, MediaSession } from '../../../../api/media/mediaSession';
 import { expectAbsent } from '../../../../test/expectAbsent';
+import { phoneSelfBox } from '../phoneSelfBox';
 import { StageView, type StageViewProps } from '../StageView';
 import { fitGrid, floatingSelfWidth, galleryPositions, maxGridTiles, type StageViewState } from '../stageLayout';
 import { useStageViewState } from '../useStageViewState';
@@ -312,5 +313,106 @@ describe('StageView compact filmstrip', () => {
 
     // The name pill stays visible in the bottom left.
     expect(screen.getByText('Budi Santoso')).toBeTruthy();
+  });
+});
+
+describe('StageView filmstrip scrolling', () => {
+  const speaker = { mode: 'speaker', pinnedIdentity: null, hideSelf: false } as StageViewState;
+  const stripWrappers = () => Array.from(slot('strip')).map((t) => t.parentElement as HTMLElement);
+
+  it('phone 390x700 with five strip tiles: Next scrolls the last tile into the visible width, keeping its video', () => {
+    const people = [ME, ...Array.from({ length: 5 }, (_, i) => person(`p${i}`))];
+    render(<Harness participants={people} initial={speaker} size={{ width: 390, height: 700 }} />);
+    expect(slot('strip')).toHaveLength(5);
+    const contentWidth = 390 - 16;
+    const lastBefore = stripWrappers().at(-1)!;
+    expect(parseFloat(lastBefore.style.left) + parseFloat(lastBefore.style.width)).toBeGreaterThan(contentWidth);
+    const lastVideo = slot('strip')[4].querySelector('video');
+    expect(lastVideo).not.toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Previous participants' }));
+    expect(screen.getByRole('button', { name: 'Next participants' })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Next participants' }));
+
+    const last = stripWrappers().at(-1)!;
+    expect(parseFloat(last.style.left)).toBeGreaterThanOrEqual(0);
+    expect(parseFloat(last.style.left) + parseFloat(last.style.width)).toBeLessThanOrEqual(contentWidth + 0.001);
+    // Scrolling only offsets slots: the tile (and its <video>) is the same DOM node.
+    expect(slot('strip')[4].querySelector('video')).toBe(lastVideo);
+    expect(screen.getByRole('button', { name: 'Previous participants' })).toBeTruthy();
+    expectAbsent(screen.queryByRole('button', { name: 'Next participants' }));
+  });
+
+  it('desktop 1000x700 with twelve strip tiles: Next brings the last tile into the visible height', () => {
+    const people = [ME, ...Array.from({ length: 12 }, (_, i) => person(`p${i}`))];
+    render(<Harness participants={people} initial={speaker} size={{ width: 1000, height: 700 }} />);
+    expect(slot('strip')).toHaveLength(12);
+    const contentHeight = 700 - 16;
+    const lastBefore = stripWrappers().at(-1)!;
+    expect(parseFloat(lastBefore.style.top) + parseFloat(lastBefore.style.height)).toBeGreaterThan(contentHeight);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Next participants' }));
+
+    const last = stripWrappers().at(-1)!;
+    expect(parseFloat(last.style.top)).toBeGreaterThanOrEqual(0);
+    expect(parseFloat(last.style.top) + parseFloat(last.style.height)).toBeLessThanOrEqual(contentHeight + 0.001);
+  });
+
+  it('desktop with more than 25 strip people: scrolling brings the +N tile into the visible height', () => {
+    const people = [ME, ...Array.from({ length: 30 }, (_, i) => person(`p${i}`))];
+    render(<Harness participants={people} initial={speaker} size={{ width: 1000, height: 700 }} />);
+    const contentHeight = 700 - 16;
+    const overflow = screen.getByText('+5');
+    expect(parseFloat(overflow.style.top) + parseFloat(overflow.style.height)).toBeGreaterThan(contentHeight);
+
+    for (let i = 0; i < 5; i += 1) {
+      const next = screen.queryByRole('button', { name: 'Next participants' });
+      if (!next) break;
+      fireEvent.click(next);
+    }
+    expect(parseFloat(overflow.style.top)).toBeGreaterThanOrEqual(0);
+    expect(parseFloat(overflow.style.top) + parseFloat(overflow.style.height)).toBeLessThanOrEqual(contentHeight + 0.001);
+  });
+
+  it('wheel and touch swipe on a strip tile scroll the strip', () => {
+    const people = [ME, ...Array.from({ length: 5 }, (_, i) => person(`p${i}`))];
+    render(<Harness participants={people} initial={speaker} size={{ width: 390, height: 700 }} />);
+    const contentWidth = 390 - 16;
+    const first = stripWrappers()[0];
+    fireEvent.wheel(first, { deltaY: 240 });
+    let last = stripWrappers().at(-1)!;
+    expect(parseFloat(last.style.left) + parseFloat(last.style.width)).toBeLessThanOrEqual(contentWidth + 0.001);
+
+    fireEvent.wheel(first, { deltaY: -1000 });
+    last = stripWrappers().at(-1)!;
+    expect(parseFloat(last.style.left)).toBeGreaterThanOrEqual(0);
+
+    fireEvent.touchStart(first, { touches: [{ clientX: 300, clientY: 600 }] });
+    fireEvent.touchMove(first, { touches: [{ clientX: 60, clientY: 600 }] });
+    last = stripWrappers().at(-1)!;
+    expect(parseFloat(last.style.left) + parseFloat(last.style.width)).toBeLessThanOrEqual(contentWidth + 0.001);
+  });
+
+  it('focusing a strip tile scrolls it into the visible range', () => {
+    const people = [ME, ...Array.from({ length: 5 }, (_, i) => person(`p${i}`))];
+    render(<Harness participants={people} initial={speaker} size={{ width: 390, height: 700 }} />);
+    const contentWidth = 390 - 16;
+    const lastTile = slot('strip')[4];
+    const options = lastTile.querySelector('button') as HTMLElement;
+    expect(options).not.toBeNull();
+    fireEvent.focusIn(options);
+    const last = stripWrappers().at(-1)!;
+    expect(parseFloat(last.style.left)).toBeGreaterThanOrEqual(0);
+    expect(parseFloat(last.style.left) + parseFloat(last.style.width)).toBeLessThanOrEqual(contentWidth + 0.001);
+  });
+
+  it('puts the phone self view box.right px from the outer right edge', () => {
+    render(<Harness participants={[ME, ANA, BUDI]} size={{ width: 390, height: 700 }} />);
+    const self = root().querySelector('[data-phone-self]') as HTMLElement;
+    expect(self).not.toBeNull();
+    const box = phoneSelfBox(2, { width: 390, height: 700 }, 8);
+    const fromOuterRight = 390 - (8 + parseFloat(self.style.left) + parseFloat(self.style.width));
+    expect(fromOuterRight).toBeCloseTo(box.right, 5);
+    expect(fromOuterRight).toBeCloseTo(20, 5);
   });
 });

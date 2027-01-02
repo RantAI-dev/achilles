@@ -52,7 +52,18 @@ describe('controlBarTier', () => {
     expect(controlBarTier(479, HOST)).toBe('narrow');
     expect(controlBarTier(480, HOST)).toBe('narrow');
     expect(controlBarTier(700, HOST)).toBe('more');
-    expect(controlBarTier(684, HOST)).toBe('narrow');
+    // 684 px drops the 115 px title zone (115 + 274 + 256 + 48 = 693) but the compact centre
+    // still fits one row without it (0 + 274 + 256 + 48 = 578).
+    expect(controlBarTier(684, HOST)).toBe('more-compact');
+    expect(controlBarTier(578, HOST)).toBe('more-compact');
+    expect(controlBarTier(577, HOST)).toBe('narrow');
+  });
+
+  it('keeps one row at 1280 px with the side panel open (594 px bar) by hiding the title zone', () => {
+    // Real 1280x900 browser, panel open: left 140 + more 260 + side 190 + 48 chrome = 638 > 594,
+    // but without the title zone 0 + 260 + 190 + 48 = 498 fits, so the bar must not wrap.
+    const widths: ControlBarWidths = { left: 140, labeled: 1048, icon: 474, more: 260, side: 190 };
+    expect(controlBarTier(594, widths)).toBe('more-compact');
   });
 
   it('treats an unmeasured centre as fitting, so the bar measures that tier first', () => {
