@@ -4,9 +4,9 @@ import { Button } from '../../components/ui/button';
 import { TODAY_BADGE } from '../../lib/calendarTone';
 import { cn } from '../../lib/cn';
 import { addMonths, formatMonthYear, formatShortDate, getMonthGridDates, parseIsoDate } from '../../lib/schedule';
-import { WORKSPACE_TODAY_ISO } from '../../lib/taskDates';
+import { normalizeTaskDate, WORKSPACE_TODAY_ISO } from '../../lib/taskDates';
 import type { TaskItem } from '../../types/achilles';
-import { workTone } from './TaskTimeline';
+import { WorkDayChips } from './WorkDayChips';
 
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -29,13 +29,16 @@ export const WorkMonthCalendar: React.FC<WorkMonthCalendarProps> = ({ tasks, sel
   }, [anchor]);
   const byDay = useMemo(() => {
     const map = new Map<string, TaskItem[]>();
+    let undated = 0;
     for (const task of tasks) {
-      if (!task.dueDate) continue;
-      map.set(task.dueDate, [...(map.get(task.dueDate) ?? []), task]);
+      // A due date in the old short form ("Dec 4", "Today") still lands on its day.
+      const day = normalizeTaskDate(task.dueDate);
+      if (!day) undated += 1;
+      else map.set(day, [...(map.get(day) ?? []), task]);
     }
-    return map;
+    return { map, undated };
   }, [tasks]);
-  const undated = tasks.filter((t) => !t.dueDate).length;
+  const undated = byDay.undated;
 
   return (
     <section aria-label={`Work in ${formatMonthYear(anchor)}`} className="flex h-full min-h-0 flex-col">
@@ -59,9 +62,9 @@ export const WorkMonthCalendar: React.FC<WorkMonthCalendarProps> = ({ tasks, sel
           </div>
         ))}
       </div>
-      <div className="grid min-h-0 flex-1 grid-cols-7" style={{ gridTemplateRows: `repeat(${cells.length / 7}, minmax(104px, 1fr))` }}>
+      <div className="grid min-h-0 flex-1 grid-cols-7" style={{ gridTemplateRows: `repeat(${cells.length / 7}, minmax(112px, 1fr))` }}>
         {cells.map((cell) => {
-          const items = byDay.get(cell.iso) ?? [];
+          const items = byDay.map.get(cell.iso) ?? [];
           const first = cell.dayNumber === 1;
           return (
             <div
@@ -69,7 +72,7 @@ export const WorkMonthCalendar: React.FC<WorkMonthCalendarProps> = ({ tasks, sel
               aria-label={`${formatShortDate(cell.iso)}, ${items.length} due`}
               role="group"
               className={cn(
-                'flex min-w-0 flex-col gap-px border-b border-r border-border p-1.5 [&:nth-child(7n)]:border-r-0',
+                'flex min-w-0 flex-col gap-px overflow-hidden border-b border-r border-border p-1.5 [&:nth-child(7n)]:border-r-0',
                 !cell.inCurrentMonth && 'bg-muted/25'
               )}
             >
@@ -81,24 +84,7 @@ export const WorkMonthCalendar: React.FC<WorkMonthCalendarProps> = ({ tasks, sel
               >
                 {first ? `${MONTHS_SHORT[parseIsoDate(cell.iso).getMonth()]} 1` : cell.dayNumber}
               </span>
-              {items.map((task) => {
-                const done = task.completed || task.status === 'done';
-                return (
-                  <button
-                    key={task.id}
-                    type="button"
-                    onClick={() => onOpen(task.id)}
-                    className={cn(
-                      workTone(task),
-                      'flex h-6 min-w-0 shrink-0 items-center gap-1.5 rounded-[5px] bg-[var(--ce-bg)] pl-1 pr-1.5 text-left text-xs font-medium text-[var(--ce-text)] transition-colors duration-150 hover:bg-[var(--ce-bg-hover)] cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring/40',
-                      selectedId === task.id && 'ring-2 ring-[var(--ce-bar)]'
-                    )}
-                  >
-                    <span className="h-3.5 w-[3px] shrink-0 rounded-full bg-[var(--ce-bar)]" aria-hidden="true" />
-                    <span className={cn('truncate', done && 'line-through opacity-70')}>{task.title}</span>
-                  </button>
-                );
-              })}
+              <WorkDayChips iso={cell.iso} items={items} selectedId={selectedId} onOpen={onOpen} />
             </div>
           );
         })}
