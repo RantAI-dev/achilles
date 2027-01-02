@@ -22,7 +22,7 @@ set -uo pipefail
 cd "$(git rev-parse --show-toplevel)"
 usage="usage: scripts/red-green.sh <base-ref> [--tests '<regex>'] [--each '<names>'] -- <test command ...>"
 base="${1:?$usage}"; shift
-tests='(\.|_)(test|spec)\.[a-z]+$|(^|/)(tests?|verify|e2e)/|(^|/)test_[^/]+\.py$|_test\.(go|rs|py)$'
+tests='(\.|_)(test|spec)\.[a-z]+$|(^|/)(tests?|__tests__|verify|e2e)/|(^|/)test_[^/]+\.py$|_test\.(go|rs|py)$'
 each=()
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -38,7 +38,7 @@ git rev-parse --verify -q "$base^{commit}" >/dev/null || { echo "red-green: base
 [ -z "$(git status --porcelain)" ] || { echo "red-green: commit your work first. The proof is about a commit, and uncommitted files are in neither run."; exit 2; }
 
 head_sha="$(git rev-parse HEAD)"; base_sha="$(git rev-parse "$base^{commit}")"
-changed="$(git diff --name-only --diff-filter=AM "$base_sha" "$head_sha" | grep -E "$tests" || true)"
+changed="$(git diff --no-renames --name-only --diff-filter=AM "$base_sha" "$head_sha" | grep -E "$tests" || true)"
 [ -n "$changed" ] || { echo "red-green: FAIL. No test file was added or changed since $base, so nothing could have been red. Write the test that shows the change. If the tests were committed before $base, give the commit before them as the base."; exit 1; }
 
 # Runs the command, or with --each the command for every name. Says which names passed in $2 and which failed in $3.
