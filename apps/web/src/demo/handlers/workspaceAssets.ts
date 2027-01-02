@@ -337,7 +337,6 @@ export async function handleDuplicateAsset(ctx: RequestContext): Promise<Respons
     });
   }
   ctx.store.workspaceFiles.copyImages(asset.id, copy.id);
-  ctx.store.docVersions.copyState(asset.id, copy.id);
   ctx.store.audit(caller.orgId, 'workspace.asset_duplicated', 'asset', copy.id, { sourceAssetId: asset.id });
   return jsonResponse(toAssetResponse(ctx.store, copy, caller, { detail: true }), 201, ctx.requestId);
 }

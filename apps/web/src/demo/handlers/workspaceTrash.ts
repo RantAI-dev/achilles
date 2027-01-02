@@ -57,8 +57,6 @@ function purgeOne(
   const linkIds = new Set(ws.shareLinks.filter((l) => l.orgId === asset.orgId && l.assetId === asset.id).map((l) => l.id));
   ws.shareLinks = ws.shareLinks.filter((l) => !linkIds.has(l.id));
   ws.shareLinkUses = ws.shareLinkUses.filter((u) => !linkIds.has(u.linkId));
-  ctx.store.docComments.dropAsset(asset.id);
-  ctx.store.docVersions.dropAsset(asset.id);
   const workState = ctx.store.work.get(asset.orgId);
   if (workState) {
     const contextDocs = getResourceExtras(workState).contextDocs;

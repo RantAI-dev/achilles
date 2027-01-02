@@ -214,101 +214,12 @@ describe('restore from Trash on the demo door', () => {
   });
 });
 
-describe('a document from a chat on the demo door', () => {
-  test('a member gets 409 conflict whatever the body and key, in an archived chat too, and no card or file appears', async () => {
-    const { store, fetch } = demo();
-    const alex = await login(fetch, 'alex@rantai.test');
-    const maya = await login(fetch, 'maya@rantai.test');
-    const taylor = await login(fetch, 'taylor@northstar.test');
-    const jordan = await login(fetch, 'jordan@rantai.test');
-    const convRes = await call(fetch, alex, 'POST', '/v1/conversations', {
-      kind: 'channel',
-      name: 'Launch',
-      memberIds: [usersFixture.find((u) => u.email === 'maya@rantai.test')!.id, usersFixture.find((u) => u.email === 'taylor@northstar.test')!.id],
-    });
-    expect(convRes.status).toBe(201);
-    const convId = ((await convRes.json()) as { id: string }).id;
-    const url = `/v1/conversations/${convId}/docs`;
-    const before = await myDriveIds(fetch, alex);
-
-    const post = (who: string | undefined, body: unknown, key?: string) =>
-      fetch(url, {
-        method: 'POST',
-        headers: { ...(who ? { cookie: who } : {}), 'Content-Type': 'application/json', ...(key ? { 'Idempotency-Key': key } : {}) },
-        body: typeof body === 'string' ? body : JSON.stringify(body),
-      });
-    expect((await errorOf(await post(alex, { title: 'Plan' }, 'one-key'))).code).toBe('conflict');
-    // The same key again is refused too: no key is claimed.
-    expect((await errorOf(await post(alex, { title: 'Plan' }, 'one-key'))).code).toBe('conflict');
-    expect((await errorOf(await post(maya, '', 'k2'))).code).toBe('conflict');
-    expect((await errorOf(await post(maya, {}, 'k3'))).code).toBe('conflict');
-    expect((await errorOf(await post(maya, { title: 'x'.repeat(256) }, 'k4'))).code).toBe('conflict');
-    expect((await errorOf(await post(maya, { title: 'Plan' }))).code).toBe('conflict');
-    expect((await errorOf(await post(maya, { title: 'Plan' }, 'not a key'))).code).toBe('conflict');
-
-    expect((await errorOf(await post(jordan, { title: 'Plan' }, 'k5'))).code).toBe('not_found');
-    expect((await errorOf(await post(taylor, { title: 'Plan' }, 'k6'))).code).toBe('permission_denied');
-    const anonFetch = createDemoFetchWithStore(store, { browserSession: false });
-    const anon = await anonFetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': 'k7' },
-      body: JSON.stringify({ title: 'Plan' }),
-    });
-    expect((await errorOf(anon)).code).toBe('unauthenticated');
-
-    expect((await call(fetch, alex, 'POST', `/v1/conversations/${convId}/archive`, {})).status).toBeLessThan(300);
-    expect((await errorOf(await post(maya, { title: 'Plan' }, 'k8'))).code).toBe('conflict');
-
-    const messages = store.chat.messagesByConversation.get(convId) ?? [];
-    expect(messages.filter((m) => m.card)).toEqual([]);
-    expect(await myDriveIds(fetch, alex)).toEqual(before);
-  });
-});
-
-describe('restore of an older version on the demo door', () => {
-  test('an editor gets 409 conflict and the version list is as it was; a stranger is 404', async () => {
-    const { store, fetch } = demo(['workspace', 'docs.versions']);
-    const list = async () => {
-      const res = await fetch(`/v1/crdt/${LAUNCH}/versions`);
-      expect(res.status).toBe(200);
-      return (await res.json()) as { data: { id: string }[]; generation: number };
-    };
-    const before = await list();
-    expect(before.data.length).toBeGreaterThan(0);
-    const versionId = before.data[before.data.length - 1].id;
-
-    const res = await fetch(`/v1/crdt/${LAUNCH}/versions/${versionId}/restore`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ expectedGeneration: 1 }),
-    });
-    expect((await errorOf(res)).code).toBe('conflict');
-    expect(await list()).toEqual(before);
-    expect(store.auditLogs.filter((r) => r.action === 'workspace.asset_version_restored')).toEqual([]);
-
-    // On an owned document in My Drive: a viewer is 403 and a stranger who cannot see it is 404.
-    const alex = await login(fetch, 'alex@rantai.test');
-    const owned = await oldAsset(store, fetch, alex, 'doc', 'Owned plan');
-    const alexId = usersFixture.find((u) => u.email === 'alex@rantai.test')!.id;
-    const named = store.docVersions.nameLive(owned, 'Kickoff', alexId, () => ({ createdAt: store.nowIso(), seq: store.nextSeq() }));
-    await grant(fetch, alex, owned, 'maya@rantai.test', 'viewer');
-    const maya = await login(fetch, 'maya@rantai.test');
-    const viewerRes = await call(fetch, maya, 'POST', `/v1/crdt/${owned}/versions/${named.id}/restore`, { expectedGeneration: 1 });
-    expect((await errorOf(viewerRes)).code).toBe('permission_denied');
-    const jordan = await login(fetch, 'jordan@rantai.test');
-    const strangerRes = await call(fetch, jordan, 'POST', `/v1/crdt/${owned}/versions/${named.id}/restore`, { expectedGeneration: 1 });
-    expect((await errorOf(strangerRes)).code).toBe('not_found');
-    expect(await list()).toEqual(before);
-  });
-});
-
 describe('documents that already exist on the demo door', () => {
-  test('a seeded document still opens, with its state', async () => {
+  test('a seeded document still opens as an asset', async () => {
     const { fetch } = demo(['workspace', 'docs.versions']);
     const alex = await login(fetch, 'alex@rantai.test');
     const res = await call(fetch, alex, 'GET', `/v1/workspace/assets/${LAUNCH}`);
     expect(res.status).toBe(200);
     expect(((await res.json()) as { kind: string }).kind).toBe('doc');
-    expect((await fetch(`/v1/crdt/${LAUNCH}/state`)).status).toBe(200);
   });
 });
