@@ -23,9 +23,16 @@ const iconButton =
   'grid h-7 w-7 shrink-0 place-items-center rounded-md text-fg-3 transition-colors duration-150 hover:bg-hover hover:text-foreground cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring/40';
 
 /** The tab name as a field, for a new view or Rename. Enter or leaving keeps it; Esc puts the old name back. */
-const NameField: React.FC<{ value: string; onDone: (name: string | null) => void }> = ({ value, onDone }) => {
+const NameField: React.FC<{ value: string; onDone: (name: string | null, byKey: boolean) => void }> = ({ value, onDone }) => {
   const input = useRef<HTMLInputElement>(null);
   const [draft, setDraft] = useState(value);
+  // Once only: the field going away after Enter blurs it too, which must not count as a click elsewhere.
+  const done = useRef(false);
+  const finish = (name: string | null, byKey: boolean) => {
+    if (done.current) return;
+    done.current = true;
+    onDone(name, byKey);
+  };
   useLayoutEffect(() => {
     input.current?.focus();
     input.current?.select();
@@ -37,12 +44,12 @@ const NameField: React.FC<{ value: string; onDone: (name: string | null) => void
       aria-label="View name"
       size={Math.max(4, draft.length)}
       onChange={(e) => setDraft(e.target.value)}
-      onBlur={() => onDone(draft.trim() || null)}
+      onBlur={() => finish(draft.trim() || null, false)}
       onKeyDown={(e) => {
-        if (e.key === 'Enter') onDone(draft.trim() || null);
+        if (e.key === 'Enter') finish(draft.trim() || null, true);
         if (e.key === 'Escape') {
           e.stopPropagation();
-          onDone(null);
+          finish(null, true);
         }
       }}
       className="h-7 min-w-0 max-w-48 rounded-md bg-background px-1 text-[13px] font-medium text-foreground shadow-[inset_0_0_0_1px_var(--ring)] outline-none"
@@ -127,6 +134,9 @@ export const ViewTabs: React.FC<ViewTabsProps> = ({ views, current, onSelect, on
   useEffect(() => {
     if (!focusTab.current || renaming) return;
     focusTab.current = false;
+    // A toast gives the focus back to where it came from as the focus leaves it, which would undo ours; let it go first.
+    const holder = document.activeElement;
+    if (holder instanceof HTMLElement && holder.closest('[data-sonner-toaster]')) holder.blur();
     tablist.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
   });
 
@@ -193,10 +203,12 @@ export const ViewTabs: React.FC<ViewTabsProps> = ({ views, current, onSelect, on
         <span className="absolute z-10 flex items-center gap-1.5 bg-background px-2 text-foreground" style={{ left: anchor?.left ?? 0 }}>
           <RenameIcon className="h-4 w-4 shrink-0" />
           <NameField
+            key={renamingView.id}
             value={renamingView.name}
-            onDone={(name) => {
+            onDone={(name, byKey) => {
               if (name) onRename(renamingView.id, name);
-              focusTab.current = true;
+              // Enter or Esc return to the tab; a click elsewhere leaves the focus where the person put it.
+              focusTab.current = byKey;
               setRenaming(null);
             }}
           />
