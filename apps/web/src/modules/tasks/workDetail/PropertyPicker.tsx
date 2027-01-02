@@ -2,6 +2,8 @@ import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Check, Search } from 'lucide-react';
 import { PopoverContent, PopoverRoot, PopoverTrigger } from '../../../components/ui/popover';
 import { cn } from '../../../lib/cn';
+import { useIsPhone } from '../../../lib/phone';
+import { usePhoneBack } from '../../../lib/usePhoneBack';
 
 export interface PickOption {
   value: string;
@@ -26,7 +28,7 @@ export interface PropertyPickerProps {
 
 /** The trigger looks like the value's text until it is pointed at, as in a property list. */
 export const propertyTriggerClass =
-  'inline-flex h-8 max-w-full min-w-0 cursor-pointer items-center gap-2 rounded-md px-1.5 text-left text-[13px] text-foreground transition-colors duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] hover:bg-hover data-[popup-open]:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:pointer-events-none disabled:opacity-60 max-md:h-10';
+  'inline-flex h-8 max-w-full min-w-0 cursor-pointer items-center gap-2 rounded-md px-1.5 text-left text-[13px] text-foreground transition-colors duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] hover:bg-hover data-[popup-open]:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:pointer-events-none disabled:opacity-60 max-md:h-11';
 
 /**
  * A property value that opens the app's own list: no browser dropdowns in work details.
@@ -63,6 +65,9 @@ export const PropertyPicker: React.FC<PropertyPickerProps> = ({
     }
     setOpen(next);
   };
+
+  // On a phone, browser Back closes the open list instead of leaving the item under it.
+  usePhoneBack(useIsPhone() && open, () => setOpen(false));
 
   useEffect(() => {
     listRef.current?.querySelector(`[data-index="${active}"]`)?.scrollIntoView?.({ block: 'nearest' });

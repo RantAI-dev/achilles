@@ -2,6 +2,8 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Popover } from '@base-ui/react/popover';
 import { Calendar as CalendarIcon } from 'lucide-react';
 import { cn } from '../../lib/cn';
+import { useIsPhone } from '../../lib/phone';
+import { usePhoneBack } from '../../lib/usePhoneBack';
 import { formatShortDate, parseIsoDate, toIsoDate } from '../../lib/schedule';
 import { Calendar, type CalendarHolidayMarker } from './calendar';
 
@@ -30,6 +32,8 @@ export interface DatePickerProps {
   size?: 'sm' | 'md';
   className?: string;
   'aria-label'?: string;
+  /** Names the trigger with its value too, as its text shows it ("Due date: Today"). */
+  nameWithValue?: boolean;
 }
 
 export const DatePicker: React.FC<DatePickerProps> = ({
@@ -51,8 +55,11 @@ export const DatePicker: React.FC<DatePickerProps> = ({
   size = 'md',
   className,
   'aria-label': ariaLabel,
+  nameWithValue = false,
 }) => {
   const [open, setOpen] = useState(false);
+  // On a phone, browser Back closes the calendar instead of leaving the page under it.
+  usePhoneBack(useIsPhone() && open, () => setOpen(false));
 
   const selectedDate = useMemo(
     () => (value && /^\d{4}-\d{2}-\d{2}$/.test(value) ? parseIsoDate(value) : undefined),
@@ -88,7 +95,7 @@ export const DatePicker: React.FC<DatePickerProps> = ({
     <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger
         disabled={disabled}
-        aria-label={ariaLabel}
+        aria-label={nameWithValue && ariaLabel ? `${ariaLabel}: ${formattedLabel ?? placeholder}` : ariaLabel}
         className={cn(
           variant === 'property'
             ? 'inline-flex tabular-nums max-w-full items-center gap-2 h-8 -mx-2 px-2 rounded-md bg-transparent text-[13px] text-foreground select-none cursor-pointer transition-colors duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] hover:bg-hover data-[popup-open]:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:pointer-events-none disabled:opacity-50'

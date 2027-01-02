@@ -349,6 +349,7 @@ export const InspectorFields: React.FC<InspectorFieldsProps> = ({
               <DatePicker
                 variant="property"
                 formatLabel={dayLabel}
+                nameWithValue
                 todayIso={WORKSPACE_TODAY_ISO}
                 aria-label="Start date"
                 value={item.startDate ?? ''}
@@ -356,13 +357,14 @@ export const InspectorFields: React.FC<InspectorFieldsProps> = ({
                 clearable
                 placeholder="None"
                 onValueChange={(next) => patch({ startDate: next || undefined })}
-                className="mx-0 px-1.5"
+                className="mx-0 px-1.5 max-md:h-11"
               />
             </Prop>
             <Prop label="Due date">
               <DatePicker
                 variant="property"
                 formatLabel={dayLabel}
+                nameWithValue
                 todayIso={WORKSPACE_TODAY_ISO}
                 aria-label="Due date"
                 value={item.dueDate ?? ''}
@@ -370,7 +372,7 @@ export const InspectorFields: React.FC<InspectorFieldsProps> = ({
                 clearable
                 placeholder="None"
                 onValueChange={(next) => patch({ dueDate: next || undefined })}
-                className="mx-0 px-1.5"
+                className="mx-0 px-1.5 max-md:h-11"
               />
             </Prop>
             <Prop label="Estimate">
@@ -481,6 +483,7 @@ export const InspectorFields: React.FC<InspectorFieldsProps> = ({
                 <DatePicker
                   variant="property"
                 formatLabel={dayLabel}
+                nameWithValue
                 todayIso={WORKSPACE_TODAY_ISO}
                   aria-label="Publish date"
                   value={item.publishDate ?? ''}
@@ -488,7 +491,7 @@ export const InspectorFields: React.FC<InspectorFieldsProps> = ({
                   clearable
                   placeholder="Not set"
                   onValueChange={(next) => patch({ publishDate: next || undefined })}
-                  className="mx-0 px-1.5"
+                  className="mx-0 px-1.5 max-md:h-11"
                 />
               </Prop>
             </dl>
@@ -533,6 +536,7 @@ export const InspectorFields: React.FC<InspectorFieldsProps> = ({
                   <DatePicker
                     variant="property"
                 formatLabel={dayLabel}
+                nameWithValue
                 todayIso={WORKSPACE_TODAY_ISO}
                     aria-label={customField.label}
                     value={item.customFields?.[customField.label] ?? ''}
@@ -540,7 +544,7 @@ export const InspectorFields: React.FC<InspectorFieldsProps> = ({
                     clearable
                     placeholder="Not set"
                     onValueChange={(next) => updateCustom(customField.label, next)}
-                    className="mx-0 px-1.5"
+                    className="mx-0 px-1.5 max-md:h-11"
                   />
                 ) : (
                 <input

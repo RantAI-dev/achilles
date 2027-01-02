@@ -12,7 +12,7 @@ import { ProjectScopeMenu } from '../../../components/layout/ProjectScopeMenu';
 import { TooltipProvider } from '../../../components/ui/tooltip';
 import { TasksModule } from '../TasksModule';
 import { TasksSidebarSection } from '../TasksSidebarSection';
-import { pickProperty } from '../registryWork/__tests__/pickProperty';
+import { pickProperty, propertyName } from '../registryWork/__tests__/pickProperty';
 import { useWorkTeams } from '../workTeams/useWorkTeams';
 import { setPeekMode } from '../workDetail/workPeek';
 
@@ -108,7 +108,7 @@ describe('WorkTeams tasks integration', () => {
     expect(await screen.findByRole('complementary', { name: /details$/ })).toBeTruthy();
 
     await user.click(screen.getByRole('button', { name: 'Partner brief' }));
-    const owningTeam = await screen.findByRole('combobox', { name: 'Owning team' });
+    const owningTeam = await screen.findByRole('combobox', { name: propertyName('Owning team') });
     expect(owningTeam.textContent).toContain('Engineering');
     await pickProperty(document, 'Owning team', 'Product & Design');
     await waitFor(() => expect(screen.getByTestId('task-probe').dataset.tasks).toBe(`Partner brief=${PRODUCT_DESIGN}`));

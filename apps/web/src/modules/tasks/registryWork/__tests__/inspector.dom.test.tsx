@@ -14,7 +14,7 @@ import { expectAbsent } from '../../../../test/expectAbsent';
 import { useWorkTeams } from '../../workTeams/useWorkTeams';
 import { WorkInspector } from '../index';
 import { setPeekMode, WorkPeekContext, type PeekMode } from '../../workDetail/workPeek';
-import { pickDay, pickProperty, propertyOptions, propertyValue } from './pickProperty';
+import { pickDay, pickProperty, propertyName, propertyOptions, propertyValue } from './pickProperty';
 
 type App = ReturnType<typeof useAchilles>;
 type Control = { select?: (id: string | null) => void; peek?: (mode: PeekMode | null) => void; app?: App };
@@ -272,7 +272,7 @@ describe('Work inspector', () => {
     });
     await waitFor(() => expect(app().tasks.find((task) => task.id === childId)?.blockedByKey).toBe(prereq.key));
     act(() => control.select?.(childId));
-    await screen.findByRole('combobox', { name: 'Parent' });
+    await screen.findByRole('combobox', { name: propertyName('Parent') });
     const options = await propertyOptions(document, 'Parent');
     const grand = app().tasks.find((task) => task.id === grandId)!;
     expect(options.some((text) => text.includes('Root work'))).toBe(true);
@@ -305,7 +305,7 @@ describe('Work inspector', () => {
     act(() => control.select?.(id));
     expect(await screen.findByText('Read-only · Archived project')).toBeTruthy();
     expect((screen.getByLabelText('Title') as HTMLTextAreaElement).disabled).toBe(true);
-    expect((screen.getByRole('combobox', { name: 'Status' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('combobox', { name: propertyName('Status') }) as HTMLButtonElement).disabled).toBe(true);
     expectAbsent(screen.queryByRole('button', { name: 'Edit' }));
     expectAbsent(screen.queryByRole('textbox', { name: 'Description' }));
     expect((screen.getByLabelText('Comment') as HTMLTextAreaElement).disabled).toBe(true);
@@ -327,11 +327,15 @@ describe('Work inspector', () => {
     });
     await waitFor(() => expect(app().tasks.some((task) => task.id === id)).toBe(true));
     act(() => control.select?.(id));
-    await screen.findByRole('combobox', { name: 'Assignee' });
+    await screen.findByRole('combobox', { name: propertyName('Assignee') });
     expect((await propertyOptions(document, 'Assignee'))[0]).toBe('Unassigned');
     expect(propertyValue(document, 'Assignee')).toBe('Unassigned');
-    fireEvent.click(screen.getByRole('button', { name: 'Assign to me' }));
-    expect(document.activeElement?.getAttribute('aria-label')).toBe('Assignee');
+    // Start with the focus elsewhere, so the check proves the button moved it to the field.
+    const assignToMe = screen.getByRole('button', { name: 'Assign to me' });
+    assignToMe.focus();
+    expect(document.activeElement === assignToMe).toBe(true);
+    fireEvent.click(assignToMe);
+    await waitFor(() => expect(document.activeElement?.getAttribute('aria-label')).toMatch(propertyName('Assignee')));
     await waitFor(() => expect(app().tasks.find((task) => task.id === id)?.assigneeId).toBe(app().currentUser.id));
     await pickProperty(document, 'Assignee', 'Unassigned');
     await waitFor(() => expect(app().tasks.find((task) => task.id === id)?.assigneeId).toBeNull());
@@ -504,7 +508,7 @@ describe('Work inspector', () => {
     act(() => app().switchCurrentUser(guest.id));
     await waitFor(() => expect(app().currentUser.id).toBe(guest.id));
     act(() => control.select?.(id));
-    await screen.findByRole('combobox', { name: 'Owning team' });
+    await screen.findByRole('combobox', { name: propertyName('Owning team') });
     expect(propertyValue(document, 'Owning team')).toBe('Team not available');
     expect(await propertyOptions(document, 'Owning team')).not.toContain(hiddenTeam.name);
   }, 20000);
