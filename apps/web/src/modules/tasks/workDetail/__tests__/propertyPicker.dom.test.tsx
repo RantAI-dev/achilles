@@ -21,13 +21,13 @@ const Harness: React.FC<{ options: PickOption[]; start: string }> = ({ options, 
 describe('PropertyPicker', () => {
   it('opens an app list instead of a browser dropdown and picks with a click', async () => {
     render(<Harness options={PEOPLE.slice(0, 3)} start="u0" />);
-    const trigger = screen.getByRole('combobox', { name: 'Assignee' });
+    const trigger = screen.getByRole('combobox', { name: 'Assignee: Alex Morgan' });
     expect(trigger.tagName).toBe('BUTTON');
     expect(trigger.textContent).toBe('Alex Morgan');
     fireEvent.click(trigger);
     const list = await screen.findByRole('listbox', { name: 'Assignee' });
     expect(within(list).getByRole('option', { name: 'Alex Morgan' }).getAttribute('aria-selected')).toBe('true');
-    expectAbsent(screen.queryByRole('textbox', { name: 'Search assignee' }));
+    expectAbsent(screen.queryByRole('combobox', { name: 'Search assignee' }));
     fireEvent.click(within(list).getByRole('option', { name: 'Priya Shah' }));
     await waitFor(() => expectAbsent(screen.queryByRole('listbox')));
     expect(screen.getByTestId('value').textContent).toBe('u2');
@@ -35,8 +35,8 @@ describe('PropertyPicker', () => {
 
   it('searches a long list and picks the highlighted match with Enter', async () => {
     render(<Harness options={PEOPLE} start="u0" />);
-    fireEvent.click(screen.getByRole('combobox', { name: 'Assignee' }));
-    const search = await screen.findByRole('textbox', { name: 'Search assignee' });
+    fireEvent.click(screen.getByRole('combobox', { name: /^Assignee:/ }));
+    const search = await screen.findByRole('combobox', { name: 'Search assignee' });
     fireEvent.change(search, { target: { value: 'ka' } });
     const list = screen.getByRole('listbox', { name: 'Assignee' });
     expect(within(list).getAllByRole('option').map((option) => option.textContent)).toEqual(['Kai Sato']);
@@ -47,12 +47,30 @@ describe('PropertyPicker', () => {
 
   it('moves through the list with the arrow keys', async () => {
     render(<Harness options={PEOPLE} start="u0" />);
-    fireEvent.click(screen.getByRole('combobox', { name: 'Assignee' }));
-    const search = await screen.findByRole('textbox', { name: 'Search assignee' });
+    fireEvent.click(screen.getByRole('combobox', { name: /^Assignee:/ }));
+    const search = await screen.findByRole('combobox', { name: 'Search assignee' });
     fireEvent.keyDown(search, { key: 'ArrowDown' });
     fireEvent.keyDown(search, { key: 'ArrowDown' });
     fireEvent.keyDown(search, { key: 'Enter' });
     await waitFor(() => expectAbsent(screen.queryByRole('listbox')));
     expect(screen.getByTestId('value').textContent).toBe('u2');
+  });
+
+  it('names its popup and jumps with Home, End and a first letter in a short list', async () => {
+    render(<Harness options={PEOPLE.slice(0, 6)} start="u0" />);
+    fireEvent.click(screen.getByRole('combobox', { name: 'Assignee: Alex Morgan' }));
+    const list = await screen.findByRole('listbox', { name: 'Assignee' });
+    expect(list.closest('[role="dialog"]')?.getAttribute('aria-label')).toBe('Assignee');
+    const activeName = () => document.getElementById(list.getAttribute('aria-activedescendant') ?? '')?.textContent;
+    fireEvent.keyDown(list, { key: 'End' });
+    expect(activeName()).toBe('Leo Brandt');
+    fireEvent.keyDown(list, { key: 'Home' });
+    expect(activeName()).toBe('Alex Morgan');
+    fireEvent.keyDown(list, { key: 'p' });
+    expect(activeName()).toBe('Priya Shah');
+    fireEvent.keyDown(list, { key: 'Enter' });
+    await waitFor(() => expectAbsent(screen.queryByRole('listbox')));
+    expect(screen.getByTestId('value').textContent).toBe('u2');
+    screen.getByRole('combobox', { name: 'Assignee: Priya Shah' });
   });
 });

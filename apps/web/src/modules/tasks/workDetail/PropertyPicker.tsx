@@ -11,7 +11,7 @@ export interface PickOption {
 }
 
 export interface PropertyPickerProps {
-  /** The property's name: the trigger's accessible name and the search field's placeholder. */
+  /** The property's name: with the value, the trigger's accessible name; also the search field's placeholder. */
   label: string;
   value: string;
   options: readonly PickOption[];
@@ -78,9 +78,19 @@ export const PropertyPicker: React.FC<PropertyPickerProps> = ({
       event.preventDefault();
       const step = event.key === 'ArrowDown' ? 1 : -1;
       setActive((index) => (shown.length ? (index + step + shown.length) % shown.length : 0));
+    } else if (!withSearch && (event.key === 'Home' || event.key === 'End') && shown.length) {
+      // In the search field these keys move the caret, so only the plain list takes them.
+      event.preventDefault();
+      setActive(event.key === 'Home' ? 0 : shown.length - 1);
     } else if (event.key === 'Enter' && shown[active]) {
       event.preventDefault();
       pick(shown[active].value);
+    } else if (!withSearch && event.key.length === 1 && /\S/.test(event.key) && !event.metaKey && !event.ctrlKey && !event.altKey) {
+      // As in a browser list: a letter jumps to the next option that starts with it.
+      const letter = event.key.toLowerCase();
+      const order = shown.map((_, i) => (active + 1 + i) % shown.length);
+      const next = order.find((i) => shown[i].label.toLowerCase().startsWith(letter));
+      if (next !== undefined) setActive(next);
     }
   };
 
@@ -89,7 +99,7 @@ export const PropertyPicker: React.FC<PropertyPickerProps> = ({
       <PopoverTrigger
         disabled={disabled}
         role="combobox"
-        aria-label={label}
+        aria-label={`${label}: ${selected?.label ?? placeholder}`}
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-controls={open ? listId : undefined}
@@ -98,12 +108,15 @@ export const PropertyPicker: React.FC<PropertyPickerProps> = ({
         {selected?.icon && <span className="contents" aria-hidden="true">{selected.icon}</span>}
         <span className={cn('min-w-0 truncate', !selected && 'text-fg-3')}>{selected?.label ?? placeholder}</span>
       </PopoverTrigger>
-      <PopoverContent side="bottom" align="start" sideOffset={4} className="w-64 p-1">
+      <PopoverContent side="bottom" align="start" sideOffset={4} aria-label={label} className="w-64 p-1">
         {withSearch && (
           <label className="mb-1 flex h-8 items-center gap-2 border-b border-border px-2">
             <Search className="h-3.5 w-3.5 shrink-0 text-fg-3" aria-hidden="true" />
             <input
               autoFocus
+              role="combobox"
+              aria-expanded={open}
+              aria-autocomplete="list"
               value={query}
               onChange={(event) => {
                 setQuery(event.target.value);
