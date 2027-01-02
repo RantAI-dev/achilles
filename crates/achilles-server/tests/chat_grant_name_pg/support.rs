@@ -222,7 +222,7 @@ fn app(pool: &PgPool, auth_svc: Arc<AuthService>, store: Arc<dyn ObjectStore>) -
         Arc::clone(&notify),
         cards,
     );
-    let router = build_app_with_meetings(
+    build_app_with_meetings(
         AppState::new(Arc::new(OkProbe), Duration::from_millis(100)),
         org,
         Some(Arc::clone(&blobs)),
@@ -234,8 +234,7 @@ fn app(pool: &PgPool, auth_svc: Arc<AuthService>, store: Arc<dyn ObjectStore>) -
         LiveKitWebhookState::new(pool.clone(), None),
         AppEnv::Test,
         None,
-    );
-    router
+    )
 }
 
 fn client() -> ClientInfo {
