@@ -36,7 +36,7 @@ import { isListedMeeting } from './state/listedMeetings';
 import { setCreateDialogOpen, useMeetingsNav } from './state/meetingsNav';
 import { detailPollMs } from './state/detailPoll';
 import { describeMeeting, graceNoticeText } from './state/meetingPresentation';
-import { preJoinParticipantCount } from './state/participantStatus';
+import { preJoinParticipantCount, useRecordLiveAttendance } from './state/participantStatus';
 import { setActiveMeetingId } from './state/meetingsNav';
 import { formatMeetingStatusLabel } from './state/statusLabel';
 import { useInlineError } from '../calls/CallControls';
@@ -144,6 +144,7 @@ export const MeetingsModule: React.FC = () => {
       );
     }
   };
+  useRecordLiveAttendance(meeting, sessionState.snapshot);
   const notes = useMeetingNotes(meeting?.id);
   // The chat log lives for the open meeting even while its panel is closed; a call does nothing.
   const chat = useMeetingChat(meeting, currentUser.id);

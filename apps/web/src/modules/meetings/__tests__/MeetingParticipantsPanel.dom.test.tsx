@@ -3,11 +3,15 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { MeetingDetail } from '../../../api/clients/meetings';
 import type { MediaConnectionState, MediaSessionSnapshot } from '../../../api/media/mediaSession';
 import { expectAbsent } from '../../../test/expectAbsent';
+import { resetAllStores } from '../../../store/resetRegistry';
 import type { UserProfile } from '../../../types/achilles';
 import usersFixture from '../../../demo/fixtures/users.json';
 import { MeetingParticipantsPanel } from '../MeetingParticipantsPanel';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  resetAllStores();
+});
 
 const ALEX_ID = usersFixture[0].id;
 const JORDAN_ID = usersFixture[1].id;
@@ -236,7 +240,7 @@ describe('MeetingParticipantsPanel connection quality', () => {
       snapshot: roomSnapshot('connected', [ALEX_ID]),
     });
     expectAbsent(screen.queryByText('Connection lost'));
-    expect(statusOf(jordan)).toBe('Invited');
+    expect(statusOf(jordan)).toBe('Left');
   });
 
   it('shows no mark when no connection quality is reported', () => {
@@ -284,7 +288,9 @@ describe('MeetingParticipantsPanel live and ended labels', () => {
     const view = render(element(m, roomSnapshot('connected', [ALEX_ID, JORDAN_ID])));
     expect(statusOf(jordan)).toBe('Connected');
     expect(statusOf(maya)).toBe('Invited');
-    view.rerender(element(m, roomSnapshot('connected', [ALEX_ID])));
+    // Unmounting and remounting the panel (switching to Chat and back) keeps "Left" for Jordan.
+    view.unmount();
+    render(element(m, roomSnapshot('connected', [ALEX_ID])));
     expect(statusOf(jordan)).toBe('Left');
     expect(statusOf(maya)).toBe('Invited');
   });

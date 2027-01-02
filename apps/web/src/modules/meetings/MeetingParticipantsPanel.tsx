@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React from 'react';
 import { Check, Mic, MicOff, UserMinus, UserPlus, X } from 'lucide-react';
 import type { MeetingDetail } from '../../api/clients/meetings';
 import type { MediaSessionSnapshot } from '../../api/media/mediaSession';
@@ -7,7 +7,12 @@ import { UserAvatar } from '../../components/ui/UserAvatar';
 import { MeetingNotLetInGroup } from './MeetingNotLetInGroup';
 import { ConnectionQualityBadge } from './stage/ConnectionQualityBadge';
 import { describeMeeting } from './state/meetingPresentation';
-import { participantStatusLabel } from './state/participantStatus';
+import {
+  hasBeenSeenInRoom,
+  liveSessionSeenKey,
+  participantStatusLabel,
+  recordSeenInRoom,
+} from './state/participantStatus';
 import type { UserProfile } from '../../types/achilles';
 
 interface MeetingParticipantsPanelProps {
@@ -69,31 +74,13 @@ export const MeetingParticipantsPanel: React.FC<MeetingParticipantsPanelProps> =
   const isInRoom = (p: { userId: string; isConnected: boolean }) =>
     roomUserIds ? roomUserIds.has(p.userId) : p.isConnected;
   const live = meeting.status === 'live';
-  // Who has been in this live meeting while this panel is open, so someone who left reads
-  // "Left" rather than "Invited". Reset per meeting; fed by the room list while connected,
-  // else by the server's presence flags.
-  const [seenInRoomIds, setSeenInRoomIds] = useState<ReadonlySet<string>>(new Set());
-  useEffect(() => {
-    setSeenInRoomIds(new Set());
-  }, [meeting.id]);
-  const effectiveInRoomIds = roomUserIds ?? new Set(
-    meeting.participants.filter((p) => p.isConnected).map((p) => p.userId)
-  );
-  const seenKey = `${meeting.id}:${live && !closed ? [...effectiveInRoomIds].sort().join(',') : ''}`;
-  useEffect(() => {
-    if (!live || closed) return;
-    setSeenInRoomIds((prev) => {
-      let next: Set<string> | null = null;
-      for (const id of effectiveInRoomIds) {
-        if (!prev.has(id)) {
-          next ??= new Set(prev);
-          next.add(id);
-        }
-      }
-      return next ?? prev;
-    });
-    // seenKey captures meeting.id, live, closed and the in-room ids.
-  }, [seenKey]);
+  const sessionKey = liveSessionSeenKey(meeting);
+  if (live && !closed) {
+    recordSeenInRoom(
+      sessionKey,
+      roomUserIds ?? meeting.participants.filter((p) => p.isConnected).map((p) => p.userId)
+    );
+  }
   const inRoomCount = rosterParticipants.filter((p) => isInRoom(p)).length;
   const rosterHeading =
     live && !closed && inRoomCount > 0
@@ -186,7 +173,7 @@ export const MeetingParticipantsPanel: React.FC<MeetingParticipantsPanelProps> =
               live,
               isParticipantHost,
               inRoom: isInRoom(p),
-              seenInRoom: seenInRoomIds.has(p.userId),
+              seenInRoom: hasBeenSeenInRoom(sessionKey, p.userId),
             });
             return (
               <div
