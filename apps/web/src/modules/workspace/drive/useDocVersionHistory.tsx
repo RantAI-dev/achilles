@@ -1,13 +1,15 @@
-import { Component, lazy, Suspense, useRef, useState, type ReactNode } from 'react';
+import { Component, Suspense, useRef, useState, type ReactNode } from 'react';
 import { useAccess } from '../../../api/AccessProvider';
 import type { AssetResponse } from '../../../api/clients/workspace';
 import { isRefused } from '../../../api/errors';
 import { VersionHistoryPanel } from '../../../components/version-history/VersionHistoryPanel';
+import { LazyLoadBoundary } from '../../../components/lazy/LazyLoadBoundary';
+import { lazyWithRetry } from '../../../lib/lazyLoad';
 import { useOwnRestore } from '../docs/docSessions';
 import { useShowsDocScreen, useShowsSheetScreen } from '../docs/liveEditor';
 
-const DocVersionPreview = lazy(() => import('../docs/DocVersionPreview'));
-const SheetVersionPreview = lazy(() => import('../sheets/live/SheetVersionPreview'));
+const DocVersionPreview = lazyWithRetry(() => import('../docs/DocVersionPreview'));
+const SheetVersionPreview = lazyWithRetry(() => import('../sheets/live/SheetVersionPreview'));
 
 /** A version that cannot be drawn must not take the panel, and the way to restore it, with it. */
 class PreviewBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
@@ -87,6 +89,7 @@ export function useDocVersionHistory(screenKey: string, asset: AssetResponse | u
         {...ownRestore}
         renderPreview={(state) => (
           <PreviewBoundary>
+            <LazyLoadBoundary compact resetKey={screenKey} label="this version">
             <Suspense
               fallback={
                 <p role="status" className="text-sm text-muted-foreground">
@@ -100,6 +103,7 @@ export function useDocVersionHistory(screenKey: string, asset: AssetResponse | u
                 <DocVersionPreview assetId={asset.id} state={state} prototypeNote={!live && route('workspace.doc') === 'demo'} />
               )}
             </Suspense>
+            </LazyLoadBoundary>
           </PreviewBoundary>
         )}
       />

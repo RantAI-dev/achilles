@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
+import React, { Suspense, useEffect, useRef, useState } from 'react';
 import { Toaster } from 'sonner';
 import { AchillesLoader } from '../ui/AchillesLoader';
 import { useAccess } from '../../api/AccessProvider';
@@ -20,6 +20,8 @@ import { ContextSidebar } from './ContextSidebar';
 import { SidebarEdgeToggle } from './SidebarEdgeToggle';
 import { EmptyWorkspaceState } from './EmptyWorkspaceState';
 import { parseAppRoute } from '../../lib/routing';
+import { lazyWithRetry } from '../../lib/lazyLoad';
+import { LazyLoadBoundary } from '../lazy/LazyLoadBoundary';
 import { ShareLinkOpener } from '../../modules/workspace/ShareLinkOpener';
 import { useAccessRevokedLists } from '../../modules/workspace/useAccessRevokedLists';
 import { useShareLinkEnds, useShareLinkLeaves } from '../../modules/workspace/shareLinkOpened';
@@ -45,37 +47,37 @@ import { useOpenNotification } from './useOpenNotification';
 import { useShellModules } from './useShellModules';
 import { useViewedConversation } from './useViewedConversation';
 
-const AdminModule = lazy(() =>
+const AdminModule = lazyWithRetry(() =>
   import('../../modules/admin/AdminModule').then((m) => ({ default: m.AdminModule }))
 );
-const AgentsModule = lazy(() =>
+const AgentsModule = lazyWithRetry(() =>
   import('../../modules/agents/AgentsModule').then((m) => ({ default: m.AgentsModule }))
 );
-const ApprovalsModule = lazy(() =>
+const ApprovalsModule = lazyWithRetry(() =>
   import('../../modules/approvals/ApprovalsModule').then((m) => ({ default: m.ApprovalsModule }))
 );
-const CalendarModule = lazy(() =>
+const CalendarModule = lazyWithRetry(() =>
   import('../../modules/calendar/CalendarModule').then((m) => ({ default: m.CalendarModule }))
 );
-const ChatModule = lazy(() =>
+const ChatModule = lazyWithRetry(() =>
   import('../../modules/chat/ChatModule').then((m) => ({ default: m.ChatModule }))
 );
-const ContactsModule = lazy(() =>
+const ContactsModule = lazyWithRetry(() =>
   import('../../modules/contacts/ContactsModule').then((m) => ({ default: m.ContactsModule }))
 );
-const DocsViewerModule = lazy(() =>
+const DocsViewerModule = lazyWithRetry(() =>
   import('../../modules/docs-viewer/DocsViewerModule').then((m) => ({ default: m.DocsViewerModule }))
 );
-const HomeModule = lazy(() =>
+const HomeModule = lazyWithRetry(() =>
   import('../../modules/home/HomeModule').then((m) => ({ default: m.HomeModule }))
 );
-const MailModule = lazy(() =>
+const MailModule = lazyWithRetry(() =>
   import('../../modules/mail/MailModule').then((m) => ({ default: m.MailModule }))
 );
-const TasksModule = lazy(() =>
+const TasksModule = lazyWithRetry(() =>
   import('../../modules/tasks/TasksModule').then((m) => ({ default: m.TasksModule }))
 );
-const WorkspaceModule = lazy(() =>
+const WorkspaceModule = lazyWithRetry(() =>
   import('../../modules/workspace/WorkspaceModule').then((m) => ({ default: m.WorkspaceModule }))
 );
 
@@ -238,6 +240,7 @@ export const AchillesShell: React.FC = () => {
                           <EmptyWorkspaceState />
                         ) : (
                           <PageEnter pageKey={effectiveModule}>
+                          <LazyLoadBoundary resetKey={effectiveModule}>
                           <Suspense fallback={<ModuleLoadingFallback />}>
                             {effectiveModule === 'home' && <HomeModule />}
                             {effectiveModule === 'agents' && <AgentsModule />}
@@ -251,6 +254,7 @@ export const AchillesShell: React.FC = () => {
                             {effectiveModule === 'mail' && <MailModule />}
                             {effectiveModule === 'admin' && <AdminModule />}
                           </Suspense>
+                          </LazyLoadBoundary>
                           </PageEnter>
                         )}
                         <div ref={setCallStageHost} data-call-stage-host className="pointer-events-none absolute inset-0 z-30" />
@@ -258,9 +262,11 @@ export const AchillesShell: React.FC = () => {
                     </>
                   ) : (
                     <main className="relative flex-1 min-w-0 h-full overflow-hidden flex flex-col">
-                      <Suspense fallback={<ModuleLoadingFallback />}>
-                        <DocsViewerModule />
-                      </Suspense>
+                      <LazyLoadBoundary resetKey="docs" label="docs">
+                        <Suspense fallback={<ModuleLoadingFallback />}>
+                          <DocsViewerModule />
+                        </Suspense>
+                      </LazyLoadBoundary>
                     </main>
                   )}
                 </div>

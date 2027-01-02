@@ -39,18 +39,21 @@ export const LazyRetryContext = createContext<number>(0);
  * swaps in a fresh lazy() when the surrounding boundary bumps the retry generation. Once the
  * module has loaded it is kept, so a later retry elsewhere never re-suspends a loaded sibling.
  */
+// Two shapes: infer the component type like React.lazy, or name its props type explicitly.
+export function lazyWithRetry<T extends ComponentType<any>>(loader: () => Promise<{ default: T }>): T;
 export function lazyWithRetry<P extends object>(
   loader: () => Promise<{ default: ComponentType<P> }>,
-): ComponentType<P> {
+): ComponentType<P>;
+export function lazyWithRetry(loader: () => Promise<{ default: ComponentType<any> }>): ComponentType<any> {
   const cache: {
     generation: number;
     resolved: boolean;
-    component: LazyExoticComponent<ComponentType<P>>;
+    component: LazyExoticComponent<ComponentType<any>>;
   } = {
     generation: 0,
     resolved: false,
     // Replaced by makeLazy() below, before the wrapper can render.
-    component: undefined as unknown as LazyExoticComponent<ComponentType<P>>,
+    component: undefined as unknown as LazyExoticComponent<ComponentType<any>>,
   };
 
   const makeLazy = () =>
@@ -67,7 +70,7 @@ export function lazyWithRetry<P extends object>(
     });
   cache.component = makeLazy();
 
-  const Wrapper: FC<P> = (props) => {
+  const Wrapper: FC<any> = (props) => {
     const generation = useContext(LazyRetryContext);
     if (!cache.resolved && generation !== cache.generation) {
       cache.generation = generation;
