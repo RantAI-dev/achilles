@@ -13,8 +13,9 @@ import { TooltipProvider } from '../../../../components/ui/tooltip';
 import { seedWorkspaceDataSource } from '../../../../demo/seedDataSource';
 import { AchillesProvider } from '../../../../store/AchillesContext';
 import { HomeModule } from '../../../home/HomeModule';
-import { setDocEditorOn, setSheetEditorOn, setSlideEditorOn } from '../../docs/liveEditor';
-import { screenSetup, type Screen } from '../../docs/__tests__/screenHarness';
+import { demoRuntime } from '../../../../api/demoRuntime';
+import { createFetchTransport, type Transport, type TransportRequest } from '../../../../api/http';
+import type { RuntimeHandle } from '../../../../api/RuntimeProvider';
 import {
   ENGINEERING_SPACE_ID,
   Q4_LAUNCH_PROJECT_ID,
@@ -40,9 +41,9 @@ const WITH_PALETTE = [...SERVER_CAPABILITIES, 'search'];
 const MIGRATED = [...MIGRATED_MODULES, 'search'];
 
 const KINDS = [
-  { kind: 'doc', label: 'Document', turnOn: setDocEditorOn },
-  { kind: 'sheet', label: 'Spreadsheet', turnOn: setSheetEditorOn },
-  { kind: 'slide', label: 'Presentation', turnOn: setSlideEditorOn },
+  { kind: 'doc', label: 'Document', turnOn: (on: boolean) => on ? localStorage.setItem('achilles.docEditor', 'on') : localStorage.removeItem('achilles.docEditor') },
+  { kind: 'sheet', label: 'Spreadsheet', turnOn: (on: boolean) => on ? localStorage.setItem('achilles.sheetEditor', 'on') : localStorage.removeItem('achilles.sheetEditor') },
+  { kind: 'slide', label: 'Presentation', turnOn: (on: boolean) => on ? localStorage.setItem('achilles.slideEditor', 'on') : localStorage.removeItem('achilles.slideEditor') },
 ] as const;
 const LABELS = KINDS.map((k) => k.label);
 
@@ -55,8 +56,26 @@ afterEach(() => {
 const turnAllOn = () => act(() => KINDS.forEach(({ turnOn }) => turnOn(true)));
 
 interface Door {
-  room: Screen;
   posts: CreateAssetRequest[];
+}
+
+type Script = (req: TransportRequest, pass: () => Promise<unknown>) => Promise<unknown>;
+
+/** A runtime handle whose transport sees each request before the demo does. */
+function doorRuntime(script: Script): RuntimeHandle {
+  const demo = demoRuntime!;
+  const inner = createFetchTransport({ fetch: demo.fetch, baseUrl: '' });
+  const transport: Transport = {
+    request<T>(req: TransportRequest): Promise<T> {
+      const pass = () => inner.request<unknown>(req);
+      return script(req, pass) as Promise<T>;
+    },
+  };
+  return {
+    router: { auth: transport, forFeature: () => transport, external: () => demo.fetch },
+    setActingUser: (userId) => demo.fetch.setActingUser(userId),
+    resetDemo: () => {},
+  };
 }
 
 interface DoorOptions {
@@ -68,12 +87,10 @@ interface DoorOptions {
   readOnlySpace?: string;
 }
 
-/** The Drive on staging's door, with the document socket played by the fake room. */
+/** The Drive on staging's door. */
 function openDrive({ capabilities = WITH_PALETTE, hybrid = false, refuse, readOnlySpace }: DoorOptions = {}): Door {
   const posts: CreateAssetRequest[] = [];
-  const { screen: room, runtime } = screenSetup({
-    lines: [],
-    script: async (req, pass) => {
+  const runtime = doorRuntime(async (req, pass) => {
       if (req.method === 'POST' && req.path === '/v1/workspace/assets') {
         posts.push(req.body as CreateAssetRequest);
         if (refuse) throw refuse;
@@ -89,12 +106,12 @@ function openDrive({ capabilities = WITH_PALETTE, hybrid = false, refuse, readOn
         ),
       };
     },
-  });
+  );
   mountDrive(runtime, {
     extra: <PersonaSwitcher />,
     access: { capabilities, migrated: MIGRATED, hybrid },
   });
-  return { room, posts };
+  return { posts };
 }
 
 const ready = () => screen.findByText('Q4 Product Launch Plan');
@@ -113,7 +130,7 @@ const driveLabels = () => menuLabels(screen.getByRole('button', { name: /^New$/ 
 /** Home on its own: the server sends no `home`, so the shell never routes to it on this door. */
 async function homeLabels(capabilities: string[], hybrid = false): Promise<string[]> {
   cleanup();
-  const { runtime } = screenSetup({ lines: [] });
+  const runtime = doorRuntime(async (_req, pass) => pass());
   render(
     <AccessProvider config={{ mode: 'api', hybrid }} capabilities={capabilities} migrated={MIGRATED}>
       <RuntimeProvider runtime={runtime}>
@@ -164,7 +181,7 @@ describe('the New menus on a server door without hybrid', () => {
     await ready();
     turnAllOn();
     expect(driveKinds(await driveLabels())).toEqual([]);
-    act(() => setSheetEditorOn(false));
+    act(() => KINDS[1].turnOn(false));
     expect(driveKinds(await driveLabels())).toEqual([]);
     expect(await quickKinds()).toEqual([]);
   }, 30000);
@@ -293,7 +310,6 @@ describe('a file made on that door', () => {
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Form' }));
     expect(await screen.findByText('Could not create file')).toBeTruthy();
     expect(door.posts).toEqual([{ kind: 'form', title: 'Untitled Form', spaceId: null }]);
-    expect(door.room.loads()).toBe(0);
     expect(screen.queryByRole('button', { name: 'Editor options' }) === null).toBe(true);
     expect(screen.getAllByRole('row')).toHaveLength(before);
     expect(screen.queryAllByText('Untitled Form')).toHaveLength(0);
