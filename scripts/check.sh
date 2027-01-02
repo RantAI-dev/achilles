@@ -28,8 +28,8 @@ BUDGET_STAGED="${CHECK_BUDGET_STAGED:-15}"
 # start with, later one crate or package group each, so a change rebuilds and tests only its part.
 # For each name in PARTS define <name>_paths (an extended regex over repository paths), <name>_full
 # and <name>_fast.
-# body_limit.rs, time-zones.txt, doc-schema.v1.json and slide-seed.v1.bin are read by path from web
-# tests (bodyLimitParity, timeZones, schemaParity, seed), outside every import.
+# body_limit.rs and time-zones.txt are read by path from web tests (bodyLimitParity, timeZones),
+# outside every import.
 # tests/scripts/web_reads_test.sh fails when a web test starts reading another file outside apps/web
 # that this list does not name.
 web_paths='^apps/web/|^docs/(REQUIREMENTS|ARCHITECTURE)\.md$|^crates/achilles-server/src/body_limit\.rs$|^crates/achilles-contacts/data/time-zones\.txt$'

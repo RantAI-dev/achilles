@@ -28,10 +28,8 @@
 //! file `FOR UPDATE`, chooses the versions, and only then takes the org storage row, because every
 //! upload of the organization waits for that row.
 //!
-//! Doc and Slide image uploads reserve through the same upload-init route. Compaction
-//! releases the reservation through [`PgUploadReservationReleaser`]. W4-2d passes the same releaser
-//! to the `CrdtStore` constructor at boot. Registering an image on a Doc or Slide
-//! ([`crate::files::images`]) reserves a blob that nothing counts yet.
+//! Doc and Slide image uploads reserve through the same upload-init route, and
+//! [`PgUploadReservationReleaser`] releases a reservation.
 //!
 //! Every function here runs on the caller's connection, inside the caller's transaction, and never
 //! begins or commits one, except [`prune_expired_committed`], [`retry_after_prune`] and

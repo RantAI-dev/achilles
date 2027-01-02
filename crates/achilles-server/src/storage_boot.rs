@@ -18,7 +18,7 @@ pub fn quota_contributors() -> Contributors {
 }
 
 /// The Workspace hook registry boot registers: the quota guard for creates, the reservation
-/// releaser compaction calls, both duplicate hooks, the quota contributors, the CRDT purge
+/// releaser, both duplicate hooks, the quota contributors, the CRDT purge
 /// hook, and the org storage limit attach judges against. Documents, sheets and slides are
 /// closed here and nowhere else in production: no create, copy, restore or import makes one.
 pub fn workspace_hooks(

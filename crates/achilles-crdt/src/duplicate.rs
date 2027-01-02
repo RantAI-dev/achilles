@@ -59,16 +59,11 @@ pub struct CrdtDuplicateHook {
     snapshots: Arc<dyn SnapshotStore>,
 }
 
-impl CrdtDuplicateHook {
-    /// A hook that reads and writes snapshot bytes through `snapshots`.
-    pub fn new(snapshots: Arc<dyn SnapshotStore>) -> Self {
-        Self { snapshots }
-    }
-}
-
 impl Default for CrdtDuplicateHook {
     fn default() -> Self {
-        Self::new(Arc::new(PgSnapshotStore))
+        Self {
+            snapshots: Arc::new(PgSnapshotStore),
+        }
     }
 }
 

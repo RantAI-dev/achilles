@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-pub(crate) const DOC_CARD_TYPE: &str = "docs.document";
+const DOC_CARD_TYPE: &str = "docs.document";
 
 /// A card title holds 200 characters and an asset title 255.
 const MAX_CARD_TITLE_CHARS: usize = 200;
@@ -31,10 +31,10 @@ struct DocCardHandler;
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct DocCardInput {
-    pub asset_id: Uuid,
-    pub title: String,
-    pub creator_name: String,
+struct DocCardInput {
+    asset_id: Uuid,
+    title: String,
+    creator_name: String,
 }
 
 fn card_title(title: &str) -> String {
