@@ -169,9 +169,9 @@ export const PortfolioHeader: React.FC<PortfolioHeaderProps> = ({
             ]}
             onChange={(v) => onView({ product: v === 'all' ? null : v })}
           />
-          {view.layout === 'table' && !isPhone && (
+          {view.layout === 'table' && (
             <>
-              <span>by</span>
+              {!isPhone && <span>by</span>}
               <SentencePick
                 ariaLabel="Group by"
                 label={GROUP_TEXT[view.group]}

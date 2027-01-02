@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { ArrowUpRight } from 'lucide-react';
 import { useAchilles } from '../../../../store/AchillesContext';
 import { useIsPhone } from '../../../../lib/phone';
 import type { DeliverySurfaceProps } from '../../workSurface';
@@ -42,14 +43,17 @@ export const PortfolioSurface: React.FC<DeliverySurfaceProps> = (props) => {
   const productName = (key: string) => {
     const objective = objectives.find((o) => o.key === key);
     if (!objective) return productContexts.find((c) => c.key === key)?.name ?? key;
-    return objective.total ? `${objective.name} · ${objective.done} of ${objective.total} done` : objective.name;
+    const parts = [objective.name, objective.total ? `${objective.done} of ${objective.total} done` : '', objective.archived ? 'Archived' : ''];
+    return parts.filter(Boolean).join(' · ');
   };
+  // A saved product that is gone no longer filters, and the sentence says All products again.
+  const product = productContexts.some((c) => c.key === view.product) ? view.product : null;
 
   const q = query.trim().toLowerCase();
   const rows = all.filter(
     (r) =>
       (view.archived || !r.archived) &&
-      (!view.product || r.products.includes(view.product)) &&
+      (!product || r.products.includes(product)) &&
       (!q || r.project.name.toLowerCase().includes(q) || r.project.key.toLowerCase().includes(q))
   );
   const layouts = LAYOUTS;
@@ -70,7 +74,7 @@ export const PortfolioSurface: React.FC<DeliverySurfaceProps> = (props) => {
     <div className="flex h-full min-h-0 flex-col overflow-hidden bg-background">
       <PortfolioHeader
         count={rows.length}
-        view={{ ...view, layout }}
+        view={{ ...view, layout, product }}
         onView={setView}
         layouts={layouts}
         products={productContexts.map((c) => ({ key: c.key, name: c.name }))}
@@ -87,7 +91,24 @@ export const PortfolioSurface: React.FC<DeliverySurfaceProps> = (props) => {
           <PortfolioGallery rows={rows} today={today} selectedId={null} onOpen={openProject} />
         ) : (
           <PortfolioTable
-            groups={groupPortfolio(rows, view.group, productName)}
+            groups={groupPortfolio(rows, view.group, productName, q ? [] : product ? [product] : productContexts.map((c) => c.key)).map((g) =>
+              g.key.startsWith('product:')
+                ? {
+                    ...g,
+                    emptyText: 'No projects in this product yet.',
+                    action: (
+                      <button
+                        type="button"
+                        aria-label={`Open ${productContexts.find((c) => c.key === g.key)?.name ?? 'product'}`}
+                        onClick={() => props.open({ kind: 'product', id: g.key.slice('product:'.length), tab: 'overview' })}
+                        className="ml-1 inline-grid h-7 w-7 place-items-center rounded-md align-middle text-fg-3 transition-colors duration-150 hover:bg-hover hover:text-foreground cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                      >
+                        <ArrowUpRight className="h-3.5 w-3.5" />
+                      </button>
+                    ),
+                  }
+                : g
+            )}
             today={today}
             selectedId={null}
             onOpen={openProject}

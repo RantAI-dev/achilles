@@ -59,7 +59,9 @@ const HEALTH_ORDER: ProjectHealth[] = ['At risk', 'On track', 'Planning', 'Ready
 export function groupPortfolio(
   rows: PortfolioRow[],
   group: PortfolioGrouping,
-  productName: (key: string) => string
+  productName: (key: string) => string,
+  /** Every product to list by product, also one without projects in view. */
+  allProducts: string[] = []
 ): DataGroup<PortfolioRow>[] {
   if (group === 'health') {
     return HEALTH_ORDER.map((health) => ({
@@ -69,12 +71,22 @@ export function groupPortfolio(
       folded: health === 'Archived',
     }));
   }
+  if (group === 'product') {
+    // By key, not by name: two products may share a name.
+    const keys = [...new Set([...allProducts, ...rows.flatMap((r) => r.products)])];
+    const sections: DataGroup<PortfolioRow>[] = keys
+      .map((key) => ({ key, label: productName(key), rows: rows.filter((r) => r.products.includes(key)) }))
+      .sort((a, b) => a.label.localeCompare(b.label));
+    const none = rows.filter((r) => r.products.length === 0);
+    if (none.length > 0) sections.push({ key: 'none', label: 'No product', rows: none });
+    return sections;
+  }
   const buckets = new Map<string, PortfolioRow[]>();
   const put = (label: string, row: PortfolioRow) => buckets.set(label, [...(buckets.get(label) ?? []), row]);
-  const none = group === 'lead' ? 'No lead' : group === 'team' ? 'No team' : 'No product';
+  const none = group === 'lead' ? 'No lead' : 'No team';
   for (const row of rows) {
     const labels =
-      group === 'lead' ? [row.lead?.name ?? none] : group === 'team' ? row.teams : row.products.map(productName);
+      group === 'lead' ? [row.lead?.name ?? none] : row.teams;
     if (labels.length === 0) put(none, row);
     for (const label of labels) put(label, row);
   }
