@@ -121,6 +121,35 @@ An older server also calls every finished recording an MP4 file, in its answers 
 download. For a WebM file made by a `rust` recorder that is wrong, while the stored file keeps its own
 type. Right after going back, play one such recording and download it.
 
+## Before the release without the document routes
+
+This release has no worker for imports, document updates or the pins of pictures in documents. The
+release before it has them. So let that release finish the work first. While it still runs, each of
+these counts has to be 0. Otherwise do not upgrade.
+
+Imports that wait or run. One whose lease has expired counts as running:
+
+```sql
+SELECT count(*) FROM office_import_jobs WHERE status IN ('queued', 'running');
+```
+
+Documents with updates that are not in a snapshot yet:
+
+```sql
+SELECT count(*) FROM crdt_heads WHERE pending_since IS NOT NULL;
+```
+
+Documents and older versions that still wait for a pin on a picture:
+
+```sql
+SELECT (SELECT count(*) FROM crdt_heads WHERE pins_incomplete)
+     + (SELECT count(*) FROM crdt_snapshots WHERE repin_at IS NOT NULL);
+```
+
+A document in the Trash counts too. A count that stays above 0 has a cause in the log of the server.
+Purging the document for good also clears its rows from the last two counts. Close every open document
+before you count, and count again right before the upgrade.
+
 ## Changing the recorder or the key of the recording logs
 
 - Change `ACHILLES_RECORDING_BACKEND` while no meeting runs, and on every server at once. Two servers
