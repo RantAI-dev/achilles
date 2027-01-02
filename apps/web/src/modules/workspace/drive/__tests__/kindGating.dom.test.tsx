@@ -12,7 +12,7 @@ import { seedWorkspaceDataSource } from '../../../../demo/seedDataSource';
 import { AchillesProvider, useAchilles } from '../../../../store/AchillesContext';
 import { HomeModule } from '../../../home/HomeModule';
 import {
-  createBulkDocs,
+  createBulkFiles,
   driveRuntime,
   mountDrive,
   resetDemo,
@@ -67,12 +67,12 @@ describe('file kinds without an editor', () => {
     await screen.findByText('Q4 Product Launch Plan');
     await userEvent.click(screen.getByRole('button', { name: /^New$/ }));
     const items = await screen.findAllByRole('menuitem');
-    expect(items.map((item) => item.textContent?.trim())).toEqual(['Upload files', 'Document']);
-    // Upload, then one group of kinds: the only separator is the one after Upload.
-    expect(screen.getByRole('menu').querySelectorAll('.border-t')).toHaveLength(1);
+    // A document stays closed even where its editor is backed, so Upload is all that remains.
+    expect(items.map((item) => item.textContent?.trim())).toEqual(['Upload files']);
+    expect(screen.getByRole('menu').querySelectorAll('.border-t')).toHaveLength(0);
   });
 
-  it('Home, the palette and the Base dialog gate their create entries by kind', async () => {
+  it('Home, the palette and the Base dialog offer no closed kind, and the Base by its capability', async () => {
     const palette = mountDrive(driveRuntime([]), {
       access: {
         capabilities: ['search', 'workspace', 'workspace.doc', 'workspace.base'],
@@ -82,7 +82,7 @@ describe('file kinds without an editor', () => {
     });
     await userEvent.keyboard('{Meta>}k{/Meta}');
     expect(await screen.findByPlaceholderText(/Search Agents, Docs/)).toBeTruthy();
-    expect(screen.getByText('New Document')).toBeTruthy();
+    expect(screen.queryAllByText('New Document')).toHaveLength(0);
     expect(screen.getAllByText('New Base').length).toBeGreaterThan(0);
     expect(screen.getByText('Create Base')).toBeTruthy();
     expect(screen.queryAllByText('New Spreadsheet')).toHaveLength(0);
@@ -110,12 +110,12 @@ describe('file kinds without an editor', () => {
     await userEvent.click(screen.getAllByRole('button', { name: /^New$/ })[0]);
     const items = await screen.findAllByRole('menuitem');
     const labels = items.map((item) => item.textContent?.trim());
-    expect(labels).toContain('New Document');
+    expect(labels).not.toContain('New Document');
     expect(labels).not.toContain('New Spreadsheet');
     expect(labels).not.toContain('New Base');
   });
 
-  it('without workspace.base the palette drops New Base and the Base dialog does not open', async () => {
+  it('without workspace.base the palette drops New Base and every closed kind, and the Base dialog does not open', async () => {
     mountDrive(driveRuntime([]), {
       access: {
         capabilities: ['search', 'workspace', 'workspace.doc'],
@@ -125,7 +125,7 @@ describe('file kinds without an editor', () => {
     });
     await userEvent.keyboard('{Meta>}k{/Meta}');
     expect(await screen.findByPlaceholderText(/Search Agents, Docs/)).toBeTruthy();
-    expect(screen.getByText('New Document')).toBeTruthy();
+    expect(screen.queryAllByText('New Document')).toHaveLength(0);
     expect(screen.queryAllByText('New Base')).toHaveLength(0);
     expect(screen.queryAllByText('Create Base')).toHaveLength(0);
   });
@@ -178,9 +178,9 @@ describe('file kinds without an editor', () => {
     mountDrive(driveRuntime([]));
     await screen.findByText('Q4 Product Launch Plan');
     await userEvent.keyboard('{Meta>}k{/Meta}');
-    await userEvent.click(await screen.findByText('New Document'));
+    await userEvent.click(await screen.findByText('New Form'));
     expect(await screen.findByText(/^My Drive · Updated/)).toBeTruthy();
-    expect(screen.getAllByText('Untitled Document').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Untitled Form').length).toBeGreaterThan(0);
   });
 
   it('a comment on a document can be posted, resolved and reopened', async () => {
@@ -263,7 +263,7 @@ describe('file kinds without an editor', () => {
   });
 
   it('grid previews draw only what each file holds, and a file without content keeps its kind icon', async () => {
-    await createBulkDocs(1);
+    await createBulkFiles(1);
     mountDrive(driveRuntime([]));
     await screen.findByText('Q4 Product Launch Plan');
     await userEvent.click(screen.getByRole('button', { name: 'Grid' }));
@@ -287,7 +287,7 @@ describe('file kinds without an editor', () => {
     expect(
       screen.queryAllByText('Collaborative team document with live editing and comments.')
     ).toHaveLength(0);
-    // The bulk document was made on the server with no content: its card is still there.
+    // The bulk file was made on the server with no content: its card is still there.
     expect(screen.getByText('Bulk 1')).toBeTruthy();
   });
 });

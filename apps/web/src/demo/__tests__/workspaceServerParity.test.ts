@@ -224,8 +224,8 @@ describe('GET assets: kind= is no filter, and each comma-separated kind is trimm
     const fetch = createDemoFetch();
     const alex = await login(fetch, 'alex@rantai.test');
     for (const body of [
-      { kind: 'doc', title: 'Kind check doc' },
-      { kind: 'sheet', title: 'Kind check sheet' },
+      { kind: 'base', title: 'Kind check base' },
+      { kind: 'form', title: 'Kind check form' },
     ]) {
       expect((await call(fetch, alex, 'POST', '/v1/workspace/assets', body)).status).toBe(201);
     }
@@ -235,26 +235,26 @@ describe('GET assets: kind= is no filter, and each comma-separated kind is trimm
       return ((await res.json()) as { data: { title: string }[] }).data.map((a) => a.title);
     };
 
-    expect(await titles('kind=')).toEqual(expect.arrayContaining(['Kind check doc', 'Kind check sheet']));
-    expect(await titles('kind=doc,%20sheet')).toEqual(expect.arrayContaining(['Kind check doc', 'Kind check sheet']));
-    const sheetOnly = await titles('kind=%20sheet');
-    expect(sheetOnly).toContain('Kind check sheet');
-    expect(sheetOnly).not.toContain('Kind check doc');
+    expect(await titles('kind=')).toEqual(expect.arrayContaining(['Kind check base', 'Kind check form']));
+    expect(await titles('kind=base,%20form')).toEqual(expect.arrayContaining(['Kind check base', 'Kind check form']));
+    const formOnly = await titles('kind=%20form');
+    expect(formOnly).toContain('Kind check form');
+    expect(formOnly).not.toContain('Kind check base');
   });
 
   test('a cursor from one spelling of kind= pages a list asked with another', async () => {
     const fetch = createDemoFetch();
     const alex = await login(fetch, 'alex@rantai.test');
     for (const title of ['Cursor check A', 'Cursor check B']) {
-      expect((await call(fetch, alex, 'POST', '/v1/workspace/assets', { kind: 'doc', title })).status).toBe(201);
+      expect((await call(fetch, alex, 'POST', '/v1/workspace/assets', { kind: 'base', title })).status).toBe(201);
     }
 
-    const first = await call(fetch, alex, 'GET', '/v1/workspace/assets?view=my_drive&limit=1&kind=doc,%20sheet');
+    const first = await call(fetch, alex, 'GET', '/v1/workspace/assets?view=my_drive&limit=1&kind=base,%20form');
     expect(first.status).toBe(200);
     const { nextCursor } = (await first.json()) as { nextCursor: string | null };
     expect(nextCursor).not.toBeNull();
 
-    const second = await call(fetch, alex, 'GET', `/v1/workspace/assets?view=my_drive&limit=1&kind=sheet,doc&cursor=${nextCursor}`);
+    const second = await call(fetch, alex, 'GET', `/v1/workspace/assets?view=my_drive&limit=1&kind=form,base&cursor=${nextCursor}`);
     expect(second.status).toBe(200);
   });
 });
@@ -330,14 +330,14 @@ describe('field errors carry the server codes: a missing required field is inval
     const toTeam = await call(fetch, alex, 'PATCH', `/v1/workspace/spaces/${spaceId}`, { visibility: 'team' });
     expect((await errorOf(toTeam)).errors).toEqual([expect.objectContaining({ field: '/teamId', code: 'invalid' })]);
 
-    const noTitle = await call(fetch, alex, 'POST', '/v1/workspace/assets', { kind: 'doc' });
+    const noTitle = await call(fetch, alex, 'POST', '/v1/workspace/assets', { kind: 'base' });
     expect((await errorOf(noTitle)).errors).toEqual([expect.objectContaining({ field: '/title', code: 'invalid' })]);
 
     const noSpace = await call(fetch, alex, 'GET', '/v1/workspace/assets?view=space&limit=10');
     expect((await errorOf(noSpace)).errors).toEqual([expect.objectContaining({ field: '/spaceId', code: 'invalid' })]);
 
-    const doc = (await (await call(fetch, alex, 'POST', '/v1/workspace/assets', { kind: 'doc', title: 'Move target' })).json()) as { id: string };
-    const noMove = await call(fetch, alex, 'POST', `/v1/workspace/assets/${doc.id}/move`, {});
+    const target = (await (await call(fetch, alex, 'POST', '/v1/workspace/assets', { kind: 'base', title: 'Move target' })).json()) as { id: string };
+    const noMove = await call(fetch, alex, 'POST', `/v1/workspace/assets/${target.id}/move`, {});
     expect((await errorOf(noMove)).errors).toEqual([expect.objectContaining({ field: '/spaceId', code: 'invalid' })]);
   });
 });

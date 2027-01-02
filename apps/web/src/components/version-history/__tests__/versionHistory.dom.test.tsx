@@ -1,8 +1,9 @@
-// The list, the layouts, naming and restoring (plan rules P4 to P8 and P15).
+// The list, the layouts and naming; a restore is refused, as it is everywhere for a closed kind.
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { demoRuntime } from '../../../api/demoRuntime';
+import type { DemoStore } from '../../../demo/store';
 import {
   click,
   demoName,
@@ -41,7 +42,7 @@ afterEach(() => {
 
 const INTRO = 'Automatic versions disappear with time. Name a version to keep it.';
 const QUESTION = 'The text people see now is kept as a version.';
-const RESTORED = 'Restored. The text it replaced is kept as a version.';
+const REFUSED = 'Someone else restored a version a moment ago. Check the list before you restore.';
 
 const restoreButton = () => screen.queryByRole('button', { name: 'Restore this version' });
 const status = () => screen.getByTestId('version-message');
@@ -85,9 +86,10 @@ describe('the list', () => {
     const res = await demoRuntime!.fetch('/v1/workspace/assets', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ kind: 'doc', title: 'Empty', spaceId: null }),
+      body: JSON.stringify({ kind: 'base', title: 'Empty', spaceId: null }),
     });
     const { id } = (await res.json()) as { id: string };
+    (demoRuntime!.fetch as unknown as { store: DemoStore }).store.workspace.assets.get(id)!.kind = 'doc';
     mountPanel(id);
     expect(
       await screen.findByText('No versions yet. They appear as people edit, and you can name the current one.'),
@@ -221,49 +223,25 @@ describe('restoring', () => {
     expect(seen.requests.filter((req) => is(req, 'POST', RESTORE)).length).toBe(0);
   });
 
-  it('sends the list generation, and offers to name an unnamed replaced version', async () => {
+  it('sends the list generation, is refused, and the list stays as it was', async () => {
     const before = await demoVersions();
     const seen = mountPanel();
     await rows();
     await restoreOldest();
-    await waitFor(() => expect(status().textContent).toContain(RESTORED));
+    expect(await screen.findByText(REFUSED)).toBeTruthy();
     expect(seen.requests.find((req) => is(req, 'POST', RESTORE))!.body).toEqual({ expectedGeneration: 1 });
-    expect(focused() === status()).toBe(true);
-    expect(status().getAttribute('role')).toBe('status');
-    expect(seen.restored[0]).toMatchObject({ generation: 2, previousVersionId: before[0].id });
+    expect(seen.restored).toEqual([]);
+    expect(await demoVersions()).toEqual(before);
     const all = await rows();
-    expect(all[all.length - 1].textContent).toContain('Current');
-    expect(restoreButton() === null).toBe(true);
-
-    await press('Name it');
-    await press('Cancel');
-    expect(focused() === screen.getByRole('button', { name: 'Name it' })).toBe(true);
-    await press('Name it');
-    await userEvent.type(screen.getByRole('textbox', { name: 'Version name' }), 'Before the rollback');
-    await press('Save');
-    await waitFor(() => expect(status().textContent).toContain('Before the rollback'));
+    expect(all[0].textContent).toContain('Current');
     expect(screen.queryByRole('button', { name: 'Name it' }) === null).toBe(true);
-    expect(focused() === status()).toBe(true);
-    expect((await demoVersions())[0].name).toBe('Before the rollback');
   });
 
-  it('shows the name of a replaced version that has one', async () => {
+  it('a refused restore names nothing', async () => {
     mountPanel(ONBOARDING_ID);
     await rows();
     await restoreOldest();
-    const named = 'Restored. The text it replaced is kept as "Equipment steps added".';
-    await waitFor(() => expect(status().textContent).toBe(named));
-    expect(screen.queryByRole('button', { name: 'Name it' }) === null).toBe(true);
-  });
-
-  it('offers no name when nothing was kept', async () => {
-    mountPanel(LAUNCH_ID, async (req, pass) => {
-      const answer = await pass();
-      return is(req, 'POST', RESTORE) ? { ...(answer as object), previousVersionId: null } : answer;
-    });
-    await rows();
-    await restoreOldest();
-    await waitFor(() => expect(status().textContent).toContain(RESTORED));
+    expect(await screen.findByText(REFUSED)).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Name it' }) === null).toBe(true);
   });
 
@@ -281,7 +259,7 @@ describe('restoring', () => {
     expect((restoreButton() as HTMLButtonElement).disabled).toBe(false);
   });
 
-  it('sends one restore and one name for two clicks in a row', async () => {
+  it('sends one restore for two clicks in a row', async () => {
     const seen = mountPanel();
     const twice = (element: HTMLElement) =>
       act(async () => {
@@ -292,23 +270,17 @@ describe('restoring', () => {
     await click(all[all.length - 1]);
     await press('Restore this version');
     await twice(restoreButton()!);
-    await waitFor(() => expect(status().textContent).toBe(RESTORED));
+    expect(await screen.findByText(REFUSED)).toBeTruthy();
     expect(seen.requests.filter((req) => is(req, 'POST', RESTORE)).length).toBe(1);
-
-    await press('Name it');
-    await userEvent.type(screen.getByRole('textbox', { name: 'Version name' }), 'Before the rollback');
-    await twice(screen.getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(status().textContent).toContain('Before the rollback'));
-    expect(seen.requests.filter((req) => is(req, 'PATCH', VERSION)).length).toBe(1);
   });
 
   it('drops the message at the next action', async () => {
     mountPanel();
     await rows();
     await restoreOldest();
-    await waitFor(() => expect(status().textContent).toContain(RESTORED));
+    expect(await screen.findByText(REFUSED)).toBeTruthy();
     await click((await rows())[1]);
-    expect(status().textContent).toBe('');
+    expect(screen.queryByText(REFUSED)).toBeNull();
   });
 
   it('says nothing when another version was chosen while the server answered', async () => {
@@ -325,7 +297,7 @@ describe('restoring', () => {
     await settle();
     expect(status().textContent).toBe('');
     expect((await row('Dates agreed')).getAttribute('aria-current')).toBe('true');
-    expect(seen.restored.length).toBe(1);
+    expect(seen.restored.length).toBe(0);
   });
 });
 

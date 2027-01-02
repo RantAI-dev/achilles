@@ -1,6 +1,6 @@
 // The state and the kept versions of a sheet in the demo, on the routes of a document.
 import { afterEach, describe, expect, test } from 'bun:test';
-import { listDocumentVersions, nameLiveVersion, readVersionState, renameVersion, restoreVersion } from '../../api/clients/docVersions';
+import { listDocumentVersions, nameLiveVersion, readVersionState, renameVersion } from '../../api/clients/docVersions';
 import { cellsOf, closeAllSockets, demo, join, modelOf, newSheet, post, stateOf } from './sheetSocketSupport';
 
 afterEach(closeAllSockets);
@@ -36,37 +36,39 @@ describe('the state and versions of a sheet', () => {
     expect(renamed).toMatchObject({ id: named.id, name: 'As planned', isCurrent: false });
   });
 
-  test('a restore shows the version again and keeps what it replaced', async () => {
+  test('a restore is refused with 409 conflict and changes nothing', async () => {
     const { app, sheet, owner } = await written();
     const named = await nameLiveVersion(app.transport, sheet, 'Planned');
     await owner.write(2, 1, 'Second');
-    const done = await restoreVersion(app.transport, sheet, named.id, 1);
-    expect(done.generation).toBe(2);
-    expect(await shown(app, sheet)).toEqual(['First']);
-    expect(contents(await readVersionState(app.transport, sheet, done.previousVersionId!))).toEqual(['First', 'Second']);
+    const before = await listDocumentVersions(app.transport, sheet);
+    const res = await app.fetch(`/v1/crdt/${sheet}/versions/${named.id}/restore`, post({ expectedGeneration: 1 }));
+    expect(res.status).toBe(409);
+    expect(((await res.json()) as { error: { code: string } }).error.code).toBe('conflict');
+    expect(await listDocumentVersions(app.transport, sheet)).toEqual(before);
+    expect(await shown(app, sheet)).toEqual(['First', 'Second']);
   });
 });
 
 describe('a sheet that is duplicated, trashed or purged', () => {
-  test('a copy starts with the live state and no version, and is its own', async () => {
+  test('a duplicate is refused with 409 conflict and makes no copy', async () => {
     const { app, sheet } = await written();
     await nameLiveVersion(app.transport, sheet, 'Planned');
+    const before = app.store.workspace.assets.size;
     const res = await app.fetch(`/v1/workspace/assets/${sheet}/duplicate`, post({}));
-    expect(res.status).toBe(201);
-    const { id } = (await res.json()) as { id: string };
-    expect((await listDocumentVersions(app.transport, id)).data).toEqual([]);
-    expect(await shown(app, id)).toEqual(['First']);
-    await (await join(app, id)).write(2, 1, 'Only the copy');
-    expect(await shown(app, sheet)).toEqual(['First']);
+    expect(res.status).toBe(409);
+    expect(((await res.json()) as { error: { code: string } }).error.code).toBe('conflict');
+    expect(app.store.workspace.assets.size).toBe(before);
   });
 
-  test('in the trash it has no state and no ticket, and it comes back as it was', async () => {
+  test('in the trash it has no state and no ticket, and a restore is refused', async () => {
     const { app, sheet } = await written();
     expect((await app.fetch(`/v1/workspace/assets/${sheet}/trash`, post({}))).status).toBe(200);
     expect((await app.fetch(`/v1/crdt/${sheet}/state`)).status).toBe(404);
     expect((await app.fetch(`/v1/crdt/${sheet}/ws-ticket`, { method: 'POST' })).status).toBe(404);
-    expect((await app.fetch(`/v1/workspace/assets/${sheet}/restore`, post({}))).status).toBe(200);
-    expect(await shown(app, sheet)).toEqual(['First']);
+    const res = await app.fetch(`/v1/workspace/assets/${sheet}/restore`, post({}));
+    expect(res.status).toBe(409);
+    expect(((await res.json()) as { error: { code: string } }).error.code).toBe('conflict');
+    expect((await app.fetch(`/v1/crdt/${sheet}/state`)).status).toBe(404);
   });
 
   test('a purge drops the state and the versions', async () => {

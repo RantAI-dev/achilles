@@ -170,20 +170,17 @@ describe('Palette quick actions gating', () => {
     expect(await quickActionLabels()).toEqual(['New Issue', 'Compose Email']);
     view.unmount();
 
-    // The Drive without an editor for a kind offers no new file of that kind.
+    // The Drive with only a closed kind's editor offers no new file at all.
     const drive = mountShell({ config: API_ONLY, features: ['search', 'workspace', 'workspace.sheet'] });
-    expect(await quickActionLabels()).toEqual(['New Spreadsheet']);
+    await userEvent.click(screen.getByRole('button', { name: /^Search or jump to/ }));
+    expect(await screen.findByPlaceholderText(/Search Agents, Docs/)).toBeTruthy();
+    expect(screen.queryAllByText('Quick Actions')).toHaveLength(0);
+    expect(screen.queryAllByText('New Spreadsheet')).toHaveLength(0);
     drive.unmount();
 
     const kinds = ['workspace.doc', 'workspace.sheet', 'workspace.slide', 'workspace.form', 'workspace.base'];
     const view2 = mountShell({ config: API_ONLY, features: ['search', 'workspace', ...kinds] });
-    expect(await quickActionLabels()).toEqual([
-      'New Document',
-      'New Spreadsheet',
-      'New Presentation',
-      'New Form',
-      'New Base',
-    ]);
+    expect(await quickActionLabels()).toEqual(['New Form', 'New Base']);
     view2.unmount();
 
     mountShell({

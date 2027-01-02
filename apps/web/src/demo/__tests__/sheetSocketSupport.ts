@@ -27,10 +27,13 @@ export type Demo = ReturnType<typeof demo>;
 
 export const post = (body: unknown) => ({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
+/** A sheet as a row written before sheets were closed: created as a base, then rekinded in the store. */
 export async function newSheet(app: Demo): Promise<string> {
-  const res = await app.fetch('/v1/workspace/assets', post({ kind: 'sheet', title: 'Plan' }));
+  const res = await app.fetch('/v1/workspace/assets', post({ kind: 'base', title: 'Plan' }));
   if (res.status !== 201) throw new Error(`no sheet: ${res.status}`);
-  return ((await res.json()) as { id: string }).id;
+  const id = ((await res.json()) as { id: string }).id;
+  app.store.workspace.assets.get(id)!.kind = 'sheet';
+  return id;
 }
 
 /** A model over `state`, to read what a state of a sheet holds. */

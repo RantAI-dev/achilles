@@ -232,9 +232,10 @@ describe('POST /v1/workspace/share-links/download (copies workspace-downloads sh
     const { store, fetch } = setup();
     const alex = await login(fetch, 'alex@rantai.test');
     const jordan = await login(fetch, 'jordan@rantai.test');
-    const doc = await call(fetch, alex, 'POST', '/v1/workspace/assets', { kind: 'doc', title: 'Plan' });
+    const doc = await call(fetch, alex, 'POST', '/v1/workspace/assets', { kind: 'base', title: 'Plan' });
     expect(doc.status).toBe(201);
     const { id } = (await doc.json()) as { id: string };
+    store.workspace.assets.get(id)!.kind = 'doc';
     const link = await makeLink(fetch, alex, id);
 
     const res = await linkDownload(fetch, jordan, { token: link.token });

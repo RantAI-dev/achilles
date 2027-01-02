@@ -477,11 +477,12 @@ describe('GET download (copies workspace-downloads)', () => {
   });
 
   test('a doc is 409 conflict', async () => {
-    const { fetch } = setup();
+    const { store, fetch } = setup();
     const alex = await login(fetch, 'alex@rantai.test');
-    const doc = await call(fetch, alex, 'POST', '/v1/workspace/assets', { kind: 'doc', title: 'Plain doc' });
+    const doc = await call(fetch, alex, 'POST', '/v1/workspace/assets', { kind: 'base', title: 'Plain doc' });
     expect(doc.status).toBe(201);
     const { id } = (await doc.json()) as { id: string };
+    store.workspace.assets.get(id)!.kind = 'doc';
     const res = await call(fetch, alex, 'GET', `/v1/workspace/assets/${id}/download`);
     expect(res.status).toBe(409);
     expect(await codeOf(res)).toBe('conflict');

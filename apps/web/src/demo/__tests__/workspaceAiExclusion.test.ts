@@ -77,7 +77,7 @@ describe('PATCH ai-exclusion on the demo door', () => {
   test('defaults to false and toggles with one audit per change', async () => {
     const { store, fetch } = demo();
     const alex = await login(fetch, 'alex@rantai.test');
-    const asset = await createAsset(fetch, alex, { kind: 'doc', title: 'Plan' });
+    const asset = await createAsset(fetch, alex, { kind: 'base', title: 'Plan' });
     expect(asset).toMatchObject({ aiExcluded: false, spaceScope: 'my_drive' });
 
     const on = await patchAi(fetch, alex, asset.id, { aiExcluded: true });
@@ -102,7 +102,7 @@ describe('PATCH ai-exclusion on the demo door', () => {
     const { fetch } = demo();
     const alex = await login(fetch, 'alex@rantai.test');
     const chris = await login(fetch, 'chris@rantai.test');
-    const asset = await createAsset(fetch, alex, { kind: 'doc', title: 'Private plan' });
+    const asset = await createAsset(fetch, alex, { kind: 'base', title: 'Private plan' });
 
     const res = await patchAi(fetch, chris, asset.id, { aiExcluded: true });
     expect(res.status).toBe(404);
@@ -114,7 +114,7 @@ describe('PATCH ai-exclusion on the demo door', () => {
     const { fetch } = demo();
     const alex = await login(fetch, 'alex@rantai.test');
     const jordan = await login(fetch, 'jordan@rantai.test');
-    const asset = await createAsset(fetch, alex, { kind: 'doc', title: 'Shared plan' });
+    const asset = await createAsset(fetch, alex, { kind: 'base', title: 'Shared plan' });
     await grantByEmail(fetch, alex, asset.id, 'jordan@rantai.test', 'viewer');
 
     const res = await patchAi(fetch, jordan, asset.id, { aiExcluded: true });
@@ -125,7 +125,7 @@ describe('PATCH ai-exclusion on the demo door', () => {
   test('a trashed asset answers 409 asset_trashed', async () => {
     const { fetch } = demo();
     const alex = await login(fetch, 'alex@rantai.test');
-    const asset = await createAsset(fetch, alex, { kind: 'doc', title: 'Old plan' });
+    const asset = await createAsset(fetch, alex, { kind: 'base', title: 'Old plan' });
     const trashed = await call(fetch, alex, 'POST', `/v1/workspace/assets/${asset.id}/trash`);
     expect(trashed.status).toBe(200);
 
@@ -137,7 +137,7 @@ describe('PATCH ai-exclusion on the demo door', () => {
   test('rejects a missing, non-boolean or unknown field with 400', async () => {
     const { fetch } = demo();
     const alex = await login(fetch, 'alex@rantai.test');
-    const asset = await createAsset(fetch, alex, { kind: 'doc', title: 'Plan' });
+    const asset = await createAsset(fetch, alex, { kind: 'base', title: 'Plan' });
     for (const body of [{}, { aiExcluded: 'yes' }, { aiExcluded: null }, { aiExcluded: true, extra: 1 }]) {
       const res = await patchAi(fetch, alex, asset.id, body);
       expect(res.status).toBe(400);
@@ -147,9 +147,10 @@ describe('PATCH ai-exclusion on the demo door', () => {
   });
 
   test('a duplicate of an excluded file stays excluded', async () => {
-    const { fetch } = demo();
+    const { store, fetch } = demo();
     const alex = await login(fetch, 'alex@rantai.test');
-    const asset = await createAsset(fetch, alex, { kind: 'doc', title: 'Plan' });
+    const asset = await createAsset(fetch, alex, { kind: 'base', title: 'Plan' });
+    store.workspace.assets.get(asset.id)!.kind = 'file';
     await patchAi(fetch, alex, asset.id, { aiExcluded: true });
 
     const res = await call(fetch, alex, 'POST', `/v1/workspace/assets/${asset.id}/duplicate`, {});
@@ -162,7 +163,7 @@ describe('PATCH ai-exclusion on the demo door', () => {
   test('trash and restore preserve the flag', async () => {
     const { fetch } = demo();
     const alex = await login(fetch, 'alex@rantai.test');
-    const asset = await createAsset(fetch, alex, { kind: 'doc', title: 'Plan' });
+    const asset = await createAsset(fetch, alex, { kind: 'base', title: 'Plan' });
     await patchAi(fetch, alex, asset.id, { aiExcluded: true });
 
     const trashed = await call(fetch, alex, 'POST', `/v1/workspace/assets/${asset.id}/trash`);
@@ -172,15 +173,16 @@ describe('PATCH ai-exclusion on the demo door', () => {
     expect(((await restored.json()) as AssetLike).aiExcluded).toBe(true);
   });
 
-  test('the seeded HR exclusion survives seeding and duplication', async () => {
+  test('the seeded HR exclusion survives seeding, and its duplicate is refused', async () => {
     const { fetch } = demo();
     const alex = await login(fetch, 'alex@rantai.test');
     const hr = await fetched(fetch, alex, '8c8ec940-719b-5212-a287-45babe110307');
     expect(hr.aiExcluded).toBe(true);
 
     const res = await call(fetch, alex, 'POST', `/v1/workspace/assets/${hr.id}/duplicate`, {});
-    expect(res.status).toBe(201);
-    expect(((await res.json()) as AssetLike).aiExcluded).toBe(true);
+    expect(res.status).toBe(409);
+    expect(((await res.json()) as { error: { code: string } }).error.code).toBe('conflict');
+    expect((await fetched(fetch, alex, hr.id)).aiExcluded).toBe(true);
   });
 
   test('spaceScope: my_drive, visible_space, and hidden_space without leaking the Space', async () => {
@@ -188,7 +190,7 @@ describe('PATCH ai-exclusion on the demo door', () => {
     const alex = await login(fetch, 'alex@rantai.test');
     const jordan = await login(fetch, 'jordan@rantai.test');
 
-    const mine = await createAsset(fetch, alex, { kind: 'doc', title: 'Mine' });
+    const mine = await createAsset(fetch, alex, { kind: 'base', title: 'Mine' });
     expect(mine).toMatchObject({ space: null, spaceScope: 'my_drive' });
 
     const spaceRes = await call(fetch, alex, 'POST', '/v1/workspace/spaces', {
@@ -198,7 +200,7 @@ describe('PATCH ai-exclusion on the demo door', () => {
     });
     expect(spaceRes.status).toBe(201);
     const spaceId = ((await spaceRes.json()) as { id: string }).id;
-    const inside = await createAsset(fetch, alex, { kind: 'doc', title: 'Inside', spaceId });
+    const inside = await createAsset(fetch, alex, { kind: 'base', title: 'Inside', spaceId });
     expect(inside.spaceScope).toBe('visible_space');
     expect(inside.space?.id).toBe(spaceId);
 

@@ -60,9 +60,9 @@ async function createSpace(fetch: Fetch, cookie: string, name: string, defaultAc
   return ((await res.json()) as { id: string }).id;
 }
 
-async function createDoc(fetch: Fetch, cookie: string, title: string, spaceId?: string): Promise<AssetLike> {
+async function createBase(fetch: Fetch, cookie: string, title: string, spaceId?: string): Promise<AssetLike> {
   const res = await call(fetch, cookie, 'POST', '/v1/workspace/assets', {
-    kind: 'doc',
+    kind: 'base',
     title,
     ...(spaceId ? { spaceId } : {}),
   });
@@ -109,7 +109,9 @@ describe('a guest copy in a Space cannot move out and dies with Space access', (
     grantGuest(store, spaceId, TAYLOR);
     grantGuest(store, otherSpace, TAYLOR);
 
-    const source = await createDoc(fetch, alex, 'Source', spaceId);
+    const source = await createBase(fetch, alex, 'Source', spaceId);
+    // Duplicate has a copy hook only for a file, so the source is one.
+    store.workspace.assets.get(source.id)!.kind = 'file';
     const dupRes = await duplicate(fetch, taylor, source.id);
     expect(dupRes.status).toBe(201);
     const copy = (await dupRes.json()) as AssetLike;
@@ -129,12 +131,12 @@ describe('a guest copy in a Space cannot move out and dies with Space access', (
 
     // Regressions: a guest still moves their own My Drive asset into a Space they edit,
     // and a non-guest owner still moves a Space asset back to My Drive.
-    const mine = await createDoc(fetch, taylor, 'Mine');
+    const mine = await createBase(fetch, taylor, 'Mine');
     expect(mine.access.canMove).toBe(true);
     const movedIn = await move(fetch, taylor, mine.id, spaceId);
     expect(movedIn.status).toBe(200);
     expect(((await movedIn.json()) as AssetLike).space?.id).toBe(spaceId);
-    const ownersDoc = await createDoc(fetch, alex, 'Owner doc', spaceId);
+    const ownersDoc = await createBase(fetch, alex, 'Owner doc', spaceId);
     const movedOut = await move(fetch, alex, ownersDoc.id, null);
     expect(movedOut.status).toBe(200);
     expect(((await movedOut.json()) as AssetLike).space).toBeNull();
@@ -160,7 +162,7 @@ describe('a guest copy in a Space cannot move out and dies with Space access', (
     const alex = await login(fetch, 'alex@rantai.test');
     const maya = await login(fetch, 'maya@rantai.test');
     const spaceId = await createSpace(fetch, alex, 'Closed', 'edit');
-    const asset = await createDoc(fetch, maya, 'Mine in space', spaceId);
+    const asset = await createBase(fetch, maya, 'Mine in space', spaceId);
     expect(asset.owner.id).toBe(MAYA);
     expect(asset.access.canDuplicate).toBe(true);
     store.workspace.stars.add(starKey(ORG_ID, MAYA, asset.id));
@@ -183,7 +185,7 @@ describe('a guest copy in a Space cannot move out and dies with Space access', (
     const alex = await login(fetch, 'alex@rantai.test');
     const taylor = await login(fetch, 'taylor@northstar.test');
     const spaceId = await createSpace(fetch, alex, 'Shared', 'view');
-    const source = await createDoc(fetch, alex, 'Source', spaceId);
+    const source = await createBase(fetch, alex, 'Source', spaceId);
     const grantRes = await call(fetch, alex, 'POST', `/v1/workspace/assets/${source.id}/grants`, {
       email: 'taylor@northstar.test',
       role: 'viewer',
@@ -207,7 +209,9 @@ describe('a guest copy in a Space cannot move out and dies with Space access', (
     const taylor = await login(fetch, 'taylor@northstar.test');
     const spaceId = await createSpace(fetch, alex, 'Shared', 'view');
     grantGuest(store, spaceId, TAYLOR);
-    const source = await createDoc(fetch, alex, 'Source', spaceId);
+    const source = await createBase(fetch, alex, 'Source', spaceId);
+    // Duplicate has a copy hook only for a file, so the source is one.
+    store.workspace.assets.get(source.id)!.kind = 'file';
     const dupRes = await duplicate(fetch, taylor, source.id);
     expect(dupRes.status).toBe(201);
     const copy = (await dupRes.json()) as AssetLike;
@@ -244,10 +248,10 @@ describe('a guest copy in a Space cannot move out and dies with Space access', (
     const spaceId = await createSpace(fetch, alex, 'Shared', 'view');
     grantGuest(store, spaceId, TAYLOR);
     // Someone else's trashed asset in a Space the guest views.
-    const others = await createDoc(fetch, alex, 'Others trashed', spaceId);
+    const others = await createBase(fetch, alex, 'Others trashed', spaceId);
     expect((await call(fetch, alex, 'POST', `/v1/workspace/assets/${others.id}/trash`)).status).toBe(200);
     // Someone else's trashed My Drive asset carrying a direct grant to the guest.
-    const granted = await createDoc(fetch, alex, 'Granted trashed');
+    const granted = await createBase(fetch, alex, 'Granted trashed');
     const grantRes = await call(fetch, alex, 'POST', `/v1/workspace/assets/${granted.id}/grants`, {
       email: 'taylor@northstar.test',
       role: 'viewer',
@@ -255,7 +259,7 @@ describe('a guest copy in a Space cannot move out and dies with Space access', (
     expect(grantRes.status).toBe(201);
     expect((await call(fetch, alex, 'POST', `/v1/workspace/assets/${granted.id}/trash`)).status).toBe(200);
     // The guest's own trashed asset.
-    const mine = await createDoc(fetch, taylor, 'Mine trashed');
+    const mine = await createBase(fetch, taylor, 'Mine trashed');
     expect((await call(fetch, taylor, 'POST', `/v1/workspace/assets/${mine.id}/trash`)).status).toBe(200);
 
     const ids = await listIds(fetch, taylor, 'trash');
@@ -270,7 +274,9 @@ describe('a guest copy in a Space cannot move out and dies with Space access', (
     const taylor = await login(fetch, 'taylor@northstar.test');
     const spaceId = await createSpace(fetch, alex, 'Shared', 'view');
     grantGuest(store, spaceId, TAYLOR);
-    const source = await createDoc(fetch, alex, 'Source', spaceId);
+    const source = await createBase(fetch, alex, 'Source', spaceId);
+    // Duplicate has a copy hook only for a file, so the source is one.
+    store.workspace.assets.get(source.id)!.kind = 'file';
     const dupRes = await duplicate(fetch, taylor, source.id);
     expect(dupRes.status).toBe(201);
     const copy = (await dupRes.json()) as AssetLike;

@@ -43,7 +43,8 @@ async function sharedAs(role: Role) {
     return (await answer.json()) as { id: string };
   };
   const assets = '/v1/workspace/assets';
-  const asset = await asOwner('POST', assets, { kind: 'doc', title: 'Launch notes' });
+  const asset = await asOwner('POST', assets, { kind: 'base', title: 'Launch notes' });
+  store.workspace.assets.get(asset.id)!.kind = 'doc';
   const grants = `${assets}/${asset.id}/grants`;
   const { id: grantId } = await asOwner('POST', grants, { email: store.users.get(OTHER_PERSON)!.email, role });
   fetch.setActingUser(OTHER_PERSON);

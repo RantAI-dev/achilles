@@ -9,6 +9,7 @@ import type { ApiConfig } from '../../../../api/config';
 import { createAppRuntime } from '../../../../api/runtime';
 import { RuntimeProvider } from '../../../../api/RuntimeProvider';
 import { createDemoRuntime } from '../../../../demo';
+import type { DemoStore } from '../../../../demo/store';
 import { seedWorkspaceDataSource } from '../../../../demo/seedDataSource';
 import usersFixture from '../../../../demo/fixtures/users.json';
 import { AchillesProvider } from '../../../../store/AchillesContext';
@@ -79,7 +80,14 @@ export function readerSetup(intercept?: Intercept): ReaderSetup {
     api,
     createAsset: async (kind, title) => {
       while (Date.now() <= lastRowAt) await tick(1);
-      const row = await api<{ id: string }>('POST', '/v1/workspace/assets', { kind, title, spaceId: null });
+      // A closed kind is made behind the API, as a row written before the closure.
+      const closed = kind === 'doc' || kind === 'sheet' || kind === 'slide';
+      const row = await api<{ id: string }>('POST', '/v1/workspace/assets', {
+        kind: closed ? 'base' : kind,
+        title,
+        spaceId: null,
+      });
+      if (closed) (base as unknown as { store: DemoStore }).store.workspace.assets.get(row.id)!.kind = kind;
       lastRowAt = Date.now();
       return row.id;
     },

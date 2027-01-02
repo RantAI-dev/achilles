@@ -77,12 +77,14 @@ describe('work connected resources demo', () => {
     const { orgId, owner, member } = await org();
     const ownerApi = api(owner);
     const memberApi = api(member);
-    const asset = await ownerApi('POST', '/v1/workspace/assets', { kind: 'doc', title: 'Launch brief' });
+    const asset = await ownerApi('POST', '/v1/workspace/assets', { kind: 'base', title: 'Launch brief' });
     expect(asset.status).toBe(201);
     const assetId = (asset.body as { id: string }).id;
-    const createdAsset = await ownerApi('POST', '/v1/workspace/assets', { kind: 'doc', title: 'Restricted' });
+    store.workspace.assets.get(assetId)!.kind = 'doc';
+    const createdAsset = await ownerApi('POST', '/v1/workspace/assets', { kind: 'base', title: 'Restricted' });
     expect(createdAsset.status).toBe(201);
     const restrictedAssetId = (createdAsset.body as { id: string }).id;
+    store.workspace.assets.get(restrictedAssetId)!.kind = 'doc';
 
     const item = await ownerApi('POST', '/v1/work-items', {
       title: 'Review onboarding copy',
@@ -281,8 +283,9 @@ describe('work connected resources demo', () => {
     const { store, org, api } = setup();
     const { orgId, owner } = await org();
     const ownerApi = api(owner);
-    const assetRes = await ownerApi('POST', '/v1/workspace/assets', { kind: 'doc', title: 'Pricing spec' });
+    const assetRes = await ownerApi('POST', '/v1/workspace/assets', { kind: 'base', title: 'Pricing spec' });
     const assetId = (assetRes.body as { id: string }).id;
+    store.workspace.assets.get(assetId)!.kind = 'doc';
     const productRes = await ownerApi('POST', '/v1/products', {
       name: 'Achilles',
       visibility: 'company',

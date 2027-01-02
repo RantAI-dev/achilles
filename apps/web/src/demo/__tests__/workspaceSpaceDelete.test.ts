@@ -163,7 +163,7 @@ describe('deleting a Space on the demo door', () => {
     const space = await createPrivateSpace(fetch, alex, 'Busy Room');
 
     const created = await call(fetch, alex, 'POST', '/v1/workspace/assets', {
-      kind: 'doc',
+      kind: 'base',
       title: 'Kept file',
       spaceId: space,
     });

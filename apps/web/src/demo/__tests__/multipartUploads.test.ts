@@ -217,9 +217,10 @@ describe('the whole path', () => {
     const upload = await start(demo, content.byteLength, 'shot.png', 'image/png');
     await completeMultipartUpload(demo.t, upload.blobId, await sendAll(demo, upload, new Blob([content])));
     await demo.check();
-    const doc = (await (await demo.send('POST', '/v1/workspace/assets', { kind: 'doc', title: 'Notes' })).json()) as {
+    const doc = (await (await demo.send('POST', '/v1/workspace/assets', { kind: 'base', title: 'Notes' })).json()) as {
       id: string;
     };
+    demo.store.workspace.assets.get(doc.id)!.kind = 'doc';
 
     const registered = await demo.send('POST', `/v1/workspace/assets/${doc.id}/images`, { blobId: upload.blobId });
 

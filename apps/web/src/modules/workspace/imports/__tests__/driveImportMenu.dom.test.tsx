@@ -94,14 +94,15 @@ describe('the import items of the New menu', () => {
   it('a guest in My Drive has no item', async () => {
     // One creatable kind keeps the menu there for a guest, who may not upload into My Drive.
     mountDrive(driveRuntime([]), {
-      access: { capabilities: [...SERVER.capabilities, 'workspace.doc'], migrated: ['workspace', 'workspace.doc'] },
+      access: { capabilities: [...SERVER.capabilities, 'workspace.form'], migrated: ['workspace', 'workspace.form'] },
       extra: <PersonaSwitcher />,
     });
     await act(async () => switchToUser!(TAYLOR_ID));
     await userEvent.click(await screen.findByRole('button', { name: /^New$/ }));
-    await screen.findByRole('menuitem', { name: 'Document' });
+    await screen.findByRole('menuitem', { name: 'Form' });
 
     expect(screen.queryByRole('menuitem', { name: WORD_ITEM }) === null).toBe(true);
+    expect(screen.queryByRole('menuitem', { name: CSV_ITEM }) === null).toBe(true);
   });
 
   it('a Space sends its own id with the upload and the start, and attaches nothing', async () => {
@@ -134,19 +135,6 @@ describe('the import items of the New menu', () => {
     const upload = recorded.find((r) => r.path === '/v1/workspace/uploads');
     expect(upload!.body).toMatchObject({ spaceId: ENGINEERING_SPACE_ID });
     expect(recorded.filter((r) => r.path === '/v1/workspace/files')).toEqual([]);
-  });
-
-  it('offers a CSV file only where the new sheet screen opens, as soon as it is chosen', async () => {
-    const withSheets = { ...SERVER, capabilities: [...SERVER.capabilities, 'docs.versions'], migrated: ['workspace', 'docs.versions'] };
-    mountDrive(driveRuntime([]), { access: withSheets });
-    await screen.findByText('Q4 Product Launch Plan');
-    await openNew();
-    expect(screen.queryByRole('menuitem', { name: CSV_ITEM }) === null).toBe(true);
-
-    act(() => setSheetEditorOn(true));
-    await userEvent.click(await screen.findByRole('menuitem', { name: CSV_ITEM }));
-    expect(await screen.findByRole('dialog', { name: 'Import a CSV file' })).toBeTruthy();
-    expect(screen.getByLabelText('File to import').getAttribute('accept')).toBe('.csv');
   });
 
   it('offers no CSV file on a server without a door to an open sheet, whatever is chosen', async () => {

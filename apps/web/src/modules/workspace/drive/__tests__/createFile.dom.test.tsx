@@ -114,43 +114,43 @@ afterEach(() => {
 });
 
 describe('creating a file through the one hook', () => {
-  it('the Drive New menu posts a Document to My Drive, opens it, and lists it afterwards', async () => {
+  it('the Drive New menu posts a Form to My Drive, opens it, and lists it afterwards', async () => {
     const recorded: RecordedRequest[] = [];
     mountDrive(driveRuntime(recorded), { extra: <PersonaSwitcher /> });
     await screen.findByText('Q4 Product Launch Plan');
     await userEvent.click(screen.getByRole('button', { name: /^New$/ }));
-    await userEvent.click(await screen.findByRole('menuitem', { name: 'Document' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Form' }));
 
     const post = await waitForRequest(recorded, (r) => r.method === 'POST' && r.path === '/v1/workspace/assets');
-    expect(post.body).toEqual({ kind: 'doc', title: 'Untitled Document', spaceId: null });
-    expect((await screen.findAllByRole('heading', { level: 1, name: 'Untitled Document' })).length).toBeGreaterThan(0);
+    expect(post.body).toEqual({ kind: 'form', title: 'Untitled Form', spaceId: null });
+    expect((await screen.findAllByRole('heading', { level: 1, name: 'Untitled Form' })).length).toBeGreaterThan(0);
 
     await userEvent.click(screen.getByRole('button', { name: 'My Drive' }));
-    expect(await screen.findByText('Untitled Document')).toBeTruthy();
+    expect(await screen.findByText('Untitled Form')).toBeTruthy();
   });
 
-  it('Home New posts a Spreadsheet and ignores the Space selected earlier', async () => {
+  it('Home New posts a Form and ignores the Space selected earlier', async () => {
     const recorded: RecordedRequest[] = [];
     mountDrive(driveRuntime(recorded), { extra: <PersonaSwitcher /> });
     await screen.findByText('Q4 Product Launch Plan');
     act(() => setSelectedSpace!(ENGINEERING_SPACE_ID));
     await userEvent.click(screen.getAllByRole('button', { name: 'Home' })[0]!);
     await userEvent.click((await screen.findAllByRole('button', { name: /^New$/ }))[0]!);
-    await userEvent.click(await screen.findByRole('menuitem', { name: 'New Spreadsheet' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'New Form' }));
 
     const post = await waitForRequest(recorded, (r) => r.method === 'POST' && r.path === '/v1/workspace/assets');
-    expect(post.body).toEqual({ kind: 'sheet', title: 'Untitled Spreadsheet', spaceId: null });
+    expect(post.body).toEqual({ kind: 'form', title: 'Untitled Form', spaceId: null });
   });
 
-  it('the palette quick action posts a Presentation', async () => {
+  it('the palette quick action posts a Form', async () => {
     const recorded: RecordedRequest[] = [];
     mountDrive(driveRuntime(recorded), { extra: <PersonaSwitcher /> });
     await screen.findByText('Q4 Product Launch Plan');
     await userEvent.keyboard('{Meta>}k{/Meta}');
-    await userEvent.click(await screen.findByText('New Presentation'));
+    await userEvent.click(await screen.findByText('New Form'));
 
     const post = await waitForRequest(recorded, (r) => r.method === 'POST' && r.path === '/v1/workspace/assets');
-    expect(post.body).toEqual({ kind: 'slide', title: 'Untitled Presentation', spaceId: null });
+    expect(post.body).toEqual({ kind: 'form', title: 'Untitled Form', spaceId: null });
   });
 
   it('the Base dialog posts a Base with its template title and rows, then closes', async () => {
@@ -203,12 +203,12 @@ describe('where a created file lands', () => {
     act(() => setSelectedSpace!(ENGINEERING_SPACE_ID));
     await screen.findByRole('heading', { level: 1, name: /Engineering/ });
     await userEvent.click(screen.getByRole('button', { name: /^New$/ }));
-    await userEvent.click(await screen.findByRole('menuitem', { name: 'Document' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Form' }));
 
     const post = await waitForRequest(recorded, (r) => r.method === 'POST' && r.path === '/v1/workspace/assets');
     expect(post.body).toEqual({
-      kind: 'doc',
-      title: 'Untitled Document',
+      kind: 'form',
+      title: 'Untitled Form',
       spaceId: ENGINEERING_SPACE_ID,
     });
   });
@@ -219,7 +219,7 @@ describe('where a created file lands', () => {
     await screen.findByText('Q4 Product Launch Plan');
     act(() => setSelectedSpace!(ENGINEERING_SPACE_ID));
     await act(async () => {
-      await probeCreate!('doc', { fromWorkspace: true });
+      await probeCreate!('form', { fromWorkspace: true });
     });
 
     expect(await screen.findByText('Read-only Space')).toBeTruthy();
@@ -229,9 +229,9 @@ describe('where a created file lands', () => {
     // The refusal frees the app-wide guard: the next create posts.
     act(() => setSelectedSpace!(null));
     await act(async () => {
-      await probeCreate!('doc', { fromWorkspace: true });
+      await probeCreate!('form', { fromWorkspace: true });
     });
-    expect(createBodies(recorded)).toEqual([{ kind: 'doc', title: 'Untitled Document', spaceId: null }]);
+    expect(createBodies(recorded)).toEqual([{ kind: 'form', title: 'Untitled Form', spaceId: null }]);
   });
 
   it('a Form from the Workspace screen lands in the selected Space, not beside its default Base', async () => {
@@ -279,12 +279,12 @@ describe('where a created file lands', () => {
     act(() => setProjectScope!(Q4_LAUNCH_PROJECT_ID));
     await userEvent.click(screen.getAllByRole('button', { name: 'Home' })[0]!);
     await userEvent.click((await screen.findAllByRole('button', { name: /^New$/ }))[0]!);
-    await userEvent.click(await screen.findByRole('menuitem', { name: 'New Document' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'New Form' }));
 
     const post = await waitForRequest(recorded, (r) => r.method === 'POST' && r.path === '/v1/workspace/assets');
     expect(post.body).toEqual({
-      kind: 'doc',
-      title: 'Untitled Document',
+      kind: 'form',
+      title: 'Untitled Form',
       spaceId: ENGINEERING_SPACE_ID,
     });
   });
@@ -298,10 +298,10 @@ describe('where a created file lands', () => {
     act(() => setProjectScope!(Q4_LAUNCH_PROJECT_ID));
     await userEvent.click(screen.getAllByRole('button', { name: 'Home' })[0]!);
     await userEvent.click((await screen.findAllByRole('button', { name: /^New$/ }))[0]!);
-    await userEvent.click(await screen.findByRole('menuitem', { name: 'New Document' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'New Form' }));
 
     const post = await waitForRequest(recorded, (r) => r.method === 'POST' && r.path === '/v1/workspace/assets');
-    expect(post.body).toEqual({ kind: 'doc', title: 'Untitled Document', spaceId: null });
+    expect(post.body).toEqual({ kind: 'form', title: 'Untitled Form', spaceId: null });
   });
 
   it('a guest always gets My Drive, even scoped to a project', async () => {
@@ -311,10 +311,10 @@ describe('where a created file lands', () => {
     act(() => setProjectScope!(Q4_LAUNCH_PROJECT_ID));
     await userEvent.click(screen.getAllByRole('button', { name: 'Home' })[0]!);
     await userEvent.click((await screen.findAllByRole('button', { name: /^New$/ }))[0]!);
-    await userEvent.click(await screen.findByRole('menuitem', { name: 'New Document' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'New Form' }));
 
     const post = await waitForRequest(recorded, (r) => r.method === 'POST' && r.path === '/v1/workspace/assets');
-    expect(post.body).toEqual({ kind: 'doc', title: 'Untitled Document', spaceId: null });
+    expect(post.body).toEqual({ kind: 'form', title: 'Untitled Form', spaceId: null });
   });
 });
 
@@ -336,8 +336,8 @@ describe('one create at a time, and who may finish it', () => {
     let second: Promise<CreateFileResult> | null = null;
     // Two screens, not one: the guard belongs to the app.
     act(() => {
-      first = probeCreate!('doc');
-      second = secondCreate!('sheet');
+      first = probeCreate!('form');
+      second = secondCreate!('base');
     });
     release();
     await act(async () => {
@@ -368,7 +368,7 @@ describe('one create at a time, and who may finish it', () => {
 
     let pending: Promise<CreateFileResult> | null = null;
     act(() => {
-      pending = probeCreate!('doc');
+      pending = probeCreate!('form');
     });
     await waitFor(() => expect(createsOf(recorded)).toHaveLength(1));
     // The screen that asked is gone too, so only the live session can tell.
@@ -381,9 +381,9 @@ describe('one create at a time, and who may finish it', () => {
 
     expect(createdId).not.toBe('');
     expect(getAssetContent(createdId)).toBeUndefined();
-    expect(screen.queryAllByRole('heading', { level: 1, name: 'Untitled Document' })).toHaveLength(0);
+    expect(screen.queryAllByRole('heading', { level: 1, name: 'Untitled Form' })).toHaveLength(0);
     const newTitles = (toast.getHistory().slice(toastsBefore) as { title?: string }[]).map((t) => t.title);
-    expect(newTitles).not.toContain('Created new DOC');
+    expect(newTitles).not.toContain('Created new FORM');
   });
 
   it('leaving the starting module keeps the person put and offers Open in the toast', async () => {
@@ -402,7 +402,7 @@ describe('one create at a time, and who may finish it', () => {
 
     let pending: Promise<CreateFileResult> | null = null;
     act(() => {
-      pending = probeCreate!('doc');
+      pending = probeCreate!('form');
     });
     await waitFor(() => expect(createsOf(recorded)).toHaveLength(1));
     act(() => hideProbes!());
@@ -410,10 +410,8 @@ describe('one create at a time, and who may finish it', () => {
     release();
     const result = await act(async () => pending);
     expect(result?.ok).toBe(true);
-    expect(getAssetContent((result as { asset: AssetResponse }).asset.id)?.description).toBe(
-      'Collaborative document with inline comments.'
-    );
-    expect(screen.queryAllByRole('heading', { level: 1, name: 'Untitled Document' })).toHaveLength(0);
+    expect(getAssetContent((result as { asset: AssetResponse }).asset.id)?.description).toBeTruthy();
+    expect(screen.queryAllByRole('heading', { level: 1, name: 'Untitled Form' })).toHaveLength(0);
 
     // The toast carries an Open action; invoke it as a click on it would.
     type ToastLike = { action?: { label?: string; onClick: (event: never) => void } };
@@ -423,7 +421,7 @@ describe('one create at a time, and who may finish it', () => {
     expect(entry).toBeTruthy();
     act(() => entry!.action!.onClick({} as never));
     expect(
-      (await screen.findAllByRole('heading', { level: 1, name: 'Untitled Document' })).length
+      (await screen.findAllByRole('heading', { level: 1, name: 'Untitled Form' })).length
     ).toBeGreaterThan(0);
   });
 });
@@ -456,10 +454,10 @@ describe('a refused create', () => {
     mountDrive(driveRuntime(recorded, refuseCreates), { extra: <PersonaSwitcher /> });
     await screen.findByText('Q4 Product Launch Plan');
     await userEvent.click(screen.getByRole('button', { name: /^New$/ }));
-    await userEvent.click(await screen.findByRole('menuitem', { name: 'Document' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Form' }));
 
     expect(await screen.findByText('Creating files here is not allowed.')).toBeTruthy();
-    expect(screen.queryAllByRole('heading', { level: 1, name: 'Untitled Document' })).toHaveLength(0);
+    expect(screen.queryAllByRole('heading', { level: 1, name: 'Untitled Form' })).toHaveLength(0);
     expect(createsOf(recorded)).toHaveLength(1);
   });
 });
@@ -614,8 +612,8 @@ describe('linking a file to a project', () => {
     mountDrive(driveRuntime(recorded), { extra: <PersonaSwitcher /> });
     await screen.findByText('Q4 Product Launch Plan');
     await userEvent.click(screen.getByRole('button', { name: /^New$/ }));
-    await userEvent.click(await screen.findByRole('menuitem', { name: 'Document' }));
-    await screen.findAllByRole('heading', { level: 1, name: 'Untitled Document' });
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Form' }));
+    await screen.findAllByRole('heading', { level: 1, name: 'Untitled Form' });
 
     await userEvent.click(screen.getByRole('button', { name: 'Link to Project' }));
     const dialog = await screen.findByRole('dialog', { name: /Link to Project/ });
@@ -626,7 +624,7 @@ describe('linking a file to a project', () => {
     await userEvent.click(screen.getByRole('button', { name: 'My Drive' }));
     await waitFor(() => {
       const rows = screen.getAllByRole('row');
-      const mine = rows.find((r) => (r.textContent ?? '').includes('Untitled Document'));
+      const mine = rows.find((r) => (r.textContent ?? '').includes('Untitled Form'));
       if (!mine) throw new Error('created row not listed yet');
       expect(within(mine).getByText('Q4L')).toBeTruthy();
     });

@@ -93,7 +93,7 @@ describe('Upload in the New menu', () => {
     act(() => switchToUser!(TAYLOR_ID));
     await userEvent.click(screen.getByRole('button', { name: 'My Drive' }));
     await userEvent.click(screen.getByRole('button', { name: /^New$/ }));
-    expect(await screen.findByRole('menuitem', { name: 'Document' })).toBeTruthy();
+    expect(await screen.findByRole('menuitem', { name: 'Form' })).toBeTruthy();
     expect(screen.queryAllByRole('menuitem', { name: 'Upload files' }).length).toBe(0);
     expect(document.querySelectorAll('input[type="file"]').length).toBe(0);
   });
@@ -493,7 +493,7 @@ describe('the server upload limits in the panel', () => {
     await screen.findByRole('table');
     expect(await screen.findByText(/turned off here/)).toBeTruthy();
     await userEvent.click(screen.getByRole('button', { name: /^New$/ }));
-    expect(await screen.findByRole('menuitem', { name: 'Document' })).toBeTruthy();
+    expect(await screen.findByRole('menuitem', { name: 'Form' })).toBeTruthy();
     expect(screen.queryAllByRole('menuitem', { name: 'Upload files' }).length).toBe(0);
     expect(document.querySelectorAll('input[type="file"]').length).toBe(0);
   });

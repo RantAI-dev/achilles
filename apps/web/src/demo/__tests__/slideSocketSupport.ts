@@ -13,10 +13,13 @@ import { type Demo, post, until } from './sheetSocketSupport';
 /** The origin of typing. */
 export const TEXT = 'text';
 
+/** A deck as a row written before presentations were closed: created as a base, then rekinded in the store. */
 export async function newDeck(app: Demo): Promise<string> {
-  const res = await app.fetch('/v1/workspace/assets', post({ kind: 'slide', title: 'Plan' }));
+  const res = await app.fetch('/v1/workspace/assets', post({ kind: 'base', title: 'Plan' }));
   if (res.status !== 201) throw new Error(`no deck: ${res.status}`);
-  return ((await res.json()) as { id: string }).id;
+  const id = ((await res.json()) as { id: string }).id;
+  app.store.workspace.assets.get(id)!.kind = 'slide';
+  return id;
 }
 
 /** A model over `state`, to read what a state of a deck holds. */
