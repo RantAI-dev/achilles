@@ -18,11 +18,13 @@ each is checked by a test, by a flow in the running product, or by a person.
   done" with the next unused E id, in the spec's own pull request. A P id is never used again. In a
   spec for a feature that existed before its spec, "Examples of done" states what it does today,
   apart from rows that a slice other than `Already in the product` is still building.
+- **A feature that exists already.** Its spec with no slices is a complete record, and nothing is
+  sliced or built from it. Slicing starts only when a row of "Not built yet" is to be built.
 - **What stays out.** The repository is public, so no spec describes a finding about security,
   access or cost. A neutral target under "Not built yet" is allowed.
 - **Reading their state.** `scripts/spec.sh list`. Where each example is checked:
   `scripts/spec.sh trace <slug>`.
 
 The template is `.agents/skills/spec/spec.md`. `scripts/spec.sh check` runs in the gate and fails
-on a spec with an open question, without a positive and a negative example, or with an example no
-slice claims.
+on a spec with an open question or without a positive and a negative example. Once the spec is
+sliced, it also fails on an example that no slice claims.

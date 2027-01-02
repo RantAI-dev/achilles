@@ -124,6 +124,9 @@ owner lane, because specs are protected: approving this pull request is approvin
 the person the three things to read before they approve: "Not in scope", the examples table, and
 every decision they did not state themselves. Next is the `slice` skill, in a new thread.
 
+Not for a feature that already exists: its spec with no slices is a complete record. Slicing starts
+only when a row of "Not built yet" is to be built.
+
 ## Never
 
 - Build, or start a worker, from this thread.

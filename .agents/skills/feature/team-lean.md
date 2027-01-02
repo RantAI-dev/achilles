@@ -4,7 +4,8 @@ The five steps are the ones in `SKILL.md`. This page says who holds each. Three 
 (product and engineering in one person), the **designer** (design and front end in one person), and the
 **checker**, who holds the quality of the checking. Scripts and agents that did not do the work test every
 slice that has something to see or call in the running product. There is no QA phase at the end and there are no written test cases to
-repeat by hand: the examples of the spec are the cases, and tests and flows run them on every pull request.
+repeat by hand: the examples of the spec are the cases. Tests run them on every pull request, and flows do
+too once `scripts/verify.sh` is configured and runs in CI.
 Whether it is the right feature stays with people.
 
 | Step | Who leads | What they do with their agent | Who says yes | Done when |
@@ -17,7 +18,7 @@ Whether it is the right feature stays with people.
 | 4. Verify, each slice with `verify` examples or a change a user can see or call | A new agent | `verify`: the flows, then the attempt to break it | - | `scripts/spec.sh trace <slug> S<n>` has nothing missing |
 | 3, the polish slice | Designer | Layout, words, empty, loading and error states, small screens, keyboard | Designer | The rules below |
 | Every week | Checker | Takes three merged pull requests by chance and looks whether the evidence shows what it claims | - | Each miss is logged |
-| Every night | A new agent | Tries to break the newest build, as step 5 of `verify` says, across the whole product | - | What broke is a bug on the board |
+| Every night | A new agent | Tries to break the newest build, as step 5 of `verify` says, across the whole product | - | What broke is a bug on the board. A finding about security, access or cost goes only to the maintainer |
 | Release | Maker | Our own server first, then one customer, then everyone | **The owner**, at each of the three | Nothing that blocks is open |
 | 5. Improve | Whoever corrected something | `improve` | Another person than the author | `scripts/corrections.sh due` is empty |
 
@@ -28,7 +29,11 @@ Whether it is the right feature stays with people.
   sees the diff, and why the checker looks at the evidence and not only at the word "verified". A check that
   passed over something wrong is a bug in the check, and is put right first.
 - **A bug that got through was missed by a check.** It becomes a test or a step in a flow, and is logged with
-  `scripts/corrections.sh add`, so the same kind is caught by a script the second time.
+  `scripts/corrections.sh add`, so the same kind is caught by a script the second time. Not so a finding
+  about security, access or cost: it goes only to the maintainer, never onto the board or into corrections.
+- **A slice needs the verifier** when it has `verify` examples or changes what a user can see or call. While
+  `verify.sh` exits 3 (not configured), the maker hands over `not configured, exits 3` in the pull request,
+  with the slice's `verify` examples under "Not verified".
 - **We use it before a customer does.** A feature whose slices are all merged is In Acceptance: it runs on our own
   server, and the checker and the owner use it for real work. A customer's server is not ours, so a bad version
   cannot be taken back in minutes. That is what the three steps of a release are for.
