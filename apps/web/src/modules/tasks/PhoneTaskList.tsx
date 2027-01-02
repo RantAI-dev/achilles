@@ -1,7 +1,8 @@
 import React, { useRef, useState } from 'react';
-import { ListChecks } from 'lucide-react';
+import { ListChecks, MoreHorizontal } from 'lucide-react';
 import { toast } from 'sonner';
 import { CompleteCheck } from '../../components/ui/CompleteCheck';
+import { MenuContent, MenuGroup, MenuLabel, MenuRadioGroup, MenuRadioItem, MenuRoot, MenuTrigger } from '../../components/ui/menu';
 import { cn } from '../../lib/cn';
 import { addDaysIso, compareByDueDate, diffDaysFromToday, formatTaskDueDate, isTaskOverdue, WORKSPACE_TODAY_ISO } from '../../lib/taskDates';
 import type { TaskItem, TaskProject } from '../../types/achilles';
@@ -32,6 +33,37 @@ export const usePhoneTaskGrouping = () => {
     }
   };
   return [grouping, set] as const;
+};
+
+/** The ⋯ menu in the phone header. Group by Status is the phone's Board. */
+export const PhoneTaskGroupMenu: React.FC<{ value: PhoneTaskGrouping; onChange: (v: PhoneTaskGrouping) => void }> = ({ value, onChange }) => {
+  const [open, setOpen] = useState(false);
+  return (
+  <MenuRoot open={open} onOpenChange={setOpen}>
+    <MenuTrigger
+      aria-label="View options"
+      className="h-10 w-10 -mx-1 shrink-0 grid place-items-center rounded-full text-muted-foreground transition-[transform,background-color] duration-150 active:scale-[0.92] active:bg-accent outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer"
+    >
+      <MoreHorizontal className="h-4 w-4" />
+    </MenuTrigger>
+    <MenuContent side="bottom" align="end" className="min-w-48">
+      <MenuGroup>
+        <MenuLabel>Group by</MenuLabel>
+        <MenuRadioGroup
+          value={value}
+          onValueChange={(v: string) => {
+            onChange(v as PhoneTaskGrouping);
+            setOpen(false);
+          }}
+        >
+          <MenuRadioItem value="due">Due date</MenuRadioItem>
+          <MenuRadioItem value="status">Status</MenuRadioItem>
+          <MenuRadioItem value="project">Project</MenuRadioItem>
+        </MenuRadioGroup>
+      </MenuGroup>
+    </MenuContent>
+  </MenuRoot>
+  );
 };
 
 type DueGroup = 'overdue' | 'today' | 'tomorrow' | 'week' | 'later' | 'none' | 'earlier';
