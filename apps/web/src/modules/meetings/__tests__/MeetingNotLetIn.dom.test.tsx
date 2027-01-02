@@ -62,7 +62,7 @@ describe('MeetingParticipantsPanel not let in', () => {
     panel(meetingWithRejected(), true, onAdmit);
     expect(screen.getByRole('heading', { name: 'Not let in' })).toBeTruthy();
     // Rejected people are not participants: the count stays at the seated two.
-    expect(screen.getByRole('heading', { name: 'Participants (2)' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'In call (2) · 2 invited' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: `Let in ${taylorName}` }));
     expect(onAdmit).toHaveBeenCalledTimes(1);
     expect(onAdmit).toHaveBeenCalledWith(TAYLOR_ID);
