@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Check, Mic, MicOff, UserMinus, UserPlus, X } from 'lucide-react';
 import type { MeetingDetail } from '../../api/clients/meetings';
 import type { MediaSessionSnapshot } from '../../api/media/mediaSession';
@@ -7,6 +7,7 @@ import { UserAvatar } from '../../components/ui/UserAvatar';
 import { MeetingNotLetInGroup } from './MeetingNotLetInGroup';
 import { ConnectionQualityBadge } from './stage/ConnectionQualityBadge';
 import { describeMeeting } from './state/meetingPresentation';
+import { participantStatusLabel } from './state/participantStatus';
 import type { UserProfile } from '../../types/achilles';
 
 interface MeetingParticipantsPanelProps {
@@ -67,6 +68,37 @@ export const MeetingParticipantsPanel: React.FC<MeetingParticipantsPanelProps> =
     snapshot?.connection === 'connected' ? new Set(snapshot.participants.map((p) => p.userId)) : null;
   const isInRoom = (p: { userId: string; isConnected: boolean }) =>
     roomUserIds ? roomUserIds.has(p.userId) : p.isConnected;
+  const live = meeting.status === 'live';
+  // Who has been in this live meeting while this panel is open, so someone who left reads
+  // "Left" rather than "Invited". Reset per meeting; fed by the room list while connected,
+  // else by the server's presence flags.
+  const [seenInRoomIds, setSeenInRoomIds] = useState<ReadonlySet<string>>(new Set());
+  useEffect(() => {
+    setSeenInRoomIds(new Set());
+  }, [meeting.id]);
+  const effectiveInRoomIds = roomUserIds ?? new Set(
+    meeting.participants.filter((p) => p.isConnected).map((p) => p.userId)
+  );
+  const seenKey = `${meeting.id}:${live && !closed ? [...effectiveInRoomIds].sort().join(',') : ''}`;
+  useEffect(() => {
+    if (!live || closed) return;
+    setSeenInRoomIds((prev) => {
+      let next: Set<string> | null = null;
+      for (const id of effectiveInRoomIds) {
+        if (!prev.has(id)) {
+          next ??= new Set(prev);
+          next.add(id);
+        }
+      }
+      return next ?? prev;
+    });
+    // seenKey captures meeting.id, live, closed and the in-room ids.
+  }, [seenKey]);
+  const inRoomCount = rosterParticipants.filter((p) => isInRoom(p)).length;
+  const rosterHeading =
+    live && !closed && inRoomCount > 0
+      ? `In call (${inRoomCount}) · ${rosterParticipants.length} invited`
+      : `Participants (${rosterParticipants.length})`;
 
   return (
     <div className="space-y-4">
@@ -124,9 +156,7 @@ export const MeetingParticipantsPanel: React.FC<MeetingParticipantsPanelProps> =
       )}
 
       <div className="space-y-2">
-        <h3 className="text-[13px] font-semibold text-foreground">
-          Participants ({rosterParticipants.length})
-        </h3>
+        <h3 className="text-[13px] font-semibold text-foreground">{rosterHeading}</h3>
         {showAddButton && (
           <div className="flex justify-end">
             <Button type="button" variant="outline" size="sm" disabled={isBusy} onClick={onAddPeople}>
@@ -151,6 +181,13 @@ export const MeetingParticipantsPanel: React.FC<MeetingParticipantsPanelProps> =
             const isParticipantHost = p.userId === meeting.hostId;
             const micOn = micOnByUserId.get(p.userId);
             const roomParticipant = roomParticipantByUserId.get(p.userId);
+            const statusLabel = participantStatusLabel({
+              closed,
+              live,
+              isParticipantHost,
+              inRoom: isInRoom(p),
+              seenInRoom: seenInRoomIds.has(p.userId),
+            });
             return (
               <div
                 key={p.userId}
@@ -163,9 +200,9 @@ export const MeetingParticipantsPanel: React.FC<MeetingParticipantsPanelProps> =
                       {user.name}
                       {isParticipantHost ? ' (Host)' : ''}
                     </p>
-                    <p className="text-xs text-muted-foreground">
-                      {isInRoom(p) ? 'Connected' : isParticipantHost ? 'Not joined' : 'Invited'}
-                    </p>
+                    {statusLabel !== null && (
+                      <p className="text-xs text-muted-foreground">{statusLabel}</p>
+                    )}
                     {roomParticipant?.connectionQuality && (
                       <ConnectionQualityBadge
                         quality={roomParticipant.connectionQuality}

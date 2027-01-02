@@ -13,6 +13,7 @@ import { resetAllStores } from '../../../../store/resetRegistry';
 import { fireEvent, render, screen } from '@testing-library/react';
 import type { UserProfile } from '../../../../types/achilles';
 import usersFixture from '../../../../demo/fixtures/users.json';
+import { expectAbsent } from '../../../../test/expectAbsent';
 
 const SELF = 'user-self';
 const PEER = 'user-peer';
@@ -284,5 +285,34 @@ describe('MeetingChatList at-bottom reporting', () => {
     Object.defineProperty(el, 'scrollTop', { value: 100, configurable: true, writable: true });
     fireEvent.scroll(el);
     expect(reports[reports.length - 1]).toBe(false);
+  });
+
+  it('shows message times in 24-hour HH:mm, midnight included', () => {
+    const messages = [
+      msg(1, { senderId: PEER, body: 'past midnight', createdAt: '2036-06-15T00:05:00.000Z' }),
+      msg(2, { senderId: SELF, body: 'afternoon', createdAt: '2036-06-15T15:44:00.000Z' }),
+    ];
+    render(
+      <MeetingChatList
+        meetingId="m-seen-hook"
+        status="ready"
+        messages={messages}
+        unsent={[]}
+        hasOlder={false}
+        isLoadingOlder={false}
+        olderFailed={false}
+        onLoadOlder={() => {}}
+        onReload={() => {}}
+        onRetry={() => {}}
+        onRemove={() => {}}
+        currentUserId={SELF}
+        timeZone="UTC"
+        getUserById={getUserById}
+        showToast={() => {}}
+      />
+    );
+    expect(screen.getByText('00:05')).toBeTruthy();
+    expect(screen.getByText('15:44')).toBeTruthy();
+    expectAbsent(screen.queryByText(/AM|PM/));
   });
 });

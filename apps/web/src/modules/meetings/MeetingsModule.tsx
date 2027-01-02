@@ -36,6 +36,7 @@ import { isListedMeeting } from './state/listedMeetings';
 import { setCreateDialogOpen, useMeetingsNav } from './state/meetingsNav';
 import { detailPollMs } from './state/detailPoll';
 import { describeMeeting, graceNoticeText } from './state/meetingPresentation';
+import { preJoinParticipantCount } from './state/participantStatus';
 import { setActiveMeetingId } from './state/meetingsNav';
 import { formatMeetingStatusLabel } from './state/statusLabel';
 import { useInlineError } from '../calls/CallControls';
@@ -465,7 +466,7 @@ export const MeetingsModule: React.FC = () => {
             {isPhone && (
               <MeetingPhoneCallTop
                 meeting={meeting}
-                count={connected ? (sessionState.snapshot?.participants.length ?? 0) : meeting.participants.filter((p) => p.admissionState !== 'rejected').length}
+                count={connected ? (sessionState.snapshot?.participants.length ?? 0) : preJoinParticipantCount(meeting)}
                 panel={panel}
                 onPanelChange={setPanelChoice}
                 onBack={() => setActiveMeetingId(null)}

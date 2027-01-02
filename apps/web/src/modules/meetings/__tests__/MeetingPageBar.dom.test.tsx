@@ -273,3 +273,52 @@ describe('inline device failure in the bar', () => {
     expect(message.getAttribute('role')).toBe('status');
   });
 });
+
+describe('pre-join count in a live meeting', () => {
+  it('counts who is in the call, not everyone invited, before joining', () => {
+    const meeting = {
+      id: 'm-prejoin-count',
+      kind: 'instant',
+      status: 'live',
+      title: 'Prejoin Count',
+      hostId: ALEX_ID,
+      participants: [
+        { userId: ALEX_ID, role: 'host', admissionState: 'admitted', isConnected: true },
+        { userId: JORDAN_ID, role: 'participant', admissionState: 'admitted', isConnected: true },
+        { userId: 'user-third', role: 'participant', admissionState: 'admitted', isConnected: false },
+      ],
+    } as unknown as MeetingDetail;
+    const sessionState: MeetingSessionState = {
+      phase: 'idle',
+      session: null,
+      snapshot: null,
+      errorMessage: null,
+      join: () => Promise.resolve(),
+      leave: () => Promise.resolve(),
+      resetPhase: () => {},
+    };
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <TooltipProvider>
+          <AchillesProvider dataSource={dataSourceForUser(ALEX_ID)}>
+            <Toaster />
+            <MeetingControlBar
+              meeting={meeting}
+              sessionState={sessionState}
+              panel={null}
+              onPanelChange={() => {}}
+            />
+          </AchillesProvider>
+        </TooltipProvider>
+      </QueryClientProvider>
+    );
+
+    const participantsButton = screen.getByRole('button', { name: 'Participants' });
+    // NumberFlow draws its digits in shadow DOM; the non-inert digit is the one shown.
+    const shown = participantsButton.querySelector('number-flow-react')?.shadowRoot?.querySelector('.digit__num:not([inert])')?.textContent;
+    expect(shown).toBe('2');
+    expect(screen.getByText('2 people')).toBeTruthy();
+    expectAbsent(screen.queryByText('3 people'));
+  });
+});

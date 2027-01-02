@@ -16,6 +16,7 @@ import { MeetingBarTitle } from './MeetingBarTitle';
 import { formatMeetingChatUnreadBadge, meetingChatButtonLabel } from './chat/meetingChatSeen';
 import { useDeviceChoice } from './state/deviceChoice';
 import { describeMeeting } from './state/meetingPresentation';
+import { preJoinParticipantCount } from './state/participantStatus';
 import type { MeetingPanel } from './MeetingSidePanel';
 import type { MeetingSessionState } from './state/useMeetingSession';
 import { ControlButton, controlButtonClass } from './stage/controls/ControlButton';
@@ -140,7 +141,7 @@ export const MeetingControlBar: React.FC<MeetingControlBarProps> = ({
 
   const participantCount = isConnected
     ? (snapshot?.participants.length ?? 0)
-    : meeting.participants.filter((p) => p.admissionState !== 'rejected').length;
+    : preJoinParticipantCount(meeting);
   const chatBadge = formatMeetingChatUnreadBadge(unreadCount);
 
   const handleToggleMic = async () => {
