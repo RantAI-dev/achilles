@@ -4,6 +4,7 @@
 //! own transaction by [`Guard`].
 
 use achilles_collab::transport::BoxFuture;
+use achilles_core::asset_kind::AssetKind;
 use achilles_core::error::{ApiError, FieldError};
 use achilles_core::error_codes::ErrorCode;
 use achilles_core::request_id::RequestId;
@@ -162,16 +163,17 @@ fn parse_page(uri: &Uri) -> Result<(i64, Option<VersionCursor>), ApiError> {
 }
 
 /// The access rule of every version route: the document routes' 404, then editors only.
+/// Answers the asset's kind, so a caller can judge the kind before it reads the body.
 pub(super) async fn require_editor(
     state: &CrdtState,
     session: &Session,
     asset_id: Uuid,
-) -> Result<(), ApiError> {
+) -> Result<AssetKind, ApiError> {
     let info = require_document_access(state, &session.ctx, asset_id).await?;
     if info.role != AssetRole::Editor {
         return Err(ApiError::new(ErrorCode::PermissionDenied));
     }
-    Ok(())
+    Ok(info.kind)
 }
 
 /// Judges one call on the store's transaction, and audits it when it writes.

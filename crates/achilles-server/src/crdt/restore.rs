@@ -24,6 +24,8 @@ use tokio::time::Instant;
 use tracing::Instrument;
 use uuid::Uuid;
 
+use achilles_workspace::WorkspaceError;
+
 use crate::auth::Session;
 use crate::crdt::CrdtState;
 use crate::crdt::handlers::{RETRY_AFTER_SECONDS, parse_version_ids, try_merge_permit};
@@ -188,7 +190,11 @@ async fn settle(store: Arc<CrdtStore>, manager: Arc<RoomManager>, open: Unsettle
             description = "The document is not visible, or it has no kept version with this id",
             body = ErrorEnvelope
         ),
-        (status = 409, description = "The document is at another generation", body = ErrorEnvelope),
+        (
+            status = 409,
+            description = "The document is at another generation, or its kind is closed here",
+            body = ErrorEnvelope
+        ),
         (
             status = 503,
             description = "Too many merges at once, the document stayed busy, or the result of the commit is not known yet",
@@ -207,7 +213,10 @@ pub(crate) async fn restore_document_version(
 ) -> Response {
     let restored = async {
         let (asset_id, version_id) = parse_version_ids(&raw_asset_id, &raw_version_id)?;
-        require_editor(&state, &session, asset_id).await?;
+        let kind = require_editor(&state, &session, asset_id).await?;
+        if state.workspace.hooks().is_closed(kind) {
+            return Err(ApiError::from(WorkspaceError::KindClosed));
+        }
         let request: RestoreVersionRequest = read_json_exact(&headers, body).await?;
         let expected_generation = valid_generation(&request.expected_generation)?;
         let (scope, guard) = scope_and_guard(&state, &session, request_id, asset_id);
