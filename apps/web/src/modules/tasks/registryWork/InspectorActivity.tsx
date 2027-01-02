@@ -121,7 +121,9 @@ export const InspectorActivity: React.FC<InspectorActivityProps> = ({
                   <li key={`h-${entry.id}`} className="flex items-start gap-2 text-[13px] text-fg-2">
                     <UserAvatar user={actor} size="xs" className="mt-0.5" />
                     <span className="min-w-0 flex-1 wrap-anywhere">
-                      <span className="font-medium text-foreground">{actor.name}</span> {entry.text}
+                      {/* Most saved lines already name the person ("Reported by Alex Morgan"). */}
+                      {!entry.text.includes(actor.name) && <span className="font-medium text-foreground">{actor.name} </span>}
+                      {entry.text}
                       <span className="text-xs tabular-nums text-fg-3"> · {entry.timestamp}</span>
                     </span>
                   </li>

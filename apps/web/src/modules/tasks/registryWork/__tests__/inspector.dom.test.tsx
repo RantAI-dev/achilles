@@ -575,6 +575,37 @@ describe('Work inspector', () => {
     await waitFor(() => expect(document.activeElement?.textContent?.trim()).toBe('Add child'));
   }, 20000);
 
+  it('lands a new comment last in the feed and names each person once', async () => {
+    const { app, control } = mountInspector();
+    await ready(app);
+    const me = app().currentUser;
+    let id = '';
+    act(() => {
+      id = app().addTask({ title: 'Feed order item', projectId: undefined, assigneeId: me.id });
+    });
+    await waitFor(() => expect(app().tasks.some((task) => task.id === id)).toBe(true));
+    act(() =>
+      app().updateTask(id, {
+        activityLog: [{ id: 'a-reported', actorId: me.id, text: `Reported by ${me.name}`, timestamp: 'Yesterday 09:00' }],
+        // Demo comments can be later in the day than the real clock.
+        comments: [
+          { id: 'c-late', authorId: me.id, content: 'Late demo comment', timestamp: 'Today 23:58' },
+          { id: 'c-later', authorId: me.id, content: 'Latest demo comment', timestamp: 'Today 23:59' },
+        ],
+      }),
+    );
+    act(() => control.select?.(id));
+    const box = await screen.findByLabelText('Comment');
+    fireEvent.change(box, { target: { value: 'Posted just now' } });
+    fireEvent.submit(box.closest('form')!);
+    await waitFor(() => expect(app().tasks.find((task) => task.id === id)?.comments?.length).toBe(3));
+    const feed = await screen.findByRole('list', { name: 'Activity' });
+    const rows = within(feed).getAllByRole('listitem');
+    expect(rows.at(-1)?.textContent).toContain('Posted just now');
+    expect(rows[0].textContent).toContain(`Reported by ${me.name}`);
+    expect(rows[0].textContent?.split(me.name).length).toBe(2);
+  }, 20000);
+
   it('shows status once with its next step and reopens finished work', async () => {
     const { app, control } = mountInspector();
     await ready(app);
