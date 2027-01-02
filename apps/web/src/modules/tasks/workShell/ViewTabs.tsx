@@ -1,4 +1,4 @@
-import React, { useLayoutEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { CalendarDays, ChartGantt, ChevronDown, Copy, Kanban, List, Pencil, Plus, Table2, Trash2 } from 'lucide-react';
 import { MenuContent, MenuItem, MenuLabel, MenuGroup, MenuRoot, MenuSeparator, MenuTrigger } from '../../../components/ui/menu';
 import { Tooltip } from '../../../components/ui/tooltip';
@@ -45,7 +45,7 @@ const NameField: React.FC<{ value: string; onDone: (name: string | null) => void
           onDone(null);
         }
       }}
-      className="h-7 min-w-0 rounded-md bg-background px-1 text-[13px] font-medium text-foreground shadow-[inset_0_0_0_1px_var(--ring)] outline-none"
+      className="h-7 min-w-0 max-w-48 rounded-md bg-background px-1 text-[13px] font-medium text-foreground shadow-[inset_0_0_0_1px_var(--ring)] outline-none"
     />
   );
 };
@@ -71,15 +71,36 @@ export interface ViewTabsProps {
   onRename: (id: string, name: string) => void;
   onDuplicate: (id: string) => void;
   onDelete: (id: string) => void;
+  /** Bumped by the page after an action outside the tabs (Undo) to give the open tab the focus. */
+  focusRequest?: number;
 }
 
 /** My work's views as tabs, like Notion: + adds one, the open tab's ⌄ renames, copies or deletes it. */
-export const ViewTabs: React.FC<ViewTabsProps> = ({ views, current, onSelect, onAdd, onRename, onDuplicate, onDelete }) => {
+export const ViewTabs: React.FC<ViewTabsProps> = ({ views, current, onSelect, onAdd, onRename, onDuplicate, onDelete, focusRequest = 0 }) => {
   const [row, width] = useElementWidth<HTMLDivElement>();
   const [renaming, setRenaming] = useState<string | null>(null);
   const [menu, setMenu] = useState(false);
   const measure = useRef<HTMLDivElement>(null);
   const [sizes, setSizes] = useState<number[]>([]);
+  const tablist = useRef<HTMLDivElement>(null);
+  const tabs = useRef(new Map<string, HTMLButtonElement>());
+  // Set when a menu action moves the focus itself, so the closing menu does not take it back.
+  const handled = useRef(false);
+  const focusTab = useRef(false);
+  const keepFocus = () => !handled.current;
+  // A menu that opens starts fresh: closing it without an action gives the focus back to its button.
+  const opened = (open: boolean) => {
+    if (open) handled.current = false;
+  };
+  const act = (fn: () => void) => {
+    handled.current = true;
+    focusTab.current = true;
+    fn();
+  };
+  const startRename = (id: string) => {
+    handled.current = true;
+    setRenaming(id);
+  };
   useLayoutEffect(() => {
     const el = measure.current;
     if (el) setSizes([...el.children].map((c) => (c as HTMLElement).offsetWidth + 2));
@@ -99,6 +120,30 @@ export const ViewTabs: React.FC<ViewTabsProps> = ({ views, current, onSelect, on
   }
   const hidden = views.filter((v) => !shown.includes(v));
 
+  // After rename, duplicate, delete or Undo the keyboard focus goes to the tab that is open.
+  useEffect(() => {
+    if (focusRequest) focusTab.current = true;
+  }, [focusRequest]);
+  useEffect(() => {
+    if (!focusTab.current || renaming) return;
+    focusTab.current = false;
+    tablist.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
+  });
+
+  // The open tab's ⌄ and the name field sit over their tab but outside the tab list, which holds only tabs.
+  const anchorId = renaming ?? current.id;
+  const [anchor, setAnchor] = useState<{ left: number; width: number } | null>(null);
+  useLayoutEffect(() => {
+    const tab = tabs.current.get(anchorId);
+    const box = row.current;
+    if (!tab || !box) return setAnchor(null);
+    const t = tab.getBoundingClientRect();
+    const b = box.getBoundingClientRect();
+    setAnchor((prev) => (prev && prev.left === t.left - b.left && prev.width === t.width ? prev : { left: t.left - b.left, width: t.width }));
+  }, [anchorId, shown.length, width, sizes, row]);
+  const renamingView = views.find((v) => v.id === renaming);
+  const RenameIcon = renamingView ? VIEW_ICON[renamingView.type] : null;
+
   return (
     <div ref={row} className="relative flex min-w-0 flex-1 items-center gap-0.5">
       <div ref={measure} aria-hidden="true" className="pointer-events-none invisible absolute left-0 top-0 flex">
@@ -112,76 +157,86 @@ export const ViewTabs: React.FC<ViewTabsProps> = ({ views, current, onSelect, on
           );
         })}
       </div>
-      <div role="tablist" aria-label="Views" onKeyDown={moveBetweenTabs} className="flex min-w-0 items-center gap-0.5">
+      <div ref={tablist} role="tablist" aria-label="Views" onKeyDown={moveBetweenTabs} className="flex min-w-0 items-center gap-0.5">
         {shown.map((v) => {
           const Icon = VIEW_ICON[v.type];
           const on = v.id === current.id;
           return (
-            <div
+            <button
               key={v.id}
+              ref={(el) => {
+                if (el) tabs.current.set(v.id, el);
+                else tabs.current.delete(v.id);
+              }}
+              type="button"
+              role="tab"
+              aria-selected={on}
+              tabIndex={on ? 0 : -1}
+              onClick={() => onSelect(v.id)}
+              onDoubleClick={() => setRenaming(v.id)}
               className={cn(
-                'relative flex h-10 shrink-0 items-center',
-                on && 'after:absolute after:inset-x-1 after:bottom-0 after:h-0.5 after:rounded-full after:bg-foreground'
+                tabClass,
+                'relative my-1 shrink-0 transition-colors duration-150 cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring/40',
+                on
+                  ? 'pr-8 text-foreground after:absolute after:inset-x-1 after:-bottom-1 after:h-0.5 after:rounded-full after:bg-foreground'
+                  : 'text-fg-3 hover:bg-hover hover:text-foreground',
+                renaming === v.id && 'invisible'
               )}
             >
-              {renaming === v.id ? (
-                <span className="flex items-center gap-1.5 px-2 text-foreground">
-                  <Icon className="h-4 w-4 shrink-0" />
-                  <NameField
-                    value={v.name}
-                    onDone={(name) => {
-                      if (name) onRename(v.id, name);
-                      setRenaming(null);
-                    }}
-                  />
-                </span>
-              ) : (
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={on}
-                  tabIndex={on ? 0 : -1}
-                  onClick={() => onSelect(v.id)}
-                  onDoubleClick={() => setRenaming(v.id)}
-                  className={cn(
-                    tabClass,
-                    'transition-colors duration-150 cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring/40',
-                    on ? 'text-foreground' : 'text-fg-3 hover:bg-hover hover:text-foreground'
-                  )}
-                >
-                  <Icon className="h-4 w-4 shrink-0" />
-                  <span className="truncate">{v.name}</span>
-                </button>
-              )}
-              {on && renaming !== v.id && (
-                <MenuRoot open={menu} onOpenChange={setMenu}>
-                  <MenuTrigger aria-label={`${v.name} view options`} className={cn(iconButton, '-ml-1 h-6 w-6')}>
-                    <ChevronDown className="h-3.5 w-3.5" />
-                  </MenuTrigger>
-                  <MenuContent side="bottom" align="start" className="min-w-44">
-                    <MenuItem onClick={() => setRenaming(v.id)}>
-                      <Pencil className="h-4 w-4 text-fg-2" />
-                      Rename
-                    </MenuItem>
-                    <MenuItem onClick={() => onDuplicate(v.id)}>
-                      <Copy className="h-4 w-4 text-fg-2" />
-                      Duplicate
-                    </MenuItem>
-                    <MenuSeparator />
-                    <MenuItem destructive disabled={views.length === 1} onClick={() => onDelete(v.id)}>
-                      <Trash2 className="h-4 w-4" />
-                      Delete view
-                    </MenuItem>
-                  </MenuContent>
-                </MenuRoot>
-              )}
-            </div>
+              <Icon className="h-4 w-4 shrink-0" />
+              <span className="truncate">{v.name}</span>
+            </button>
           );
         })}
       </div>
+      {renamingView && RenameIcon && (
+        <span className="absolute z-10 flex items-center gap-1.5 bg-background px-2 text-foreground" style={{ left: anchor?.left ?? 0 }}>
+          <RenameIcon className="h-4 w-4 shrink-0" />
+          <NameField
+            value={renamingView.name}
+            onDone={(name) => {
+              if (name) onRename(renamingView.id, name);
+              focusTab.current = true;
+              setRenaming(null);
+            }}
+          />
+        </span>
+      )}
+      {!renaming && (
+        <MenuRoot
+          open={menu}
+          onOpenChange={(open) => {
+            opened(open);
+            setMenu(open);
+          }}
+        >
+          <MenuTrigger
+            aria-label={`${current.name} view options`}
+            className={cn(iconButton, 'absolute z-10 h-6 w-6')}
+            style={{ left: anchor ? anchor.left + anchor.width - 28 : undefined }}
+          >
+            <ChevronDown className="h-3.5 w-3.5" />
+          </MenuTrigger>
+          <MenuContent side="bottom" align="start" className="min-w-44" finalFocus={keepFocus}>
+            <MenuItem onClick={() => startRename(current.id)}>
+              <Pencil className="h-4 w-4 text-fg-2" />
+              Rename
+            </MenuItem>
+            <MenuItem onClick={() => act(() => onDuplicate(current.id))}>
+              <Copy className="h-4 w-4 text-fg-2" />
+              Duplicate
+            </MenuItem>
+            <MenuSeparator />
+            <MenuItem destructive disabled={views.length === 1} onClick={() => act(() => onDelete(current.id))}>
+              <Trash2 className="h-4 w-4" />
+              Delete view
+            </MenuItem>
+          </MenuContent>
+        </MenuRoot>
+      )}
       {hidden.length > 0 && (
         <MenuRoot>
-          <MenuTrigger aria-label={`${hidden.length} more views`} className={cn(iconButton, 'inline-flex w-auto items-center gap-0.5 px-1.5 text-[13px] font-medium')}>
+          <MenuTrigger aria-label={`${hidden.length} more ${hidden.length === 1 ? 'view' : 'views'}`} className={cn(iconButton, 'inline-flex w-auto items-center gap-0.5 px-1.5 text-[13px] font-medium')}>
             {hidden.length}
             <ChevronDown className="h-3.5 w-3.5" />
           </MenuTrigger>
@@ -198,19 +253,19 @@ export const ViewTabs: React.FC<ViewTabsProps> = ({ views, current, onSelect, on
           </MenuContent>
         </MenuRoot>
       )}
-      <MenuRoot>
+      <MenuRoot onOpenChange={opened}>
         <Tooltip content="Add a view" side="bottom">
           <MenuTrigger aria-label="Add a view" className={iconButton}>
             <Plus className="h-4 w-4" />
           </MenuTrigger>
         </Tooltip>
-        <MenuContent side="bottom" align="start" className="min-w-44">
+        <MenuContent side="bottom" align="start" className="min-w-44" finalFocus={keepFocus}>
           <MenuGroup>
             <MenuLabel>Add a view</MenuLabel>
             {TYPES.map((type) => {
               const Icon = VIEW_ICON[type];
               return (
-                <MenuItem key={type} onClick={() => setRenaming(onAdd(type))}>
+                <MenuItem key={type} onClick={() => startRename(onAdd(type))}>
                   <Icon className="h-4 w-4 text-fg-2" />
                   {VIEW_TYPE_NAME[type]}
                 </MenuItem>
