@@ -288,4 +288,47 @@ describe('LazyLoadBoundary', () => {
     await user.click(screen.getByRole('button', { name: 'Use the old screen' }));
     expect(useOld).toHaveBeenCalledTimes(1);
   });
+
+  it('shares one load attempt across two simultaneous boundaries without looping, and recovers on retry', async () => {
+    const user = userEvent.setup();
+    let calls = 0;
+    const Stub = () => <p>Shared editor ready</p>;
+    const Lazy = lazyWithRetry(() => {
+      calls += 1;
+      return new Promise<{ default: typeof Stub }>((resolve, reject) => {
+        setTimeout(() => {
+          if (calls === 1) reject(new Error(CHUNK_MESSAGE));
+          else resolve({ default: Stub });
+        }, 15);
+      });
+    });
+
+    render(
+      <div>
+        <LazyLoadBoundary compact label="the editor">
+          <Suspense fallback={<p>loading-a</p>}>
+            <Lazy />
+          </Suspense>
+        </LazyLoadBoundary>
+        <LazyLoadBoundary compact label="the editor">
+          <Suspense fallback={<p>loading-b</p>}>
+            <Lazy />
+          </Suspense>
+        </LazyLoadBoundary>
+      </div>,
+    );
+
+    await waitFor(() => expect(screen.getAllByRole('alert')).toHaveLength(2));
+    expect(calls).toBe(1);
+
+    // Retrying one boundary loads the shared chunk; retrying the second reuses the loaded module.
+    const buttons = screen.getAllByRole('button', { name: 'Try again' });
+    await user.click(buttons[0]);
+    expect(await screen.findByText('Shared editor ready')).toBeTruthy();
+    expect(calls).toBe(2);
+
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(screen.getAllByText('Shared editor ready')).toHaveLength(2));
+    expect(calls).toBe(2);
+  });
 });
