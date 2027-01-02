@@ -13,5 +13,6 @@
 #[path = "../../../achilles-perm/tests/support/pg.rs"]
 mod pg;
 
+mod purge;
 mod quota;
 mod support;
