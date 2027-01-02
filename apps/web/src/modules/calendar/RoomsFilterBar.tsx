@@ -13,6 +13,8 @@ import {
 } from 'lucide-react';
 import { MenuContent, MenuRadioGroup, MenuRadioItem, MenuRoot, MenuTrigger } from '../../components/ui/menu';
 import type { CompanyHoliday } from '../../types/achilles';
+import { useIsPhone } from '../../lib/phone';
+import { usePhoneBack } from '../../lib/usePhoneBack';
 
 export type CapacityFilter = 'any' | '4' | '6' | '10';
 
@@ -50,30 +52,36 @@ interface SentencePickProps<T extends string> {
   options: readonly { value: T; label: string }[];
   icon: (value: T) => LucideIcon | null;
   onChange: (value: T) => void;
+  /** Only the free-text choice gives way when the row is tight; the short size label keeps its width. */
+  fixed?: boolean;
 }
 
-function SentencePick<T extends string>({ label, value, unset, options, icon, onChange }: SentencePickProps<T>) {
+function SentencePick<T extends string>({ label, value, unset, options, icon, onChange, fixed }: SentencePickProps<T>) {
   const set = value !== unset;
   const current = options.find((o) => o.value === value) ?? options[0];
   const Icon = set ? icon(value) : null;
+  const [open, setOpen] = React.useState(false);
+  const isPhone = useIsPhone();
+  // On a phone, browser Back closes the open menu instead of leaving the calendar.
+  usePhoneBack(isPhone && open, () => setOpen(false));
   return (
-    <MenuRoot>
-      <MenuTrigger aria-label={`${label}: ${current?.label ?? ''}`} className={pickClass(set)}>
+    <MenuRoot open={open} onOpenChange={setOpen}>
+      <MenuTrigger aria-label={`${label}: ${current?.label ?? ''}`} className={`${pickClass(set)}${fixed ? ' shrink-0' : ''}`}>
         {Icon && <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden />}
         <span className="truncate">{current?.label}</span>
         <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-60" aria-hidden />
       </MenuTrigger>
-      <MenuContent side="bottom" align="start" aria-label={label} className="min-w-44">
+      <MenuContent side="bottom" align="start" aria-label={label} className="min-w-44 max-w-[calc(100vw-16px)]">
         <MenuRadioGroup value={value} onValueChange={(v) => onChange(v as T)}>
           {options.map((o) => {
             const ItemIcon = o.value === unset ? null : icon(o.value);
             return (
               <MenuRadioItem key={o.value} value={o.value} closeOnClick>
-                <span className="inline-flex items-center gap-2">
+                <span className="inline-flex min-w-0 items-center gap-2">
                   <span className="inline-flex w-4 justify-center text-muted-foreground">
                     {ItemIcon && <ItemIcon className="h-3.5 w-3.5" aria-hidden />}
                   </span>
-                  {o.label}
+                  <span className="truncate">{o.label}</span>
                 </span>
               </MenuRadioItem>
             );
@@ -112,47 +120,58 @@ export const RoomsFilterBar: React.FC<RoomsFilterBarProps> = ({
   ];
   const digits = String(total).length;
   return (
-    <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-4 sm:px-6" data-rooms-filter>
-      <div className="flex min-w-0 items-center gap-1.5 text-[13px] text-muted-foreground">
-        <span className="hidden shrink-0 sm:inline">Rooms for</span>
-        <SentencePick
-          label="Room size"
-          value={capacity}
-          unset="any"
-          options={CAPACITY_FILTER_OPTIONS}
-          icon={() => Users}
-          onChange={onCapacity}
-        />
-        <span className="hidden shrink-0 sm:inline">with</span>
-        <SentencePick
-          label="Equipment"
-          value={equipment}
-          unset={ANY_EQUIPMENT}
-          options={equipmentOptions}
-          icon={equipmentIcon}
-          onChange={onEquipment}
-        />
-      </div>
-      <div className="ml-auto flex shrink-0 items-center gap-3 text-xs text-muted-foreground">
-        {holiday && (
-          <span
-            className={`hidden items-center gap-1 rounded-md px-2 py-0.5 font-medium md:inline-flex ${
-              holiday.kind === 'public'
-                ? 'bg-rose-500/10 text-rose-700 dark:text-rose-300'
-                : 'bg-amber-500/10 text-amber-700 dark:text-amber-300'
-            }`}
-          >
-            <AlertTriangle className="h-3 w-3" aria-hidden />
-            Holiday: {holiday.name}
+    <>
+      <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-4 sm:px-6" data-rooms-filter>
+        <div className="flex min-w-0 items-center gap-1.5 text-[13px] text-muted-foreground">
+          <span className="hidden shrink-0 sm:inline">Rooms for</span>
+          <SentencePick
+            label="Room size"
+            value={capacity}
+            unset="any"
+            options={CAPACITY_FILTER_OPTIONS}
+            icon={() => Users}
+            onChange={onCapacity}
+            fixed
+          />
+          <span className="hidden shrink-0 sm:inline">with</span>
+          <SentencePick
+            label="Equipment"
+            value={equipment}
+            unset={ANY_EQUIPMENT}
+            options={equipmentOptions}
+            icon={equipmentIcon}
+            onChange={onEquipment}
+          />
+        </div>
+        <div className="ml-auto flex shrink-0 items-center gap-3 text-xs text-muted-foreground">
+          {holiday && <HolidayBadge holiday={holiday} className="hidden md:inline-flex" />}
+          <span className="tabular-nums" data-rooms-count>
+            <span className="inline-block text-right" style={{ minWidth: `${digits}ch` }}>
+              <NumberFlow value={shown} />
+            </span>{' '}
+            of {total} rooms
           </span>
-        )}
-        <span className="tabular-nums" data-rooms-count>
-          <span className="inline-block text-right" style={{ minWidth: `${digits}ch` }}>
-            <NumberFlow value={shown} />
-          </span>{' '}
-          of {total} rooms
-        </span>
+        </div>
       </div>
-    </div>
+      {/* No room for the badge beside the sentence on a phone, so the holiday gets its own thin line. */}
+      {holiday && (
+        <div className="flex shrink-0 border-b border-border px-4 py-1.5 md:hidden">
+          <HolidayBadge holiday={holiday} className="inline-flex" />
+        </div>
+      )}
+    </>
   );
 };
+
+const HolidayBadge: React.FC<{ holiday: CompanyHoliday; className: string }> = ({ holiday, className }) => (
+  <span
+    className={`${className} min-w-0 items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium ${
+      holiday.kind === 'public'
+        ? 'bg-rose-500/10 text-rose-700 dark:text-rose-300'
+        : 'bg-amber-500/10 text-amber-700 dark:text-amber-300'
+    }`}
+  >
+    <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden />
+    <span className="truncate">Holiday: {holiday.name}</span>
+  </span>
+);
