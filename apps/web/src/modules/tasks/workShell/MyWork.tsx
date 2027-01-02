@@ -7,7 +7,7 @@ import { getTaskDateBucket } from '../../../lib/taskDates';
 import { useAchilles } from '../../../store/AchillesContext';
 import type { TasksFilter } from '../../../store/types';
 import type { TaskItem } from '../../../types/achilles';
-import { canCreateInProjects } from '../connectedWork/itemRules';
+import { canCreateInProjects, isDone } from '../connectedWork/itemRules';
 import { CreateWorkDialog } from '../registryWork/CreateWorkDialog';
 import { useDemoWorkNotifier } from '../registryWork/demoWorkNotify';
 import { isTaskArchived } from '../registryWork/workRules';
@@ -44,6 +44,10 @@ export const MyWork: React.FC<MyWorkProps> = ({ bucket, isPhone, ...surface }) =
   const [quickTitle, setQuickTitle] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
   const focus = surface.teams.focus;
+  // A saved project that was deleted, archived or hidden from the viewer stops filtering.
+  const viewProjectId =
+    !isPhone && view.projectId && surface.projects.some((p) => p.id === view.projectId && p.status !== 'archived') ? view.projectId : null;
+  const shownView = viewProjectId === view.projectId ? view : { ...view, projectId: viewProjectId };
 
   const mine = useMemo(() => {
     const focused = focus ? surface.items.filter((task) => surface.inContext(task, focus)) : surface.items;
@@ -58,21 +62,19 @@ export const MyWork: React.FC<MyWorkProps> = ({ bucket, isPhone, ...surface }) =
 
   const tasks = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const done = (task: TaskItem) => task.completed || task.status === 'done';
-    const inView = isPhone || !view.projectId ? mine : mine.filter((task) => task.projectId === view.projectId);
+    const inView = viewProjectId ? mine.filter((task) => task.projectId === viewProjectId) : mine;
     return inView.filter((task) => {
       if (q) {
         const haystack = [task.key ?? '', task.title, task.notes ?? '', ...(task.labels ?? [])].join(' ').toLowerCase();
         if (!haystack.includes(q)) return false;
       }
       if (bucket === 'all') return true;
-      if (bucket === 'completed') return done(task);
-      if (done(task)) return false;
+      if (bucket === 'completed') return isDone(task);
+      if (isDone(task)) return false;
       return getTaskDateBucket(task.dueDate, task.completed, task.status) === bucket;
     });
-  }, [mine, query, bucket, isPhone, view.projectId]);
+  }, [mine, query, bucket, viewProjectId]);
 
-  const isDone = (task: TaskItem) => task.completed || task.status === 'done';
   const openCount = bucket === 'completed' ? tasks.length : tasks.filter((task) => !isDone(task)).length;
 
   // Sections of the table; work already done folds into Completed at the end.
@@ -94,6 +96,9 @@ export const MyWork: React.FC<MyWorkProps> = ({ bucket, isPhone, ...surface }) =
   }, [surface.items]);
 
   const focusProjectId = focus?.startsWith('project:') ? focus.slice('project:'.length) : undefined;
+  // New work lands in the open view's project first, then in the focused one.
+  const isOpenProject = (id: string | undefined) => !!id && surface.projects.some((project) => project.id === id && project.status !== 'archived');
+  const targetProjectId = [viewProjectId ?? undefined, focusProjectId].find(isOpenProject);
 
   const openItem = (id: string) => surface.open({ kind: 'item', id });
 
@@ -101,9 +106,7 @@ export const MyWork: React.FC<MyWorkProps> = ({ bucket, isPhone, ...surface }) =
     event.preventDefault();
     const title = quickTitle.trim();
     if (!title) return;
-    const projectId = focusProjectId && canCreateInProjects(currentUser) && !isTaskArchived({ projectId: focusProjectId } as TaskItem, surface.projects)
-      ? focusProjectId
-      : undefined;
+    const projectId = targetProjectId && canCreateInProjects(currentUser) ? targetProjectId : undefined;
     addTask({
       title,
       issueType: 'task',
@@ -196,7 +199,7 @@ export const MyWork: React.FC<MyWorkProps> = ({ bucket, isPhone, ...surface }) =
           onQuery={setQuery}
           onCreate={() => setCreateOpen(true)}
           views={views.views}
-          current={view}
+          current={shownView}
           onSelect={views.select}
           onChangeView={(patch) => views.update(view.id, patch)}
           projects={surface.projects}
@@ -248,6 +251,7 @@ export const MyWork: React.FC<MyWorkProps> = ({ bucket, isPhone, ...surface }) =
         ) : (
           <>
             <TaskListTable
+              key={`${view.id}:${view.group}`}
               customTypes={customTypes}
               omitColumns={['assignee']}
               tasks={tasks}
@@ -276,9 +280,7 @@ export const MyWork: React.FC<MyWorkProps> = ({ bucket, isPhone, ...surface }) =
         onOpenChange={setCreateOpen}
         surface={surface}
         defaults={{
-          projectId: focusProjectId && surface.projects.some((project) => project.id === focusProjectId && project.status !== 'archived')
-            ? focusProjectId
-            : '',
+          projectId: targetProjectId ?? '',
           assigneeId: currentUser.id,
         }}
         onCreated={() => showToast('Task created', 'Added to Work.', 'success')}

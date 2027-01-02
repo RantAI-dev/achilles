@@ -22,6 +22,8 @@ const isTyping = (el: Element | null) =>
 export const ExpandingSearch: React.FC<ExpandingSearchProps> = ({ value, onChange, label, className }) => {
   const [open, setOpen] = useState(value.length > 0);
   const input = useRef<HTMLInputElement>(null);
+  const wrap = useRef<HTMLDivElement>(null);
+  const refocus = useRef(false);
   const expanded = open || value.length > 0;
 
   useEffect(() => {
@@ -36,6 +38,13 @@ export const ExpandingSearch: React.FC<ExpandingSearchProps> = ({ value, onChang
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
+  // After Esc closes the field, the keyboard focus goes to the search button instead of the page.
+  useEffect(() => {
+    if (expanded || !refocus.current) return;
+    refocus.current = false;
+    wrap.current?.querySelector<HTMLButtonElement>('button')?.focus();
+  }, [expanded]);
+
   const openField = () => {
     setOpen(true);
     requestAnimationFrame(() => input.current?.focus());
@@ -43,6 +52,7 @@ export const ExpandingSearch: React.FC<ExpandingSearchProps> = ({ value, onChang
 
   return (
     <div
+      ref={wrap}
       className={cn(
         'relative h-8 shrink-0 overflow-hidden rounded-md transition-[width,background-color,box-shadow] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none',
         expanded ? 'w-[280px] max-w-[calc(100vw-9rem)] bg-background max-md:absolute max-md:inset-x-6 max-md:z-10 max-md:h-10 max-md:w-auto max-md:max-w-none shadow-[inset_0_0_0_1px_var(--border)] focus-within:shadow-[inset_0_0_0_1px_var(--ring)]' : 'w-8',
@@ -61,9 +71,9 @@ export const ExpandingSearch: React.FC<ExpandingSearchProps> = ({ value, onChang
             onKeyDown={(e) => {
               if (e.key !== 'Escape') return;
               e.stopPropagation();
+              refocus.current = true;
               onChange('');
               setOpen(false);
-              input.current?.blur();
             }}
             placeholder={label}
             aria-label={label}
