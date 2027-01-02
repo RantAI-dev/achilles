@@ -7,7 +7,7 @@ import {
 } from '../../../api/clients/meetingRecordings';
 import { registerStoreReset } from '../../../store/resetRegistry';
 import type { MeetingRecordingChangedFrame } from './recordingFrame';
-import { clearNaming, isOverSinceJoin, keptAnswers, noteNamed, type RecorderAnswers } from './recordingNaming';
+import { clearNaming, isOverSinceJoin, keptAnswers, noteNamed, noteNotOptIn, type RecorderAnswers } from './recordingNaming';
 
 export interface MonotonicRecordingEntry extends RecorderAnswers {
   id: string;
@@ -302,6 +302,7 @@ export function recordRecordingChange(
   asked?: DetailFetchStamp
 ): boolean {
   const key = trackerKey(epoch, frame.meetingId);
+  if (frame.isOptIn === false && noteNotOptIn(epoch, frame.meetingId, frame.recordingId)) notify();
   const candidate: MonotonicRecordingEntry = {
     ...frameToMonotonicEntry(frame),
     receivedAtMs: asked?.atMs ?? Date.now(),
@@ -338,7 +339,7 @@ export function recordRecordingChange(
     return false;
   }
   monotonicRecordings.set(key, candidate);
-  noteNamed(epoch, frame.meetingId, { id: candidate.id, isOptIn: frame.isOptIn && candidate.isOptIn }, candidate.receivedSeq!);
+  noteNamed(epoch, frame.meetingId, { id: candidate.id, isOptIn: frame.isOptIn }, candidate.receivedSeq!);
   notify();
   return true;
 }
@@ -395,9 +396,7 @@ export function markDetailFetchSucceeded(
   const namesActive = active !== null;
   lastDetailFetches.set(key, started ? { ...started, fromFetchStart: true, namesActive } : { atMs: Date.now(), seq: nextRecordingClockSeq() });
   if (started && active) {
-    const existing = monotonicRecordings.get(key);
-    const isFalse = existing?.id === active.id && existing.isOptIn === false;
-    noteNamed(epoch, meetingId, isFalse ? { id: active.id } : active, started.seq);
+    noteNamed(epoch, meetingId, active, started.seq);
     // Kept as an event about the recording is, so that a later write into the page's copy of the meeting cannot drop it.
     recordRecordingChange(epoch, { ...active, meetingId, recordingId: active.id, endedAt: null, endReason: null }, started);
   }

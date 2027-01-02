@@ -57,6 +57,8 @@ export interface RecordingConsentPrompt {
   leftOutUntilStay?: boolean;
   /** The devices went off for this notice, or were never on. They come with Stay, whatever the page learns meanwhile. */
   isOffUntilStay?: boolean;
+  /** The person has not answered since they joined, so a recording that follows leaves the devices off too. */
+  isJoining?: boolean;
 }
 
 export interface LocalMediaFlags {
@@ -81,6 +83,8 @@ export interface PropDetailTracker<T> {
 export interface SessionConsentState {
   /** The connection is made and its first check is done. Until then the person is joining, and is asked before a device is on. */
   isInMeeting: boolean;
+  /** Leave was pressed on the notice: no device comes on any more, also while another is still on its way off. */
+  isLeaving: boolean;
   prompt: RecordingConsentPrompt | null;
   livekitToken: LivekitConsentToken | null;
   pendingConnectRestore: { micOn: boolean; cameraOn: boolean } | null;
@@ -111,6 +115,7 @@ export interface FollowedWithdrawal {
 export function createSessionConsentState(): SessionConsentState {
   return {
     isInMeeting: false,
+    isLeaving: false,
     prompt: null,
     livekitToken: null,
     pendingConnectRestore: null,
@@ -129,6 +134,7 @@ export function createSessionConsentState(): SessionConsentState {
 
 export function resetLiveSessionConsent(state: SessionConsentState): void {
   state.isInMeeting = false;
+  state.isLeaving = false;
   state.livekitToken = null;
   state.preReconnectMedia = null;
   state.lastReconnectEpoch = 0;
@@ -163,6 +169,7 @@ export function buildConsentPrompt(
     ...(opts?.openedAtTerminalSeq !== undefined ? { openedAtTerminalSeq: opts.openedAtTerminalSeq } : {}),
     ...(opts?.leftOutUntilStay ? { leftOutUntilStay: true } : {}),
     ...(opts?.isOffUntilStay ? { isOffUntilStay: true } : {}),
+    ...(opts?.isJoining ? { isJoining: true } : {}),
   };
 }
 
@@ -195,6 +202,7 @@ export function evaluateReconnectConsent(params: {
   hasOpenPrompt: boolean;
   openPromptReason?: RecordingConsentReason | null;
   isOffUntilStay?: boolean;
+  isJoining?: boolean;
   /** The open notice keeps no device off. */
   isLeftOut?: boolean;
   /** The devices wait for the server's answer after a cut. */
@@ -205,7 +213,7 @@ export function evaluateReconnectConsent(params: {
 }): ReconnectConsentDecision {
   const {
     meeting, epoch, snapshot, livekitToken, tracker, reconnectIncremented,
-    hasOpenPrompt, openPromptReason, isOffUntilStay, isLeftOut, isWaiting, prevMedia, pendingConnectRestore, detailFetched,
+    hasOpenPrompt, openPromptReason, isOffUntilStay, isJoining, isLeftOut, isWaiting, prevMedia, pendingConnectRestore, detailFetched,
   } = params;
   const effective = getEffectiveActiveRecording(meeting, epoch, Boolean(snapshot.isRecording), null, detailFetched);
   const unconsented = isUnconsentedRecording(effective, livekitToken, meeting.id, epoch, tracker.runId, tracker.boundByRun);
@@ -223,6 +231,7 @@ export function evaluateReconnectConsent(params: {
           willEnableCamera,
           screenShareStopped: prev.screenSharing,
           isOffUntilStay,
+          isJoining,
           openedAtTerminalSeq: getTerminalRecordingSeq(epoch, meeting.id),
         }),
         restore: { micOn: willEnableMic, cameraOn: willEnableCamera },
@@ -313,8 +322,9 @@ export function evaluateConnectedRecording(params: {
   // opens nothing; a different recording opens its own prompt below. The rise stamp makes a terminal state received
   // after LiveKit rose end the LiveKit fallback too, so a prompt with no id closes and nothing reopens it.
   // Known limit, as for REC (recordingState.ts:408-411): a late terminal frame of the previous recording after a new LiveKit rise, before that recording's starting frame, delays the new prompt to the next frame or poll; a hidden tab does not poll.
-  // While the room still records, a connect_race prompt waits for the server's next word, and Stay moves it to the next recording.
-  const isAboutOne = openPrompt?.reason === 'live_start' || openPrompt?.reason === 'reconnect' || (openPrompt?.reason === 'connect_race' && !livekitRecording);
+  // While the room still records, the prompt of a person who is joining waits for the server's next word, and moves to the next recording with it.
+  const isInRoom = openPrompt !== null && (openPrompt.reason === 'live_start' || waitsSinceConnection(openPrompt));
+  const isAboutOne = isInRoom && !(openPrompt.isJoining && livekitRecording);
   const promptRecordingId = isAboutOne ? openPrompt.recordingId : null;
   const promptRecordingEnded = promptRecordingId !== null && hasRecordingEnded(epoch, meeting.id, promptRecordingId);
   if (promptRecordingEnded && (effective.recordingId === null || effective.recordingId === promptRecordingId)) {
@@ -330,12 +340,11 @@ export function evaluateConnectedRecording(params: {
     return { nextLivekitToken, nextPrompt: isOver ? null : livePrompt };
   }
   if (livePrompt !== null) {
-    // A live_start prompt follows the recording that is live now, so Stay consents to that recording.
+    // A prompt in the meeting follows the recording that is live now, so the person reads about the one that Stay is for.
     const named =
-      effective.recordingId !== null &&
-      (livePrompt.recordingId === null || (livePrompt.reason === 'live_start' && livePrompt.recordingId !== effective.recordingId))
-        ? // What the page did for one recording says nothing about the next one.
-          { ...livePrompt, recordingId: effective.recordingId, isOffUntilStay: livePrompt.recordingId === null && livePrompt.isOffUntilStay }
+      effective.recordingId !== null && livePrompt.recordingId !== effective.recordingId && (livePrompt.recordingId === null || isInRoom)
+        ? // What the page did for one recording says nothing about the next one. Whoever still joins has the devices off for any.
+          { ...livePrompt, recordingId: effective.recordingId, isOffUntilStay: livePrompt.isOffUntilStay && (livePrompt.recordingId === null || livePrompt.isJoining) }
         : livePrompt;
     return { nextLivekitToken, nextPrompt: fitNoticeToRecorder(named, effective.recordingId, leavesOut, isWaiting) };
   }
@@ -453,6 +462,7 @@ export function resolveConsentAcceptance(params: {
           livekitRunId: tracker.runId,
           bound: false,
           createdAtTerminalSeq: openedAtTerminalSeq,
+          pressedAtMs: Date.now(),
         },
       };
     }
@@ -497,6 +507,7 @@ export async function applyInitialConnectRecordingGate(params: {
       willEnableCamera: prefs.cameraOn,
       screenShareStopped,
       isOffUntilStay: true,
+      isJoining: true,
       openedAtTerminalSeq: getTerminalRecordingSeq(epoch, meetingId),
     });
   }
