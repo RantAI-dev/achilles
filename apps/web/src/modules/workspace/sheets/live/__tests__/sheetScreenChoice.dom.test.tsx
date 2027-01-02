@@ -166,7 +166,7 @@ describe('the screen that is loaded when it is shown', () => {
     const load = () => (broken ? Promise.reject(new Error('chunk')) : Promise.resolve({ default: Stub }));
     render(<LiveSheetScreen assetId={BUDGET_ID} title="Budget" load={load} />);
     expect(screen.getByRole('status').textContent).toBe('Loading sheet…');
-    await screen.findByText("Couldn't load the editor");
+    await screen.findByText('The editor could not be loaded');
     broken = false;
     await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
     await screen.findByText('The sheet itself');

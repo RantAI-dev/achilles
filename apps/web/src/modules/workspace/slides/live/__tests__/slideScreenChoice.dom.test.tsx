@@ -90,7 +90,7 @@ describe('the screen that is loaded when it is shown', () => {
     const load = () => (broken ? Promise.reject(new Error('chunk')) : Promise.resolve({ default: Stub }));
     render(<LiveSlideScreen assetId={DECK_ID} title="Kickoff" load={load} />);
     expect(screen.getByRole('status').textContent).toBe('Loading slides…');
-    await screen.findByText("Couldn't load the editor");
+    await screen.findByText('The editor could not be loaded');
     broken = false;
     await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
     await waitFor(() => screen.getByText('The deck itself'));
@@ -99,7 +99,7 @@ describe('the screen that is loaded when it is shown', () => {
   it('offers the old screen when the screen itself cannot be loaded', async () => {
     choose();
     render(<LiveSlideScreen assetId={DECK_ID} title="Kickoff" load={() => Promise.reject(new Error('chunk'))} />);
-    await screen.findByText("Couldn't load the editor");
+    await screen.findByText('The editor could not be loaded');
     await userEvent.click(screen.getByRole('button', { name: 'Use the old screen' }));
     expect(isSlideEditorOn()).toBe(false);
   });
