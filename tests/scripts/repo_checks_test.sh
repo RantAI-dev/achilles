@@ -270,6 +270,15 @@ run_migrations "$fix" origin/main
 check "no merge base with the base fails" 1 "$mig_rc"
 check "no merge base is explained" 1 "$(named "$mig_out" "cannot find a merge base")"
 
+# present: a part is there when a file of it is on disk, committed or not, and not ignored.
+sed -n '/^present()/p' "$root/scripts/check.sh" >"$work/present.sh"
+fix="$work/present"; new_mig_repo "$fix"; printf 'ignored/\n' >"$fix/.gitignore"; commit_main "$fix"
+present_in() { (cd "$fix" && bash -c '. "$1"; demo_paths="^$2/"; present demo' _ "$work/present.sh" "$1" >/dev/null 2>&1 && echo 1 || echo 0); }
+mkdir -p "$fix/new" "$fix/ignored"; printf 'x\n' >"$fix/new/a"; printf 'x\n' >"$fix/ignored/a"
+check "a part with only an untracked file is present" 1 "$(present_in new)"
+check "an ignored file does not make a part present" 0 "$(present_in ignored)"
+check "a part with no file is absent" 0 "$(present_in none)"
+
 # ---- Part 2: run_repo_checks + report_repo_checks with stubs ----
 sed -n '/^run_repo_checks()/,/^}/p' "$root/scripts/check.sh" >"$work/run_repo_checks.sh"
 sed -n '/^report_repo_checks()/,/^}/p' "$root/scripts/check.sh" >"$work/report_repo_checks.sh"
