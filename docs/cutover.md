@@ -146,9 +146,30 @@ SELECT (SELECT count(*) FROM crdt_heads WHERE pins_incomplete)
      + (SELECT count(*) FROM crdt_snapshots WHERE repin_at IS NOT NULL);
 ```
 
-A document in the Trash counts too. A count that stays above 0 has a cause in the log of the server.
-Purging the document for good also clears its rows from the last two counts. Close every open document
-before you count, and count again right before the upgrade.
+Documents, spreadsheets and presentations of the old editors, the Trash included. Nothing opens them
+after the upgrade:
+
+```sql
+SELECT count(*) FROM workspace_assets WHERE kind IN ('doc', 'sheet', 'slide');
+```
+
+Keys of stored snapshots whose rows are gone. No release empties this table, and no code so far
+stores such a key:
+
+```sql
+SELECT count(*) FROM crdt_snapshot_orphan_keys;
+```
+
+If a count is above 0, stop and settle what is left:
+
+- Imports: wait for the server. If the count stays, the cause is in its log. Do not delete the rows,
+  they hold the storage of the upload.
+- Updates, pins and documents: save a copy of what has to stay, then delete the document for good
+  from the Trash. That also clears its rows from the counts of updates and pins.
+- Keys: delete the object with that key from the object store first, then its row. The row is the only
+  record of the object.
+
+Close every open document before you count, and count again right before the upgrade.
 
 ## Changing the recorder or the key of the recording logs
 
