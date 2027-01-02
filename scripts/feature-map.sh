@@ -24,7 +24,13 @@ names() {
     { [ -e "$f" ] || [ -L "$f" ]; } && [ "${f##*/}" != README.md ] && { f="${f##*/}"; echo "${f%.md}"; }
   done | sort
 }
-is_file() { [ -f "$1" ] && [ ! -L "$1" ] && [[ "/$1/" != */../* ]]; }  # a regular file, by the path as written
+is_file() {  # a regular file at the path as written: no "..", and no link on the way to it
+  local part path="" parts
+  [[ "/$1/" != */../* ]] || return 1
+  IFS=/ read -r -a parts <<<"$1"
+  for part in "${parts[@]}"; do path="${path:+$path/}$part"; [ ! -L "$path" ] || return 1; done
+  [ -f "$1" ]
+}
 field() {  # file, label -> the text after "- Label:", without code marks
   sed -nE "s/^[-*][[:space:]]+$2:[[:space:]]*//p" "$1" | head -1 | sed -E 's/`//g; s/[[:space:]]+$//'
 }
