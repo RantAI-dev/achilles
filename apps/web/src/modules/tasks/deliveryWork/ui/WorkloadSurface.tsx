@@ -3,6 +3,7 @@ import { CircleDashed } from 'lucide-react';
 import { UserAvatar } from '../../../../components/ui/UserAvatar';
 import { useIsPhone } from '../../../../lib/phone';
 import { cn } from '../../../../lib/cn';
+import { TODAY_BADGE } from '../../../../lib/calendarTone';
 import { useAchilles } from '../../../../store/AchillesContext';
 import type { DeliverySurfaceProps } from '../../workSurface';
 import { addCalendarDays, formatDate, WORKLOAD_HORIZON_DAYS } from '../dates';
@@ -121,7 +122,7 @@ export const WorkloadSurface: React.FC<DeliverySurfaceProps> = (props) => {
                 <span key={day} role="columnheader" className="flex items-center justify-center gap-1 tabular-nums">
                   {weekday(day)}
                   {day === today ? (
-                    <span className="grid h-5 min-w-5 place-items-center rounded-[5px] bg-[var(--ce-text)] cal-tone-red px-1 text-xs font-semibold text-white">{Number(day.slice(8))}</span>
+                    <span className={cn(TODAY_BADGE, 'grid h-5 min-w-5 place-items-center px-1 text-xs font-semibold')}>{Number(day.slice(8))}</span>
                   ) : (
                     <span className="font-semibold text-foreground">{Number(day.slice(8))}</span>
                   )}
@@ -168,7 +169,14 @@ export const WorkloadSurface: React.FC<DeliverySurfaceProps> = (props) => {
                       {group.overdue.length > 0 && <span className="font-medium text-[var(--ce-text)] cal-tone-red">{group.overdue.length} late</span>}
                     </span>
                   </div>
-                  {expanded === key && <ItemList items={group.items} today={today} openItem={openItem} />}
+                  {/* The opened work is one row with one cell, so the table stays a table for screen readers. */}
+                  {expanded === key && (
+                    <div role="row">
+                      <div role="cell">
+                        <ItemList items={group.items} today={today} openItem={openItem} />
+                      </div>
+                    </div>
+                  )}
                 </div>
               );
             })}

@@ -162,6 +162,13 @@ describe('delivery surfaces', () => {
     const table = await screen.findByRole('table', { name: 'Workload' });
     expect(within(table).getAllByRole('columnheader').length).toBe(9);
     expect(screen.getByText('No date or PIC')).toBeTruthy();
+    // Today's date uses the calendar's own badge, which is readable in both themes.
+    expect(table.querySelector('[role="columnheader"] [class*="--cal-today"]') !== null).toBe(true);
+    // An opened person's work sits in a row of its own, so every child of a row group is a row.
+    fireEvent.click(within(within(table).getAllByRole('rowheader')[0]).getByRole('button'));
+    const list = await waitFor(() => table.querySelector('[role="rowgroup"] ul')!);
+    expect(list.parentElement?.getAttribute('role')).toBe('cell');
+    expect(list.parentElement?.parentElement?.getAttribute('role')).toBe('row');
   });
 
   it('creates a campaign project with two product links and real template work', async () => {
