@@ -1,270 +1,121 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import {
-  Archive,
-  ChevronRight,
-  Clock3,
-  LayoutDashboard,
-  Plus,
-  Target,
-} from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { ArrowUpRight } from 'lucide-react';
 import { useAchilles } from '../../../../store/AchillesContext';
-import { canViewProject } from '../../../../lib/permissions';
-import { UserAvatar } from '../../../../components/ui/UserAvatar';
-import { HealthBadge, ProgressBar, EmptyState, PrimaryButton, GhostButton } from './shared';
+import { useIsPhone } from '../../../../lib/phone';
 import type { DeliverySurfaceProps } from '../../workSurface';
-import { formatDate, todayOr } from '../dates';
-import { defaultDelivery } from '../defaults';
-import { computeProjectHealth, type ProjectHealth } from '../health';
+import { usePortfolioData } from '../portfolioData';
 import { computeObjectives } from '../workload';
-import { getProjectAccess, linkedProductKeys } from '../permissions';
-import { personaKeyFor, useDeliveryStore } from '../store';
-import { useDeliveryRunner } from '../runner';
-import type { PortfolioTab, ProjectDeliveryState } from '../types';
+import { EmptyState, PrimaryButton } from './shared';
 import { NewProjectDialog } from './NewProjectDialog';
+import { PortfolioHeader } from './portfolio/PortfolioHeader';
+import { PortfolioTable } from './portfolio/PortfolioTable';
+import { PortfolioGallery } from './portfolio/PortfolioGallery';
+import { groupPortfolio, usePortfolioView, type PortfolioLayout } from './portfolio/portfolioView';
 
-function normalizeTab(tab?: string): PortfolioTab {
-  const lower = (tab ?? '').toLowerCase();
-  if (lower === 'objectives') return 'objectives';
-  return 'projects';
-}
+const LAYOUTS: PortfolioLayout[] = ['table', 'gallery'];
 
+/** Every project the viewer can see, as a table by health, a gallery of cards or a roadmap. */
 export const PortfolioSurface: React.FC<DeliverySurfaceProps> = (props) => {
-  const { currentUser, users, organization, teams: orgTeams } = useAchilles();
-  const today = todayOr();
-  const personaKey = personaKeyFor(organization.id, currentUser.id);
-  useDeliveryRunner(personaKey);
-  const personas = useDeliveryStore((state) => state.personas[personaKey]);
-  const [tab, setTab] = useState<PortfolioTab>(() => normalizeTab(props.tab));
-  const [showArchived, setShowArchived] = useState(false);
+  const { currentUser } = useAchilles();
+  const isPhone = useIsPhone();
+  const { rows: all, today } = usePortfolioData(props);
+  // An old Objectives link lands on the table by product, where those roll-ups now live.
+  const [view, setView] = usePortfolioView(
+    currentUser.id,
+    props.tab?.toLowerCase() === 'objectives' ? { layout: 'table', group: 'product' } : undefined
+  );
+  const [query, setQuery] = useState('');
   const [newOpen, setNewOpen] = useState(false);
 
-  useEffect(() => {
-    if (props.tab) setTab(normalizeTab(props.tab));
-  }, [props.tab]);
-
-  const deliveryFor = (projectId: string, base: ProjectDeliveryState): ProjectDeliveryState =>
-    personas?.[projectId] ?? base;
-
-  const visibleProjects = useMemo(() => {
-    const seen = new Set<string>();
-    const out = [];
-    for (const project of props.projects) {
-      if (seen.has(project.id)) continue;
-      seen.add(project.id);
-      if (!canViewProject(currentUser, project, orgTeams)) continue;
-      out.push(project);
-    }
-    return out;
-  }, [props.projects, currentUser, orgTeams]);
-
-  const deliveries = useMemo(() => {
-    const map = new Map<string, ProjectDeliveryState>();
-    for (const project of visibleProjects) {
-      map.set(project.id, deliveryFor(project.id, defaultDelivery(project, props.items, today)));
-    }
-    return map;
-  }, [visibleProjects, props.items, personas, today]);
-
-  const shownProjects = visibleProjects.filter(
-    (project) => showArchived || (project.status !== 'archived' && deliveries.get(project.id)?.status !== 'archived')
-  );
-
-  const rows = shownProjects.map((project) => {
-    const delivery = deliveries.get(project.id) ?? defaultDelivery(project, props.items, today);
-    const context = props.teams.contexts.find((item) => item.key === `project:${project.id}`);
-    const access = getProjectAccess(currentUser, project, orgTeams, context);
-    const linked = linkedProductKeys(props.teams, project.id);
-    const health = computeProjectHealth(project, props.items, delivery, {
-      today,
-      canReadBudget: access.canReadBudget,
-      linkedProducts: linked,
-    });
-    return { project, delivery, health };
-  });
-
-  const fallbackDelivery = (projectId: string): ProjectDeliveryState => {
-    const project = visibleProjects.find((candidate) => candidate.id === projectId);
-    if (project) return deliveries.get(projectId) ?? defaultDelivery(project, props.items, today);
-    const synthetic = {
-      id: projectId,
-      key: '',
-      name: '',
-      color: '#64748b',
-      description: '',
-      leadId: currentUser.id,
-      memberIds: [],
-      visibility: 'company' as const,
-    };
-    return defaultDelivery(synthetic, props.items, today);
-  };
-
-  const userById = useMemo(() => new Map(users.map((user) => [user.id, user])), [users]);
   const productContexts = props.teams.contexts.filter((context) => context.key.startsWith('product:'));
-  const activeProjectIds = visibleProjects
-    .filter((project) => deliveries.get(project.id)?.status !== 'archived' && project.status !== 'archived')
-    .map((project) => project.id);
-  const objectives = computeObjectives(
-    productContexts,
-    props.teams.productProjects,
-    activeProjectIds,
-    props.items,
-    fallbackDelivery
+  const objectives = useMemo(
+    () =>
+      computeObjectives(
+        productContexts,
+        props.teams.productProjects,
+        all.filter((r) => !r.archived).map((r) => r.project.id),
+        props.items,
+        // Only visible ids are looked up, and each has a row.
+        (id) => all.find((r) => r.project.id === id)!.delivery
+      ),
+    [productContexts, props.teams, all, props.items]
   );
-  const isGuest = currentUser.orgRole === 'guest';
+  const productName = (key: string) => {
+    const objective = objectives.find((o) => o.key === key);
+    if (!objective) return productContexts.find((c) => c.key === key)?.name ?? key;
+    const parts = [objective.name, objective.total ? `${objective.done} of ${objective.total} done` : '', objective.archived ? 'Archived' : ''];
+    return parts.filter(Boolean).join(' · ');
+  };
+  // A saved product that is gone no longer filters, and the sentence says All products again.
+  const product = productContexts.some((c) => c.key === view.product) ? view.product : null;
+
+  const q = query.trim().toLowerCase();
+  const rows = all.filter(
+    (r) =>
+      (view.archived || !r.archived) &&
+      (!product || r.products.includes(product)) &&
+      (!q || r.project.name.toLowerCase().includes(q) || r.project.key.toLowerCase().includes(q))
+  );
+  const layouts = LAYOUTS;
+  const layout = layouts.includes(view.layout) ? view.layout : 'table';
+  const canCreate = currentUser.orgRole !== 'guest';
+  const openProject = (id: string) => props.open({ kind: 'project', id, tab: 'overview' });
+
+  const empty =
+    all.length === 0 ? (
+      <EmptyState action={canCreate ? <PrimaryButton onClick={() => setNewOpen(true)}>New project</PrimaryButton> : undefined}>
+        No projects yet. Create a project to start tracking delivery.
+      </EmptyState>
+    ) : (
+      <EmptyState>No projects match this view.</EmptyState>
+    );
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden bg-background">
-      <div className="flex min-h-14 shrink-0 flex-wrap items-center gap-2 border-b border-border px-4 py-2 md:px-6">
-        <div className="flex min-w-0 items-center gap-2">
-          <LayoutDashboard className="h-5 w-5 text-fg-2" aria-hidden="true" />
-          <h1 className="truncate text-lg font-semibold tracking-[-0.02em] text-foreground">Portfolio</h1>
-        </div>
-        <div className="ml-auto flex items-center gap-2">
-          <PrimaryButton
-            onClick={() => setNewOpen(true)}
-            disabled={isGuest}
-            title={isGuest ? 'External guests cannot create projects.' : undefined}
-          >
-            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-            New project
-          </PrimaryButton>
-        </div>
-      </div>
-
-      <div role="tablist" aria-label="Portfolio views" className="flex shrink-0 items-center gap-1 border-b border-border px-4 md:px-6">
-        {([
-          ['projects', 'Projects', LayoutDashboard],
-          ['objectives', 'Objectives', Target],
-        ] as const).map(([key, label, Icon]) => (
-          <button
-            key={key}
-            type="button"
-            role="tab"
-            aria-selected={tab === key}
-            onClick={() => setTab(key)}
-            className={
-              tab === key
-                ? 'inline-flex h-10 items-center gap-1.5 border-b-2 border-foreground px-2.5 text-sm font-medium text-foreground'
-                : 'inline-flex h-10 items-center gap-1.5 border-b-2 border-transparent px-2.5 text-sm text-fg-2 hover:text-foreground'
-            }
-          >
-            <Icon className="h-3.5 w-3.5" aria-hidden="true" />
-            {label}
-          </button>
-        ))}
-      </div>
-
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-2 md:px-6">
-        {tab === 'projects' && (
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center justify-between gap-2 py-3">
-              <p className="text-xs text-fg-3" aria-live="polite">
-                {rows.length} project{rows.length === 1 ? '' : 's'}
-              </p>
-              <GhostButton onClick={() => setShowArchived((value) => !value)}>
-                <Archive className="h-3.5 w-3.5" aria-hidden="true" />
-                {showArchived ? 'Hide archived' : 'Include archived'}
-              </GhostButton>
-            </div>
-            {rows.length === 0 ? (
-              <EmptyState
-                action={
-                  isGuest ? undefined : (
-                    <PrimaryButton onClick={() => setNewOpen(true)}>New project</PrimaryButton>
-                  )
-                }
-              >
-                No projects yet. Create a project to start tracking delivery.
-              </EmptyState>
-            ) : (
-              <div className="@container/portfolio divide-y divide-border border-y border-border" role="list" aria-label="Projects">
-                {rows.map(({ project, delivery, health }) => {
-                  const lead = userById.get(project.leadId);
-                  return (
-                    <button
-                      key={project.id}
-                      type="button"
-                      onClick={() => props.open({ kind: 'project', id: project.id, tab: 'overview' })}
-                      className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)_16px] items-center gap-x-4 gap-y-2 py-3 text-left transition-colors @[720px]/portfolio:grid-cols-[minmax(180px,1fr)_112px_104px_136px_80px_16px] hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
-                    >
-                      <span className="flex min-w-0 items-center gap-2.5">
-                        <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: project.color }} aria-hidden="true" />
-                        <span className="min-w-0">
-                          <span className="block truncate text-sm font-medium text-foreground">{project.name}</span>
-                          <span className="block text-xs text-fg-3">{project.key}</span>
-                        </span>
-                      </span>
-                      <span className="order-last col-span-2 flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1.5 pl-5 @[720px]/portfolio:order-none @[720px]/portfolio:contents">
-                        <span className="inline-flex w-[88px] shrink-0 items-center @[720px]/portfolio:w-auto">
-                          <HealthBadge health={health.health as ProjectHealth} />
-                        </span>
-                        <span className="inline-flex w-[104px] shrink-0 items-center @[720px]/portfolio:w-auto">
-                          <ProgressBar
-                            done={health.progress.done}
-                            total={health.progress.total}
-                            label={`${project.name}: ${health.progress.done} of ${health.progress.total} deliverables done`}
-                          />
-                        </span>
-                        <span className="hidden min-w-0 items-center sm:inline-flex">
-                          {lead ? <UserAvatar user={lead} size="xs" /> : null}
-                          <span className="ml-1.5 truncate text-xs text-fg-2">{lead?.name ?? 'No lead'}</span>
-                        </span>
-                        <span className="inline-flex min-w-20 items-center gap-1 text-xs tabular-nums text-fg-3">
-                          <Clock3 className="h-3.5 w-3.5" aria-hidden="true" />
-                          {formatDate(delivery.targetDate)}
-                        </span>
-                      </span>
-                      <ChevronRight className="h-4 w-4 shrink-0 text-fg-3" aria-hidden="true" />
-                    </button>
-                  );
-                })}
-              </div>
+      <PortfolioHeader
+        count={rows.length}
+        view={{ ...view, layout, product }}
+        onView={setView}
+        layouts={layouts}
+        products={productContexts.map((c) => ({ key: c.key, name: c.name }))}
+        query={query}
+        onQuery={setQuery}
+        onCreate={() => setNewOpen(true)}
+        canCreate={canCreate}
+        isPhone={isPhone}
+      />
+      <div className={`min-h-0 flex-1 overflow-y-auto ${isPhone ? 'px-4 pb-24' : 'px-6 pb-6'}`}>
+        {rows.length === 0 ? (
+          <div className="py-6">{empty}</div>
+        ) : layout === 'gallery' ? (
+          <PortfolioGallery rows={rows} today={today} selectedId={null} onOpen={openProject} />
+        ) : (
+          <PortfolioTable
+            groups={groupPortfolio(rows, view.group, productName, q ? [] : product ? [product] : productContexts.map((c) => c.key)).map((g) =>
+              g.key.startsWith('product:')
+                ? {
+                    ...g,
+                    emptyText: 'No projects in this product yet.',
+                    action: (
+                      <button
+                        type="button"
+                        aria-label={`Open ${productContexts.find((c) => c.key === g.key)?.name ?? 'product'}`}
+                        onClick={() => props.open({ kind: 'product', id: g.key.slice('product:'.length), tab: 'overview' })}
+                        className="ml-1 inline-grid h-7 w-7 place-items-center rounded-md align-middle text-fg-3 transition-colors duration-150 hover:bg-hover hover:text-foreground cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                      >
+                        <ArrowUpRight className="h-3.5 w-3.5" />
+                      </button>
+                    ),
+                  }
+                : g
             )}
-          </div>
-        )}
-
-        {tab === 'objectives' && (
-          <div className="min-w-0 py-2">
-            <p className="py-2 text-xs text-fg-3">
-              Objectives roll up unique deliverables across each product's linked projects.
-            </p>
-            {objectives.length === 0 ? (
-              <EmptyState>No product objectives are available yet.</EmptyState>
-            ) : (
-              <div className="divide-y divide-border border-y border-border">
-                {objectives.map((objective) => (
-                  <button
-                    key={objective.key}
-                    type="button"
-                    onClick={() =>
-                      props.open({ kind: 'product', id: objective.key.slice('product:'.length), tab: 'overview' })
-                    }
-                    className="flex w-full flex-wrap items-center gap-x-4 gap-y-2 py-3 text-left hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
-                  >
-                    <span className="flex min-w-0 basis-full flex-1 items-center gap-2.5 sm:basis-[180px]">
-                      <Target className="h-4 w-4 shrink-0 text-fg-2" aria-hidden="true" />
-                      <span className="min-w-0">
-                        <span className="block truncate text-sm font-medium text-foreground">{objective.name}</span>
-                        <span className="block text-xs text-fg-3">
-                          {objective.projectIds.length} linked project{objective.projectIds.length === 1 ? '' : 's'}
-                          {objective.archived ? ' · Archived' : ''}
-                        </span>
-                      </span>
-                    </span>
-                    <ProgressBar
-                      done={objective.done}
-                      total={objective.total}
-                      label={`${objective.name}: ${objective.done} of ${objective.total} deliverables done`}
-                    />
-                    <ChevronRight className="h-4 w-4 shrink-0 text-fg-3" aria-hidden="true" />
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
+            today={today}
+            selectedId={null}
+            onOpen={openProject}
+            empty={empty}
+          />
         )}
       </div>
-
       <NewProjectDialog open={newOpen} onOpenChange={setNewOpen} surface={props} />
     </div>
   );

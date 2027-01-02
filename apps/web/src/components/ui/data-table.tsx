@@ -52,6 +52,10 @@ export interface DataGroup<T> {
   rows: T[];
   /** Starts folded, such as work already done. */
   folded?: boolean;
+  /** Beside the label, such as a link to the group's own page. */
+  action?: React.ReactNode;
+  /** Keeps the group when it has no rows, with this line in their place. */
+  emptyText?: string;
 }
 
 type Sort = { id: string; dir: 1 | -1 } | null;
@@ -87,7 +91,7 @@ export function DataTable<T>({ rows, columns, rowKey, ariaLabel, onRowClick, sel
       });
     };
     if (!groups) return [{ key: '', label: '', rows: order(rows), folded: false }];
-    return groups.filter((g) => g.rows.length > 0).map((g) => ({ ...g, rows: order(g.rows) }));
+    return groups.filter((g) => g.rows.length > 0 || g.emptyText).map((g) => ({ ...g, rows: order(g.rows) }));
   }, [rows, groups, columns, sort]);
   const total = groups ? sections.reduce((n, g) => n + g.rows.length, 0) : rows.length;
 
@@ -182,7 +186,13 @@ export function DataTable<T>({ rows, columns, rowKey, ariaLabel, onRowClick, sel
                 {section.label}
                 <span className="text-xs font-normal tabular-nums text-fg-3">{section.rows.length}</span>
               </button>
+              {section.action}
             </th>
+          </tr>
+        )}
+        {!folded && section.rows.length === 0 && section.emptyText && (
+          <tr>
+            <td colSpan={columns.length} className="h-9 px-7 text-[13px] text-fg-3">{section.emptyText}</td>
           </tr>
         )}
         {!folded && section.rows.map((row) => {
