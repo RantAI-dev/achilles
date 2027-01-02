@@ -28,6 +28,8 @@ export interface TaskTimelineProps {
 
 const DAY_MIN = 32;
 const NAME_COL = 280;
+// In a narrow panel (beside an open item) the names give up room to the days, down to this.
+const NAME_COL_MIN = 140;
 // Below this a bar keeps only its colour and the title sits beside it.
 const LABEL_INSIDE_MIN = 120;
 
@@ -55,6 +57,10 @@ const Bar: React.FC<{ task: TaskItem; window: TimelineWindow; chartWidth: number
     );
   }
   const inside = (m.widthPercent / 100) * chartWidth >= LABEL_INSIDE_MIN;
+  // A title beside its bar goes to the side with more room and is cut there, never past the panel.
+  const before = (m.leftPercent / 100) * chartWidth;
+  const after = chartWidth - ((m.leftPercent + m.widthPercent) / 100) * chartWidth;
+  const side = after >= before ? { className: 'left-full ml-2', maxWidth: after - 12 } : { className: 'right-full mr-2', maxWidth: before - 12 };
   return (
     <span className="absolute inset-y-0 flex items-center" style={{ left: `${m.leftPercent}%`, width: `${m.widthPercent}%` }} title={hint}>
       <span
@@ -65,7 +71,11 @@ const Bar: React.FC<{ task: TaskItem; window: TimelineWindow; chartWidth: number
       >
         {inside && <span className="truncate">{label}</span>}
       </span>
-      {!inside && <span className="absolute left-full ml-2 whitespace-nowrap text-xs text-fg-2">{label}</span>}
+      {!inside && (
+        <span className={cn('absolute truncate whitespace-nowrap text-xs text-fg-2', side.className)} style={{ maxWidth: Math.max(side.maxWidth, 0) }}>
+          {label}
+        </span>
+      )}
     </span>
   );
 };
@@ -78,6 +88,8 @@ const Bar: React.FC<{ task: TaskItem; window: TimelineWindow; chartWidth: number
 export const TaskTimeline: React.FC<TaskTimelineProps> = ({ groups, unlinked, window, selectedId, onOpen, sections = [], fit, emptyText }) => {
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [chartRef, chartWidth] = useElementWidth<HTMLDivElement>();
+  const [rootRef, rootWidth] = useElementWidth<HTMLDivElement>();
+  const nameCol = fit && rootWidth > 0 ? Math.max(NAME_COL_MIN, Math.min(NAME_COL, Math.round(rootWidth * 0.3))) : NAME_COL;
   const months = useMemo(() => {
     const out: { key: string; label: string; span: number }[] = [];
     for (const d of window.days) {
@@ -99,7 +111,7 @@ export const TaskTimeline: React.FC<TaskTimelineProps> = ({ groups, unlinked, wi
     <div key={key} role="rowgroup">
       <div role="row" className="flex h-9">
         {/* Full row height, or the day grid behind shows through above the label once scrolled sideways. */}
-        <div role="rowheader" className="sticky left-0 z-20 flex shrink-0 items-end bg-background pb-1.5 pl-1 text-xs font-medium text-fg-3 shadow-[inset_-1px_0_0_var(--border)]" style={{ width: NAME_COL }}>
+        <div role="rowheader" className="sticky left-0 z-20 flex shrink-0 items-end bg-background pb-1.5 pl-1 text-xs font-medium text-fg-3 shadow-[inset_-1px_0_0_var(--border)]" style={{ width: nameCol }}>
           {text}
         </div>
       </div>
@@ -118,7 +130,7 @@ export const TaskTimeline: React.FC<TaskTimelineProps> = ({ groups, unlinked, wi
         onClick={() => onOpen(task.id)}
         className="group/tl flex h-10 cursor-pointer"
       >
-        <div role="rowheader" className="sticky left-0 z-20 shrink-0 bg-background" style={{ width: NAME_COL }}>
+        <div role="rowheader" className="sticky left-0 z-20 shrink-0 bg-background" style={{ width: nameCol }}>
           <div
             className={cn(
               'flex h-full min-w-0 items-center gap-2 pr-3 shadow-[inset_-1px_0_0_var(--border)] transition-colors duration-100',
@@ -129,7 +141,20 @@ export const TaskTimeline: React.FC<TaskTimelineProps> = ({ groups, unlinked, wi
             {extra}
             <TypeIcon type={task.issueType} className="h-3.5 w-3.5" />
             <span className="shrink-0 text-[13px] tabular-nums text-fg-3">{task.key}</span>
-            <span className={cn('truncate text-[13px]', isEpic ? 'font-medium text-foreground' : 'text-fg-2')}>{task.title}</span>
+            {/* The title is the keyboard way in; the whole row stays clickable for the mouse. */}
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpen(task.id);
+              }}
+              className={cn(
+                'min-w-0 truncate rounded-sm text-left text-[13px] cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring/40',
+                isEpic ? 'font-medium text-foreground' : 'text-fg-2'
+              )}
+            >
+              {task.title}
+            </button>
             {trailing && <span className="ml-auto shrink-0 text-xs tabular-nums text-fg-3">{trailing}</span>}
           </div>
         </div>
@@ -153,10 +178,10 @@ export const TaskTimeline: React.FC<TaskTimelineProps> = ({ groups, unlinked, wi
 
   return (
     <div role="table" aria-label="Timeline" className="relative min-h-0 flex-1 overflow-auto">
-      <div className={cn('relative', fit && 'flex min-h-full flex-col')} style={{ minWidth: fit ? undefined : NAME_COL + window.totalDays * DAY_MIN }}>
+      <div ref={rootRef} className={cn('relative', fit && 'flex min-h-full flex-col')} style={{ minWidth: fit ? undefined : nameCol + window.totalDays * DAY_MIN }}>
         {/* Header: months over days, pinned above the rows. */}
         <div role="row" className="sticky top-0 z-30 flex bg-background shadow-[inset_0_-1px_0_var(--border)]">
-          <div className="sticky left-0 z-10 flex shrink-0 items-end bg-background pb-2 text-[13px] tabular-nums text-fg-3 shadow-[inset_-1px_0_0_var(--border)]" style={{ width: NAME_COL }}>
+          <div className="sticky left-0 z-10 flex shrink-0 items-end bg-background pb-2 text-[13px] tabular-nums text-fg-3 shadow-[inset_-1px_0_0_var(--border)]" style={{ width: nameCol }}>
             {formatDateRange(window.startIso, window.endIso)}
           </div>
           <div className="min-w-0 flex-1">
@@ -186,7 +211,7 @@ export const TaskTimeline: React.FC<TaskTimelineProps> = ({ groups, unlinked, wi
 
         <div className={cn('relative', fit && 'flex-1')}>
           {/* Day grid: weekend shading, month edges and today's line, drawn once behind every row. */}
-          <div ref={chartRef} aria-hidden="true" className={cn('pointer-events-none absolute inset-y-0 right-0 flex', fit && 'shadow-[inset_1px_0_0_var(--border)]')} style={{ left: NAME_COL }}>
+          <div ref={chartRef} aria-hidden="true" className={cn('pointer-events-none absolute inset-y-0 right-0 flex', fit && 'shadow-[inset_1px_0_0_var(--border)]')} style={{ left: nameCol }}>
             {window.days.map((d, i) => (
               <span
                 key={d.iso}
