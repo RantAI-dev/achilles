@@ -183,7 +183,6 @@ pub(crate) fn hook_failure(err: sqlx::Error) -> StorageHookError {
 pub(crate) fn hook_error(err: CrdtError) -> StorageHookError {
     match err {
         CrdtError::Db(err) => hook_failure(err),
-        CrdtError::Hook(err) => err,
         other => StorageHookError {
             hook: HOOK,
             message: other.to_string(),
@@ -262,16 +261,6 @@ mod tests {
                 is_retryable: false,
             }
         );
-    }
-
-    #[test]
-    fn a_hook_error_passes_through_unchanged() {
-        let inner = StorageHookError {
-            hook: "blobs",
-            message: "reclaim refused".to_owned(),
-            is_retryable: true,
-        };
-        assert_eq!(hook_error(CrdtError::Hook(inner.clone())), inner);
     }
 
     #[test]

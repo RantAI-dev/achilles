@@ -602,8 +602,7 @@ async fn wait_for_detached_tasks(
 }
 
 /// Runs one shutdown to completion, abandoning it when `timeout` elapses and logging
-/// the one expiry line both exit paths share. The drain inside it checkpoints rooms
-/// before the compaction worker stops, so bounding it bounds that order as a whole.
+/// the one expiry line both exit paths share.
 async fn run_bounded_shutdown<F>(
     timeout: Duration,
     shutdown: F,
@@ -616,7 +615,7 @@ where
         Err(err) => {
             tracing::warn!(
                 timeout_ms = u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX),
-                "shutdown timed out before sockets, rooms and workers finished"
+                "shutdown timed out before sockets and workers finished"
             );
             Err(err)
         }

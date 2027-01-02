@@ -1,6 +1,5 @@
 //! The `docs.document` card a Doc created from a chat posts: the title, who created it and one
-//! "Open document" action (docs/chat.md). The client opens the asset itself, so `act` changes
-//! nothing.
+//! "Open document" action (docs/chat.md). Using the action changes nothing.
 
 use std::sync::Arc;
 
