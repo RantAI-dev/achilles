@@ -11,7 +11,7 @@ use achilles_office::{
     ChildLimits, OfficeError, OfficeFormat, OfficeImporter, OfficeImporters, OfficeSemaphore,
     OfficeWorker,
 };
-use achilles_workspace::WorkspaceService;
+use achilles_workspace::{WorkspaceHooks, WorkspaceService};
 use sqlx::PgPool;
 use tokio::sync::{Notify, watch};
 use tokio::task::JoinHandle;
@@ -118,10 +118,19 @@ pub(crate) struct Services {
     pub outbox_wake: Arc<Notify>,
 }
 
+/// Whether any registered format still makes an open kind, so the capability is announced.
+fn offers(importers: &OfficeImporters, hooks: &WorkspaceHooks) -> bool {
+    OfficeFormat::ALL.iter().any(|format| {
+        importers
+            .get(*format)
+            .is_some_and(|importer| !hooks.is_closed(importer.asset_kind()))
+    })
+}
+
 impl Readers {
     /// Whether any format can be imported, so the capability is announced.
-    pub(crate) fn offers_a_format(&self) -> bool {
-        !self.importers.is_empty()
+    pub(crate) fn offers_a_format(&self, hooks: &WorkspaceHooks) -> bool {
+        offers(&self.importers, hooks)
     }
 
     /// The program the exports run their writers in.
@@ -215,6 +224,18 @@ mod tests {
                 }
             })
         }
+    }
+
+    #[test]
+    fn a_format_making_only_a_closed_kind_is_not_offered() {
+        let importers = OfficeImporters::new().with(OfficeFormat::Xlsx, Arc::new(Reader("good")));
+        let closed = WorkspaceHooks::builder()
+            .with_closed_kinds([AssetKind::Sheet])
+            .build()
+            .unwrap();
+        assert!(!offers(&importers, &closed));
+        assert!(offers(&importers, &WorkspaceHooks::default()));
+        assert!(!offers(&OfficeImporters::new(), &WorkspaceHooks::default()));
     }
 
     #[tokio::test]

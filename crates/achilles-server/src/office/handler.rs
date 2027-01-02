@@ -276,6 +276,7 @@ fn workspace_error(error: WorkspaceError) -> OfficeError {
         WorkspaceError::CreateRefused(AssetCreateRefusal::StorageLimitReached) => {
             OfficeError::StorageLimitReached
         }
+        WorkspaceError::KindClosed => OfficeError::UnsupportedMediaType,
         other => OfficeError::Internal(other.to_string()),
     }
 }

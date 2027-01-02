@@ -27,7 +27,8 @@ use achilles_core::asset_kind::AssetKind;
 use achilles_crdt::CrdtStore;
 use achilles_office::jobs::ClaimedImport;
 use achilles_office::{
-    OfficeError, OfficeImportJobView, OfficeImportService, OfficeImporters, OfficeSemaphore,
+    OfficeError, OfficeFormat, OfficeImportJobView, OfficeImportService, OfficeImporters,
+    OfficeSemaphore,
 };
 use achilles_workspace::WorkspaceService;
 use sqlx::PgPool;
@@ -152,9 +153,15 @@ impl OfficeImports {
         self
     }
 
-    /// Takes the next job that may run, with the slot it runs in.
+    /// Takes the next job that may run, with the slot it runs in. Every known format is
+    /// claimed, offered or not, so a job queued before its kind closed ends failed here
+    /// instead of waiting for a server that imports it again.
     async fn claim(&self) -> Option<ClaimedImport> {
-        match self.service.claim_next(&self.importers.formats()).await {
+        let formats: Vec<&str> = OfficeFormat::ALL
+            .iter()
+            .map(|format| format.as_str())
+            .collect();
+        match self.service.claim_next(&formats).await {
             Ok(claimed) => claimed,
             Err(error) => {
                 tracing::error!(%error, "claiming an office import job failed");

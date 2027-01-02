@@ -292,7 +292,11 @@ async fn start(
     {
         return repeated(&job, &wanted);
     }
-    if imports.importers.get(wanted.format).is_none() {
+    let closed = imports
+        .importers
+        .get(wanted.format)
+        .is_some_and(|importer| imports.workspace.hooks().is_closed(importer.asset_kind()));
+    if imports.importers.get(wanted.format).is_none() || closed {
         return Err(field("/format", "This server cannot import that format."));
     }
     let target = wanted

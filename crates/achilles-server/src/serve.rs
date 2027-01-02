@@ -197,6 +197,13 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
         }
         None => (None, None, String::new(), None),
     };
+    // The org's Workspace storage quota and hooks, built before the capabilities they judge:
+    // a full quota refuses a new or duplicated Doc, Sheet, Slide, Form or Base, and the hooks
+    // say which kinds are closed. Compaction releases the reservations of the blobs it pins.
+    let quota_limit = config.workspace.org_quota_bytes;
+    let contributors = crate::storage_boot::quota_contributors();
+    let workspace_hooks = crate::storage_boot::workspace_hooks(quota_limit, &contributors)?;
+    let purge_trash_hooks = Arc::new(workspace_hooks.clone());
     let mut capabilities = server_capabilities(
         config.media.is_some(),
         config.s3.is_some(),
@@ -210,7 +217,7 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
     };
     if office_readers
         .as_ref()
-        .is_some_and(office::boot::Readers::offers_a_format)
+        .is_some_and(|readers| readers.offers_a_format(&workspace_hooks))
     {
         capabilities.push(office::CAPABILITY.to_owned());
     }
@@ -235,10 +242,7 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
     );
     // The one wake every outbox writer uses: it wakes the dispatcher after a commit that wrote rows.
     let notify = Arc::new(Notify::new());
-    // The org's Workspace storage quota. One guard serves the blob service and the blob
-    // reclaim job.
-    let quota_limit = config.workspace.org_quota_bytes;
-    let contributors = crate::storage_boot::quota_contributors();
+    // One guard serves the blob service and the blob reclaim job.
     let blob_quota_guard = Arc::new(PgBlobQuotaGuard::new(
         quota_limit,
         Arc::clone(&contributors),
@@ -284,11 +288,6 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
         None => meetings,
     };
     let job_wake = Arc::new(Notify::new());
-    // A full quota refuses a new or duplicated Doc, Sheet, Slide, Form or Base; a Drive file is
-    // checked at attach. Compaction releases the reservations of the blobs it pins.
-    // Docs, Sheets and Slides duplicate their CRDT content, a Drive file its current version.
-    let workspace_hooks = crate::storage_boot::workspace_hooks(quota_limit, &contributors)?;
-    let purge_trash_hooks = Arc::new(workspace_hooks.clone());
     let thumbnail_tasks = crate::ThumbnailTasks::default();
     let complete_tasks = crate::CompleteTasks::default();
     let org = OrgState::new(auth.clone(), db.pool().clone(), Arc::clone(&perm))
