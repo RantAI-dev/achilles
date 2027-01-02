@@ -10,7 +10,8 @@
 # Exit 0: every flow passed and left evidence, or there is no flow yet and no feature on the map
 # names one. 1: a flow failed, or passed and left nothing to look at (an empty file is nothing), or
 # the map names a flow this script cannot find, or verify/findings.md lists something the verifier
-# broke that nobody has settled. 3: nobody has configured this script yet. Once it is configured and
+# broke that nobody has settled. 2: the evidence folder is unsafe to empty, or it cannot be emptied,
+# made or written. 3: nobody has configured this script yet. Once it is configured and
 # runs in CI, CI keeps the evidence folder as an artifact of the pull request's run. Edit the
 # CONFIGURE block for this repo and leave the rest alone.
 set -uo pipefail
@@ -56,6 +57,14 @@ done
 [ ! -e "$EVIDENCE_DIR" ] || [ -d "$EVIDENCE_DIR" ] || refuse "is a file, not a folder"
 tracked="$(GIT_LITERAL_PATHSPECS=0 git ls-files -- ":(icase)$EVIDENCE_DIR")" || refuse "could not be checked for tracked files"
 [ -z "$tracked" ] || refuse "holds files that git tracks"
+gone="$(GIT_LITERAL_PATHSPECS=0 git diff --cached --no-renames --name-only --diff-filter=D -- ":(icase)$EVIDENCE_DIR")" \
+  || refuse "could not be checked against the last commit"
+[ -z "$gone" ] || refuse "holds files of the last commit"
+# Every run leaves a MANIFEST.txt. A folder with other content and none was not made by this script.
+if [ -d "$EVIDENCE_DIR" ] && [ ! -f "$EVIDENCE_DIR/MANIFEST.txt" ]; then
+  inside="$(ls -A "$EVIDENCE_DIR")" || refuse "cannot be read"
+  [ -z "$inside" ] || refuse "is not empty and holds no MANIFEST.txt"
+fi
 
 # What the verifier broke and no example decides: one "- " line each. It is not a flow, because nobody
 # has said what the right outcome is, and a green run beside it would hide it.
@@ -77,7 +86,9 @@ if [ "${#flows[@]}" -eq 0 ]; then
   echo "verify: nothing to run yet (no flows, and no feature on the map names one). The verify skill writes the first."; exit 0
 fi
 
-rm -rf "$EVIDENCE_DIR"; mkdir -p "$EVIDENCE_DIR"
+# The manifest is there from the start, so a run that is cut off leaves a folder the next one may empty.
+rm -rf "$EVIDENCE_DIR" && mkdir -p "$EVIDENCE_DIR" && echo "result: not finished" >"$EVIDENCE_DIR/MANIFEST.txt" \
+  || { echo "verify: could not empty or make $EVIDENCE_DIR/, so no flow was run." >&2; exit 2; }
 export EVIDENCE_DIR
 log="$(mktemp)"; trap 'rm -f "$log"' EXIT
 sha="$(git rev-parse --short HEAD 2>/dev/null || echo none)"
@@ -98,7 +109,7 @@ count="$(printf '%s' "$files" | grep -c . || true)"
 empty="$(find "$EVIDENCE_DIR" -type f -size 0 | grep -c . || true)"
 # The manifest says what this script's exit code says, not only whether the flows ran through.
 verdict="$result"; [ "$count" -gt 0 ] && [ "$open" -eq 0 ] || verdict=fail
-{
+manifest="$(
   echo "commit: $sha$dirty"
   echo "when: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
   echo "result: $verdict"
@@ -106,7 +117,9 @@ verdict="$result"; [ "$count" -gt 0 ] && [ "$open" -eq 0 ] || verdict=fail
   echo "flows: ${flows[*]}"
   echo "files:"
   printf '%s\n' "$files" | grep . | while IFS= read -r f; do printf '  %s  %s  %s\n' "$(sha256sum "$f" | cut -c1-16)" "$(wc -c <"$f" | tr -d ' ')" "$f"; done
-} >"$EVIDENCE_DIR/MANIFEST.txt"
+)"
+printf '%s\n' "$manifest" >"$EVIDENCE_DIR/MANIFEST.txt" \
+  || { echo "verify: could not write $EVIDENCE_DIR/MANIFEST.txt, so this run is not evidence." >&2; exit 2; }
 printf '%s\n' "$files" | grep . | head -n 20 | sed 's/^/  /'
 [ "$count" -le 20 ] || echo "  ... and $((count - 20)) more, listed in $EVIDENCE_DIR/MANIFEST.txt"
 
