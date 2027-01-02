@@ -12,9 +12,10 @@ use tracing::Instrument;
 
 use crate::auth::Session;
 use crate::crdt::CrdtState;
-use crate::crdt::handlers::{parse_version_ids, try_merge_permit};
+use crate::crdt::handlers::try_merge_permit;
 use crate::crdt::versions::{failure, require_editor, scope_and_guard};
 use crate::middleware::ErrorEnvelope;
+use crate::workspace::parse_version_ids;
 
 /// The bytes of one answer and its slot, which is free again when the last byte is dropped.
 struct HeldAnswer {

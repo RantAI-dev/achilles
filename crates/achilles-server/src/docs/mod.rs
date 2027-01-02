@@ -4,7 +4,6 @@
 //! No Rust string literal under `crates/` may contain `/v1/docs/` because `rust_reads_test.sh`
 //! treats `docs/` in a string literal as a read of the repository `docs/` directory.
 
-pub(crate) mod card;
 mod export;
 mod export_docx;
 mod from_chat;

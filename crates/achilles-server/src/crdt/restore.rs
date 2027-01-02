@@ -28,11 +28,12 @@ use achilles_workspace::WorkspaceError;
 
 use crate::auth::Session;
 use crate::crdt::CrdtState;
-use crate::crdt::handlers::{RETRY_AFTER_SECONDS, parse_version_ids, try_merge_permit};
+use crate::crdt::handlers::{RETRY_AFTER_SECONDS, try_merge_permit};
 use crate::crdt::versions::{
     DocumentVersion, failure, field_error, require_editor, scope_and_guard,
 };
 use crate::middleware::ErrorEnvelope;
+use crate::workspace::parse_version_ids;
 use crate::workspace::read_json_exact;
 
 /// The longest wait between two questions about a commit whose reply was lost. The first is 1 s.

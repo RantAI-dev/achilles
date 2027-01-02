@@ -9,6 +9,7 @@ mod buzz;
 mod cards;
 mod conversations;
 mod dissolve;
+pub(crate) mod doc_card;
 mod history_setting;
 mod members;
 mod messages;

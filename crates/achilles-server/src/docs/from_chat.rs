@@ -28,8 +28,8 @@ use sha2_011::{Digest, Sha256};
 use sqlx::{PgConnection, Postgres, Transaction};
 use uuid::Uuid;
 
-use super::card::{DOC_CARD_TYPE, DocCardInput, register_doc_card};
 use crate::body_limit::DOCS_BODY_MAX_BYTES;
+use crate::chat::doc_card::{DOC_CARD_TYPE, DocCardInput, register_doc_card};
 use crate::middleware::ErrorEnvelope;
 use crate::org::{OrgCaller, OrgState};
 use crate::workspace::{AssetResponse, read_json_exact_within, workspace_caller};

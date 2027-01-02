@@ -29,10 +29,10 @@ use uuid::Uuid;
 use crate::auth::Session;
 use crate::crdt::CrdtState;
 use crate::crdt::handlers::{
-    RETRY_AFTER_SECONDS, parse_asset_id, parse_version_ids, require_document_access,
-    try_merge_permit,
+    RETRY_AFTER_SECONDS, parse_asset_id, require_document_access, try_merge_permit,
 };
 use crate::middleware::ErrorEnvelope;
+use crate::workspace::parse_version_ids;
 use crate::workspace::{query_value, read_json_exact};
 
 /// The longest version name, in characters. `ck_crdt_snapshots_name` holds the same bound.

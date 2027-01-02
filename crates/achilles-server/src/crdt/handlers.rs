@@ -30,7 +30,6 @@ use crate::crdt::CrdtState;
 use crate::crdt::transport::AxumDocTransport;
 use crate::middleware::ErrorEnvelope;
 use crate::web_guard::Client;
-use crate::workspace::parse_uuid;
 use crate::ws::handlers::{
     AdmittedUpgrade, WsTicketResponse, admit_upgrade, issue_ticket_response, ticket_origin,
 };
@@ -53,24 +52,6 @@ pub(crate) fn parse_asset_id(raw: &str) -> Result<Uuid, ApiError> {
             message: "Use a valid UUID.".to_owned(),
         }])
     })
-}
-
-/// Parses both ids of a version path. Both are judged, so one answer names every bad one.
-pub(crate) fn parse_version_ids(
-    raw_asset_id: &str,
-    raw_version_id: &str,
-) -> Result<(Uuid, Uuid), ApiError> {
-    let asset_id = parse_asset_id(raw_asset_id);
-    let version_id = parse_uuid("/versionId", raw_version_id);
-    match (asset_id, version_id) {
-        (Ok(asset_id), Ok(version_id)) => Ok((asset_id, version_id)),
-        (asset_id, version_id) => {
-            let errors = [asset_id.err(), version_id.err()].into_iter().flatten();
-            Err(ApiError::invalid(
-                errors.flat_map(|err| err.field_errors().to_vec()).collect(),
-            ))
-        }
-    }
 }
 
 /// The one access check of the ticket and state routes: the caller's document access, or
