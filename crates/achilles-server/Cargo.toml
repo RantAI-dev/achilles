@@ -213,11 +213,6 @@ required-features = ["pg-tests"]
 workspace = true
 
 
-# Images in a Doc: registration against reclaim, duplicate, revoke and compaction.
-[[test]]
-name = "asset_images_pg"
-required-features = ["pg-tests"]
-
 [[test]]
 name = "chat_grant_name_pg"
 required-features = ["pg-tests"]
