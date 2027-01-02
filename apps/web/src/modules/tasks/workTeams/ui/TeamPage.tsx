@@ -123,13 +123,15 @@ export const TeamPage: React.FC<TeamPageProps> = ({ workTeams, onCreateWork, onO
   const openCount = work.filter(isOpen).length;
   const lead = users.find((u) => u.id === team.leadId);
   const canManage = canManageTeam(currentUser, team);
-  const projectDefault = focusContext?.key.startsWith('project:') ? focusContext.key.slice(8) : undefined;
-  const teamProjects = projects.filter((p) => work.some((task) => task.projectId === p.id));
+  // A view's saved project counts only while it exists and is open; otherwise the view shows everything.
+  const viewProject = projects.find((p) => p.id === view.projectId && p.status !== 'archived');
+  const projectDefault = viewProject?.id ?? (focusContext?.key.startsWith('project:') ? focusContext.key.slice(8) : undefined);
+  const teamProjects = projects.filter((p) => p.id === viewProject?.id || work.some((task) => task.projectId === p.id));
   const q = query.trim().toLowerCase();
   const shown = work.filter((task) => {
     // Epics span weeks, so a calendar day would misplace them.
     if (view.type === 'calendar' && task.issueType === 'epic') return false;
-    if (view.projectId && task.projectId !== view.projectId) return false;
+    if (viewProject && task.projectId !== viewProject.id) return false;
     return !q || [task.key ?? '', task.title, task.notes ?? '', ...(task.labels ?? [])].join(' ').toLowerCase().includes(q);
   });
   const openWork = onOpenWork ?? setSelectedTaskId;
@@ -197,7 +199,7 @@ export const TeamPage: React.FC<TeamPageProps> = ({ workTeams, onCreateWork, onO
           </Button>
         </div>
         {tab === 'intake' ? null : isPhone ? (
-          <PhoneViewChips views={phoneViews(views.views)} current={view} onSelect={views.select} project={projects.find((p) => p.id === view.projectId)} />
+          <PhoneViewChips views={phoneViews(views.views)} current={view} onSelect={views.select} project={viewProject} />
         ) : (
           <ViewRow
             views={views.views}
