@@ -64,7 +64,7 @@ describe('phone agenda rows', () => {
     });
     const today = await waitFor(() => day('Today'));
     expect(within(today).getByRole('button', { name: 'Join' })).toBeTruthy();
-    expect(today.querySelector('[data-agenda-now]')).toBeNull();
+    expectAbsent(today.querySelector('[data-agenda-now]'));
 
     cleanup();
     await mountView('week', '2026-12-15', {
