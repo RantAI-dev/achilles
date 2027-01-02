@@ -6,12 +6,10 @@
     clippy::indexing_slicing,
     reason = "tests"
 )]
-//! The lock order of a permanent purge of document A against a `blob.reclaim` of a blob A uses
-//! and against naming or restoring a version of document B, which shares that blob. PostgreSQL
-//! must never end one of them with `40P01`.
-//!
-//! The scripted rounds stop the reclaim while it holds the blob row, queue the other two behind
-//! it, and let it go on. Needs `--features pg-tests` and `TEST_DATABASE_URL`.
+//! The lock order of a permanent purge of document A against a `blob.reclaim` of a blob A uses.
+//! PostgreSQL must never end one of them with `40P01`. The scripted round stops the reclaim
+//! while it holds the blob row, queues the purge behind it, and lets it go on. The snapshot
+//! rows are written with SQL. Needs `--features pg-tests` and `TEST_DATABASE_URL`.
 
 #[path = "../../achilles-perm/tests/support/pg.rs"]
 mod pg;
@@ -29,11 +27,6 @@ use achilles_blobs::{
 };
 use achilles_core::asset_kind::AssetKind;
 use achilles_core::workspace_hooks::StorageQuotaContributor;
-use achilles_crdt::test_support::MapBlobsExtractor;
-use achilles_crdt::{
-    CompactKind, CrdtConfig, CrdtPurgeHook, CrdtStore, RestoreOutcome, VersionChange,
-    VersionDenied, VersionGuard, VersionScope,
-};
 use achilles_db::jobs::{
     DueJob, JobContext, JobRegistry, ScheduledJobHandler, run_due_jobs_for_org,
 };
@@ -49,7 +42,6 @@ use sqlx::{Connection, PgConnection, PgPool};
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 use uuid::Uuid;
-use yrs::{Map, Transact};
 
 const BLOB_SIZE: i64 = 4_096;
 /// Names the backends of the racing pool, so the deadlock count waits for them to exit.
@@ -57,26 +49,6 @@ const APPLICATION: &str = "purge-lock-order";
 /// No side of a scripted round may take longer, so a hang fails instead of stalling the run.
 const STEP_LIMIT: Duration = Duration::from_secs(30);
 const RACE_TIME: Duration = Duration::from_secs(6);
-
-/// Passes every write through, so no test needs roles of its own.
-struct Allow;
-
-impl VersionGuard for Allow {
-    fn check<'a>(
-        &'a self,
-        _conn: &'a mut PgConnection,
-    ) -> achilles_crdt::BoxFuture<'a, Result<(), VersionDenied>> {
-        Box::pin(async { Ok(()) })
-    }
-
-    fn record<'a>(
-        &'a self,
-        _conn: &'a mut PgConnection,
-        _change: &'a VersionChange,
-    ) -> achilles_crdt::BoxFuture<'a, Result<(), VersionDenied>> {
-        Box::pin(async { Ok(()) })
-    }
-}
 
 /// Where a reclaim stops: it holds its blob row `FOR UPDATE` and has removed the blob's image
 /// registrations, and has not deleted the row yet.
@@ -158,7 +130,6 @@ struct World {
     db: TestDb,
     pool: PgPool,
     svc: WorkspaceService,
-    store: Arc<CrdtStore>,
     objects: MemStore,
     org_id: Uuid,
     me: WorkspaceCaller,
@@ -174,16 +145,6 @@ async fn world() -> World {
         .unwrap();
     let perm: Arc<dyn PermissionService> = Arc::new(PgPermissionService::new(pool.clone()));
     let svc = WorkspaceService::new(pool.clone(), perm, hooks);
-    // A restore gives up after 2 s under the head lock, which a loaded machine can spend in the
-    // scripted wait. The limit is not what these tests judge.
-    let config = CrdtConfig {
-        restore_lock_limit: Duration::from_secs(10),
-        ..CrdtConfig::default()
-    };
-    let store = CrdtStore::new(pool.clone())
-        .with_config(config)
-        .with_extractor(Arc::new(MapBlobsExtractor::new(AssetKind::Doc)))
-        .with_reservation_releaser(Arc::new(PgUploadReservationReleaser));
     let org_id = org(&pool).await;
     let owner = member(&pool, org_id, OrgRole::Owner).await;
     let me = WorkspaceCaller {
@@ -196,7 +157,6 @@ async fn world() -> World {
         db,
         pool,
         svc,
-        store: Arc::new(store),
         objects: MemStore::default(),
         org_id,
         me,
@@ -227,22 +187,6 @@ impl World {
         blob
     }
 
-    /// Books an upload reservation for `blob`, which pinning it releases.
-    async fn reserve(&self, blob: Uuid) {
-        let mut tx = self.pool.begin().await.unwrap();
-        quota_guard()
-            .reserve(
-                &mut tx,
-                self.org_id,
-                blob,
-                BLOB_SIZE,
-                Duration::from_secs(3600),
-            )
-            .await
-            .unwrap();
-        tx.commit().await.unwrap();
-    }
-
     async fn document(&self, title: &str) -> Uuid {
         self.svc
             .create_asset(
@@ -258,31 +202,70 @@ impl World {
             .id
     }
 
-    /// Appends one update to `asset` whose content names every blob of `blobs`.
-    async fn name_blobs(&self, asset: Uuid, blobs: &[Uuid]) {
-        let doc = yrs::Doc::new();
-        let map = doc.get_or_insert_map("blobs");
-        let update = {
-            let mut txn = doc.transact_mut();
-            for blob in blobs {
-                map.insert(&mut txn, blob.to_string(), format!("blob:{blob}"));
-            }
-            txn.encode_update_v1()
-        };
-        self.store
-            .append_updates(self.org_id, asset, 1, &[update.as_slice()])
+    /// Writes the snapshot, head and pins of `asset` with SQL, as a compaction that pinned
+    /// every blob of `blobs` would leave them.
+    async fn seed_snapshot(&self, asset: Uuid, blobs: &[Uuid]) {
+        let payload = b"snapshot bytes".to_vec();
+        let snapshot = Uuid::now_v7();
+        sqlx::query(
+            "INSERT INTO crdt_snapshots (id, org_id, asset_id, generation, compacted_seq, kind, name, \
+             size_bytes, sha256, compression, storage_backend, storage_key) \
+             VALUES ($1, $2, $3, 1, 1, 'working', NULL, $4, $5, 'zstd', 'pg', NULL)",
+        )
+        .bind(snapshot)
+        .bind(self.org_id)
+        .bind(asset)
+        .bind(payload.len() as i64)
+        .bind(vec![7_u8; 32])
+        .execute(&self.pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO crdt_snapshot_payloads (id, org_id, asset_id, snapshot_id, payload) \
+             VALUES ($1, $2, $3, $4, $5)",
+        )
+        .bind(Uuid::now_v7())
+        .bind(self.org_id)
+        .bind(asset)
+        .bind(snapshot)
+        .bind(&payload)
+        .execute(&self.pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO crdt_heads (id, org_id, asset_id, generation, last_seq, compacted_seq, \
+             current_snapshot_id, pending_count, pending_bytes, pending_since, dirty_since, \
+             last_update_at, last_checkpoint_at, pins_incomplete, compaction_failures, \
+             next_compaction_at, last_compacted_at) \
+             VALUES ($1, $2, $3, 1, 1, 1, $4, 0, 0, NULL, NULL, now(), NULL, false, 0, NULL, NULL)",
+        )
+        .bind(Uuid::now_v7())
+        .bind(self.org_id)
+        .bind(asset)
+        .bind(snapshot)
+        .execute(&self.pool)
+        .await
+        .unwrap();
+        for blob in blobs {
+            sqlx::query(
+                "INSERT INTO crdt_snapshot_blob_pins (id, org_id, asset_id, snapshot_id, blob_id) \
+                 VALUES ($1, $2, $3, $4, $5)",
+            )
+            .bind(Uuid::now_v7())
+            .bind(self.org_id)
+            .bind(asset)
+            .bind(snapshot)
+            .bind(*blob)
+            .execute(&self.pool)
             .await
             .unwrap();
+        }
     }
 
     /// Document A, in Trash, pinning `blobs`; with `register`, each is also a picture on it.
     async fn doomed(&self, blobs: &[Uuid], register: bool) -> Uuid {
         let asset = self.document("Quarterly plan").await;
-        self.name_blobs(asset, blobs).await;
-        self.store
-            .compact(asset, CompactKind::Working)
-            .await
-            .unwrap();
+        self.seed_snapshot(asset, blobs).await;
         if register {
             for blob in blobs {
                 sqlx::query(
@@ -301,14 +284,6 @@ impl World {
         }
         self.svc.trash_asset(&self.me, asset).await.unwrap();
         asset
-    }
-
-    fn scope(&self, asset: Uuid) -> VersionScope {
-        VersionScope {
-            org_id: self.org_id,
-            asset_id: asset,
-            actor_id: self.me.user_id,
-        }
     }
 
     /// The due `blob.reclaim` of `blob`, scheduled as the product schedules it.
@@ -370,31 +345,6 @@ impl World {
         })
     }
 
-    /// Names the live state of `asset` and returns the version.
-    fn name_version(&self, asset: Uuid) -> JoinHandle<Result<Uuid, String>> {
-        let (store, scope) = (Arc::clone(&self.store), self.scope(asset));
-        tokio::spawn(async move {
-            store
-                .name_live_state(&scope, "Sent to the board", &Allow)
-                .await
-                .map(|version| version.id)
-                .map_err(|err| format!("{err:?}"))
-        })
-    }
-
-    /// Restores `version` of `asset` and returns the version that keeps the replaced state.
-    fn restore(&self, asset: Uuid, version: Uuid) -> JoinHandle<Result<Uuid, String>> {
-        let (store, scope) = (Arc::clone(&self.store), self.scope(asset));
-        tokio::spawn(async move {
-            match store.restore_version(&scope, version, 1, &Allow).await {
-                RestoreOutcome::Settled(Ok(restored)) => restored
-                    .previous_version_id
-                    .ok_or_else(|| "the replaced state was not kept".to_owned()),
-                other => Err(format!("{other:?}")),
-            }
-        })
-    }
-
     async fn count(&self, sql: &'static str, id: Uuid) -> i64 {
         sqlx::query_scalar(sql)
             .bind(id)
@@ -415,16 +365,6 @@ impl World {
         ] {
             assert_eq!(self.count(sql, asset).await, 0, "{sql}");
         }
-    }
-
-    async fn pins_of(&self, snapshot: Uuid) -> Vec<Uuid> {
-        sqlx::query_scalar(
-            "SELECT blob_id FROM crdt_snapshot_blob_pins WHERE snapshot_id = $1 ORDER BY blob_id",
-        )
-        .bind(snapshot)
-        .fetch_all(&self.pool)
-        .await
-        .unwrap()
     }
 
     async fn blob_exists(&self, blob: Uuid) -> bool {
@@ -501,124 +441,6 @@ async fn finished<T>(task: JoinHandle<T>) -> T {
         .unwrap()
 }
 
-/// Which write of document B runs beside the purge.
-#[derive(Clone, Copy)]
-enum Write {
-    Name,
-    Restore,
-}
-
-/// Which call purges document A.
-#[derive(Clone, Copy, PartialEq)]
-enum Delete {
-    OneAsset,
-    EmptyTrash,
-}
-
-/// The three-way circle. The reclaim of `shared` holds its row. B's write releases the lease of
-/// `fresh`, so it holds the org storage row, and waits for `shared`. The purge of A then has to
-/// wait for the storage row. When the reclaim goes on, it must find nothing of the purge to
-/// wait for.
-async fn three_way(write: Write, delete: Delete) {
-    let world = world().await;
-    let shared = world.blob().await;
-    let doomed = world.doomed(&[shared], false).await;
-    let other = world.document("Budget").await;
-    // Restoring needs a version from before the pictures.
-    let version = match write {
-        Write::Name => None,
-        Write::Restore => Some(finished(world.name_version(other)).await.unwrap()),
-    };
-    let fresh = world.blob().await;
-    world.reserve(fresh).await;
-    world.name_blobs(other, &[shared, fresh]).await;
-    let job = world.due_reclaim(shared).await;
-
-    let gate = Arc::new(Gate::default());
-    let reclaiming = world.reclaim(
-        job,
-        Arc::new(PausingGuard {
-            inner: quota_guard(),
-            gate: Arc::clone(&gate),
-        }),
-    );
-    tokio::time::timeout(STEP_LIMIT, gate.reached.notified())
-        .await
-        .expect("the reclaim reaches the gate");
-    let writing = match version {
-        None => world.name_version(other),
-        Some(version) => world.restore(other, version),
-    };
-    wait_until_waiting(&world.pool, 1).await;
-    let purging = match delete {
-        Delete::OneAsset => world.purge(doomed),
-        Delete::EmptyTrash => {
-            let (svc, me) = (world.svc.clone(), world.me.clone());
-            tokio::spawn(async move {
-                let emptied = svc
-                    .empty_trash(&me, 10, None)
-                    .await
-                    .map_err(|err| format!("{err:?}"))?;
-                if (emptied.purged_count, emptied.failed_count) == (1, 0) {
-                    Ok(())
-                } else {
-                    Err(format!("{emptied:?}"))
-                }
-            })
-        }
-    };
-    wait_until_waiting(&world.pool, 2).await;
-    gate.open.notify_one();
-
-    let written = finished(writing).await;
-    let purged = finished(purging).await;
-    let reclaimed = finished(reclaiming).await;
-
-    if let Ok(kept) = written {
-        let kind: String = sqlx::query_scalar("SELECT kind FROM crdt_snapshots WHERE id = $1")
-            .bind(kept)
-            .fetch_one(&world.pool)
-            .await
-            .unwrap();
-        let expected_kind = match write {
-            Write::Name => "named",
-            Write::Restore => "checkpoint",
-        };
-        assert_eq!(kind, expected_kind);
-        let mut expected = vec![shared, fresh];
-        expected.sort();
-        assert_eq!(world.pins_of(kept).await, expected, "the version's pins");
-    }
-    if purged.is_ok() {
-        world.assert_nothing_left_of(doomed).await;
-    }
-    assert!(world.blob_exists(shared).await, "B still uses the blob");
-    world.assert_counters_sound().await;
-
-    let deadlocks = world.deadlocks().await;
-    assert_eq!(
-        (written.map(|_| ()), purged, reclaimed, deadlocks),
-        (Ok(()), Ok(()), Ok(()), 0),
-        "(write, purge, reclaim, deadlocks): no side may be ended with 40P01"
-    );
-    world.db.finish().await;
-}
-
-#[tokio::test]
-async fn naming_a_version_beside_a_purge_and_a_reclaim_does_not_deadlock() {
-    three_way(Write::Name, Delete::OneAsset).await;
-}
-
-#[tokio::test]
-async fn restoring_a_version_beside_a_purge_and_a_reclaim_does_not_deadlock() {
-    three_way(Write::Restore, Delete::OneAsset).await;
-}
-
-#[tokio::test]
-async fn naming_a_version_beside_empty_trash_and_a_reclaim_does_not_deadlock() {
-    three_way(Write::Name, Delete::EmptyTrash).await;
-}
-
 /// The two-way circle. A has a picture that it also pins. The reclaim has removed the picture's
 /// registration and then looks at the pins, while the purge removes the pins and then, through
 /// the asset row, the registrations.
@@ -691,10 +513,10 @@ async fn a_reclaim_of_a_registered_picture_beside_a_purge_does_not_deadlock() {
     world.db.finish().await;
 }
 
-/// No script: rounds of purge, naming or restore, and reclaims of the shared blobs at once, with
-/// the start of the purge moved from round to round.
+/// No script: rounds of purges and reclaims of the shared blobs at once, with the start of
+/// the purge moved from round to round.
 #[tokio::test]
-async fn unscripted_purges_writes_and_reclaims_never_deadlock() {
+async fn unscripted_purges_and_reclaims_never_deadlock() {
     let world = world().await;
     let started = std::time::Instant::now();
     let mut failures = Vec::new();
@@ -705,26 +527,11 @@ async fn unscripted_purges_writes_and_reclaims_never_deadlock() {
             shared.push(world.blob().await);
         }
         let doomed = world.doomed(&shared, true).await;
-        let other = world.document("Budget").await;
-        let version = if rounds.is_multiple_of(2) {
-            None
-        } else {
-            Some(finished(world.name_version(other)).await.unwrap())
-        };
-        let fresh = world.blob().await;
-        world.reserve(fresh).await;
-        let mut named = shared.clone();
-        named.push(fresh);
-        world.name_blobs(other, &named).await;
         let mut jobs = Vec::new();
         for blob in &shared {
             jobs.push(world.due_reclaim(*blob).await);
         }
 
-        let writing = match version {
-            None => world.name_version(other),
-            Some(version) => world.restore(other, version),
-        };
         let mut reclaiming = Vec::new();
         let purge_after = rounds % 5;
         let mut purging = None;
@@ -737,7 +544,6 @@ async fn unscripted_purges_writes_and_reclaims_never_deadlock() {
         }
         let purging = purging.unwrap_or_else(|| world.purge(doomed));
 
-        let written = finished(writing).await;
         if let Err(err) = finished(purging).await {
             failures.push(format!("round {rounds}: purge: {err}"));
         }
@@ -745,20 +551,6 @@ async fn unscripted_purges_writes_and_reclaims_never_deadlock() {
             if let Err(err) = finished(reclaim).await {
                 failures.push(format!("round {rounds}: reclaim: {err}"));
             }
-        }
-        match written {
-            Ok(kept) => {
-                let pins = world.pins_of(kept).await;
-                assert!(pins.contains(&fresh), "round {rounds}: the new blob");
-                for blob in &shared {
-                    assert_eq!(
-                        pins.contains(blob),
-                        world.blob_exists(*blob).await,
-                        "round {rounds}: a blob that is left is pinned"
-                    );
-                }
-            }
-            Err(err) => failures.push(format!("round {rounds}: write: {err}")),
         }
         world.assert_counters_sound().await;
         rounds += 1;

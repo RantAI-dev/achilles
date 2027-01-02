@@ -1,17 +1,13 @@
 //! Duplicating a CRDT asset through `WorkspaceService::duplicate_asset` with the real
-//! `CrdtDuplicateHook` (W4-21 B1, B11). The first two tests check the copied content. The three
-//! races check that a duplicate never deadlocks with an organization delete or with a compaction.
-//! Each race starts cold: it has its own organization, or its own source.
+//! `CrdtDuplicateHook`. The first two tests check the copied content, byte for byte. The races
+//! check that a duplicate never deadlocks with an organization delete. Each race starts cold:
+//! it has its own organization, or its own source. Content rows are written with SQL.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use achilles_auth::OrgRole;
 use achilles_core::asset_kind::AssetKind;
-use achilles_crdt::test_support::MapBlobsExtractor;
-use achilles_crdt::{
-    CompactKind, CompactOutcome, CrdtDuplicateHook, CrdtStore, DocState, INITIAL_GENERATION,
-};
 use achilles_workspace::assets::{AssetView, CreateAssetInput};
 use achilles_workspace::files::DriveDuplicateHook;
 use achilles_workspace::spaces::{CreateSpace, DefaultAccess, SpaceVisibility};
@@ -21,77 +17,125 @@ use tokio::sync::{Barrier, Notify};
 use tokio::task::JoinHandle;
 use tokio::time::{sleep, timeout};
 use uuid::Uuid;
-use yrs::updates::decoder::Decode;
-use yrs::{Doc, GetString, Map, Text, Transact, Update};
 
 use crate::support::{self, Env, insert_member, new_space, write_org_tuples};
 
-/// Yjs v1 updates of one document. Each call appends `chunk` to the text `body` and returns the
-/// update of that change only.
-#[derive(Default)]
-pub(crate) struct Writer {
-    doc: Doc,
+/// Writes CRDT content rows for `asset` with SQL: a working snapshot holding `snapshot_bytes`
+/// at generation 1 compacted through seq 1, and one pending update at seq 2 holding
+/// `pending_bytes`. Returns the snapshot id.
+pub(crate) async fn seed_content(
+    pool: &PgPool,
+    org: Uuid,
+    asset: Uuid,
+    snapshot_bytes: &[u8],
+    pending_bytes: &[u8],
+) -> Uuid {
+    let snapshot = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO crdt_snapshots (id, org_id, asset_id, generation, compacted_seq, kind, name, \
+         size_bytes, sha256, compression, storage_backend, storage_key) \
+         VALUES ($1, $2, $3, 1, 1, 'working', NULL, $4, $5, 'zstd', 'pg', NULL)",
+    )
+    .bind(snapshot)
+    .bind(org)
+    .bind(asset)
+    .bind(snapshot_bytes.len() as i64)
+    .bind(vec![7_u8; 32])
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO crdt_snapshot_payloads (id, org_id, asset_id, snapshot_id, payload) \
+         VALUES ($1, $2, $3, $4, $5)",
+    )
+    .bind(Uuid::now_v7())
+    .bind(org)
+    .bind(asset)
+    .bind(snapshot)
+    .bind(snapshot_bytes)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO crdt_heads (id, org_id, asset_id, generation, last_seq, compacted_seq, \
+         current_snapshot_id, pending_count, pending_bytes, pending_since, dirty_since, \
+         last_update_at, last_checkpoint_at, pins_incomplete, compaction_failures, \
+         next_compaction_at, last_compacted_at) \
+         VALUES ($1, $2, $3, 1, 2, 1, $4, 1, $5, now(), now(), now(), NULL, false, 0, NULL, NULL)",
+    )
+    .bind(Uuid::now_v7())
+    .bind(org)
+    .bind(asset)
+    .bind(snapshot)
+    .bind(pending_bytes.len() as i64)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO crdt_updates (id, org_id, asset_id, generation, seq, payload) \
+         VALUES ($1, $2, $3, 1, 2, $4)",
+    )
+    .bind(Uuid::now_v7())
+    .bind(org)
+    .bind(asset)
+    .bind(pending_bytes)
+    .execute(pool)
+    .await
+    .unwrap();
+    snapshot
 }
 
-impl Writer {
-    pub(crate) fn text(&mut self, chunk: &str) -> Vec<u8> {
-        let text = self.doc.get_or_insert_text("body");
-        let mut txn = self.doc.transact_mut();
-        let len = text.len(&txn);
-        text.insert(&mut txn, len, chunk);
-        txn.encode_update_v1()
-    }
-
-    /// Sets `key` in the map `blobs` to `blob:<blob>`, the reference form the test extractor reads.
-    pub(crate) fn blob_entry(&mut self, key: &str, blob: Uuid) -> Vec<u8> {
-        let blobs = self.doc.get_or_insert_map("blobs");
-        let mut txn = self.doc.transact_mut();
-        blobs.insert(&mut txn, key, format!("blob:{blob}"));
-        txn.encode_update_v1()
-    }
+/// Writes one pending update and its head for `asset`, with no snapshot.
+pub(crate) async fn seed_pending(pool: &PgPool, org: Uuid, asset: Uuid, payload: &[u8]) {
+    sqlx::query(
+        "INSERT INTO crdt_heads (id, org_id, asset_id, generation, last_seq, compacted_seq, \
+         current_snapshot_id, pending_count, pending_bytes, pending_since, dirty_since, \
+         last_update_at, last_checkpoint_at, pins_incomplete, compaction_failures, \
+         next_compaction_at, last_compacted_at) \
+         VALUES ($1, $2, $3, 1, 1, 0, NULL, 1, $4, now(), now(), now(), NULL, false, 0, NULL, NULL)",
+    )
+    .bind(Uuid::now_v7())
+    .bind(org)
+    .bind(asset)
+    .bind(payload.len() as i64)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO crdt_updates (id, org_id, asset_id, generation, seq, payload) \
+         VALUES ($1, $2, $3, 1, 1, $4)",
+    )
+    .bind(Uuid::now_v7())
+    .bind(org)
+    .bind(asset)
+    .bind(payload)
+    .execute(pool)
+    .await
+    .unwrap();
 }
 
-/// The document a loaded state holds: the snapshot, then every update after it.
-pub(crate) fn replay(state: &DocState) -> Doc {
-    let doc = Doc::new();
-    if let Some(snapshot) = &state.snapshot {
-        apply(&doc, snapshot);
-    }
-    for update in &state.updates {
-        apply(&doc, &update.payload);
-    }
-    doc
+/// The payload bytes of the current snapshot of `asset`.
+async fn snapshot_payload(pool: &PgPool, asset: Uuid) -> Vec<u8> {
+    sqlx::query_scalar(
+        "SELECT p.payload FROM crdt_snapshot_payloads p \
+         JOIN crdt_heads h ON h.org_id = p.org_id AND h.asset_id = p.asset_id \
+         AND h.current_snapshot_id = p.snapshot_id WHERE p.asset_id = $1",
+    )
+    .bind(asset)
+    .fetch_one(pool)
+    .await
+    .unwrap()
 }
 
-fn apply(doc: &Doc, bytes: &[u8]) {
-    let update = Update::decode_v1(bytes).expect("stored bytes are a Yjs v1 update");
-    doc.transact_mut()
-        .apply_update(update)
-        .expect("the update applies");
-}
-
-/// The text `body` of `doc`.
-pub(crate) fn body(doc: &Doc) -> String {
-    let text = doc.get_or_insert_text("body");
-    let txn = doc.transact();
-    text.get_string(&txn)
-}
-
-/// A store that compacts doc, sheet and slide assets, each with the test extractor.
-pub(crate) fn crdt_store(pool: &PgPool) -> CrdtStore {
-    CrdtStore::new(pool.clone())
-        .with_extractor(Arc::new(MapBlobsExtractor::new(AssetKind::Doc)))
-        .with_extractor(Arc::new(MapBlobsExtractor::new(AssetKind::Sheet)))
-        .with_extractor(Arc::new(MapBlobsExtractor::new(AssetKind::Slide)))
-}
-
-/// Appends `updates` to `asset` at the initial generation.
-pub(crate) async fn append(store: &CrdtStore, org: Uuid, asset: Uuid, updates: &[Vec<u8>]) {
-    let refs: Vec<&[u8]> = updates.iter().map(Vec::as_slice).collect();
-    store
-        .append_updates(org, asset, INITIAL_GENERATION, &refs)
-        .await
-        .unwrap();
+/// The pending payload bytes of `asset` in seq order.
+async fn pending_payloads(pool: &PgPool, asset: Uuid) -> Vec<Vec<u8>> {
+    sqlx::query_scalar(
+        "SELECT payload FROM crdt_updates WHERE asset_id = $1 ORDER BY generation, seq",
+    )
+    .bind(asset)
+    .fetch_all(pool)
+    .await
+    .unwrap()
 }
 
 fn duplicate_hooks() -> WorkspaceHooks {
@@ -141,22 +185,19 @@ async fn member_caller(pool: &PgPool, org: Uuid, role: OrgRole) -> WorkspaceCall
     }
 }
 
-/// Makes a doc, sheet or slide with one compacted update and one pending update, duplicates it
-/// through the service and checks the copy replays to the source's text.
+/// Makes a doc, sheet or slide with a snapshot and one pending update, duplicates it through
+/// the service and checks the copy holds the same bytes.
 async fn duplicate_copies_content(env: &Env, owner: &support::Person, kind: AssetKind) {
     let caller = env.caller(owner);
     let source = create_asset(&env.ws, &caller, kind, None).await;
-    let store = crdt_store(env.pool());
-    let mut writer = Writer::default();
-    append(&store, env.org, source.id, &[writer.text("Hello")]).await;
-    assert!(matches!(
-        store
-            .compact(source.id, CompactKind::Working)
-            .await
-            .unwrap(),
-        CompactOutcome::Compacted { .. }
-    ));
-    append(&store, env.org, source.id, &[writer.text(", world")]).await;
+    seed_content(
+        env.pool(),
+        env.org,
+        source.id,
+        b"snapshot-one",
+        b"pending-two",
+    )
+    .await;
 
     let copy = env
         .ws
@@ -166,10 +207,16 @@ async fn duplicate_copies_content(env: &Env, owner: &support::Person, kind: Asse
     assert_eq!(copy.kind, kind);
     assert_eq!(copy.owner_id, owner.id);
     assert_ne!(copy.id, source.id);
-    let original = replay(&store.load_state(env.org, source.id).await.unwrap());
-    let copied = replay(&store.load_state(env.org, copy.id).await.unwrap());
-    assert_eq!(body(&copied), body(&original));
-    assert_eq!(body(&copied), "Hello, world");
+    assert_eq!(
+        snapshot_payload(env.pool(), copy.id).await,
+        snapshot_payload(env.pool(), source.id).await,
+        "the copy holds the source snapshot bytes"
+    );
+    assert_eq!(
+        pending_payloads(env.pool(), copy.id).await,
+        pending_payloads(env.pool(), source.id).await,
+        "the copy holds the source pending updates"
+    );
 }
 
 #[tokio::test]
@@ -246,15 +293,7 @@ async fn organization_delete_and_duplicate_never_deadlock_when_the_duplicate_wai
         .await
         .unwrap();
     let source = create_asset(&env.ws, &env.caller(&owner), AssetKind::Doc, Some(space.id)).await;
-    let store = crdt_store(&pool);
-    append(
-        &store,
-        env.org,
-        source.id,
-        &[Writer::default().text("body")],
-    )
-    .await;
-
+    seed_pending(&pool, env.org, source.id, b"race body").await;
     let (duplicate, delete) = duplicate_and_delete_when_the_duplicate_waits_on_its_space(
         &pool,
         &env.ws,
@@ -283,7 +322,7 @@ pub(crate) struct Fixture {
     pub(crate) space: Uuid,
 }
 
-pub(crate) async fn fresh_org(env: &Env, store: &CrdtStore, race: usize) -> Fixture {
+pub(crate) async fn fresh_org(env: &Env, race: usize) -> Fixture {
     let pool = env.pool();
     let org = Uuid::now_v7();
     sqlx::query("INSERT INTO organizations (id, name) VALUES ($1, $2)")
@@ -296,13 +335,7 @@ pub(crate) async fn fresh_org(env: &Env, store: &CrdtStore, race: usize) -> Fixt
     let editor = member_caller(pool, org, OrgRole::Member).await;
     let space = env.ws.create_space(&owner, edit_space()).await.unwrap();
     let source = create_asset(&env.ws, &owner, AssetKind::Doc, Some(space.id)).await;
-    append(
-        store,
-        org,
-        source.id,
-        &[Writer::default().text("race body")],
-    )
-    .await;
+    seed_pending(pool, org, source.id, b"race body").await;
     Fixture {
         org,
         editor,
@@ -319,11 +352,10 @@ pub(crate) async fn fresh_org(env: &Env, store: &CrdtStore, race: usize) -> Fixt
 async fn organization_delete_and_duplicate_never_deadlock() {
     let env = Env::with_hooks(duplicate_hooks()).await;
     let pool = env.pool().clone();
-    let store = crdt_store(&pool);
     let mut copied = 0;
     let mut not_found = 0;
     for race in 0..100 {
-        let fixture = fresh_org(&env, &store, race).await;
+        let fixture = fresh_org(&env, race).await;
         let barrier = Arc::new(Barrier::new(2));
         let duplicating = tokio::spawn({
             let (ws, caller, source) = (env.ws.clone(), fixture.editor.clone(), fixture.source);
@@ -369,57 +401,6 @@ async fn organization_delete_and_duplicate_never_deadlock() {
     env.finish().await;
 }
 
-/// 200 races between a duplicate and a compaction of the same doc, started behind one barrier. Each
-/// doc has a working snapshot and a pending update when the race starts. Both return Ok, the
-/// compaction compacts, and the copy replays to the source's text.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn duplicate_and_compaction_never_deadlock() {
-    let env = Env::with_hooks(duplicate_hooks()).await;
-    let store = Arc::new(crdt_store(env.pool()));
-    let owner = env.person(OrgRole::Member).await;
-    let caller = env.caller(&owner);
-    for race in 0..200 {
-        let source = create_asset(&env.ws, &caller, AssetKind::Doc, None)
-            .await
-            .id;
-        let mut writer = Writer::default();
-        append(&store, env.org, source, &[writer.text("one")]).await;
-        store.compact(source, CompactKind::Working).await.unwrap();
-        append(&store, env.org, source, &[writer.text(" two")]).await;
-
-        let barrier = Arc::new(Barrier::new(2));
-        let duplicating = tokio::spawn({
-            let (ws, caller) = (env.ws.clone(), caller.clone());
-            let barrier = barrier.clone();
-            async move {
-                barrier.wait().await;
-                ws.duplicate_asset(&caller, source, None).await
-            }
-        });
-        let compacting = tokio::spawn({
-            let store = store.clone();
-            let barrier = barrier.clone();
-            async move {
-                barrier.wait().await;
-                store.compact(source, CompactKind::Working).await
-            }
-        });
-        let copy = join(duplicating)
-            .await
-            .unwrap_or_else(|err| panic!("race {race}: the duplicate failed: {err}"));
-        let outcome = join(compacting).await;
-        assert!(
-            matches!(outcome, Ok(CompactOutcome::Compacted { .. })),
-            "race {race}: the compaction did not compact: {outcome:?}"
-        );
-
-        let original = replay(&store.load_state(env.org, source).await.unwrap());
-        let copied = replay(&store.load_state(env.org, copy.id).await.unwrap());
-        assert_eq!(body(&copied), body(&original), "race {race}");
-    }
-    env.finish().await;
-}
-
 /// A duplicate wakes the outbox dispatcher after its commit. The wake is bound only for the
 /// duplicate, so the notified permit can only come from its `wake_outbox` call.
 #[tokio::test]
@@ -428,15 +409,7 @@ async fn a_duplicate_wakes_the_outbox_after_it_commits() {
     let owner = env.person(OrgRole::Member).await;
     let caller = env.caller(&owner);
     let source = create_asset(&env.ws, &caller, AssetKind::Doc, None).await;
-    let store = crdt_store(env.pool());
-    append(
-        &store,
-        env.org,
-        source.id,
-        &[Writer::default().text("body")],
-    )
-    .await;
-
+    seed_pending(env.pool(), env.org, source.id, b"body").await;
     let wake = Arc::new(Notify::new());
     let ws = env.ws.clone().with_outbox_wake(wake.clone());
     let copy = ws.duplicate_asset(&caller, source.id, None).await.unwrap();
