@@ -7,7 +7,7 @@ import '../modules/workspace/uploads/resumeRecords';
 import { runBeforeSignOut } from '../store/beforeSignOut';
 import { resetAllStores } from '../store/resetRegistry';
 import { logout } from './authApi';
-import { clearLegacyEditorText, LegacyEditorTextCleared } from './clearLegacyEditorText';
+import { LegacyEditorTextCleared } from './clearLegacyEditorText';
 import { ME_QUERY_KEY } from './queryClient';
 import { SessionContext, type MeResponse, type Session } from './SessionContext';
 
@@ -40,7 +40,6 @@ export function SessionProvider({
     } catch {
       // Client state must still clear and leave the workspace even if the logout call fails.
     } finally {
-      clearLegacyEditorText();
       resetAllStores();
       queryClient.removeQueries({ queryKey: ME_QUERY_KEY });
       navigate('/login');

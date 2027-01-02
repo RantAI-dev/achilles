@@ -12,6 +12,7 @@ import type { WorkspaceDataSource } from '../data/dataSource';
 import { AchillesProvider } from '../store/AchillesContext';
 import { DirectorySyncBridge } from '../store/DirectorySyncBridge';
 import { fetchMe } from './authApi';
+import { clearLegacyEditorText } from './clearLegacyEditorText';
 import { loginPathFor } from './paths';
 import { ME_QUERY_KEY } from './queryClient';
 import { SessionProvider } from './SessionProvider';
@@ -48,6 +49,8 @@ export function SessionGate({
   useEffect(() => {
     if (isUnauthenticated && !redirectedRef.current) {
       redirectedRef.current = true;
+      // A session that had ended before the page loaded runs no store reset.
+      clearLegacyEditorText();
       navigate(loginPathFor(location));
     }
     if (!isUnauthenticated) {

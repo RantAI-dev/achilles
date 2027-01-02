@@ -1,5 +1,6 @@
 // Text an older version left in this tab is nobody's to read now: it is cleared when a session starts, changes or ends, and storage that refuses does not stop anyone signing in or out.
-import { useEffect, useLayoutEffect, useState, type ReactNode } from 'react';
+import { useLayoutEffect, useState, type ReactNode } from 'react';
+import { registerStoreReset } from '../store/resetRegistry';
 
 const UNSENT_PREFIX = 'achilles.docSync.unsent:';
 const EDITOR_CHOICE_KEYS = ['achilles.docEditor', 'achilles.sheetEditor', 'achilles.slideEditor'] as const;
@@ -24,12 +25,14 @@ export function clearLegacyEditorText(): void {
   }
 }
 
+// Sign-out and a 401 of any request reset the stores, whether or not a session is on the screen.
+registerStoreReset(clearLegacyEditorText);
+
 export function LegacyEditorTextCleared({ userId, children }: { userId: string; children: ReactNode }) {
   const [clearedFor, setClearedFor] = useState<string | null>(null);
   useLayoutEffect(() => {
     clearLegacyEditorText();
     setClearedFor(userId);
   }, [userId]);
-  useEffect(() => () => clearLegacyEditorText(), []);
   return clearedFor === userId ? children : null;
 }

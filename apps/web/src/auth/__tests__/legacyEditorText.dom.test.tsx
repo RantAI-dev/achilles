@@ -9,8 +9,11 @@ import type { ApiConfig } from '../../api/config';
 import { createAppRuntime } from '../../api/runtime';
 import { resetAllStores } from '../../store/resetRegistry';
 import { clearLegacyEditorText } from '../clearLegacyEditorText';
+import { SessionGate } from '../SessionGate';
 import { useSession } from '../SessionContext';
 import { SessionProvider } from '../SessionProvider';
+import { createUnauthorizedHandler } from '../unauthorized';
+import { ME, envelope, scriptedRuntime } from './fakeServer';
 
 const API: ApiConfig = { mode: 'api', hybrid: false, apiBaseUrl: '', wsBaseUrl: 'ws://localhost:5173' };
 const UPLOAD_KEY = 'achilles:drive-upload:ada:org-1:blob-1';
@@ -187,14 +190,71 @@ describe('the start of a session', () => {
     expect(sessionStorage.getItem(UPLOAD_KEY)).toBe('upload record');
   });
 
-  it('clears when the session ends without a click', () => {
-    const session = mountSession('ada');
+  it('clears on a page load whose /me answers 401, before going to login, and keeps the upload record', async () => {
     seedLegacy();
-    // The keys seeded after the start are still there until the session goes.
-    expect(legacyKeysLeft().length).toBe(2);
-    session.unmount();
+    const { runtime } = scriptedRuntime({ 'GET /v1/auth/me': () => envelope(401, 'unauthenticated') });
+    const nav: string[] = [];
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <SessionGate runtime={runtime} navigate={(to) => nav.push(to)} location={{ pathname: '/', search: '' }}>
+          <p>inside</p>
+        </SessionGate>
+      </QueryClientProvider>
+    );
+    await waitFor(() => expect(nav).toEqual(['/login?next=%2F']));
     expect(legacyKeysLeft()).toEqual([]);
     expect(localStorage.getItem('achilles.docEditor') === null).toBe(true);
+    expect(localStorage.getItem('achilles.sheetEditor') === null).toBe(true);
+    expect(localStorage.getItem('achilles.slideEditor') === null).toBe(true);
+    expect(sessionStorage.getItem(UPLOAD_KEY)).toBe('upload record');
+  });
+
+  it('clears when a loaded session’s next /me answers 401', async () => {
+    let expired = false;
+    const { runtime } = scriptedRuntime({
+      'GET /v1/auth/me': () => (expired ? envelope(401, 'unauthenticated') : Response.json(ME)),
+    });
+    const nav: string[] = [];
+    const client = new QueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <SessionGate runtime={runtime} navigate={(to) => nav.push(to)} location={{ pathname: '/', search: '' }}>
+          <p>inside</p>
+        </SessionGate>
+      </QueryClientProvider>
+    );
+    expect(await screen.findByText('inside')).toBeTruthy();
+    seedLegacy();
+    expect(legacyKeysLeft().length).toBe(2);
+    expired = true;
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: ['auth', 'me'] });
+    });
+    await waitFor(() => expect(nav).toEqual(['/login?next=%2F']));
+    expect(legacyKeysLeft()).toEqual([]);
+    expect(localStorage.getItem('achilles.docEditor') === null).toBe(true);
+  });
+
+  it('clears when a feature request answers 401 through the unauthorized handler', async () => {
+    seedLegacy();
+    const nav: string[] = [];
+    const onUnauthorized = createUnauthorizedHandler({
+      queryClient: new QueryClient(),
+      navigate: (to) => nav.push(to),
+      getLocation: () => ({ pathname: '/workspace', search: '' }),
+    });
+    const runtime = createAppRuntime(API, null, {
+      fetch: async () => envelope(401, 'unauthenticated'),
+      onUnauthorized,
+      migrated: ['chat'],
+    });
+    runtime.setCapabilities(['chat']);
+    await expect(
+      runtime.router.forFeature('chat').request({ method: 'GET', path: '/v1/chat/channels' })
+    ).rejects.toThrow();
+    expect(legacyKeysLeft()).toEqual([]);
+    expect(localStorage.getItem('achilles.docEditor') === null).toBe(true);
+    expect(nav).toEqual(['/login?next=%2Fworkspace']);
   });
 });
 
