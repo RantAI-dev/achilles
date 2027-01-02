@@ -565,20 +565,22 @@ function mountConsentAway() {
       fakeWs.ws.disconnect();
     },
     enforceRecording(recordingId: string) {
-      // The server's detail names the enforced recording from now on, as a live answer would.
+      // The server's detail names the opt-in recording from now on, as a live answer would.
       currentMeeting = {
         ...currentMeeting,
-        activeRecording: { ...makeActiveRec(recordingId), isConsentEnforced: true },
+        activeRecording: { ...makeActiveRec(recordingId), isConsentEnforced: true, isOptIn: true },
       };
     },
     async liveRecording(recordingId: string) {
       currentMeeting = {
         ...currentMeeting,
-        activeRecording: { ...makeActiveRec(recordingId), isConsentEnforced: true },
+        activeRecording: { ...makeActiveRec(recordingId), isConsentEnforced: true, isOptIn: true },
       };
       await socketPromise;
       await act(async () => {
-        fakeWs.socket().receive(wsRec(`evt-${recordingId}`, recordingId, 'recording', T2, { isConsentEnforced: true }));
+        fakeWs.socket().receive(
+          wsRec(`evt-${recordingId}`, recordingId, 'recording', T2, { isConsentEnforced: true, isOptIn: true })
+        );
         await tick();
       });
     },
@@ -633,8 +635,18 @@ describe('recording notices while away', () => {
       const dialog = screen.getByRole('alertdialog');
       expect(within(dialog).getByText('This meeting is being recorded')).toBeTruthy();
       expect(dialog.closest('[data-call-overlay]')).not.toBeNull();
+      expect(away.consentCalls).toHaveLength(0);
 
-      await user.click(within(dialog).getByRole('button', { name: 'Leave' }));
+      // Going back and forth does not lose or answer the open notice.
+      await goModule(user, 'Go meetings');
+      expect(screen.getByRole('alertdialog')).toBeTruthy();
+      await goModule(user, 'Go home');
+      await meetingWindow();
+      const stillThere = screen.getByRole('alertdialog');
+      expect(stillThere.closest('[data-call-overlay]')).not.toBeNull();
+      expect(away.consentCalls).toHaveLength(0);
+
+      await user.click(within(stillThere).getByRole('button', { name: 'Leave' }));
       await waitFor(() => expectAbsent(screen.queryByRole('alertdialog')), POLL_WAIT);
       await waitFor(() => expectAbsent(screen.queryByRole('region', { name: 'Meeting window' })), POLL_WAIT);
       expect(away.sessions[0].leaveCalls).toBeGreaterThan(0);
@@ -643,7 +655,7 @@ describe('recording notices while away', () => {
     }
   }, 25000);
 
-  it('asks at the notice when joining an enforced recording, away and back', async () => {
+  it('asks at the notice before connecting when joining a recording, and Stay connects', async () => {
     const user = userEvent.setup();
     const away = mountConsentAway();
     try {
@@ -652,15 +664,12 @@ describe('recording notices while away', () => {
       await user.click(await screen.findByRole('button', { name: 'Join meeting' }, ASYNC_FIND_TIMEOUT));
       const dialog = await screen.findByRole('alertdialog', undefined, ASYNC_FIND_TIMEOUT);
       expect(within(dialog).getByText('This meeting is being recorded')).toBeTruthy();
-      expect(away.sessions).toHaveLength(1);
+      // Who is joining stays disconnected with devices off until Stay.
+      expect(away.sessions).toHaveLength(0);
 
-      await goModule(user, 'Go home');
-      await meetingWindow();
-      const stillOpen = screen.getByRole('alertdialog');
-      expect(stillOpen.closest('[data-call-overlay]')).not.toBeNull();
-
-      await user.click(within(stillOpen).getByRole('button', { name: 'Stay' }));
+      await user.click(within(dialog).getByRole('button', { name: 'Stay' }));
       await waitFor(() => expectAbsent(screen.queryByRole('alertdialog')), POLL_WAIT);
+      await waitFor(() => expect(away.sessions).toHaveLength(1), POLL_WAIT);
       expect(away.localMicOn()).toBe(true);
       expect(away.consentCalls.map((c) => c.decision)).toContain('stay');
     } finally {
