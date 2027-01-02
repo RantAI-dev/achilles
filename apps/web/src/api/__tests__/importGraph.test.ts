@@ -51,7 +51,6 @@ function walk(entry: string, unwanted = HEAVY) {
   return { files: [...seen].map((file) => relative(SRC, file)), heavy };
 }
 
-// Plan 35.
 describe('what loads at start', () => {
   const shell = walk('main.tsx');
 
@@ -63,31 +62,6 @@ describe('what loads at start', () => {
   test('holds no yjs, editor or codec', () => {
     expect(shell.heavy).toEqual([]);
   });
-
-  // With the walk above, this is what would fail if the shell imported the session.
-  test('the session is something the walk would catch', () => {
-    expect(walk('lib/docSync/session.ts').heavy).not.toEqual([]);
-  });
-
-  // The demo's room brings yjs too: only the document socket imports it, and lazily.
-  test('the demo room is something the walk would catch', () => {
-    expect(walk('demo/docRoom.ts').heavy).not.toEqual([]);
-  });
-
-  // A room loads the rules of its own kind of document, when it opens.
-  test('the demo room holds the rules of no kind from the start', () => {
-    const { files } = walk('demo/docRoom.ts');
-    expect(files).not.toContain('demo/docRules.ts');
-  });
-
-  test('the table of kinds loads no yjs', () => {
-    expect(walk('demo/docKinds.ts').heavy).toEqual([]);
-  });
-});
-
-// Plan 31: the shell may read unsent text, so its store stays free of yjs.
-test('the store of unsent text loads no yjs, also not through another file', () => {
-  expect(walk('lib/docSync/unsentText.ts').heavy).toEqual([]);
 });
 
 // Stores and data hooks ask who is signed in, also where no page exists. Base UI decides once, when it

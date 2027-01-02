@@ -19,14 +19,6 @@ export type FeatureKey =
   // The department tree and user groups in Contacts (W2-7).
   | 'contacts.departments'
   | 'contacts.groups'
-  // Comment threads and mentions on a document.
-  | 'docs.comments'
-  // Comment threads on a slide or an object of a deck.
-  | 'slides.comments'
-  // The version history of a document.
-  | 'docs.versions'
-  // Download of a document as a Word file; server only, the demo builds none.
-  | 'docs.export'
   // The version history of a Drive file.
   | 'drive.versions'
   // Calendar settings, holidays and rooms (W3-2w); the module itself is the `calendar` ModuleId.
@@ -45,10 +37,6 @@ export type FeatureKey =
   | 'calendar.notifications'
   // The Workspace module: Drive, Spaces, settings, sharing and share links (W4-2w).
   | 'workspace'
-  // Import of Office files into Drive; server only, the demo builds none.
-  | 'office.import'
-  // CSV download of a sheet; server only, the demo builds none.
-  | 'sheets.export'
   // One file kind's editor (W4-2w). Not in MIGRATED_MODULES and not a server capability yet, so the
   // demo door and a hybrid door show them, and a server door without hybrid hides them.
   | 'workspace.doc'
