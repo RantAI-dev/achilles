@@ -15,7 +15,6 @@ in memory in demo mode. The specs are `docs/ARCHITECTURE.md` and `docs/REQUIREME
 | Run it locally | `(cd apps/web && bun run dev)` |
 | Sync `docs/` snapshots into the web docs viewer | `(cd apps/web && bun run sync-docs)` |
 | Regenerate `openapi.json` and `schema.gen.ts` after an endpoint change | `scripts/gen-api.sh` |
-| Regenerate the WebAssembly output after a change to `wasm/` or a wrapped crate | `scripts/gen-wasm.sh` |
 | Run the contract suite against a real server | `scripts/check.sh --part contract` (needs `TEST_DATABASE_URL` and `TEST_S3_*`) |
 | Drop old test templates (`achilles_tmpl_*`) from the test PostgreSQL server | `scripts/test-db-clean.sh --drop` |
 
