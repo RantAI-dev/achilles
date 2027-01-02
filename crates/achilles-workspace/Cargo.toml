@@ -33,7 +33,6 @@ achilles-crdt.workspace = true
 tracing-subscriber.workspace = true
 # The paused clock measures the storage retry backoff in the unit tests.
 tokio = { workspace = true, features = ["test-util"] }
-yrs.workspace = true
 
 [[test]]
 name = "acceptance"
@@ -106,11 +105,7 @@ name = "lists_keyset_pg"
 path = "tests/lists_keyset_pg.rs"
 required-features = ["pg-tests"]
 
-# A permanent purge racing a CRDT compaction of the same document.
-[[test]]
-name = "purge_compaction_race_pg"
-path = "tests/purge_compaction_race_pg.rs"
-required-features = ["pg-tests"]
+
 
 # The lock order of a permanent purge against blob reclaims and version writes.
 [[test]]

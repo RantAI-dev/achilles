@@ -75,10 +75,6 @@ webpki-roots = "1.0.12"
 # Copied code (vendor/README.md), only for achilles-media-codecs: VP8 for the tracks and the picture of a recording.
 vp8-decoder = { path = "vendor/vp8/crates/vp8-decoder", default-features = false }
 vp8-encoder = { path = "vendor/vp8/crates/vp8-encoder", default-features = false }
-# Server only (achilles-crdt): the Yjs v1 update codec. The sync and weak features are not used.
-yrs = { version = "0.28.2", default-features = false }
-# Server only (achilles-crdt): zstd snapshots. The bulk API needs no feature beyond the defaults off.
-zstd = { version = "0.14.5", default-features = false }
 # Server only (achilles-office): streaming ZIP entry reads for the import safety guard; the default bzip2/lzma/zstd backends are not used.
 zip = { version = "2", default-features = false, features = ["deflate"] }
 # Server only (achilles-office): XML event scan for the import safety guard; the default encoding/serialize features are not used.

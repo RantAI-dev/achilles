@@ -24,7 +24,7 @@ use achilles_audit::{Actor, AuditContext};
 use achilles_auth::OrgRole;
 use achilles_auth::org_tuples::org_role_tuples;
 use achilles_core::asset_kind::AssetKind;
-use achilles_crdt::{CrdtDuplicateHook, CrdtStore, INITIAL_GENERATION};
+use achilles_crdt::CrdtDuplicateHook;
 use achilles_perm::{OrgId, PermissionService, PgPermissionService, PgTupleWriter};
 use achilles_workspace::WorkspaceError;
 use achilles_workspace::assets::CreateAssetInput;
@@ -997,18 +997,32 @@ async fn twenty_concurrent_duplicates_of_one_space_doc_pool10() {
         )
         .await
         .unwrap();
-    let update = {
-        use yrs::{Doc, Text, Transact};
-        let doc = Doc::new();
-        let text = doc.get_or_insert_text("body");
-        let mut txn = doc.transact_mut();
-        text.insert(&mut txn, 0, "Agenda");
-        txn.encode_update_v1()
-    };
-    CrdtStore::new(pool.clone())
-        .append_updates(org, source.id, INITIAL_GENERATION, &[update.as_slice()])
-        .await
-        .unwrap();
+    let update = b"one update".to_vec();
+    sqlx::query(
+        "INSERT INTO crdt_heads (id, org_id, asset_id, generation, last_seq, compacted_seq, \
+         current_snapshot_id, pending_count, pending_bytes, pending_since, dirty_since, \
+         last_update_at, last_checkpoint_at, pins_incomplete, compaction_failures, \
+         next_compaction_at, last_compacted_at) \
+         VALUES ($1, $2, $3, 1, 1, 0, NULL, 1, $4, now(), now(), now(), NULL, false, 0, NULL, NULL)",
+    )
+    .bind(Uuid::now_v7())
+    .bind(org)
+    .bind(source.id)
+    .bind(update.len() as i64)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO crdt_updates (id, org_id, asset_id, generation, seq, payload) \
+         VALUES ($1, $2, $3, 1, 1, $4)",
+    )
+    .bind(Uuid::now_v7())
+    .bind(org)
+    .bind(source.id)
+    .bind(&update)
+    .execute(&pool)
+    .await
+    .unwrap();
 
     let mut handles = Vec::new();
     for _ in 0..20 {
