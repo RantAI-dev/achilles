@@ -103,7 +103,10 @@ export const TrashedAssetView: React.FC<TrashedAssetViewProps> = ({
         )}
       </div>
       )}
-      {!actionsPending && !mayRestoreByRights && (
+      {!actionsPending && isClosedKind(asset.kind) && (
+        <p className="text-sm text-muted-foreground">This type of file can no longer be restored.</p>
+      )}
+      {!actionsPending && !isClosedKind(asset.kind) && !mayRestoreByRights && (
         <p className="text-sm text-muted-foreground">Only the owner or a Space manager can restore this file.</p>
       )}
     </div>

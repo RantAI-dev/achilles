@@ -1068,7 +1068,7 @@ describe('closed kinds in Trash', () => {
       currentVersion: null,
     }) as unknown as AssetResponse;
 
-  it('the trashed view of a closed kind offers no Restore and no only-owner line to its owner', async () => {
+  it('the trashed view of a closed kind offers no Restore, and says why, to its owner', async () => {
     scriptedMount(
       <TrashedAssetView
         asset={trashed('doc')}
@@ -1082,6 +1082,23 @@ describe('closed kinds in Trash', () => {
     expect(await screen.findByText(/is in Trash\./)).toBeTruthy();
     expect(screen.queryAllByRole('button', { name: 'Restore' })).toHaveLength(0);
     expect(screen.getByRole('button', { name: 'Back to Trash' })).toBeTruthy();
+    expect(screen.getByText('This type of file can no longer be restored.')).toBeTruthy();
+    expect(screen.queryAllByText('Only the owner or a Space manager can restore this file.')).toHaveLength(0);
+  });
+
+  it('the trashed view of a closed kind says why to a viewer too', async () => {
+    const viewed = {
+      ...trashed('sheet'),
+      owner: { id: 'someone-else', displayName: 'Someone Else' },
+      access: { role: 'viewer', canRename: false, canMove: false, canShare: false, canDuplicate: false },
+    } as unknown as AssetResponse;
+    scriptedMount(
+      <TrashedAssetView asset={viewed} currentUserId={ME.id} spacesById={new Map()} onBack={() => {}} />,
+      {}
+    );
+    expect(await screen.findByText(/is in Trash\./)).toBeTruthy();
+    expect(screen.queryAllByRole('button', { name: 'Restore' })).toHaveLength(0);
+    expect(screen.getByText('This type of file can no longer be restored.')).toBeTruthy();
     expect(screen.queryAllByText('Only the owner or a Space manager can restore this file.')).toHaveLength(0);
   });
 

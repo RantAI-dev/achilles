@@ -126,14 +126,14 @@ export function handleRestoreAsset(ctx: RequestContext): Response {
     return errorResponse('conflict', ctx.requestId, { message: 'This asset is not in Trash.' });
   }
   if (!mayTrashAsset(ctx.store, asset, caller)) return errorResponse('permission_denied', ctx.requestId);
-  // A closed kind stays in Trash: refused after who may restore it is judged, before it moves.
-  if (isClosedKind(asset.kind)) {
-    return errorResponse('conflict', ctx.requestId, { message: 'This type of file cannot be restored.' });
-  }
 
   const fellBack = asset.spaceId !== null && spaceOf(ctx.store, caller.orgId, asset.spaceId) === undefined;
   // A guest's asset never relocates to My Drive when its Space is gone.
   if (fellBack && caller.role === 'guest') return errorResponse('permission_denied', ctx.requestId);
+  // A closed kind stays in Trash: refused after both permission answers, before it moves.
+  if (isClosedKind(asset.kind)) {
+    return errorResponse('conflict', ctx.requestId, { message: 'This type of file cannot be restored.' });
+  }
   const fromSpaceId = asset.spaceId;
   if (fellBack) asset.spaceId = null;
   asset.trashedAt = null;

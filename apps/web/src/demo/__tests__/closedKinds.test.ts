@@ -6,6 +6,7 @@ import { describe, expect, test } from 'bun:test';
 import orgFixture from '../fixtures/org.json';
 import usersFixture from '../fixtures/users.json';
 import { DemoStore } from '../store';
+import { guestSpaceKey } from '../workspaceStore';
 import { createDemoFetchWithStore } from '../transport';
 
 const ORG_ID = orgFixture.id;
@@ -180,6 +181,25 @@ describe('restore from Trash on the demo door', () => {
       expect((await call(fetch, alex, 'DELETE', `/v1/workspace/assets/${source}`)).status).toBe(204);
       expect((await errorOf(await call(fetch, alex, 'GET', `/v1/workspace/assets/${source}`))).code).toBe('not_found');
     }
+  });
+
+  test('a guest who owns a closed kind in a deleted Space is 403, before the refusal', async () => {
+    const { store, fetch } = demo();
+    const alex = await login(fetch, 'alex@rantai.test');
+    const taylor = await login(fetch, 'taylor@northstar.test');
+    const taylorId = usersFixture.find((u) => u.email === 'taylor@northstar.test')!.id;
+    const spaceId = await createSpace(fetch, alex, { name: 'Shared', visibility: 'company', defaultAccess: 'view' });
+    store.workspace.guestSpaceAccess.set(guestSpaceKey(ORG_ID, spaceId, taylorId), { viewer: true, editor: true });
+    const source = await oldAsset(store, fetch, alex, 'doc', 'Guest plan', spaceId);
+    await grant(fetch, alex, source, 'taylor@northstar.test', 'viewer');
+    store.workspace.assets.get(source)!.ownerId = taylorId;
+    expect((await call(fetch, taylor, 'POST', `/v1/workspace/assets/${source}/trash`, {})).status).toBe(200);
+    store.workspace.spaces.delete(spaceId);
+
+    expect((await errorOf(await call(fetch, taylor, 'POST', `/v1/workspace/assets/${source}/restore`, {}))).code).toBe(
+      'permission_denied'
+    );
+    expect(store.workspace.assets.get(source)!.trashedAt).not.toBeNull();
   });
 
   test('a base can still be restored', async () => {
