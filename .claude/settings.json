@@ -11,7 +11,6 @@
       "Bash(scripts/spec.sh*)",
       "Bash(scripts/feature-map.sh*)",
       "Bash(scripts/verify.sh*)",
-      "Bash(scripts/red-green.sh*)",
       "Bash(scripts/corrections.sh*)",
       "Bash(git status*)",
       "Bash(git diff*)",
