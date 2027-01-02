@@ -158,6 +158,35 @@ async fn a_duplicate_leaves_out_the_blob_a_job_is_reclaiming_and_keeps_the_other
 }
 
 #[tokio::test]
+async fn a_copy_keeps_its_images_for_an_owner_without_access_to_the_source() {
+    let world = World::new().await;
+    let member = world.member("mira@acme.test").await;
+    let (source, blob) = world.source().await;
+    world.grant(source, "mira@acme.test", "viewer").await;
+
+    let uri = format!("/v1/workspace/assets/{source}/duplicate");
+    let request = call(&member, "POST", uri, Some(serde_json::json!({})));
+    let (status, body) = world.send(request).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let copy: Uuid = body["id"].as_str().unwrap().parse().unwrap();
+    assert_eq!(world.registrations(blob).await, 2);
+
+    // The grant on the source goes, and with it every access to the source.
+    let revoke = "DELETE FROM permission_tuples WHERE object_id = $1 AND subject_id = $2";
+    assert_eq!(world.exec(revoke, &[source, member.id]).await, 1);
+
+    // The copy is the member's own: its picture still downloads there, and the
+    // source answers as if it were not there.
+    world
+        .ok(download(&member, copy, blob), StatusCode::OK)
+        .await;
+    let (status, body) = world.send(download(&member, source, blob)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert_eq!(error_code(&body), "not_found");
+    world.finish().await;
+}
+
+#[tokio::test]
 async fn two_registrations_of_one_blob_at_once_reserve_and_audit_once() {
     let world = World::new().await;
     let (source, blob) = world.source().await;
