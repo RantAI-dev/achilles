@@ -7,6 +7,7 @@ import { TooltipProvider } from '../../../../components/ui/tooltip';
 import { seedWorkspaceDataSource } from '../../../../demo/seedDataSource';
 import { AchillesProvider, useAchilles } from '../../../../store/AchillesContext';
 import { resetAllStores } from '../../../../store/resetRegistry';
+import { CURRENT_USER_ID, SEED_PROJECTS } from '../../../../data/seedData';
 import type { WorkDestination, DeliverySurfaceProps } from '../../workSurface';
 import type { WorkContext, WorkTeams } from '../../workTeams/contract';
 import { initialDeliveryForNewProject } from '../defaults';
@@ -71,9 +72,10 @@ const SurfaceHost: React.FC<{
   projectId?: string;
   open: (destination: WorkDestination) => void;
   productCalls?: Array<[string, string[]]>;
-}> = ({ surface, projectId, open, productCalls }) => {
+  links?: Record<string, string[]>;
+}> = ({ surface, projectId, open, productCalls, links }) => {
   const s = useAchilles();
-  const [linkMap, setLinkMap] = useState<Record<string, string[]>>({});
+  const [linkMap, setLinkMap] = useState<Record<string, string[]>>(links ?? {});
   const teams = useMemo(() => makeTeams(linkMap, setLinkMap, s.projects, productCalls), [linkMap, s.projects, productCalls]);
   const props: DeliverySurfaceProps = {
     teams,
@@ -163,8 +165,38 @@ describe('delivery surfaces', () => {
     await user.click(await screen.findByRole('menuitemradio', { name: 'Product' }));
     // No project is linked to a product in this host yet, so every project sits under "No product".
     expect(await screen.findByRole('button', { name: /^No product/ })).toBeTruthy();
+  });
+
+  it('lists every product by product, opens its page and filters the rows to it', async () => {
+    const q4 = SEED_PROJECTS.find((p) => p.name === 'Q4 Launch')!;
+    const other = SEED_PROJECTS.find((p) => p.id !== q4.id && p.status !== 'archived')!;
+    const open = mock();
+    mount(<SurfaceHost surface="portfolio" open={open} links={{ 'product:ach': [q4.id] }} />);
+    await ready();
+    await screen.findByText(other.name);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: /^Group by: / }));
+    await user.click(await screen.findByRole('menuitemradio', { name: 'Product' }));
+    // TokenHub has no projects and still has its section, with a way to its own page.
+    expect(await screen.findByRole('button', { name: /^TokenHub/ })).toBeTruthy();
+    expect(screen.getByText('No projects in this product yet.')).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Open TokenHub' }));
+    expect(open).toHaveBeenCalledWith(expect.objectContaining({ kind: 'product', id: 'token' }));
+
     await user.click(screen.getByRole('button', { name: /^Product: / }));
-    expect(await screen.findByRole('menuitemradio', { name: 'Achilles' })).toBeTruthy();
+    await user.click(await screen.findByRole('menuitemradio', { name: 'Achilles' }));
+    const table = screen.getByRole('table');
+    await waitFor(() => expect(table.textContent?.includes(other.name)).toBe(false));
+    expect(table.textContent).toContain('Q4 Launch');
+  });
+
+  it('ignores a saved product that is gone', async () => {
+    localStorage.setItem(`achilles.portfolio.view.${CURRENT_USER_ID}`, JSON.stringify({ layout: 'table', group: 'health', product: 'product:gone', archived: false }));
+    mount(<SurfaceHost surface="portfolio" open={mock()} />);
+    await ready();
+    expect(await screen.findByText('Q4 Launch')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Product: All products' })).toBeTruthy();
+    localStorage.removeItem(`achilles.portfolio.view.${CURRENT_USER_ID}`);
   });
 
   it('shows the workload by person and day', async () => {
