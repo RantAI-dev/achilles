@@ -11,7 +11,7 @@ import {
   hasBeenSeenInRoom,
   liveSessionSeenKey,
   participantStatusLabel,
-  recordSeenInRoom,
+  useRecordLiveAttendance,
 } from './state/participantStatus';
 import type { UserProfile } from '../../types/achilles';
 
@@ -75,12 +75,7 @@ export const MeetingParticipantsPanel: React.FC<MeetingParticipantsPanelProps> =
     roomUserIds ? roomUserIds.has(p.userId) : p.isConnected;
   const live = meeting.status === 'live';
   const sessionKey = liveSessionSeenKey(meeting);
-  if (live && !closed) {
-    recordSeenInRoom(
-      sessionKey,
-      roomUserIds ?? meeting.participants.filter((p) => p.isConnected).map((p) => p.userId)
-    );
-  }
+  useRecordLiveAttendance(closed ? undefined : meeting, snapshot);
   const inRoomCount = rosterParticipants.filter((p) => isInRoom(p)).length;
   const rosterHeading =
     live && !closed && inRoomCount > 0
