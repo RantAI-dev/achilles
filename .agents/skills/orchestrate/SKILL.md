@@ -101,16 +101,21 @@ A slice with neither needs no verifier.
 ## 7. Integrate, one writer
 
 Merge worker branches one at a time. Run `scripts/check.sh` after each merge. Only you resolve
-conflicts. Open the pull request from the template and fill every section; Evidence gets the last
-line of each script above and of the verifier's handoff. Paste `scripts/merge-lane.sh <main>`:
+conflicts.
+
+Then, on the same branch, log each real review finding and each thing the verifier broke
+(`scripts/corrections.sh add`), and commit; one that is due goes to `improve`.
+
+The repository is public. A finding about security, access or cost, its steps, its effect and where
+it is in the code go only to the maintainer, never into a file, a commit, an issue or a pull
+request. Do not log such a finding. Into the pull request go only the findings that may be public,
+with their outcome.
+
+Only now, on that last commit, run the final `scripts/check.sh` and `scripts/merge-lane.sh <main>`.
+Then open the pull request from the template and fill every section; Evidence gets the last line of
+each script above and the VERIFY and TRACE lines of the verifier's handoff. Paste the lane's output:
 `auto` may merge on green, `owner` waits for the owner's label (always, with new protected tests).
 
 ## 8. Close
 
-Before you open the pull request, on the same branch, log each real review finding and each thing
-the verifier broke (`scripts/corrections.sh add`); one that is due goes to `improve`. Then update
-the tracker.
-
-The repository is public. A finding about security, access or cost, its steps, its effect and where
-it is in the code go only to the maintainer, never into a file, a commit, an issue or a pull
-request. Do not log such a finding.
+Update the tracker.

@@ -24,7 +24,9 @@
   last line. Once it runs in CI, the evidence folder (recordings, captures of each state,
   transcripts) is an artifact of this pull request's CI run. Say which file shows what. -->
 - For a person to look at: <!-- each example marked "person", and the capture that shows it -->
-- First-pass review: <!-- reviewer model, verdict, findings fixed or dismissed with the reason -->
+- First-pass review: <!-- reviewer model, verdict, findings fixed or dismissed with the reason. Only
+  findings that may be public, with their outcome. One about security, access or cost goes to the
+  maintainer and not here. -->
 
 ## Not verified
 

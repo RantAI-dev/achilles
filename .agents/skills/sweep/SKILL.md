@@ -12,7 +12,8 @@ It is a worker's job, not the lead's. One sweep is one small pull request in the
    - if the gate printed `check: SLOW`, that comes first: find the slowest step and shorten it
      (a cache, a smaller crate or package), without removing or skipping any test;
    - a correction that is due (`scripts/corrections.sh due`): load the `improve` skill for that one
-     key and turn it into a check;
+     key and turn it into a check. When that check would be a test or a protected file, hand the key
+     to a lead and pick another thing from this list;
    - the ratchet metric that is cheapest to lower, in one directory;
    - one oversized file from `scripts/file-size.sh --list`: move one cohesive part into its own
      module, with no change in behaviour;
