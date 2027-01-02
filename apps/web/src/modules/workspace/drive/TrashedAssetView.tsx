@@ -4,6 +4,7 @@ import { formatMutationError } from '../../../api/errors';
 import type { AssetResponse, SpaceResponse } from '../../../api/clients/workspace';
 import { useRestoreAsset } from '../../../api/queries/useWorkspaceTrash';
 import { Button } from '../../../components/ui/button';
+import { isClosedKind } from '../../../lib/closedKinds';
 import { AssetKindIcon, fullDateLabel, placeLabel } from './driveCells';
 import { mayRestoreAsset } from './driveTypes';
 
@@ -40,7 +41,9 @@ export const TrashedAssetView: React.FC<TrashedAssetViewProps> = ({
   const place = asset.space?.name ?? placeLabel(asset.owner.id, currentUserId);
   // Anyone who can read the file sees this screen, but the server refuses restore to a
   // non-owner, non-manager (a Space editor included): offer it only where it would succeed.
-  const canRestore = mayRestoreAsset(asset, spacesById);
+  // A closed kind is never offered it, though its owner or manager still has the Trash list.
+  const mayRestoreByRights = mayRestoreAsset(asset, spacesById);
+  const canRestore = mayRestoreByRights && !isClosedKind(asset.kind);
   // Until the Spaces list answers, mayRestoreAsset cannot tell a Space manager from anyone
   // else: show neither the back/restore actions nor the only-owner line for a Space file
   // (an unspaced file's rights need no Spaces answer).
@@ -84,7 +87,7 @@ export const TrashedAssetView: React.FC<TrashedAssetViewProps> = ({
       <div className="flex items-center gap-2">
         {/* The Trash list holds exactly the files this person may restore, so only they are
             offered the way back to it; anyone else returns to the Drive section they were in. */}
-        {canRestore || !onBackToDrive ? (
+        {mayRestoreByRights || !onBackToDrive ? (
           <Button type="button" variant="outline" size="md" onClick={onBack} autoFocus={autoFocusBack}>
             Back to Trash
           </Button>
@@ -100,7 +103,7 @@ export const TrashedAssetView: React.FC<TrashedAssetViewProps> = ({
         )}
       </div>
       )}
-      {!actionsPending && !canRestore && (
+      {!actionsPending && !mayRestoreByRights && (
         <p className="text-sm text-muted-foreground">Only the owner or a Space manager can restore this file.</p>
       )}
     </div>

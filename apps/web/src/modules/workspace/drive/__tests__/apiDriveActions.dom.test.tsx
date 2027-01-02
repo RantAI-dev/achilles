@@ -6,6 +6,9 @@ import { cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { AssetResponse } from '../../../../api/clients/workspace';
 import { ApiError } from '../../../../api/errors';
+import { TooltipProvider } from '../../../../components/ui/tooltip';
+import { AssetMoreMenu } from '../AssetMoreMenu';
+import type { DriveAssetActions } from '../driveTypes';
 import {
   driveRuntime,
   mountDrive,
@@ -16,6 +19,7 @@ import {
   type DemoRewrite,
   type RecordedRequest,
 } from './demoDriveHarness';
+import { scriptedMount } from './scriptedMount';
 
 afterEach(() => {
   cleanup();
@@ -334,5 +338,61 @@ describe('Drive row actions on the API hooks', () => {
 
     expect(await screen.findByText('Creating files here is not allowed.')).toBeTruthy();
     expectAbsent(screen.queryByRole('heading', { name: 'Untitled Document' }));
+  });
+});
+
+describe('Duplicate in the row menu by kind', () => {
+  const menuAsset = (kind: string): AssetResponse =>
+    ({
+      id: 'asset-1',
+      kind,
+      title: 'Plan',
+      owner: { id: 'owner-1', displayName: 'Owner' },
+      space: null,
+      aiExcluded: false,
+      spaceScope: 'my_drive',
+      isStarred: false,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      trashedAt: null,
+      purgeAt: null,
+      access: { role: 'owner', canRename: true, canMove: true, canShare: true, canDuplicate: true },
+      fileSummary: null,
+      currentVersion: null,
+    }) as unknown as AssetResponse;
+
+  const actions: DriveAssetActions = {
+    open: () => {},
+    toggleStar: () => {},
+    share: () => {},
+    linkToProject: () => {},
+    moveToSpace: () => {},
+    rename: () => {},
+    duplicate: () => {},
+    download: () => {},
+    trash: () => {},
+    toggleAiExclusion: () => {},
+  };
+
+  it('offers no Duplicate for a closed kind, and keeps it for a file, base and form', async () => {
+    for (const [kind, offered] of [
+      ['doc', false],
+      ['sheet', false],
+      ['slide', false],
+      ['file', true],
+      ['base', true],
+      ['form', true],
+    ] as const) {
+      scriptedMount(
+        <TooltipProvider>
+          <AssetMoreMenu asset={menuAsset(kind)} showProjects={false} actions={actions} />
+        </TooltipProvider>,
+        {}
+      );
+      await userEvent.click(screen.getByRole('button', { name: 'More actions' }));
+      expect(await screen.findByRole('menuitem', { name: 'Open' })).toBeTruthy();
+      expect(screen.queryByRole('menuitem', { name: 'Duplicate' }) !== null).toBe(offered);
+      cleanup();
+    }
   });
 });

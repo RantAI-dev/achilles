@@ -1047,3 +1047,93 @@ describe('the storage-limit banner', () => {
     expect(recorded.filter((r) => r.path === '/v1/workspace/trash/empty')).toEqual([]);
   });
 });
+
+describe('closed kinds in Trash', () => {
+  const trashed = (kind: string): AssetResponse =>
+    ({
+      id: 'asset-1',
+      kind,
+      title: 'Plan',
+      owner: { id: ME.id, displayName: ME.displayName },
+      space: null,
+      aiExcluded: false,
+      spaceScope: 'my_drive',
+      isStarred: false,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      trashedAt: '2026-01-02T00:00:00.000Z',
+      purgeAt: '2026-02-01T00:00:00.000Z',
+      access: { role: 'owner', canRename: false, canMove: false, canShare: false, canDuplicate: false },
+      fileSummary: null,
+      currentVersion: null,
+    }) as unknown as AssetResponse;
+
+  it('the trashed view of a closed kind offers no Restore and no only-owner line to its owner', async () => {
+    scriptedMount(
+      <TrashedAssetView
+        asset={trashed('doc')}
+        currentUserId={ME.id}
+        spacesById={new Map()}
+        onBack={() => {}}
+        onBackToDrive={() => {}}
+      />,
+      {}
+    );
+    expect(await screen.findByText(/is in Trash\./)).toBeTruthy();
+    expect(screen.queryAllByRole('button', { name: 'Restore' })).toHaveLength(0);
+    expect(screen.getByRole('button', { name: 'Back to Trash' })).toBeTruthy();
+    expect(screen.queryAllByText('Only the owner or a Space manager can restore this file.')).toHaveLength(0);
+  });
+
+  it('the trashed view of a file still offers Restore', async () => {
+    scriptedMount(
+      <TrashedAssetView
+        asset={trashed('file')}
+        currentUserId={ME.id}
+        spacesById={new Map()}
+        onBack={() => {}}
+        onBackToDrive={() => {}}
+      />,
+      {}
+    );
+    expect(await screen.findByText(/is in Trash\./)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Restore' })).toBeTruthy();
+  });
+
+  it('the Trash row of a closed kind keeps Delete forever and drops Restore, while a form keeps both', async () => {
+    for (const [kind, restoreOffered] of [
+      ['doc', false],
+      ['sheet', false],
+      ['slide', false],
+      ['form', true],
+    ] as const) {
+      scriptedMount(
+        <TrashView
+          assets={[trashed(kind)]}
+          currentUserId={ME.id}
+          spacesById={new Map()}
+          onOpen={() => {}}
+          hasMore={false}
+          isFetchingNextPage={false}
+          onShowMore={() => {}}
+        />,
+        {},
+        { store: true }
+      );
+      const row = rowFor('Plan');
+      expect(within(row).getByRole('button', { name: 'Delete forever' })).toBeTruthy();
+      expect(within(row).queryAllByRole('button', { name: 'Restore' }).length > 0).toBe(restoreOffered);
+      cleanup();
+    }
+  });
+
+  it('trashing a document from the list menu offers no Undo', async () => {
+    mountDrive(driveRuntime([]));
+    await screen.findByRole('table');
+    await userEvent.click(screen.getByRole('button', { name: 'My Drive' }));
+    await openRowMenu('Personal Q1 Leadership Scratchpad');
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Move to Trash' }));
+    expect(await screen.findByText(/Moved “Personal Q1 Leadership Scratchpad” to Trash\./)).toBeTruthy();
+    expect(screen.queryAllByRole('button', { name: 'Undo' })).toHaveLength(0);
+  });
+});
