@@ -3,7 +3,8 @@
 
 ## Intent
 
-<!-- What a user or caller can do now that they could not before. Link the plan or ticket. -->
+<!-- What a user or caller can do now that they could not before. Link the plan or ticket.
+     For a slice of a spec: docs/specs/<slug>.md, S<n>, and the examples it claims (E1 E2). -->
 
 ## Behaviour that changed
 
@@ -14,8 +15,12 @@
 - `scripts/check.sh`: <!-- paste its last line -->
 - `scripts/merge-lane.sh`: <!-- paste its output -->
 - Acceptance tests written before the build: <!-- paths -->
-- Proof for this kind of change: <!-- logic or data: the test that failed before and passes now.
-  Visual: before and after captures. Server only: the test plus a short runtime transcript. -->
+- `scripts/spec.sh trace <slug> S<n>`: <!-- paste its last line, or "no spec: <why>" -->
+- `scripts/red-green.sh`: <!-- paste its last line: the tests were red before this change and are
+  green now. Needed for a bug fix and for acceptance tests. -->
+- `scripts/verify.sh`: <!-- paste its last line. The evidence folder is an artifact of this pull
+  request's CI run: recordings, captures of each state, transcripts. Say which file shows what. -->
+- For a person to look at: <!-- each example marked "person", and the capture that shows it -->
 - First-pass review: <!-- reviewer model, verdict, findings fixed or dismissed with the reason -->
 
 ## Not verified

@@ -99,6 +99,32 @@ echo "== 5. Harness permissions and worktrees"
 has opencode.json opencode.jsonc && pass "opencode.json" || gap "no opencode.json: OpenCode workers have no deny list here"
 [ -f t3.json ] && grep -q runOnWorktreeCreate t3.json && pass "t3.json sets up new worktrees" || gap "no t3.json worktree setup: each worker starts in an unprepared checkout"
 
+echo "== 6. From a spec to a verified change"
+if [ -x scripts/verify.sh ]; then
+  surface="$(scripts/verify.sh --surface 2>/dev/null)"
+  case "$surface" in
+    TODO) gap "scripts/verify.sh is not configured: nothing runs the product, so 'the tests pass' is all anyone knows" ;;
+    none) info "scripts/verify.sh: SURFACE=none, a library whose tests are its proof" ;;
+    *) flows=$(scripts/verify.sh --list 2>/dev/null | grep -vc '^verify: no flows' || true)
+       [ "$flows" -gt 0 ] && pass "scripts/verify.sh drives $flows flow(s) of the $surface" || gap "scripts/verify.sh is set to $surface and has no flow. Map the five to ten paths the business cannot lose and write a flow for each." ;;
+  esac
+else gap "no scripts/verify.sh: nothing proves a change works when the product runs"; fi
+if [ -x scripts/feature-map.sh ]; then
+  features=$(scripts/feature-map.sh list 2>/dev/null | grep -c $'\t' || true)
+  unflowed=$(scripts/feature-map.sh list 2>/dev/null | grep -cE $'\t(none yet|no flow named)$' || true)
+  [ "$features" -gt 0 ] && pass "feature map: $features feature(s)" || { [ "${surface:-none}" = none ] || gap "no feature map in docs/features/: a verifier has nothing that says where to go or what must be true"; }
+  [ "$unflowed" -gt 0 ] && gap "$unflowed feature(s) on the map with no flow that drives them"
+fi
+if [ -x scripts/spec.sh ]; then
+  specs=$(scripts/spec.sh list 2>/dev/null | grep -c $'\t' || true)
+  info "$specs spec(s) in docs/specs/"
+  scripts/spec.sh check >/dev/null 2>&1 || gap "a spec in docs/specs/ is unfinished: run scripts/spec.sh check"
+else gap "no scripts/spec.sh: 'done' for a feature is whatever the last message said"; fi
+if [ -x scripts/corrections.sh ]; then
+  due=$(scripts/corrections.sh due 2>/dev/null | grep -c . || true)
+  [ "$due" -gt 0 ] && gap "$due correction(s) given twice and still not a check: run scripts/corrections.sh due" || pass "no repeated correction is waiting to become a check"
+fi
+
 echo
 echo "audit: $gaps gap(s) in $(basename "$PWD")"
 if [ "${#metrics[@]}" -gt 0 ]; then
