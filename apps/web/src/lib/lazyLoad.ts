@@ -53,30 +53,30 @@ export function lazyWithRetry<P extends object>(
 ): ComponentType<P>;
 export function lazyWithRetry(loader: () => Promise<{ default: ComponentType<any> }>): ComponentType<any> {
   const cache: {
-    generation: number;
     resolved: boolean;
     failed: boolean;
-    failedAtGeneration: number | null;
+    failedAtGeneration: number;
     component: LazyExoticComponent<ComponentType<any>> | null;
   } = {
-    generation: -1,
     resolved: false,
     failed: false,
-    failedAtGeneration: null,
+    failedAtGeneration: -1,
     component: null,
   };
 
-  const makeLazy = (gen: number) =>
+  const makeLazy = () =>
     lazy(async () => {
       try {
         const loaded = await loader();
         cache.resolved = true;
         cache.failed = false;
-        cache.failedAtGeneration = null;
+        cache.failedAtGeneration = -1;
         return loaded;
       } catch (error) {
+        // Record the latest issued token so concurrent mounted boundaries share this failure
+        // instead of overwriting each other, while any later retry or remount gets a higher token.
         cache.failed = true;
-        cache.failedAtGeneration = gen;
+        cache.failedAtGeneration = nextGeneration - 1;
         throw error instanceof ChunkLoadError
           ? error
           : new ChunkLoadError('Failed to load this page', { cause: error });
@@ -85,14 +85,9 @@ export function lazyWithRetry(loader: () => Promise<{ default: ComponentType<any
 
   const Wrapper: FC<any> = (props) => {
     const generation = useContext(LazyRetryContext);
-    if (
-      !cache.component ||
-      (!cache.resolved &&
-        (cache.failed ? generation !== cache.failedAtGeneration : generation !== cache.generation))
-    ) {
-      cache.generation = generation;
+    if (!cache.component || (!cache.resolved && cache.failed && generation > cache.failedAtGeneration)) {
       cache.failed = false;
-      cache.component = makeLazy(generation);
+      cache.component = makeLazy();
     }
     const Inner = cache.component;
     return createElement(Inner, props);
