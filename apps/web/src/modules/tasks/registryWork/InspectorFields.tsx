@@ -434,7 +434,7 @@ export const InspectorFields: React.FC<InspectorFieldsProps> = ({
             type="button"
             aria-expanded={moreOpen}
             onClick={() => setMoreOpen((open) => !open)}
-            className="mt-2 inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md px-1.5 text-[13px] text-fg-2 transition-colors duration-150 hover:bg-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 max-md:h-10"
+            className="mt-2 inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md px-1.5 text-[13px] text-fg-2 transition-colors duration-150 hover:bg-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 max-md:h-11"
           >
             <ChevronDown className={cn('h-3.5 w-3.5 transition-transform duration-200 motion-reduce:transition-none', moreOpen && 'rotate-180')} />
             {moreOpen ? 'Fewer properties' : 'More properties'}

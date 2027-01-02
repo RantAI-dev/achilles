@@ -613,17 +613,17 @@ describe('Work inspector', () => {
       const aside = await screen.findByRole('complementary');
       const tabs = await within(aside).findByRole('tablist', { name: 'Work details' });
       expect(within(tabs).getByRole('tab', { name: 'Details' }).getAttribute('aria-selected')).toBe('true');
-      const assignee = within(aside).getByRole('combobox', { name: 'Assignee' });
+      const assignee = within(aside).getByRole('combobox', { name: propertyName('Assignee') });
       const description = within(aside).getByRole('heading', { name: 'Description' });
       expect(Boolean(assignee.compareDocumentPosition(description) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
       expectAbsent(within(aside).queryByLabelText('Comment'));
-      expectAbsent(within(aside).queryByRole('combobox', { name: 'Repeat after completion' }));
+      expectAbsent(within(aside).queryByRole('combobox', { name: propertyName('Repeat after completion') }));
       fireEvent.click(within(aside).getByRole('button', { name: 'More properties' }));
-      expect(within(aside).getByRole('combobox', { name: 'Repeat after completion' })).toBeTruthy();
+      expect(within(aside).getByRole('combobox', { name: propertyName('Repeat after completion') })).toBeTruthy();
 
       fireEvent.click(within(tabs).getByRole('tab', { name: /Activity/ }));
       expect(within(aside).getByLabelText('Comment')).toBeTruthy();
-      expectAbsent(within(aside).queryByRole('combobox', { name: 'Assignee' }));
+      expectAbsent(within(aside).queryByRole('combobox', { name: propertyName('Assignee') }));
     } finally {
       HTMLElement.prototype.getBoundingClientRect = original;
     }
