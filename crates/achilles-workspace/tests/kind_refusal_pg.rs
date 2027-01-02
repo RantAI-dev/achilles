@@ -136,6 +136,35 @@ fn names_kind(err: &WorkspaceError) -> bool {
     matches!(err, WorkspaceError::Invalid(fields) if fields.iter().any(|f| f.field == "/kind"))
 }
 
+/// What a refusal must not change: the org's asset count, the source's Trash stamp and
+/// the storage ledger row.
+async fn org_snapshot(
+    pool: &PgPool,
+    org: Uuid,
+    asset: Uuid,
+) -> (i64, Option<String>, (i64, i64, i64)) {
+    let assets: i64 = sqlx::query_scalar("SELECT count(*) FROM workspace_assets WHERE org_id = $1")
+        .bind(org)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    let trashed: Option<String> =
+        sqlx::query_scalar("SELECT trashed_at::text FROM workspace_assets WHERE id = $1")
+            .bind(asset)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    let ledger: Option<(i64, i64, i64)> = sqlx::query_as(
+        "SELECT active_blob_bytes, trashed_blob_bytes, reserved_bytes \
+         FROM workspace_org_storage WHERE org_id = $1",
+    )
+    .bind(org)
+    .fetch_optional(pool)
+    .await
+    .unwrap();
+    (assets, trashed, ledger.unwrap_or((0, 0, 0)))
+}
+
 #[tokio::test]
 async fn a_closed_kind_create_names_kind_even_with_an_empty_title() {
     let db = TestDb::new().await;
@@ -348,6 +377,7 @@ async fn a_closed_kind_duplicate_refuses_after_the_access_answers_and_before_the
         .await
         .unwrap();
 
+        let before = org_snapshot(&pool, org, source).await;
         let err = closed.duplicate_asset(&me, source, None).await.unwrap_err();
         assert!(
             matches!(err, WorkspaceError::KindClosed),
@@ -391,6 +421,12 @@ async fn a_closed_kind_duplicate_refuses_after_the_access_answers_and_before_the
             "{} guest: {err:?}",
             kind.as_str()
         );
+        assert_eq!(
+            org_snapshot(&pool, org, source).await,
+            before,
+            "{} refused duplicates changed nothing",
+            kind.as_str()
+        );
 
         let in_space = open
             .create_asset(
@@ -415,10 +451,17 @@ async fn a_closed_kind_duplicate_refuses_after_the_access_answers_and_before_the
         );
 
         open.trash_asset(&me, source).await.unwrap();
+        let before = org_snapshot(&pool, org, source).await;
         let err = closed.duplicate_asset(&me, source, None).await.unwrap_err();
         assert!(
             matches!(err, WorkspaceError::AssetTrashed),
             "{} trashed: {err:?}",
+            kind.as_str()
+        );
+        assert_eq!(
+            org_snapshot(&pool, org, source).await,
+            before,
+            "{} refused duplicate of a trashed asset changed nothing",
             kind.as_str()
         );
     }
@@ -464,6 +507,7 @@ async fn a_closed_kind_restore_refuses_after_permission_denied_and_not_found() {
         .await
         .unwrap();
         open.trash_asset(&me, source).await.unwrap();
+        let before = org_snapshot(&pool, org, source).await;
 
         let err = closed.restore_asset(&me, source).await.unwrap_err();
         assert!(
@@ -497,6 +541,12 @@ async fn a_closed_kind_restore_refuses_after_permission_denied_and_not_found() {
             "{} viewer: {err:?}",
             kind.as_str()
         );
+        assert_eq!(
+            org_snapshot(&pool, org, source).await,
+            before,
+            "{} refused restores changed nothing",
+            kind.as_str()
+        );
     }
     // Control: an open kind restores under the closing hooks.
     let base = closed
@@ -513,5 +563,103 @@ async fn a_closed_kind_restore_refuses_after_permission_denied_and_not_found() {
         .id;
     closed.trash_asset(&me, base).await.unwrap();
     closed.restore_asset(&me, base).await.unwrap();
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn a_guest_owner_restore_into_a_gone_space_is_permission_denied_not_refused() {
+    let db = TestDb::new().await;
+    let pool = db.pool.clone();
+    let org = org(&pool).await;
+    let (owner, _) = person(&pool, org, OrgRole::Owner).await;
+    let (guest, _) = person(&pool, org, OrgRole::Guest).await;
+    let me = caller(owner, org, OrgRole::Owner);
+    let guest_caller = caller(guest, org, OrgRole::Guest);
+    let open = open_service(pool.clone());
+    let closed = closed_service(pool.clone());
+
+    let space = open
+        .create_space(
+            &me,
+            CreateSpace {
+                name: "Editable".to_owned(),
+                description: None,
+                visibility: SpaceVisibility::Company,
+                default_access: Some(DefaultAccess::Edit),
+                team_id: None,
+                icon: None,
+                manager_ids: vec![owner],
+                member_ids: vec![],
+            },
+        )
+        .await
+        .unwrap();
+    // A guest holds no Space membership; direct tuples give the guest viewer and
+    // editor on the Space, as a share of the Space would.
+    let guest_tuples = ["viewer", "editor"]
+        .into_iter()
+        .map(|relation| achilles_perm::Tuple {
+            object: achilles_perm::ObjectRef::new(
+                achilles_perm::ObjectType::new("space").unwrap(),
+                space.id,
+            )
+            .unwrap(),
+            relation: achilles_perm::Relation::new(relation).unwrap(),
+            subject: achilles_perm::TupleSubject::Subject(
+                achilles_perm::Subject::new(achilles_perm::SubjectType::Guest, guest).unwrap(),
+            ),
+        })
+        .collect::<Vec<_>>();
+    let ctx = AuditContext {
+        actor: Actor::system(),
+        request_id: None,
+    };
+    let mut tx = pool.begin().await.unwrap();
+    PgTupleWriter::write(&mut tx, OrgId::new(org).unwrap(), &ctx, &guest_tuples)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let source = open
+        .create_asset(
+            &guest_caller,
+            CreateAssetInput {
+                kind: AssetKind::Doc,
+                title: "Plan".to_owned(),
+                space_id: Some(space.id),
+            },
+        )
+        .await
+        .unwrap()
+        .id;
+    open.trash_asset(&guest_caller, source).await.unwrap();
+
+    // The Space row goes as a later deletion leaves it; the tuples stay.
+    let mut conn = pool.acquire().await.unwrap();
+    sqlx::query("SET session_replication_role = replica")
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM workspace_spaces WHERE org_id = $1 AND id = $2")
+        .bind(org)
+        .bind(space.id)
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    sqlx::query("SET session_replication_role = DEFAULT")
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    drop(conn);
+
+    let before = org_snapshot(&pool, org, source).await;
+    let err = closed
+        .restore_asset(&guest_caller, source)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, WorkspaceError::PermissionDenied),
+        "guest owner into a gone Space: {err:?}"
+    );
+    assert_eq!(org_snapshot(&pool, org, source).await, before);
     db.finish().await;
 }
