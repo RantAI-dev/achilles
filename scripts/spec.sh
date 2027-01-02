@@ -213,7 +213,7 @@ case "$cmd" in
       changed) echo "spec: $s differs from the approved copy on $ref. Rebase onto it, or put the spec change in its own pull request for the owner."; exit 1 ;;
     esac
     n="$(rows "$f" "Slices" S | grep -c . || true)"
-    [ "$n" -gt 0 ] || { echo "spec: $s has no slices. Load the slice skill and cut it into slices first."; exit 1; }
+    [ "$n" -gt 0 ] || { echo "spec: $s has no slices. For a feature that is in the product already, that is complete. For new work, load the slice skill and cut it into slices first."; exit 1; }
     [ -z "${2:-}" ] || [ -n "$(claimed "$f" "$2")" ] || { echo "spec: $s has no slice $2."; exit 1; }
     if [ "$(design_kind "$f")" = "new flow" ]; then
       for img in $(images_of "$f" "$s"); do
