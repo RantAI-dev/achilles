@@ -9,22 +9,19 @@ import { useAchilles } from '../../../store/AchillesContext';
 import type { TaskItem, TaskProject, TaskSprint, Team, UserProfile } from '../../../types/achilles';
 import { useGuestCollaboratorIds } from '../../chat/useGuestCollaboratorIds';
 import { Prop, Section } from '../taskDetailParts';
-import { detailAboutClass, detailSideClass, propInputClass, propListClass } from '../workDetail/detailStyles';
+import { detailAboutClass, detailSideClass, propListClass } from '../workDetail/detailStyles';
 import { PropertyPicker, type PickOption } from '../workDetail/PropertyPicker';
 import { MAX_DESCRIPTION_LENGTH, WorkDescriptionField } from '../workDetail/WorkDescriptionField';
 import { useCarriedState } from '../workDetail/carriedState';
 import { textareaClass } from './formStyles';
 import { useDemoWorkImages } from './useDemoWorkImages';
+import { InspectorTypeFields } from './InspectorTypeFields';
 import { LabelsInput } from './LabelsInput';
 import { PersonChip } from './Visuals';
 import type { CustomWorkType } from './types';
 import {
   applyTypePatch,
-  isBug,
-  isContent,
-  isProposal,
   kindOf,
-  typeInfo,
   typeOptions,
 } from './workflow';
 import { projectOptions } from './workRules';
@@ -96,7 +93,6 @@ export const InspectorFields: React.FC<InspectorFieldsProps> = ({
     [teams, isGuest, currentUser.id],
   );
   const kind = kindOf(item);
-  const info = typeInfo(kind, customTypes);
   const demoImages = useDemoWorkImages();
   // Carried so switching the peek between side and center keeps a half-written description.
   const [editingDescription, setEditingDescription] = useCarriedState(`${item.id}:description-editing`, () => false);
@@ -137,8 +133,6 @@ export const InspectorFields: React.FC<InspectorFieldsProps> = ({
     setDescriptionError('');
     setEditingDescription(false);
   };
-  const custom = info.custom;
-  const customField = custom?.field ?? null;
   const project = item.projectId ? projects.find((p) => p.id === item.projectId) : undefined;
   const typeChoices = typeOptions(customTypes);
   const activeProjects = projects.filter((p) => p.status !== 'archived' || p.id === item.projectId);
@@ -154,12 +148,6 @@ export const InspectorFields: React.FC<InspectorFieldsProps> = ({
     ...visibleUsers.map((user) => ({ value: user.id, label: user.name, icon: <UserAvatar user={user} size="xs" /> })),
   ];
   const sprintChoices = sprints.filter((sprint) => sprint.projectId === item.projectId);
-  const updateCustom = (key: string, value: string) => {
-    const next = { ...(item.customFields ?? {}) };
-    if (value.trim()) next[key] = value;
-    else delete next[key];
-    patch({ customFields: Object.keys(next).length ? next : undefined });
-  };
 
   return (
     <>
@@ -326,8 +314,8 @@ export const InspectorFields: React.FC<InspectorFieldsProps> = ({
             <Prop label="Start date">
               <DatePicker
                 variant="property"
-                formatLabel={dayLabel}
                 nameWithValue
+                formatLabel={dayLabel}
                 todayIso={WORKSPACE_TODAY_ISO}
                 aria-label="Start date"
                 value={item.startDate ?? ''}
@@ -341,8 +329,8 @@ export const InspectorFields: React.FC<InspectorFieldsProps> = ({
             <Prop label="Due date">
               <DatePicker
                 variant="property"
-                formatLabel={dayLabel}
                 nameWithValue
+                formatLabel={dayLabel}
                 todayIso={WORKSPACE_TODAY_ISO}
                 aria-label="Due date"
                 value={item.dueDate ?? ''}
@@ -403,143 +391,7 @@ export const InspectorFields: React.FC<InspectorFieldsProps> = ({
           </dl>
         </Section>
 
-        {isBug(item) && (
-          <Section title="Bug fields">
-            <dl className={propListClass}>
-              <Prop label="Severity">
-                <PropertyPicker
-                  label="Severity"
-                  value={item.customFields?.severity ?? '__none__'}
-                  disabled={readOnly}
-                  placeholder="Not set"
-                  onChange={(next) => updateCustom('severity', next === '__none__' ? '' : next)}
-                  options={[
-                    { value: '__none__', label: 'Not set' },
-                    ...['Minor', 'Major', 'Critical'].map((level) => ({ value: level, label: level })),
-                  ]}
-                />
-              </Prop>
-              <Prop label="Environment">
-                <input
-                  aria-label="Environment"
-                  value={item.environment ?? ''}
-                  disabled={readOnly}
-                  onChange={(event) => patch({ environment: event.target.value || undefined })}
-                  placeholder="Not set"
-                  className={propInputClass}
-                />
-              </Prop>
-            </dl>
-            <label className="mt-3 flex flex-col gap-1.5 text-xs font-medium text-muted-foreground">
-              <span>Steps to reproduce</span>
-              <textarea
-                aria-label="Steps to reproduce"
-                value={item.stepsToReproduce ?? ''}
-                disabled={readOnly}
-                onChange={(event) => patch({ stepsToReproduce: event.target.value || undefined })}
-                rows={3}
-                className={textareaClass}
-              />
-            </label>
-          </Section>
-        )}
-
-        {isContent(item) && (
-          <Section title="Content fields">
-            <dl className={propListClass}>
-              <Prop label="Channel">
-                <input
-                  aria-label="Channel"
-                  value={item.customFields?.channel ?? ''}
-                  disabled={readOnly}
-                  onChange={(event) => updateCustom('channel', event.target.value)}
-                  placeholder="Not set"
-                  className={propInputClass}
-                />
-              </Prop>
-              <Prop label="Publish date">
-                <DatePicker
-                  variant="property"
-                formatLabel={dayLabel}
-                nameWithValue
-                todayIso={WORKSPACE_TODAY_ISO}
-                  aria-label="Publish date"
-                  value={item.publishDate ?? ''}
-                  disabled={readOnly}
-                  clearable
-                  placeholder="Not set"
-                  onValueChange={(next) => patch({ publishDate: next || undefined })}
-                  className="mx-0 px-1.5 max-md:h-11"
-                />
-              </Prop>
-            </dl>
-          </Section>
-        )}
-
-        {isProposal(item) && (
-          <Section title="Proposal fields">
-            <dl className={propListClass}>
-              <Prop label="Account">
-                <input
-                  aria-label="Account"
-                  value={item.customFields?.account ?? ''}
-                  disabled={readOnly}
-                  onChange={(event) => updateCustom('account', event.target.value)}
-                  placeholder="Not set"
-                  className={propInputClass}
-                />
-              </Prop>
-              <Prop label="Seats">
-                <input
-                  type="number"
-                  min={1}
-                  step={1}
-                  aria-label="Seats"
-                  value={item.customFields?.seats ?? ''}
-                  disabled={readOnly}
-                  onChange={(event) => updateCustom('seats', event.target.value)}
-                  placeholder="Not set"
-                  className={propInputClass}
-                />
-              </Prop>
-            </dl>
-          </Section>
-        )}
-
-        {customField && (
-          <Section title={`${item.workType ?? 'Custom'} fields`}>
-            <dl className={propListClass}>
-              <Prop label={customField.label}>
-                {customField.type === 'date' ? (
-                  <DatePicker
-                    variant="property"
-                formatLabel={dayLabel}
-                nameWithValue
-                todayIso={WORKSPACE_TODAY_ISO}
-                    aria-label={customField.label}
-                    value={item.customFields?.[customField.label] ?? ''}
-                    disabled={readOnly}
-                    clearable
-                    placeholder="Not set"
-                    onValueChange={(next) => updateCustom(customField.label, next)}
-                    className="mx-0 px-1.5 max-md:h-11"
-                  />
-                ) : (
-                <input
-                  type={customField.type === 'number' ? 'number' : 'text'}
-                  aria-label={customField.label}
-                  value={item.customFields?.[customField.label] ?? ''}
-                  disabled={readOnly}
-                  onChange={(event) => updateCustom(customField.label, event.target.value)}
-                  placeholder="Not set"
-                  className={propInputClass}
-                />
-                )}
-              </Prop>
-            </dl>
-          </Section>
-        )}
-
+        <InspectorTypeFields item={item} customTypes={customTypes} readOnly={readOnly} patch={patch} />
       </div>
     </>
   );
