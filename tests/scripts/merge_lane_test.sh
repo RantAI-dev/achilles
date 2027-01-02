@@ -47,7 +47,11 @@ template() {
   printf 'it("contract", () => {});\n' > tests/contract/auth.contract.test.ts
   printf 'create table a ();\n' > migrations/0001_init.sql
   printf '# Notes\n' > docs/notes.md
-  mkdir -p verify crates/app/tests
+  mkdir -p verify e2e crates/app/tests .agents/skills/verify
+  printf 'step 1\nstep 2\nstep 3\n' > e2e/login.sh
+  printf -- '- a: did x\n- b: did y\n' > verify/findings.md
+  printf '# Verify\n' > .agents/skills/verify/SKILL.md
+  printf '#[test]\nfn a() {}\n' > crates/app/tests/unit.rs
   printf 'step 1\nstep 2\nstep 3\n' > verify/auth.ts
   printf '#[sqlx::test]\nasync fn keeps_one() {}\n#[sqlx::test]\nasync fn keeps_two() {}\n' > crates/app/tests/db.rs
   git add -A && git commit -qm "test base"
@@ -338,6 +342,24 @@ if new_case "$dir" && printf '#[expect(dead_code)]\nfn helper() {}\n' > crates/a
 else
   failures=$((failures + 1)); echo "FAIL [rust-expect] the change could not be made"
 fi
+
+# #[sqlx::test] is counted on its own, so a new one cannot stand in for a removed test.
+expect "a #[test] swapped for a #[sqlx::test] is owner" owner \
+  "printf '#[sqlx::test]\\nasync fn unrelated() {}\\n' > crates/app/tests/unit.rs"
+expect "adding a #[sqlx::test] beside a #[test] is auto" auto \
+  "printf '#[sqlx::test]\\nasync fn more() {}\\n' >> crates/app/tests/unit.rs"
+
+# Flows are the files under verify/ and e2e/ at the top of the repository, and nothing else.
+expect "deleting a flow in e2e/ is owner" owner "rm e2e/login.sh"
+expect "shortening a flow in e2e/ is owner" owner "printf 'step 1\\n' > e2e/login.sh"
+expect "deleting a file in .agents/skills/verify/ is auto" auto "rm .agents/skills/verify/SKILL.md"
+expect "a settled line in verify/findings.md is auto" auto "printf -- '- a: did x\\n' > verify/findings.md"
+
+# Every way of switching a lint off goes to the owner.
+expect "adding #[cfg_attr(.., allow(..))] is owner" owner \
+  "printf '#[cfg_attr(test, allow(dead_code))]\\nfn helper() {}\\n' > crates/app/helper.rs"
+expect "adding a shape-allow comment is owner" owner "printf '// shape-allow: one long table\\n' >> apps/web/src/app.ts"
+expect "adding a jscpd:ignore comment is owner" owner "printf '/* jscpd:ignore-start */\\n' >> apps/web/src/app.ts"
 
 echo "merge_lane_test: $passed passed, $failures failed"
 [ "$failures" -eq 0 ]

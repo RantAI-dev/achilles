@@ -49,9 +49,11 @@ blocks=0; warns=0
 block() { echo "BLOCK $1"; blocks=$((blocks + 1)); }
 warn()  { echo "WARN  $1"; warns=$((warns + 1)); }
 
-test_file='(\.|_)(test|spec)\.[a-z]+$|(^|/)(tests?|verify)/|(^|/)test_[^/]+\.py$|_test\.(go|rs|py)$'
+test_file='(\.|_)(test|spec)\.[a-z]+$|(^|/)tests?/|^(verify|e2e)/|(^|/)test_[^/]+\.py$|_test\.(go|rs|py)$'
 flow_file='^(verify|e2e)/'
-test_decl='^\s*((test|it|describe)(\.each)?\(|#\[((tokio|sqlx)::)?test|def test_|func Test)'
+test_decl='^\s*((test|it|describe)(\.each)?\(|#\[(tokio::)?test|def test_|func Test)'
+# Counted on its own: a new #[sqlx::test] must not make up for a removed test of another kind.
+sqlx_decl='^\s*#\[sqlx::test'
 skip_pat='\.(skip|only|todo)\(|\b(xit|xdescribe|xtest)\(|#\[ignore|@pytest\.mark\.(skip|xfail)|\bt\.Skip\('
 suppress_pat='(eslint|oxlint)-disable|biome-ignore|@ts-(ignore|expect-error|nocheck)|#!?\[(allow|expect)\(|cfg_attr\(.*\b(allow|expect)\(|\bshape-allow\b|jscpd:ignore|# *type: *ignore|# *noqa|\bas any\b|--no-verify'
 secret_pat='AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY|\bsk-[A-Za-z0-9_-]{24,}|\bghp_[A-Za-z0-9]{36}|\bxox[baprs]-[A-Za-z0-9-]{10,}'
@@ -66,7 +68,7 @@ lane_read() {
   git -c core.attributesFile=/dev/null --attr-source="$attr_tree" diff "${pins[@]}" "$@" "$mb" HEAD -- >"$out" 2>"$work/err" || {
     echo "guard: git diff failed: $(head -n 1 "$work/err")" >&2; exit 2; }
 }
-# test_cases <rev> <path>: the test declarations in the file at <rev>, zero when the path is
+# test_cases <rev> <path> <pattern>: the declarations in the file at <rev>, zero when the path is
 # missing or not a regular file. Counted from the two blobs, so a diff's alignment cannot hide a
 # lost test. A regular file that cannot be read fails (the caller stops with exit 2).
 test_cases() {
@@ -78,7 +80,7 @@ test_cases() {
   [ "$shown" = "$2" ] || { echo 0; return 0; }
   case "$mode" in 100644|100755) ;; *) echo 0; return 0 ;; esac
   git cat-file blob "$1:$2" > "$work/blob" || return 1
-  grep -acE -- "$test_decl" "$work/blob" > "$work/count"; rc=$?
+  grep -acE -- "$3" "$work/blob" > "$work/count"; rc=$?
   [ "$rc" -le 1 ] || return 1
   cat "$work/count"
 }
@@ -145,12 +147,17 @@ while IFS= read -r -d '' f; do block "tests: $f was deleted"; done < "$work/hits
 lane_read "$work/changed-tests" -z --name-only --diff-filter=MT
 name_grep "$work/hits" "$work/changed-tests" -- "$test_file"
 while IFS= read -r -d '' f; do
-  before="$(test_cases "$mb" "$f")" || { echo "guard: cannot count the test cases in $f at the base" >&2; exit 2; }
-  after="$(test_cases HEAD "$f")" || { echo "guard: cannot count the test cases in $f at the head" >&2; exit 2; }
-  [ "$before" -gt "$after" ] && block "tests: $f lost $((before - after)) test case(s)"
+  lost=0
+  for decl in "$test_decl" "$sqlx_decl"; do
+    before="$(test_cases "$mb" "$f" "$decl")" || { echo "guard: cannot count the test cases in $f at the base" >&2; exit 2; }
+    after="$(test_cases HEAD "$f" "$decl")" || { echo "guard: cannot count the test cases in $f at the head" >&2; exit 2; }
+    [ "$before" -le "$after" ] || lost=$((lost + before - after))
+  done
+  [ "$lost" -eq 0 ] || block "tests: $f lost $lost test case(s)"
   # A flow has no test declarations to count, so count its lines: one that got shorter checks less.
   printf '%s\n' "$f" > "$work/fname" || { echo "guard: cannot write changed file name" >&2; exit 2; }
-  if grep -aEq -- "$flow_file" "$work/fname"; then
+  # Notes beside the flows, such as verify/findings.md, are not flows.
+  if [[ "$f" != *.md ]] && grep -aEq -- "$flow_file" "$work/fname"; then
     before_lines="$(file_lines "$mb" "$f")" || { echo "guard: cannot count the lines in $f at the base" >&2; exit 2; }
     after_lines="$(file_lines HEAD "$f")" || { echo "guard: cannot count the lines in $f at the head" >&2; exit 2; }
     [ "$before_lines" -gt "$after_lines" ] && block "tests: the flow $f got shorter by $((before_lines - after_lines)) line(s) (a flow that checks less needs the owner's sign-off)"
