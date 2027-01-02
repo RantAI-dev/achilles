@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUpRight } from 'lucide-react';
+import { ArrowUpRight, ChevronDown } from 'lucide-react';
+import { cn } from '../../../lib/cn';
 import { Button } from '../../../components/ui/button';
 import { DatePicker } from '../../../components/ui/date-picker';
 import { UserAvatar } from '../../../components/ui/UserAvatar';
@@ -60,6 +61,8 @@ export interface InspectorFieldsProps {
   attachments?: React.ReactNode;
   /** Which of the sections that can be empty show; the rest wait behind the Add row. */
   shown?: (key: AddKey) => boolean;
+  /** A narrow panel: properties come first, and the less used groups wait behind "More properties". */
+  compact?: boolean;
   product?: React.ReactNode;
   /** The status and its next step, above the properties. */
   status?: React.ReactNode;
@@ -84,6 +87,7 @@ export const InspectorFields: React.FC<InspectorFieldsProps> = ({
   currentUserId,
   attachments,
   shown = () => true,
+  compact = false,
   product,
   status,
   watchers,
@@ -108,6 +112,7 @@ export const InspectorFields: React.FC<InspectorFieldsProps> = ({
   const demoImages = useDemoWorkImages();
   // Carried so switching the peek between side and center keeps a half-written description.
   const [editingDescription, setEditingDescription] = useCarriedState(`${item.id}:description-editing`, () => false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [descriptionDraft, setDescriptionDraft] = useCarriedState(`${item.id}:description`, () => item.notes ?? '');
   const [descriptionUploading, setDescriptionUploading] = useState(false);
   const [descriptionError, setDescriptionError] = useState('');
@@ -161,8 +166,7 @@ export const InspectorFields: React.FC<InspectorFieldsProps> = ({
   ];
   const sprintChoices = sprints.filter((sprint) => sprint.projectId === item.projectId);
 
-  return (
-    <>
+  const about = (
       <div className={detailAboutClass}>
         <WorkDescriptionField
           itemId={item.id}
@@ -236,8 +240,9 @@ export const InspectorFields: React.FC<InspectorFieldsProps> = ({
           )}
         </Section>}</div>}
       </div>
-
-      <div className={sideClass}>
+  );
+  const side = (
+      <div className={cn(sideClass, compact && 'border-b border-border pb-4')}>
         {status && <div className="mt-7 @2xl/detail:mt-0">{status}</div>}
         <section className={groupClass}>
           <h3 className={groupTitleClass}>Details</h3>
@@ -398,6 +403,7 @@ export const InspectorFields: React.FC<InspectorFieldsProps> = ({
             </Prop>
           </dl>
         </section>
+        {(!compact || moreOpen) && <>
         <section className={groupClass}>
           <h3 className={groupTitleClass}>People</h3>
           <dl className={propListClass}>
@@ -422,8 +428,22 @@ export const InspectorFields: React.FC<InspectorFieldsProps> = ({
         </section>
 
         <InspectorTypeFields item={item} customTypes={customTypes} readOnly={readOnly} patch={patch} />
+        </>}
+        {compact && (
+          <button
+            type="button"
+            aria-expanded={moreOpen}
+            onClick={() => setMoreOpen((open) => !open)}
+            className="mt-2 inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md px-1.5 text-[13px] text-fg-2 transition-colors duration-150 hover:bg-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 max-md:h-11"
+          >
+            <ChevronDown className={cn('h-3.5 w-3.5 transition-transform duration-200 motion-reduce:transition-none', moreOpen && 'rotate-180')} />
+            {moreOpen ? 'Fewer properties' : 'More properties'}
+          </button>
+        )}
 
       </div>
-    </>
   );
+
+  // A narrow panel puts the properties first in reading order too, not only on screen.
+  return compact ? <>{side}{about}</> : <>{about}{side}</>;
 };
