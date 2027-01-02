@@ -9,7 +9,6 @@ import { createFetchTransport, type Transport, type TransportRequest } from '../
 import { RuntimeProvider, type RuntimeHandle } from '../../../../../api/RuntimeProvider';
 import { VersionHistoryPanel } from '../../../../../components/version-history/VersionHistoryPanel';
 import { ALEX_ID, resetDemo } from '../../../drive/__tests__/demoDriveHarness';
-import { at } from '../../screen/__tests__/support/mount';
 import { closeAll, server } from './demoDoor';
 import SheetVersionPreview from '../SheetVersionPreview';
 import { BUDGET_ID, BUDGET_TITLE, opened, useSheetBrowser } from './sheetHarness';
