@@ -52,7 +52,6 @@ export const RecordingConsentDialog: React.FC<RecordingConsentDialogProps> = ({
   const recordingKey = prompt?.recordingId ?? '';
   const lastRecordingKey = useRef(recordingKey);
   const keyOrigin = useRef<string | null>(null);
-  const skipNextClick = useRef(false);
 
   useLayoutEffect(() => {
     if (open) focused.current = null;
@@ -98,25 +97,13 @@ export const RecordingConsentDialog: React.FC<RecordingConsentDialogProps> = ({
       return;
     }
     keyOrigin.current = recordingKey;
-    skipNextClick.current = false;
   };
 
   const onChoiceKeyUp = (event: React.KeyboardEvent<HTMLButtonElement>) => {
     if (event.key !== ' ' && event.key !== 'Enter') return;
     const fromOther = keyOrigin.current !== null && keyOrigin.current !== recordingKey;
     keyOrigin.current = null;
-    if (fromOther) {
-      event.preventDefault();
-      skipNextClick.current = true;
-    }
-  };
-
-  const onChoiceClick = (action: () => Promise<void> | void) => {
-    if (skipNextClick.current) {
-      skipNextClick.current = false;
-      return;
-    }
-    void run(action);
+    if (fromOther) event.preventDefault();
   };
 
   const disabled = pending || busy;
@@ -179,7 +166,7 @@ export const RecordingConsentDialog: React.FC<RecordingConsentDialogProps> = ({
                 disabled={disabled}
                 onKeyDown={onChoiceKeyDown}
                 onKeyUp={onChoiceKeyUp}
-                onClick={() => onChoiceClick(onLeave)}
+                onClick={() => void run(onLeave)}
               >
                 Leave
               </Button>
@@ -192,7 +179,7 @@ export const RecordingConsentDialog: React.FC<RecordingConsentDialogProps> = ({
                 disabled={disabled}
                 onKeyDown={onChoiceKeyDown}
                 onKeyUp={onChoiceKeyUp}
-                onClick={() => onChoiceClick(onStay)}
+                onClick={() => void run(onStay)}
               >
                 Stay
               </Button>
