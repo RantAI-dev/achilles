@@ -573,6 +573,15 @@ describe('a raised hand and a person who joins', () => {
       .map((d) => ({ body: JSON.parse(decoder.decode(d.payload)) as unknown, to: d.options.destinationIdentities }));
   const ask = (room: FakeRoom, participant: FakeParticipant | undefined, from: string): void =>
     room.emit(RoomEvent.DataReceived, presencePayload({ ask: true }), participant, undefined, MEDIA_TOPICS.hand, undefined, from);
+  const raiseFrom = (room: FakeRoom, guest: FakeParticipant): void =>
+    room.emit(RoomEvent.DataReceived, presencePayload({ raised: true }), guest, undefined, MEDIA_TOPICS.hand);
+  const addPeer = (room: FakeRoom, identity: string): FakeParticipant => {
+    const peer = new FakeParticipant(identity);
+    room.remoteParticipants.set(peer.identity, peer);
+    room.emit(RoomEvent.ParticipantConnected, peer);
+    return peer;
+  };
+  const reconnectRoom = (room: FakeRoom): void => room.emit(RoomEvent.Reconnected);
 
   it('asks the room who has a hand up once it has connected', async () => {
     const session = await createLiveKitAdapter().connect(baseOptions);
@@ -666,6 +675,91 @@ describe('a raised hand and a person who joins', () => {
     expect(notified).toBe(0);
     expect(handSends(room)).toHaveLength(before);
     expect(session.getSnapshot().participants.find((p) => p.identity === 'guest-1')?.handRaised).toBe(true);
+    await session.leave();
+  });
+
+  it('resyncs remote hands on a reconnect: raised while away shows, lowered while away goes', async () => {
+    const session = await createLiveKitAdapter().connect(baseOptions);
+    const room = FakeRoom.lastInstance!;
+    const peerA = addPeer(room, 'peer-a');
+    const peerB = addPeer(room, 'peer-b');
+    const peerC = addPeer(room, 'peer-c');
+    raiseFrom(room, peerB);
+    raiseFrom(room, peerC);
+    const hand = (identity: string): boolean | undefined =>
+      session.getSnapshot().participants.find((p) => p.identity === identity)?.handRaised;
+    expect([hand('peer-a'), hand('peer-b'), hand('peer-c')]).toEqual([false, true, true]);
+    const before = handSends(room).length;
+    reconnectRoom(room);
+    // Own hand down: one plain ask, and every remote hand forgotten until it answers.
+    expect(handSends(room).slice(before)).toEqual([{ body: { ask: true }, to: undefined }]);
+    expect([hand('peer-a'), hand('peer-b'), hand('peer-c'), hand(baseOptions.identity)]).toEqual([
+      false,
+      false,
+      false,
+      false,
+    ]);
+    // While away A raised and B lowered, C stayed up. Only A and C answer the ask.
+    raiseFrom(room, peerA);
+    raiseFrom(room, peerC);
+    expect([hand('peer-a'), hand('peer-b'), hand('peer-c')]).toEqual([true, false, true]);
+    await session.leave();
+  });
+
+  it('keeps an own raised hand across a reconnect, announced with the ask and again after it', async () => {
+    const session = await createLiveKitAdapter().connect(baseOptions);
+    const room = FakeRoom.lastInstance!;
+    const guest = addPeer(room, 'guest-1');
+    raiseFrom(room, guest);
+    await session.setHandRaised(true);
+    const hand = (identity: string): boolean | undefined =>
+      session.getSnapshot().participants.find((p) => p.identity === identity)?.handRaised;
+    const before = handSends(room).length;
+    reconnectRoom(room);
+    expect(handSends(room).slice(before)).toEqual([
+      { body: { ask: true, raised: true }, to: undefined },
+      { body: { raised: true }, to: undefined },
+    ]);
+    expect([hand(baseOptions.identity), hand('guest-1')]).toEqual([true, false]);
+    raiseFrom(room, guest);
+    expect([hand(baseOptions.identity), hand('guest-1')]).toEqual([true, true]);
+    await session.leave();
+  });
+
+  it('still answers and applies hand messages right after a reconnect', async () => {
+    const session = await createLiveKitAdapter().connect(baseOptions);
+    const room = FakeRoom.lastInstance!;
+    const guest = addPeer(room, 'guest-1');
+    await session.setHandRaised(true);
+    reconnectRoom(room);
+    expect(session.getSnapshot().reconnectEpoch).toBe(1);
+    const before = handSends(room).length;
+    ask(room, guest, 'guest-1');
+    expect(handSends(room).slice(before)).toEqual([{ body: { raised: true }, to: ['guest-1'] }]);
+    raiseFrom(room, guest);
+    expect(session.getSnapshot().participants.find((p) => p.identity === 'guest-1')?.handRaised).toBe(true);
+    room.emit(RoomEvent.DataReceived, presencePayload({ raised: false }), guest, undefined, MEDIA_TOPICS.hand);
+    expect(session.getSnapshot().participants.find((p) => p.identity === 'guest-1')?.handRaised).toBe(false);
+    expect(session.getSnapshot().participants.find((p) => p.isLocal)?.handRaised).toBe(true);
+    await session.leave();
+  });
+
+  it('keeps a hand answered during a reconnect decision once the decision lands', async () => {
+    const session = await createLiveKitAdapter().connect({ ...baseOptions, isRecordingConsented: () => false });
+    const room = FakeRoom.lastInstance!;
+    const guest = addPeer(room, 'guest-1');
+    await session.setHandRaised(true);
+    reconnectRoom(room);
+    // The decision is still running: its report has not landed yet.
+    expect(session.getSnapshot().reconnectEpoch).toBe(0);
+    raiseFrom(room, guest);
+    expect(session.getSnapshot().participants.find((p) => p.identity === 'guest-1')?.handRaised).toBe(true);
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 5);
+    });
+    expect(session.getSnapshot().reconnectEpoch).toBe(1);
+    expect(session.getSnapshot().participants.find((p) => p.identity === 'guest-1')?.handRaised).toBe(true);
+    expect(session.getSnapshot().participants.find((p) => p.isLocal)?.handRaised).toBe(true);
     await session.leave();
   });
 });

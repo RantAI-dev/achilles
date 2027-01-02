@@ -39,7 +39,7 @@ import { createLocalLinkMonitor } from './localLinkMonitor';
 import { disconnectOnPageHide } from './pageLeave';
 import { createReconnectDecision } from './reconnectDecision';
 import { setScreenShareWithAudio } from './screenShareConfig';
-import { askForRaisedHands, sendRaisedHand } from './raisedHand';
+import { askForRaisedHands, resyncRaisedHandsOnReconnect, sendRaisedHand } from './raisedHand';
 import { createSending } from './sending';
 import { createPresenceHints } from './roomPresence';
 
@@ -276,8 +276,9 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
         localLinkDown = false;
         qualityTracker.clearAll();
         [room.localParticipant, ...room.remoteParticipants.values()].forEach(feedLastQuality);
-        if (handRaisedByIdentity.has(options.identity)) sendRaisedHand(room.localParticipant);
         isRecording = Boolean(room.isRecording);
+        resyncRaisedHandsOnReconnect(room.localParticipant, options.identity, handRaisedByIdentity);
+        emit();
         reconnect.decide();
       };
 

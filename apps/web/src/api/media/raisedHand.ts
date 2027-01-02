@@ -7,7 +7,11 @@ interface DataPublisher {
   ): Promise<unknown>;
 }
 
-function publish(sender: DataPublisher, message: { raised: true } | { ask: true }, to?: string): void {
+function publish(
+  sender: DataPublisher,
+  message: { raised: true } | { ask: true } | { ask: true; raised: true },
+  to?: string
+): void {
   void sender
     .publishData(new TextEncoder().encode(JSON.stringify(message)), {
       reliable: true,
@@ -25,6 +29,25 @@ export function sendRaisedHand(sender: DataPublisher, to?: string): void {
 /** A page that has just connected asks who has a hand up: the others may see no join event for it. */
 export function askForRaisedHands(sender: DataPublisher): void {
   publish(sender, { ask: true });
+}
+
+/**
+ * Reconnects forget what the room showed before the cut: a hand raised or lowered while
+ * away is invisible, so every remote hand goes and the room is asked again. An own raised
+ * hand is announced with the ask and again after it, because a page that clears the sender
+ * on any ask must still end with the hand up, and a newer page must not drop it either.
+ */
+export function resyncRaisedHandsOnReconnect(sender: DataPublisher, ownIdentity: string, hands: Set<string>): void {
+  const ownHandUp = hands.has(ownIdentity);
+  for (const identity of [...hands]) {
+    if (identity !== ownIdentity) hands.delete(identity);
+  }
+  if (ownHandUp) {
+    publish(sender, { ask: true, raised: true });
+    publish(sender, { raised: true });
+  } else {
+    publish(sender, { ask: true });
+  }
 }
 
 /**
@@ -47,6 +70,11 @@ export function applyHandMessage(
   if (!message || typeof message !== 'object') return false;
   if (message.ask === true) {
     if (ownHandUp) sendRaisedHand(sender, from);
+    if (message.raised === true) {
+      // A reconnecting asker announces its own hand with the ask: it stays up here too.
+      hands.add(from);
+      return true;
+    }
     // A page asks right after its own connect, when its hand is down: a hand of its earlier session goes.
     return hands.delete(from);
   }
