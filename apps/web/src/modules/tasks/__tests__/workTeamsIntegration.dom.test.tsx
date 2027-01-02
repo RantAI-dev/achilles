@@ -217,7 +217,7 @@ describe('Team calendar and focus integration', () => {
     expect(await within(calendar).findByRole('button', { name: 'Deadline: Phone publication' })).toBeTruthy();
 
     await user.click(screen.getByRole('tab', { name: /^Work/ }));
-    await user.click(screen.getByRole('button', { name: 'New task' }));
+    await user.click(screen.getByRole('button', { name: 'New work' }));
     const dialog = await screen.findByRole('dialog', { name: 'New work' });
     await user.type(within(dialog).getByLabelText('Title'), 'Phone partner brief');
     await user.click(within(dialog).getByRole('button', { name: 'Create work' }));

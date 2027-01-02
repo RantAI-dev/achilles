@@ -231,7 +231,7 @@ describe('Work item inspector, routes and phone', () => {
     expect((await screen.findByRole('tab', { name: 'Controls' })).getAttribute('aria-selected')).toBe('true');
   }, 20000);
 
-  it('opens the team Intake tab with the shared queue and returns to Work', async () => {
+  it('opens team Intake from the sidebar with the shared queue and returns to Work', async () => {
     mount('/tasks?view=all');
     await ready();
     const teamSection = await screen.findByRole('region', { name: 'My teams' });
@@ -239,10 +239,11 @@ describe('Work item inspector, routes and phone', () => {
       .getAllByRole('button')
       .find((button) => button.textContent !== 'Browse teams')!;
     fireEvent.click(teamButton);
-    fireEvent.click(await screen.findByRole('tab', { name: 'Intake' }));
+    const unfolded = await within(teamSection).findByRole('group');
+    fireEvent.click(within(unfolded).getByRole('button', { name: /^Intake/ }));
     expect(await screen.findByRole('heading', { name: /Team inbox/ })).toBeTruthy();
     expect(document.querySelectorAll('section[aria-label$="team inbox"]').length).toBeGreaterThan(0);
-    fireEvent.click(screen.getByRole('button', { name: 'Back to Work' }));
+    fireEvent.click(within(sidebar()).getByRole('button', { name: /^All Work/ }));
     expect(await screen.findByRole('heading', { name: 'All Work' })).toBeTruthy();
   }, 20000);
 
