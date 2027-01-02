@@ -201,6 +201,7 @@ export const StageView: React.FC<StageViewProps> = ({
             onFocus={slot.variant === 'strip' ? () => scrollTileIntoView(slot.style) : undefined}
             className={cn(
               'min-h-0 min-w-0',
+              slot.variant === 'strip' && 'touch-none',
               slot.variant === 'self' && 'group/self relative overflow-hidden rounded-xl shadow-lg ring-1 ring-white/10'
             )}
             style={exact ? slotStyle(slot.variant === 'strip' ? stripStyle(slot.style) : slot.style, slot.zIndex) : undefined}
@@ -255,21 +256,27 @@ export const StageView: React.FC<StageViewProps> = ({
             onWheel={onStripWheel}
             onTouchStart={onStripTouchStart}
             onTouchMove={onStripTouchMove}
-            className="flex shrink-0 items-center justify-center rounded-xl bg-zinc-800 text-sm font-semibold text-white"
+            className="flex shrink-0 touch-none items-center justify-center rounded-xl bg-zinc-800 text-sm font-semibold text-white"
             style={exact ? slotStyle(stripStyle(plan.stripOverflow.style)) : { width: plan.stripOverflow.style.width, height: plan.stripOverflow.style.height }}
           >
             +{plan.stripOverflow.count}
           </div>
         )}
-        {exact && stripViewport && maxStripScroll > 0 && (
-          <>
-            {effectiveStripScroll > 0 && (
+        {exact && stripViewport && maxStripScroll > 0 && (() => {
+          const atStart = effectiveStripScroll <= 0;
+          const atEnd = effectiveStripScroll >= maxStripScroll;
+          return (
+            <>
               <button
                 type="button"
                 aria-label="Previous participants"
-                onClick={() => scrollStripBy(-stripViewport.viewportLength)}
+                aria-disabled={atStart}
+                onClick={() => {
+                  if (!atStart) scrollStripBy(-stripViewport.viewportLength);
+                }}
                 className={cn(
-                  'absolute z-30 inline-flex h-8 w-8 items-center justify-center rounded-full bg-zinc-800/95 text-white shadow-lg outline-none hover:bg-zinc-700 focus-visible:ring-2 focus-visible:ring-ring',
+                  'absolute z-30 inline-flex h-8 w-8 items-center justify-center rounded-full bg-zinc-800/95 text-white shadow-lg outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                  atStart ? 'cursor-default opacity-40' : 'hover:bg-zinc-700',
                   PRESS
                 )}
                 style={{
@@ -286,14 +293,16 @@ export const StageView: React.FC<StageViewProps> = ({
                   <ChevronUp aria-hidden="true" className="h-4 w-4" />
                 )}
               </button>
-            )}
-            {effectiveStripScroll < maxStripScroll && (
               <button
                 type="button"
                 aria-label="Next participants"
-                onClick={() => scrollStripBy(stripViewport.viewportLength)}
+                aria-disabled={atEnd}
+                onClick={() => {
+                  if (!atEnd) scrollStripBy(stripViewport.viewportLength);
+                }}
                 className={cn(
-                  'absolute z-30 inline-flex h-8 w-8 items-center justify-center rounded-full bg-zinc-800/95 text-white shadow-lg outline-none hover:bg-zinc-700 focus-visible:ring-2 focus-visible:ring-ring',
+                  'absolute z-30 inline-flex h-8 w-8 items-center justify-center rounded-full bg-zinc-800/95 text-white shadow-lg outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                  atEnd ? 'cursor-default opacity-40' : 'hover:bg-zinc-700',
                   PRESS
                 )}
                 style={{
@@ -310,9 +319,9 @@ export const StageView: React.FC<StageViewProps> = ({
                   <ChevronDown aria-hidden="true" className="h-4 w-4" />
                 )}
               </button>
-            )}
-          </>
-        )}
+            </>
+          );
+        })()}
         {showSelfPill && (
           <button
             type="button"
