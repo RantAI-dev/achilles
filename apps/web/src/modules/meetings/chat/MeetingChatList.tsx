@@ -63,7 +63,12 @@ export const MeetingChatList: React.FC<MeetingChatListProps> = ({
 
   const timeFormatter = useMemo(
     () =>
-      new Intl.DateTimeFormat('en-US', { timeZone: tz, hour: 'numeric', minute: '2-digit' }),
+      new Intl.DateTimeFormat('en-GB', {
+        timeZone: tz,
+        hour: '2-digit',
+        minute: '2-digit',
+        hourCycle: 'h23',
+      }),
     [tz]
   );
   const formatTime = (iso: string) => {

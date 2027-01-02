@@ -303,8 +303,8 @@ describe('MeetingChatList rendering', () => {
     expectAbsent(screen.queryByText(/Session 2 ·/));
     expect(screen.getAllByText('You').length).toBeGreaterThan(0);
     expect(screen.getAllByText(HOST.name).length).toBeGreaterThan(0);
-    // 03:00Z is 10:00 in Asia/Jakarta.
-    const time = screen.getByText('10:00 AM');
+    // 03:00Z is 10:00 in Asia/Jakarta, in 24-hour HH:mm like the meeting bar clock.
+    const time = screen.getByText('10:00');
     expect(time.getAttribute('datetime')).toBe('2036-06-15T03:00:00.000Z');
   });
 

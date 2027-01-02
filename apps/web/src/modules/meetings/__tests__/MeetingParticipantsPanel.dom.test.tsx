@@ -11,6 +11,7 @@ afterEach(cleanup);
 
 const ALEX_ID = usersFixture[0].id;
 const JORDAN_ID = usersFixture[1].id;
+const MAYA_ID = usersFixture[2].id;
 const getUserById = (id: string) => usersFixture.find((u) => u.id === id) as unknown as UserProfile;
 
 function meeting(over: Partial<MeetingDetail> = {}): MeetingDetail {
@@ -243,5 +244,73 @@ describe('MeetingParticipantsPanel connection quality', () => {
     expectAbsent(screen.queryByText('Poor connection'));
     expectAbsent(screen.queryByText('Your connection is poor'));
     expect(screen.queryByText(jordan, { exact: false })).toBeTruthy();
+  });
+});
+
+describe('MeetingParticipantsPanel live and ended labels', () => {
+  const jordan = getUserById(JORDAN_ID).name;
+  const maya = getUserById(MAYA_ID).name;
+  const alex = getUserById(ALEX_ID).name;
+
+  function threePerson(over: Partial<MeetingDetail> = {}): MeetingDetail {
+    return meeting({
+      participants: [
+        { userId: ALEX_ID, role: 'host', admissionState: 'admitted', isConnected: true },
+        { userId: JORDAN_ID, role: 'participant', admissionState: 'admitted', isConnected: true },
+        { userId: MAYA_ID, role: 'participant', admissionState: 'admitted', isConnected: false },
+      ],
+      ...over,
+    } as Partial<MeetingDetail>);
+  }
+
+  function element(m: MeetingDetail, snapshot: MediaSessionSnapshot | null) {
+    return (
+      <MeetingParticipantsPanel
+        meeting={m}
+        isHost
+        isBusy={false}
+        snapshot={snapshot}
+        getUserById={getUserById}
+        onAdmit={() => {}}
+        onDeny={() => {}}
+        onMute={() => {}}
+        onRemove={() => {}}
+      />
+    );
+  }
+
+  it('live: in the room reads Connected, gone after being in reads Left, never in reads Invited', () => {
+    const m = threePerson();
+    const view = render(element(m, roomSnapshot('connected', [ALEX_ID, JORDAN_ID])));
+    expect(statusOf(jordan)).toBe('Connected');
+    expect(statusOf(maya)).toBe('Invited');
+    view.rerender(element(m, roomSnapshot('connected', [ALEX_ID])));
+    expect(statusOf(jordan)).toBe('Left');
+    expect(statusOf(maya)).toBe('Invited');
+  });
+
+  it('live heading counts who is in the call against who was invited', () => {
+    panel(threePerson(), { isHost: true });
+    expect(screen.getByText('In call (2) · 3 invited')).toBeTruthy();
+  });
+
+  it('ended meeting shows no Not joined or Invited line for anyone', () => {
+    panel(
+      threePerson({
+        status: 'ended',
+        participants: [
+          { userId: ALEX_ID, role: 'host', admissionState: 'admitted', isConnected: false },
+          { userId: JORDAN_ID, role: 'participant', admissionState: 'admitted', isConnected: false },
+          { userId: MAYA_ID, role: 'participant', admissionState: 'admitted', isConnected: true },
+        ],
+      } as Partial<MeetingDetail>),
+      { isHost: true }
+    );
+    expectAbsent(screen.queryByText('Not joined'));
+    expectAbsent(screen.queryByText('Invited'));
+    expect(statusOf(alex)).toBeNull();
+    expect(statusOf(jordan)).toBeNull();
+    expect(statusOf(maya)).toBeNull();
+    expect(screen.getByText('Participants (3)')).toBeTruthy();
   });
 });

@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { screen, within } from '@testing-library/react';
+import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createDemoRuntime } from '../../../demo';
 import { expectAbsent } from '../../../test/expectAbsent';
-import { hereLine } from '../MeetingLobby';
+import { hereLine, LobbyPanelButtons } from '../MeetingLobby';
+import type { MeetingDetail } from '../../../api/clients/meetings';
 import { setActiveMeetingId } from '../state/meetingsNav';
 import {
   ALEX_ID,
@@ -54,6 +55,51 @@ describe('the page before joining', () => {
     expect(within(bar).getByRole('button', { name: 'Turn on microphone' })).toBeTruthy();
     expect(within(bar).getByRole('button', { name: 'Turn on camera' })).toBeTruthy();
   }, 15000);
+});
+
+describe('LobbyPanelButtons pre-join count', () => {
+  function liveMeeting(connected: boolean[]): MeetingDetail {
+    const ids = [ALEX_ID, JORDAN_ID, 'user-third'];
+    return {
+      id: 'm-lobby-count',
+      kind: 'instant',
+      status: 'live',
+      title: 'Lobby Count',
+      hostId: ALEX_ID,
+      calendarEventId: null,
+      conversationId: null,
+      isLobbyEnabled: false,
+      isLocked: false,
+      startedAt: null,
+      endedAt: null,
+      endReason: null,
+      createdAt: '2026-12-09T09:00:00.000Z',
+      updatedAt: '2026-12-09T09:00:00.000Z',
+      participants: ids.map((userId, i) => ({
+        userId,
+        role: i === 0 ? 'host' : 'participant',
+        admissionState: 'admitted',
+        isConnected: connected[i],
+      })),
+    } as unknown as MeetingDetail;
+  }
+
+  it('counts who is in a live meeting before joining, not everyone invited', () => {
+    render(
+      <LobbyPanelButtons
+        meeting={liveMeeting([true, true, false])}
+        panel={null}
+        onPanelChange={() => {}}
+        unreadCount={0}
+        notesAvailable={false}
+      />
+    );
+    const button = screen.getByRole('button', { name: 'Participants' });
+    // NumberFlow draws its digits in shadow DOM; the non-inert digit is the one shown.
+    const shown = button.querySelector('number-flow-react')?.shadowRoot?.querySelector('.digit__num:not([inert])')?.textContent;
+    expect(shown).toBe('2');
+    cleanup();
+  });
 });
 
 describe('hereLine', () => {

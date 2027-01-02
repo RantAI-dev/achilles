@@ -15,6 +15,7 @@ import { formatMeetingChatUnreadBadge, meetingChatButtonLabel } from './chat/mee
 import type { MeetingPanel } from './MeetingSidePanel';
 import { useDeviceChoice } from './state/deviceChoice';
 import { formatOccurrence, useMeetingOccurrence } from './state/meetingSchedule';
+import { preJoinParticipantCount } from './state/participantStatus';
 import type { MeetingSessionState } from './state/useMeetingSession';
 import { useCameraPreview } from './stage/useCameraPreview';
 
@@ -223,7 +224,7 @@ export const LobbyPanelButtons: React.FC<LobbyPanelButtonsProps> = ({
 }) => {
   const toggle = (next: MeetingPanel) => onPanelChange(panel === next ? null : next);
   const on = (p: MeetingPanel) => (panel === p ? 'bg-accent text-foreground' : '');
-  const count = meeting.participants.filter((p) => p.admissionState !== 'rejected').length;
+  const count = preJoinParticipantCount(meeting);
   const badge = formatMeetingChatUnreadBadge(unreadCount);
   const notCall = meeting.kind !== 'call';
   return (
