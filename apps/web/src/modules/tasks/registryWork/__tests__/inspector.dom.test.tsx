@@ -13,8 +13,10 @@ import type { WorkDestination, WorkSurface } from '../../workSurface';
 import { expectAbsent } from '../../../../test/expectAbsent';
 import { useWorkTeams } from '../../workTeams/useWorkTeams';
 import { WorkInspector } from '../index';
+import { setPeekMode, WorkPeekContext, type PeekMode } from '../../workDetail/workPeek';
 
 type App = ReturnType<typeof useAchilles>;
+type Control = { select?: (id: string | null) => void; peek?: (mode: PeekMode | null) => void; app?: App };
 
 const realIntersectionObserver = globalThis.IntersectionObserver;
 
@@ -43,12 +45,18 @@ function InspectorHost({
   control,
 }: {
   openCalls: WorkDestination[];
-  control: { select?: (id: string | null) => void; app?: App };
+  control: Control;
 }) {
   const app = useAchilles();
   const teams = useWorkTeams();
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [mode, setMode] = useState<PeekMode | null>(null);
   control.select = setSelectedId;
+  // Through the viewer's choice, as the ⋯ menu does, then into the panel's context.
+  control.peek = (next) => {
+    if (next) setPeekMode(next);
+    setMode(next);
+  };
   control.app = app;
   const surface: WorkSurface = {
     teams,
@@ -60,15 +68,17 @@ function InspectorHost({
   };
   const item = selectedId ? app.tasks.find((task) => task.id === selectedId) : undefined;
   return item ? (
-    <WorkInspector {...surface} item={item} onClose={() => setSelectedId(null)}>
-      <button type="button">Linked doc slot</button>
-    </WorkInspector>
+    <WorkPeekContext.Provider value={{ mode, back: 'My work' }}>
+      <WorkInspector {...surface} item={item} onClose={() => setSelectedId(null)}>
+        <button type="button">Linked doc slot</button>
+      </WorkInspector>
+    </WorkPeekContext.Provider>
   ) : null;
 }
 
 function mountInspector(options: { onNotify?: (draft: DemoNotifyDraft) => void } = {}) {
   const openCalls: WorkDestination[] = [];
-  const control: { select?: (id: string | null) => void; app?: App } = {};
+  const control: Control = {};
   const Wrapper: React.FC<{ children: React.ReactNode }> = ({ children }) => {
     const base = useRuntime();
     if (!options.onNotify) return <>{children}</>;
@@ -209,6 +219,33 @@ describe('Work inspector', () => {
     await waitFor(() => expect(app().tasks.find((task) => task.id === repeatId)?.status).toBe('done'));
     expect(app().tasks.filter((task) => task.previousOccurrenceId === repeatId).length).toBe(1);
   }, 25000);
+
+  it('keeps a half-written description when the peek switches between side and center', async () => {
+    const { app, control } = mountInspector();
+    await ready(app);
+    let id = '';
+    act(() => {
+      id = app().addTask({ title: 'Peek draft', projectId: undefined, assigneeId: app().currentUser.id });
+    });
+    await waitFor(() => expect(app().tasks.some((task) => task.id === id)).toBe(true));
+    act(() => control.peek?.('side'));
+    act(() => control.select?.(id));
+    const aside = await screen.findByRole('complementary');
+    fireEvent.click(within(aside).getByRole('button', { name: 'Edit' }));
+    pasteInto(await within(aside).findByRole('textbox', { name: 'Description' }), { text: 'Half a thought' });
+    await waitFor(() => expect(within(aside).getByRole('textbox', { name: 'Description' }).textContent).toContain('Half a thought'));
+
+    act(() => control.peek?.('center'));
+    const dialog = await screen.findByRole('dialog');
+    expect((await within(dialog).findByRole('textbox', { name: 'Description' })).textContent).toContain('Half a thought');
+
+    act(() => control.peek?.('side'));
+    await waitFor(() => expectAbsent(screen.queryByRole('dialog')));
+    const back = await screen.findByRole('complementary');
+    expect((await within(back).findByRole('textbox', { name: 'Description' })).textContent).toContain('Half a thought');
+    // Nothing was saved on the way.
+    expect(app().tasks.find((task) => task.id === id)?.notes ?? '').toBe('');
+  });
 
   it('offers only cycle-safe same-project parents and blocks guarded status moves', async () => {
     const { app, control } = mountInspector();

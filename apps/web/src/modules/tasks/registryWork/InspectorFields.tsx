@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUpRight } from 'lucide-react';
 import { Button } from '../../../components/ui/button';
 import { isTeamMember } from '../../../lib/permissions';
@@ -8,6 +8,7 @@ import { useGuestCollaboratorIds } from '../../chat/useGuestCollaboratorIds';
 import { Prop, Section } from '../taskDetailParts';
 import { detailAboutClass, detailSideClass, propInputClass, propListClass } from '../workDetail/detailStyles';
 import { MAX_DESCRIPTION_LENGTH, WorkDescriptionField } from '../workDetail/WorkDescriptionField';
+import { useCarriedState } from '../workDetail/carriedState';
 import { textareaClass } from './formStyles';
 import { useDemoWorkImages } from './useDemoWorkImages';
 import { LabelsInput } from './LabelsInput';
@@ -93,12 +94,17 @@ export const InspectorFields: React.FC<InspectorFieldsProps> = ({
   const kind = kindOf(item);
   const info = typeInfo(kind, customTypes);
   const demoImages = useDemoWorkImages();
-  const [editingDescription, setEditingDescription] = useState(false);
-  const [descriptionDraft, setDescriptionDraft] = useState(item.notes ?? '');
+  // Carried so switching the peek between side and center keeps a half-written description.
+  const [editingDescription, setEditingDescription] = useCarriedState(`${item.id}:description-editing`, () => false);
+  const [descriptionDraft, setDescriptionDraft] = useCarriedState(`${item.id}:description`, () => item.notes ?? '');
   const [descriptionUploading, setDescriptionUploading] = useState(false);
   const [descriptionError, setDescriptionError] = useState('');
 
+  // Only when another item opens here; a panel mounted again for the same item keeps its carried draft.
+  const shownItem = useRef(item.id);
   useEffect(() => {
+    if (shownItem.current === item.id) return;
+    shownItem.current = item.id;
     demoImages.cancelPending();
     setEditingDescription(false);
     setDescriptionDraft(item.notes ?? '');
