@@ -24,7 +24,6 @@ use std::sync::Arc;
 use achilles_perm::PermissionService;
 use sqlx::PgPool;
 use tokio::sync::Notify;
-use uuid::Uuid;
 
 pub use caller::{WorkspaceCaller, WorkspaceContext};
 pub use error::WorkspaceError;

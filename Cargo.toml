@@ -94,11 +94,6 @@ opt-level = 3
 [profile.dev.package.blake2]
 opt-level = 3
 
-# IronCalc asserts that a formula it took for a scalar gives no array. `=FINDB({1,2},"1")` does,
-# and without the assertion the cell shows #VALUE!, as in a release build.
-[profile.dev.package.ironcalc_base]
-debug-assertions = false
-
 # A codec without optimisation takes minutes for tests that take seconds with it.
 [profile.dev.package.opus-pure]
 opt-level = 3
