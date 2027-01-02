@@ -56,8 +56,8 @@ async function errorOf(res: Response): Promise<{ code: string; errors?: FieldErr
   return ((await res.json()) as { error: { code: string; errors?: FieldErr[] } }).error;
 }
 
-async function createDoc(fetch: Fetch, cookie: string, title: string, spaceId?: string): Promise<string> {
-  const res = await call(fetch, cookie, 'POST', '/v1/workspace/assets', { kind: 'doc', title, ...(spaceId ? { spaceId } : {}) });
+async function createBase(fetch: Fetch, cookie: string, title: string, spaceId?: string): Promise<string> {
+  const res = await call(fetch, cookie, 'POST', '/v1/workspace/assets', { kind: 'base', title, ...(spaceId ? { spaceId } : {}) });
   expect(res.status).toBe(201);
   return ((await res.json()) as { id: string }).id;
 }
@@ -113,7 +113,7 @@ describe('order of checks on create (HTTP fields, then guest, viewable, trashed,
     const { fetch } = setup();
     const alex = await login(fetch, 'alex@rantai.test');
     const taylor = await login(fetch, 'taylor@northstar.test');
-    const doc = await createDoc(fetch, alex, 'Order draft');
+    const doc = await createBase(fetch, alex, 'Order draft');
 
     const badRole = await call(fetch, taylor, 'POST', linksPath(doc), { role: 'owner' });
     expect(badRole.status).toBe(400);
@@ -130,7 +130,7 @@ describe('order of checks on create (HTTP fields, then guest, viewable, trashed,
     const { store, fetch } = setup();
     const alex = await login(fetch, 'alex@rantai.test');
     const maya = await login(fetch, 'maya@rantai.test');
-    const doc = await createDoc(fetch, alex, 'Private draft');
+    const doc = await createBase(fetch, alex, 'Private draft');
     expect((await call(fetch, alex, 'POST', `/v1/workspace/assets/${doc}/grants`, { email: 'maya@rantai.test', role: 'viewer' })).status).toBe(201);
 
     expect((await errorOf(await call(fetch, maya, 'POST', linksPath('00000000-0000-4000-8000-000000000099'), { role: 'viewer' }))).code).toBe('not_found');
@@ -146,7 +146,7 @@ describe('order of checks on create (HTTP fields, then guest, viewable, trashed,
     const { fetch } = setup();
     const alex = await login(fetch, 'alex@rantai.test');
     const maya = await login(fetch, 'maya@rantai.test');
-    const doc = await createDoc(fetch, alex, 'Expiry draft');
+    const doc = await createBase(fetch, alex, 'Expiry draft');
     expect((await call(fetch, alex, 'POST', `/v1/workspace/assets/${doc}/grants`, { email: 'maya@rantai.test', role: 'viewer' })).status).toBe(201);
 
     const past = new Date(Date.now() - 1000).toISOString();
@@ -176,7 +176,7 @@ describe('order of checks on list, change and revoke', () => {
     const alex = await login(fetch, 'alex@rantai.test');
     const maya = await login(fetch, 'maya@rantai.test');
     const taylor = await login(fetch, 'taylor@northstar.test');
-    const doc = await createDoc(fetch, alex, 'List order');
+    const doc = await createBase(fetch, alex, 'List order');
     expect((await call(fetch, alex, 'POST', `/v1/workspace/assets/${doc}/grants`, { email: 'maya@rantai.test', role: 'viewer' })).status).toBe(201);
     await makeLink(fetch, alex, doc);
 
@@ -193,7 +193,7 @@ describe('order of checks on list, change and revoke', () => {
     const { fetch } = setup();
     const alex = await login(fetch, 'alex@rantai.test');
     const maya = await login(fetch, 'maya@rantai.test');
-    const doc = await createDoc(fetch, alex, 'Change order');
+    const doc = await createBase(fetch, alex, 'Change order');
     expect((await call(fetch, alex, 'POST', `/v1/workspace/assets/${doc}/grants`, { email: 'maya@rantai.test', role: 'viewer' })).status).toBe(201);
     const link = await makeLink(fetch, alex, doc, { role: 'commenter', expiresAt: futureExpiry(30) });
 
@@ -218,7 +218,7 @@ describe('order of checks on list, change and revoke', () => {
     const { fetch } = setup();
     const alex = await login(fetch, 'alex@rantai.test');
     const maya = await login(fetch, 'maya@rantai.test');
-    const doc = await createDoc(fetch, alex, 'Revoke order');
+    const doc = await createBase(fetch, alex, 'Revoke order');
     expect((await call(fetch, alex, 'POST', `/v1/workspace/assets/${doc}/grants`, { email: 'maya@rantai.test', role: 'viewer' })).status).toBe(201);
 
     expect((await errorOf(await call(fetch, maya, 'DELETE', linksPath(doc, `/${NO_SUCH_ID}`)))).code).toBe('permission_denied');
@@ -228,7 +228,7 @@ describe('order of checks on list, change and revoke', () => {
   test('the list pages newest first by cursor', async () => {
     const { fetch } = setup();
     const alex = await login(fetch, 'alex@rantai.test');
-    const doc = await createDoc(fetch, alex, 'Paging');
+    const doc = await createBase(fetch, alex, 'Paging');
     const first = await makeLink(fetch, alex, doc);
     const second = await makeLink(fetch, alex, doc);
     const third = await makeLink(fetch, alex, doc);
@@ -248,7 +248,7 @@ describe('the creator\u2019s standing (decision 9): demoted, deactivated or remo
     const alex = await login(fetch, 'alex@rantai.test');
     const maya = await login(fetch, 'maya@rantai.test');
     const jordan = await login(fetch, 'jordan@rantai.test');
-    const doc = await createDoc(fetch, alex, 'Team draft', ENGINEERING_SPACE);
+    const doc = await createBase(fetch, alex, 'Team draft', ENGINEERING_SPACE);
     // Jordan leads Engineering; the Space defaults to edit access, so he may share at editor.
     const link = await makeLink(fetch, jordan, doc, { role: 'editor' });
     return { store, fetch, alex, maya, doc, link };
@@ -298,7 +298,7 @@ describe('the live-link cap and a revived link', () => {
   test('an expired link given a new expiry counts against the cap again; the expiry is read before the cap', async () => {
     const { store, fetch } = setup();
     const alex = await login(fetch, 'alex@rantai.test');
-    const doc = await createDoc(fetch, alex, 'Capped draft');
+    const doc = await createBase(fetch, alex, 'Capped draft');
     const links: LinkBody[] = [];
     for (let n = 0; n < 20; n += 1) links.push(await makeLink(fetch, alex, doc));
 
@@ -318,7 +318,7 @@ describe('the live-link cap and a revived link', () => {
   test('reviving under the cap returns the link to live', async () => {
     const { store, fetch } = setup();
     const alex = await login(fetch, 'alex@rantai.test');
-    const doc = await createDoc(fetch, alex, 'Revive draft');
+    const doc = await createBase(fetch, alex, 'Revive draft');
     const link = await makeLink(fetch, alex, doc);
     expireLink(store, link.id);
     const revived = await call(fetch, alex, 'PATCH', linksPath(doc, `/${link.id}`), { expiresAt: futureExpiry(7) });
@@ -332,7 +332,7 @@ describe('an open gives no lasting access (decision 8)', () => {
     const { fetch } = setup();
     const alex = await login(fetch, 'alex@rantai.test');
     const jordan = await login(fetch, 'jordan@rantai.test');
-    const doc = await createDoc(fetch, alex, 'Private draft');
+    const doc = await createBase(fetch, alex, 'Private draft');
     const link = await makeLink(fetch, alex, doc, { role: 'editor' });
 
     const opened = await openLink(fetch, jordan, link.token!);
@@ -358,7 +358,7 @@ describe('share_link.revoked reaches exactly the people who opened the link', ()
     const alex = await login(fetch, 'alex@rantai.test');
     const jordan = await login(fetch, 'jordan@rantai.test');
     const maya = await login(fetch, 'maya@rantai.test');
-    const doc = await createDoc(fetch, alex, 'Watched draft');
+    const doc = await createBase(fetch, alex, 'Watched draft');
     const link = await makeLink(fetch, alex, doc, body);
     expect((await openLink(fetch, jordan, link.token!)).status).toBe(200);
     const seen = { jordan: collectRevoked(store, JORDAN), maya: collectRevoked(store, MAYA) };
@@ -417,7 +417,7 @@ describe('no raw token is kept or returned after create', () => {
     const { store, fetch } = setup();
     const alex = await login(fetch, 'alex@rantai.test');
     const jordan = await login(fetch, 'jordan@rantai.test');
-    const doc = await createDoc(fetch, alex, 'Token hygiene');
+    const doc = await createBase(fetch, alex, 'Token hygiene');
     const link = await makeLink(fetch, alex, doc, { role: 'editor' });
     const token = link.token!;
     expect(token).toHaveLength(43);
@@ -454,7 +454,7 @@ describe('open: audience, order and use recording', () => {
     const { fetch } = setup();
     const alex = await login(fetch, 'alex@rantai.test');
     const taylor = await login(fetch, 'taylor@northstar.test');
-    const doc = await createDoc(fetch, alex, 'Company draft', COMPANY_SPACE);
+    const doc = await createBase(fetch, alex, 'Company draft', COMPANY_SPACE);
     const members = await makeLink(fetch, alex, doc);
     const guests = await makeLink(fetch, alex, doc, { role: 'editor', audience: 'members_and_guests' });
 
@@ -475,13 +475,13 @@ describe('open: audience, order and use recording', () => {
     const { store, fetch } = setup();
     const alex = await login(fetch, 'alex@rantai.test');
     const maya = await login(fetch, 'maya@rantai.test');
-    const doc = await createDoc(fetch, alex, 'Order draft');
+    const doc = await createBase(fetch, alex, 'Order draft');
     const revokedExpired = await makeLink(fetch, alex, doc);
     expireLink(store, revokedExpired.id);
     expect((await call(fetch, alex, 'DELETE', linksPath(doc, `/${revokedExpired.id}`))).status).toBe(204);
     expect((await errorOf(await openLink(fetch, maya, revokedExpired.token!))).code).toBe('share_link_revoked');
 
-    const trashed = await createDoc(fetch, alex, 'Trashed draft');
+    const trashed = await createBase(fetch, alex, 'Trashed draft');
     const live = await makeLink(fetch, alex, trashed);
     trash(store, trashed);
     expect((await errorOf(await openLink(fetch, maya, live.token!))).code).toBe('not_found');
@@ -492,7 +492,7 @@ describe('open: audience, order and use recording', () => {
     const { store, fetch } = setup();
     const alex = await login(fetch, 'alex@rantai.test');
     const jordan = await login(fetch, 'jordan@rantai.test');
-    const doc = await createDoc(fetch, alex, 'Use draft');
+    const doc = await createBase(fetch, alex, 'Use draft');
     const link = await makeLink(fetch, alex, doc);
 
     expect((await openLink(fetch, jordan, 'A'.repeat(43))).status).toBe(404);
@@ -513,7 +513,7 @@ describe('open: audience, order and use recording', () => {
     const { fetch } = setup();
     const alex = await login(fetch, 'alex@rantai.test');
     const jordan = await login(fetch, 'jordan@rantai.test');
-    const doc = await createDoc(fetch, alex, 'Uppercase draft');
+    const doc = await createBase(fetch, alex, 'Uppercase draft');
     const link = await makeLink(fetch, alex, doc);
     expect((await openLink(fetch, jordan, link.token!)).status).toBe(200);
 
@@ -526,7 +526,7 @@ describe('open: audience, order and use recording', () => {
   test('a change is audited with the expiry as sent, null when left out', async () => {
     const { store, fetch } = setup();
     const alex = await login(fetch, 'alex@rantai.test');
-    const doc = await createDoc(fetch, alex, 'Audit draft');
+    const doc = await createBase(fetch, alex, 'Audit draft');
     const link = await makeLink(fetch, alex, doc);
     const sent = new Date(Date.now() + 86_400_000).toISOString().replace('Z', '+00:00');
     for (const body of [{ expiresAt: sent }, { role: 'viewer' }]) {
@@ -539,7 +539,7 @@ describe('open: audience, order and use recording', () => {
   test('a member of another org gets a plain 404 for this org\u2019s token', async () => {
     const { store, fetch } = setup();
     const alex = await login(fetch, 'alex@rantai.test');
-    const doc = await createDoc(fetch, alex, 'Org draft');
+    const doc = await createBase(fetch, alex, 'Org draft');
     const link = await makeLink(fetch, alex, doc);
     const otherOrg = '22222222-3333-4444-8555-666666666666';
     store.orgs.set(otherOrg, { id: otherOrg, name: 'Elsewhere' });
@@ -560,7 +560,7 @@ describe('expiresAt: null takes the end date off; absent leaves it', () => {
     const { store, fetch } = setup();
     const alex = await login(fetch, 'alex@rantai.test');
     const jordan = await login(fetch, 'jordan@rantai.test');
-    const doc = await createDoc(fetch, alex, 'No end date draft');
+    const doc = await createBase(fetch, alex, 'No end date draft');
     const link = await makeLink(fetch, alex, doc, { role: 'viewer', expiresAt: futureExpiry(30) });
     expect((await openLink(fetch, jordan, link.token!)).status).toBe(200);
     const seen = collectRevoked(store, JORDAN);
@@ -584,7 +584,7 @@ describe('expiresAt: null takes the end date off; absent leaves it', () => {
   test('PATCH without expiresAt leaves the date; PATCH with a date sets it', async () => {
     const { fetch } = setup();
     const alex = await login(fetch, 'alex@rantai.test');
-    const doc = await createDoc(fetch, alex, 'Kept date draft');
+    const doc = await createBase(fetch, alex, 'Kept date draft');
     const link = await makeLink(fetch, alex, doc, { role: 'viewer', expiresAt: futureExpiry(30) });
 
     const absent = await call(fetch, alex, 'PATCH', linksPath(doc, `/${link.id}`), { role: 'commenter' });
@@ -601,7 +601,7 @@ describe('expiresAt: null takes the end date off; absent leaves it', () => {
     const { store, fetch } = setup();
     const alex = await login(fetch, 'alex@rantai.test');
     const jordan = await login(fetch, 'jordan@rantai.test');
-    const doc = await createDoc(fetch, alex, 'Revived draft');
+    const doc = await createBase(fetch, alex, 'Revived draft');
     const link = await makeLink(fetch, alex, doc, { role: 'viewer', expiresAt: futureExpiry(30) });
     expireLink(store, link.id);
     expect((await errorOf(await openLink(fetch, jordan, link.token!))).code).toBe('share_link_expired');
@@ -616,7 +616,7 @@ describe('expiresAt: null takes the end date off; absent leaves it', () => {
     const { fetch } = setup();
     const alex = await login(fetch, 'alex@rantai.test');
     const jordan = await login(fetch, 'jordan@rantai.test');
-    const doc = await createDoc(fetch, alex, 'Revoked draft');
+    const doc = await createBase(fetch, alex, 'Revoked draft');
     const link = await makeLink(fetch, alex, doc, { role: 'viewer', expiresAt: futureExpiry(30) });
     expect((await call(fetch, alex, 'DELETE', linksPath(doc, `/${link.id}`))).status).toBe(204);
 
@@ -631,7 +631,7 @@ describe('expiresAt: null takes the end date off; absent leaves it', () => {
     const alex = await login(fetch, 'alex@rantai.test');
     const taylor = await login(fetch, 'taylor@northstar.test');
     const jordan = await login(fetch, 'jordan@rantai.test');
-    const doc = await createDoc(fetch, alex, 'Guarded draft');
+    const doc = await createBase(fetch, alex, 'Guarded draft');
     const link = await makeLink(fetch, alex, doc, { role: 'viewer', expiresAt: futureExpiry(30) });
     expireLink(store, link.id);
 
@@ -648,7 +648,7 @@ describe('expiresAt: null takes the end date off; absent leaves it', () => {
   test('clearing a trashed asset\u2019s link is 409 asset_trashed', async () => {
     const { store, fetch } = setup();
     const alex = await login(fetch, 'alex@rantai.test');
-    const doc = await createDoc(fetch, alex, 'Trashed draft');
+    const doc = await createBase(fetch, alex, 'Trashed draft');
     const link = await makeLink(fetch, alex, doc, { role: 'viewer', expiresAt: futureExpiry(30) });
     trash(store, doc);
 

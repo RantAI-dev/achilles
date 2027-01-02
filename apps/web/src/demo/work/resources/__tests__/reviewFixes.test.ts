@@ -78,7 +78,8 @@ describe('work resources demo: review fixes (items 1 and 5)', () => {
     const privateProjId = (privateProjRes.body as { id: string }).id;
 
     // Non-manager member cannot add documents to product or project.
-    const memberAsset = (await memberApi('POST', '/v1/workspace/assets', { kind: 'doc', title: 'Member note' })).body as { id: string };
+    const memberAsset = (await memberApi('POST', '/v1/workspace/assets', { kind: 'base', title: 'Member note' })).body as { id: string };
+    store.workspace.assets.get(memberAsset.id)!.kind = 'doc';
     const memberAddProd = await memberApi('POST', `/v1/work-contexts/product/${productId}/documents`, {
       assetId: memberAsset.id,
       expectedVersion: 1,
@@ -93,8 +94,9 @@ describe('work resources demo: review fixes (items 1 and 5)', () => {
     expect((memberAddProj.body as { error: { code: string } }).error.code).toBe('permission_denied');
 
     // Owner creates an unshared My Drive doc and links it to the product and project.
-    const assetRes = await ownerApi('POST', '/v1/workspace/assets', { kind: 'doc', title: 'Private note' });
+    const assetRes = await ownerApi('POST', '/v1/workspace/assets', { kind: 'base', title: 'Private note' });
     const assetId = (assetRes.body as { id: string }).id;
+    store.workspace.assets.get(assetId)!.kind = 'doc';
     const prodLink = await ownerApi('POST', `/v1/work-contexts/product/${productId}/documents`, {
       assetId,
       expectedVersion: 1,
@@ -340,9 +342,10 @@ describe('work resources demo: review fixes (items 1 and 5)', () => {
       audience: '',
     })).body as { id: string };
     const asset = (await ownerApi('POST', '/v1/workspace/assets', {
-      kind: 'doc',
+      kind: 'base',
       title: 'Purge me',
     })).body as { id: string };
+    store.workspace.assets.get(asset.id)!.kind = 'doc';
 
     expect((await ownerApi('POST', `/v1/work-contexts/product/${product.id}/documents`, {
       assetId: asset.id,

@@ -5,7 +5,7 @@ import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
 import { render, waitFor } from '@testing-library/react';
 import { AccessProvider } from '../../../../api/AccessProvider';
 import type { UploadLimits } from '../../../../api/uploadLimits';
-import { demoRuntime } from '../../../../api/demoRuntime';
+import { demoRuntime, demoStore } from '../../../../api/demoRuntime';
 import { createFetchTransport, type Transport, type TransportRequest } from '../../../../api/http';
 import { RuntimeProvider, type RuntimeHandle } from '../../../../api/RuntimeProvider';
 import { AchillesShell } from '../../../../components/layout/AchillesShell';
@@ -13,6 +13,9 @@ import { TooltipProvider } from '../../../../components/ui/tooltip';
 import { seedWorkspaceDataSource } from '../../../../demo/seedDataSource';
 import usersFixture from '../../../../demo/fixtures/users.json';
 import { AchillesProvider, useAchilles } from '../../../../store/AchillesContext';
+
+/** The demo store behind `demoRuntime`, shared with harnesses that must look behind the API. */
+export const demoDriveStore = demoStore;
 
 const personaId = (email: string) => usersFixture.find((u) => u.email === email)!.id;
 
@@ -76,13 +79,13 @@ export interface RecordedRequest {
 /** Rewrites one demo answer before the hook sees it. Throwing refuses the request. */
 export type DemoRewrite = (req: TransportRequest, body: unknown) => unknown;
 
-/** Creates `count` documents in My Drive on the demo door itself, to fill more than one page. */
-export async function createBulkDocs(count: number): Promise<void> {
+/** Creates `count` files in My Drive on the demo door itself, to fill more than one page. */
+export async function createBulkFiles(count: number): Promise<void> {
   for (let i = 1; i <= count; i += 1) {
     const res = await demoRuntime!.fetch('/v1/workspace/assets', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ kind: 'doc', title: `Bulk ${i}`, spaceId: null }),
+      body: JSON.stringify({ kind: 'base', title: `Bulk ${i}`, spaceId: null }),
     });
     if (res.status !== 201) throw new Error(`bulk create answered ${res.status}`);
   }

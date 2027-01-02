@@ -445,9 +445,10 @@ describe('work daily essentials demo unit tests', () => {
 
     // Capture with null or omitted assigneeId creates unassigned item (not caller) and sends no notification.
     const doc = await readJson<{ id: string }>(
-      await owner.api('POST', '/v1/workspace/assets', { kind: 'doc', title: 'Capture source' }),
+      await owner.api('POST', '/v1/workspace/assets', { kind: 'base', title: 'Capture source' }),
       201,
     );
+    env.store.workspace.assets.get(doc.id)!.kind = 'doc';
     const source = { sourceModule: 'workspace', resourceType: 'document', resourceId: doc.id };
     env.store.notifications.reset();
 

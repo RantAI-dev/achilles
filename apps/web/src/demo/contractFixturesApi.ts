@@ -12,6 +12,8 @@ export interface ContractFixturesApi {
     userId: string,
     change: { deactivated?: boolean; managerId?: string | null }
   ): Promise<void>;
+  /** Changes one asset's kind behind the API, as a row written before kinds were closed. */
+  setAssetKind(assetId: string, kind: string): Promise<void>;
   addMembership(orgId: string, userId: string, role: string): Promise<void>;
   setAuthToken(userId: string, kind: 'invite' | 'password_reset', token: string): Promise<void>;
   addPendingOutgoingContact(orgId: string, userId: string, email: string): Promise<void>;

@@ -14498,7 +14498,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Chat hosted by another organization or archived, Idempotency-Key reused, or storage limit reached */
+            /** @description Chat hosted by another organization or archived, Idempotency-Key reused, storage limit reached, or a document kind closed here */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -16622,7 +16622,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description The document is at another generation */
+            /** @description The document is at another generation, or its kind is closed here */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -20519,7 +20519,7 @@ export interface operations {
                     "application/json": components["schemas"]["ImportJobResponse"];
                 };
             };
-            /** @description Invalid body or field */
+            /** @description Invalid body or field, or a format this server does not offer */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -27534,7 +27534,7 @@ export interface operations {
                     "application/json": components["schemas"]["AssetResponse"];
                 };
             };
-            /** @description Invalid kind, title or spaceId */
+            /** @description Invalid kind (a file kind, or a kind closed here), title or spaceId */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -27979,7 +27979,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Asset is trashed, or its kind cannot be copied yet */
+            /** @description Asset is trashed, its kind cannot be copied yet, or its kind is closed here */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -28608,7 +28608,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Asset is not in Trash */
+            /** @description Asset is not in Trash, or its kind is closed here */
             409: {
                 headers: {
                     [name: string]: unknown;

@@ -303,7 +303,8 @@ close codes are those of every document socket ([realtime.md](realtime.md)).
 
 An import of the format `csv` (`POST /v1/office/imports`, a file of at most 10 MiB) makes a new
 Sheet with one sheet, `Sheet1`, of at least 1,000 rows and 26 columns. The server writes its content
-with client id 2.
+with client id 2. Sheets are a closed kind, so the server offers no format: a start answers `400`
+on `/format`, and `office.import` is not announced.
 
 - **Encodings.** A file that starts with a UTF-16 byte order mark is UTF-16, and one that does not
   decode as that fails the job with `invalid_request`. The rest is read as UTF-8, or as

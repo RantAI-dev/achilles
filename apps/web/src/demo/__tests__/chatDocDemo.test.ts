@@ -1,5 +1,5 @@
-// What the contract suite (tests/contract/doc-from-chat*) does not reach on the demo door: who is
-// framed when a chat grant goes, who learns the chat's name, and the card's long title.
+// What the contract suites do not reach on the demo door: who is framed when a chat grant
+// goes, who learns the chat's name, and that a document from a chat is refused.
 import { describe, expect, it } from 'bun:test';
 import { DemoStore } from '../store';
 import { createDemoFetchWithStore } from '../transport';
@@ -42,10 +42,24 @@ async function setup() {
     return ((await res.json()) as { id: string }).id;
   }
 
-  async function docFrom(who: Person, conversationId: string, title = 'Rencana peluncuran'): Promise<string> {
-    const res = await call(who, 'POST', `/v1/conversations/${conversationId}/docs`, { title });
+  /** A document with this chat's editor grant, as one made from the chat before it was closed left it. */
+  async function existingDoc(who: Person, conversationId: string, title = 'Rencana peluncuran'): Promise<string> {
+    const res = await call(who, 'POST', '/v1/workspace/assets', { kind: 'base', title });
     expect(res.status).toBe(201);
-    return ((await res.json()) as { asset: { id: string } }).asset.id;
+    const assetId = ((await res.json()) as { id: string }).id;
+    store.workspace.assets.get(assetId)!.kind = 'doc';
+    store.workspace.grants.push({
+      id: crypto.randomUUID(),
+      orgId: who.orgId,
+      assetId,
+      subjectType: 'conversation' as const,
+      subjectId: conversationId,
+      role: 'editor' as const,
+      grantedBy: who.userId,
+      createdAt: store.nowIso(),
+      seq: store.nextSeq(),
+    });
+    return assetId;
   }
 
   async function chatGrant(who: Person, assetId: string) {
@@ -63,7 +77,7 @@ async function setup() {
     return types;
   }
 
-  return { store, demoFetch, orgId, otherOrgId, person, call, channel, docFrom, chatGrant, framesTo };
+  return { store, demoFetch, orgId, otherOrgId, person, call, channel, existingDoc, chatGrant, framesTo };
 }
 
 describe('a Doc created from a chat, demo door', () => {
@@ -75,7 +89,7 @@ describe('a Doc created from a chat, demo door', () => {
     // A roster row of another organization, as an external group holds it.
     const conv = t.store.chat.conversations.get(chatId)!;
     conv.members.push({ ...conv.members[0]!, orgId: outsider.orgId, userId: outsider.userId, role: 'member' });
-    const assetId = await t.docFrom(owner, chatId);
+    const assetId = await t.existingDoc(owner, chatId);
     const grant = await t.chatGrant(owner, assetId);
     const [toMember, toGuest, toOutsider] = [t.framesTo(member), t.framesTo(guest), t.framesTo(outsider)];
 
@@ -89,7 +103,7 @@ describe('a Doc created from a chat, demo door', () => {
   it('names the chat only to a reader who is in it', async () => {
     const t = await setup();
     const [owner, member, admin] = [await t.person(), await t.person(), await t.person('admin')];
-    const assetId = await t.docFrom(owner, await t.channel(owner, [member]));
+    const assetId = await t.existingDoc(owner, await t.channel(owner, [member]));
     // Only people who may share read the list: a Space everybody edits lets all three.
     const space = await t.call(admin, 'POST', '/v1/workspace/spaces', {
       name: 'Operasional',
@@ -104,40 +118,34 @@ describe('a Doc created from a chat, demo door', () => {
     expect((await t.chatGrant(admin, assetId)).subject.displayName).toBeNull();
   });
 
-  it('cuts a title longer than a card holds, and keeps the asset title whole', async () => {
+  it('refuses a document from a chat, whatever the title, and posts no card', async () => {
     const t = await setup();
     const owner = await t.person();
     const chatId = await t.channel(owner, []);
-    const title = 'é'.repeat(201);
+    const before = t.store.workspace.assets.size;
 
-    const assetId = await t.docFrom(owner, chatId, title);
+    const res = await t.call(owner, 'POST', `/v1/conversations/${chatId}/docs`, { title: 'é'.repeat(201) });
 
-    const card = t.store.chat.messagesByConversation.get(chatId)!.find((m) => m.card)!.card!;
-    expect(card.title).toBe(`${'é'.repeat(199)}…`);
-    expect(t.store.workspace.assets.get(assetId)!.title).toBe(title);
+    expect(res.status).toBe(409);
+    expect(((await res.json()) as { error: { code: string } }).error.code).toBe('conflict');
+    expect((t.store.chat.messagesByConversation.get(chatId) ?? []).filter((m) => m.card)).toEqual([]);
+    expect(t.store.workspace.assets.size).toBe(before);
   });
 
-  it('judges the chat again once the body has arrived', async () => {
+  it('judges the chat before the refusal: a member removed from it is 404', async () => {
     const t = await setup();
     const [owner, member] = [await t.person(), await t.person()];
     const chatId = await t.channel(owner, [member]);
     const payload = JSON.stringify({ title: 'Rencana peluncuran' });
-    const create = (body: BodyInit) => {
+    const create = () => {
       const headers = { cookie: member.cookie, 'content-type': 'application/json', 'idempotency-key': 'plan-1' };
-      return t.demoFetch(`/v1/conversations/${chatId}/docs`, { method: 'POST', headers, body });
+      return t.demoFetch(`/v1/conversations/${chatId}/docs`, { method: 'POST', headers, body: payload });
     };
-    expect((await create(payload)).status).toBe(201);
-    // The member is removed while the body of their repeat is still on the way.
-    const pull = async (controller: ReadableStreamDefaultController<Uint8Array>) => {
-      const path = `/v1/conversations/${chatId}/members/${member.userId}`;
-      expect((await t.call(owner, 'DELETE', path)).status).toBe(204);
-      controller.enqueue(new TextEncoder().encode(payload));
-      controller.close();
-    };
+    expect((await create()).status).toBe(409);
+    const path = `/v1/conversations/${chatId}/members/${member.userId}`;
+    expect((await t.call(owner, 'DELETE', path)).status).toBe(204);
 
-    const repeat = await create(new ReadableStream({ pull }, { highWaterMark: 0 }));
-
-    expect(repeat.status).toBe(404);
+    expect((await create()).status).toBe(404);
   });
 
   it('hints each person who leaves, is removed or loses the chat to a dissolve, guests too', async () => {

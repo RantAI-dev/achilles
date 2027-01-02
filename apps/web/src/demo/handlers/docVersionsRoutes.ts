@@ -1,6 +1,7 @@
 // The demo door of the document state and version routes (crates/achilles-server/src/crdt).
 
 import type { components } from '../../api/schema.gen';
+import { isClosedKind } from '../../lib/closedKinds';
 import { hasDocument } from '../docKinds';
 import type { DocStateRecord, DocVersionRecord } from '../docVersionsStore';
 import {
@@ -32,7 +33,7 @@ const invalid = (ctx: RequestContext, errors: FieldError[]) =>
 const notFound = (ctx: RequestContext) => errorResponse('not_found', ctx.requestId);
 
 type Opened =
-  | { ok: true; caller: CallerContext; assetId: string; versionId: string; doc: DocStateRecord }
+  | { ok: true; caller: CallerContext; assetId: string; versionId: string; kind: string; doc: DocStateRecord }
   | { ok: false; response: Response };
 
 /**
@@ -55,7 +56,7 @@ function openDocument(ctx: RequestContext, editor: boolean, params: ('assetId' |
   if (editor && !assetAccess(ctx.store, asset, open.caller).canRename) {
     return { ok: false, response: errorResponse('permission_denied', ctx.requestId) };
   }
-  return { ok: true, caller: open.caller, assetId, versionId, doc: ctx.store.docVersions.documentOf(assetId) };
+  return { ok: true, caller: open.caller, assetId, versionId, kind: asset.kind, doc: ctx.store.docVersions.documentOf(assetId) };
 }
 
 /**
@@ -198,6 +199,9 @@ async function handleRestoreVersion(ctx: RequestContext): Promise<Response> {
   if (refused) return refused;
   const open = openDocument(ctx, true, ['assetId', 'versionId']);
   if (!open.ok) return open.response;
+  // An editor is refused before the body is read, so the state, the generation and the
+  // version list stay exactly as they were.
+  if (isClosedKind(open.kind)) return errorResponse('conflict', ctx.requestId);
   const read = await readField(ctx, 'expectedGeneration');
   if (!read.ok) return read.response;
   const expected = read.value;

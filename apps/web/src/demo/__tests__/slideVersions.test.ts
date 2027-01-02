@@ -1,6 +1,6 @@
 // The state and the kept versions of a slide deck in the demo, on the routes of a document.
 import { afterEach, describe, expect, test } from 'bun:test';
-import { listDocumentVersions, nameLiveVersion, readVersionState, renameVersion, restoreVersion } from '../../api/clients/docVersions';
+import { listDocumentVersions, nameLiveVersion, readVersionState, renameVersion } from '../../api/clients/docVersions';
 import { demo, post, stateOf } from './sheetSocketSupport';
 import { closeAllSockets, join, modelOf, newDeck } from './slideSocketSupport';
 
@@ -37,37 +37,40 @@ describe('the state and versions of a deck', () => {
     expect(renamed).toMatchObject({ id: named.id, name: 'As planned', isCurrent: false });
   });
 
-  test('a restore shows the version again and keeps what it replaced', async () => {
+  test('a restore is refused with 409 conflict and changes nothing', async () => {
     const { app, deck, owner } = await written();
     const named = await nameLiveVersion(app.transport, deck, 'Planned');
     await owner.act((model) => model.actions.addSlide('s1'));
-    const done = await restoreVersion(app.transport, deck, named.id, 1);
-    expect(done.generation).toBe(2);
-    expect(await shown(app, deck)).toStrictEqual(['First']);
-    expect(names(await readVersionState(app.transport, deck, done.previousVersionId!))).toStrictEqual(['First', null]);
+    const before = await listDocumentVersions(app.transport, deck);
+    const shownBefore = await shown(app, deck);
+    const res = await app.fetch(`/v1/crdt/${deck}/versions/${named.id}/restore`, post({ expectedGeneration: 1 }));
+    expect(res.status).toBe(409);
+    expect(((await res.json()) as { error: { code: string } }).error.code).toBe('conflict');
+    expect(await listDocumentVersions(app.transport, deck)).toEqual(before);
+    expect(await shown(app, deck)).toStrictEqual(shownBefore);
   });
 });
 
 describe('a deck that is duplicated, trashed or purged', () => {
-  test('a copy starts with the live state and no version, and is its own', async () => {
+  test('a duplicate is refused with 409 conflict and makes no copy', async () => {
     const { app, deck } = await written();
     await nameLiveVersion(app.transport, deck, 'Planned');
+    const before = app.store.workspace.assets.size;
     const res = await app.fetch(`/v1/workspace/assets/${deck}/duplicate`, post({}));
-    expect(res.status).toBe(201);
-    const { id } = (await res.json()) as { id: string };
-    expect((await listDocumentVersions(app.transport, id)).data).toEqual([]);
-    expect(await shown(app, id)).toStrictEqual(['First']);
-    await (await join(app, id)).act((model) => model.actions.addSlide('s1'));
-    expect(await shown(app, deck)).toStrictEqual(['First']);
+    expect(res.status).toBe(409);
+    expect(((await res.json()) as { error: { code: string } }).error.code).toBe('conflict');
+    expect(app.store.workspace.assets.size).toBe(before);
   });
 
-  test('in the trash it has no state and no ticket, and it comes back as it was', async () => {
+  test('in the trash it has no state and no ticket, and a restore is refused', async () => {
     const { app, deck } = await written();
     expect((await app.fetch(`/v1/workspace/assets/${deck}/trash`, post({}))).status).toBe(200);
     expect((await app.fetch(`/v1/crdt/${deck}/state`)).status).toBe(404);
     expect((await app.fetch(`/v1/crdt/${deck}/ws-ticket`, { method: 'POST' })).status).toBe(404);
-    expect((await app.fetch(`/v1/workspace/assets/${deck}/restore`, post({}))).status).toBe(200);
-    expect(await shown(app, deck)).toStrictEqual(['First']);
+    const res = await app.fetch(`/v1/workspace/assets/${deck}/restore`, post({}));
+    expect(res.status).toBe(409);
+    expect(((await res.json()) as { error: { code: string } }).error.code).toBe('conflict');
+    expect((await app.fetch(`/v1/crdt/${deck}/state`)).status).toBe(404);
   });
 
   test('a purge drops the state and the versions', async () => {

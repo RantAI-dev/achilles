@@ -75,6 +75,7 @@ pub enum WorkspaceHooksError {
 
 /// The registered storage hooks. Built through [`WorkspaceHooksBuilder`]; the defaults are
 /// no-ops, so a hooks value with nothing registered allows, copies, purges and holds nothing.
+/// No kind is closed by default: boot registers the kinds it refuses to create.
 #[derive(Clone)]
 pub struct WorkspaceHooks {
     quota_contributors: Vec<Arc<dyn StorageQuotaContributor<PgConnection>>>,
@@ -84,6 +85,7 @@ pub struct WorkspaceHooks {
     reservation_releaser: Arc<dyn UploadReservationReleaser<PgConnection>>,
     asset_create_guard: Arc<dyn AssetCreateGuard>,
     storage_quota_bytes: Option<u64>,
+    closed_kinds: Vec<AssetKind>,
 }
 
 impl Default for WorkspaceHooks {
@@ -96,6 +98,7 @@ impl Default for WorkspaceHooks {
             reservation_releaser: Arc::new(NoopUploadReservationReleaser),
             asset_create_guard: Arc::new(NoopAssetCreateGuard),
             storage_quota_bytes: None,
+            closed_kinds: Vec::new(),
         }
     }
 }
@@ -146,6 +149,18 @@ impl WorkspaceHooks {
     pub const fn storage_quota_bytes(&self) -> Option<u64> {
         self.storage_quota_bytes
     }
+
+    /// The kinds no create, copy, restore or import may bring into being here.
+    #[must_use]
+    pub fn closed_kinds(&self) -> &[AssetKind] {
+        &self.closed_kinds
+    }
+
+    /// Whether `kind` is closed here, so no new asset of it may be created.
+    #[must_use]
+    pub fn is_closed(&self, kind: AssetKind) -> bool {
+        self.closed_kinds.contains(&kind)
+    }
 }
 
 /// Builder for [`WorkspaceHooks`], with no-op defaults.
@@ -158,6 +173,7 @@ pub struct WorkspaceHooksBuilder {
     reservation_releaser: Option<Arc<dyn UploadReservationReleaser<PgConnection>>>,
     asset_create_guard: Option<Arc<dyn AssetCreateGuard>>,
     storage_quota_bytes: Option<u64>,
+    closed_kinds: Vec<AssetKind>,
 }
 
 impl WorkspaceHooksBuilder {
@@ -216,6 +232,13 @@ impl WorkspaceHooksBuilder {
         self
     }
 
+    /// Closes `kinds`: no create, copy, restore or import brings one into being here.
+    #[must_use]
+    pub fn with_closed_kinds(mut self, kinds: impl IntoIterator<Item = AssetKind>) -> Self {
+        self.closed_kinds.extend(kinds);
+        self
+    }
+
     /// Builds the registry, refusing two duplicate hooks that handle the same asset kind.
     pub fn build(self) -> Result<WorkspaceHooks, WorkspaceHooksError> {
         for kind in AssetKind::ALL {
@@ -242,6 +265,42 @@ impl WorkspaceHooksBuilder {
                 .asset_create_guard
                 .unwrap_or_else(|| Arc::new(NoopAssetCreateGuard)),
             storage_quota_bytes: self.storage_quota_bytes,
+            closed_kinds: self.closed_kinds,
         })
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, reason = "tests")]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_kind_is_closed_by_default() {
+        let hooks = WorkspaceHooks::default();
+        assert!(hooks.closed_kinds().is_empty());
+        for kind in AssetKind::ALL {
+            assert!(!hooks.is_closed(kind), "{}", kind.as_str());
+        }
+        let built = WorkspaceHooks::builder().build().unwrap();
+        assert!(built.closed_kinds().is_empty());
+    }
+
+    #[test]
+    fn registered_closed_kinds_answer_true() {
+        let hooks = WorkspaceHooks::builder()
+            .with_closed_kinds([AssetKind::Doc, AssetKind::Sheet])
+            .build()
+            .unwrap();
+        assert!(hooks.is_closed(AssetKind::Doc));
+        assert!(hooks.is_closed(AssetKind::Sheet));
+        assert!(!hooks.is_closed(AssetKind::Slide));
+        assert!(!hooks.is_closed(AssetKind::File));
+        assert!(!hooks.is_closed(AssetKind::Form));
+        assert!(!hooks.is_closed(AssetKind::Base));
+        assert_eq!(
+            hooks.closed_kinds(),
+            [AssetKind::Doc, AssetKind::Sheet].as_slice()
+        );
     }
 }

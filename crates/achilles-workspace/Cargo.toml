@@ -77,6 +77,12 @@ name = "trash_pg"
 path = "tests/trash_pg.rs"
 required-features = ["pg-tests"]
 
+# The refusals of a closed kind on create, duplicate and restore, against PostgreSQL.
+[[test]]
+name = "kind_refusal_pg"
+path = "tests/kind_refusal_pg.rs"
+required-features = ["pg-tests"]
+
 # Permanent Trash purge against PostgreSQL.
 [[test]]
 name = "trash_purge_pg"

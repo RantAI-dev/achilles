@@ -27,7 +27,9 @@ use achilles_realtime::gateway::{
 };
 use achilles_realtime::ticket::{TicketSettings, TicketStore};
 use achilles_server::office::{ImportChild, OfficeImports, OfficeImportsParts};
-use achilles_server::storage_boot::{quota_contributors, workspace_hooks};
+use achilles_server::storage_boot::{
+    quota_contributors, workspace_hooks, workspace_hooks_for_test,
+};
 use achilles_server::{
     AppState, AuthState, CAPABILITIES, ChatState, NotificationsState, OrgState, ProbeError,
     ReadinessProbe, WsState, build_app_for_env,
@@ -143,17 +145,23 @@ pub struct World {
 
 impl World {
     pub async fn new() -> Self {
-        Self::build(LIMIT, None).await
+        Self::build(LIMIT, None, false).await
+    }
+
+    /// A world whose hooks close the sheet kind: no start is accepted, and a job queued
+    /// before the closing fails when the loop claims it.
+    pub async fn closed() -> Self {
+        Self::build(LIMIT, None, true).await
     }
 
     /// A world whose server also imports the pictures format of `deck` (as `pptx`), with a
     /// storage quota of `limit` bytes.
     pub async fn with_deck(limit: u64) -> (Self, Arc<Deck>) {
         let deck = Arc::new(Deck::default());
-        (Self::build(limit, Some(deck.clone())).await, deck)
+        (Self::build(limit, Some(deck.clone()), false).await, deck)
     }
 
-    async fn build(limit: u64, deck: Option<Arc<Deck>>) -> Self {
+    async fn build(limit: u64, deck: Option<Arc<Deck>>, closed: bool) -> Self {
         let db = pg::TestDb::new().await;
         let url = std::env::var("TEST_DATABASE_URL").expect("TEST_DATABASE_URL");
         let options: PgConnectOptions = url.parse().unwrap();
@@ -189,9 +197,12 @@ impl World {
             .unwrap();
         let store = MemStore::default();
         let child = Arc::new(FakeChild::default());
-        let imports = match &deck {
-            Some(deck) => deck_service(pool.clone(), child.clone(), store.clone(), deck, limit),
-            None => import_service(pool.clone(), child.clone(), store.clone(), 2),
+        let imports = match (&deck, closed) {
+            (Some(deck), _) => {
+                deck_service(pool.clone(), child.clone(), store.clone(), deck, limit)
+            }
+            (None, true) => service_closed(pool.clone(), child.clone(), store.clone()),
+            (None, false) => import_service(pool.clone(), child.clone(), store.clone(), 2),
         };
         let app = router(pool.clone(), auth.clone(), store.clone(), imports.clone());
         Self {
@@ -265,6 +276,26 @@ impl World {
         let (status, job) = self.start(who, body).await;
         assert_eq!(status, StatusCode::ACCEPTED, "{job}");
         (id_of(&job), blob)
+    }
+
+    /// A job row queued straight in SQL, as a start before the closing left it.
+    pub async fn queued_direct(&self, who: &Person, blob: Uuid) -> Uuid {
+        let job = Uuid::now_v7();
+        sqlx::query(
+            "INSERT INTO office_import_jobs \
+             (id, org_id, created_by, source_blob_id, format, target_space_id, status, \
+              request_id, active_source_blob_id, title) \
+             VALUES ($1, $2, $3, $4, 'xlsx', NULL, 'queued', $5, $4, 'Office budget')",
+        )
+        .bind(job)
+        .bind(self.org_id)
+        .bind(who.id)
+        .bind(blob)
+        .bind(format!("req-{job}"))
+        .execute(&self.pool)
+        .await
+        .unwrap();
+        job
     }
 
     pub async fn job(&self, who: &Person, job: Uuid) -> Value {
@@ -549,6 +580,12 @@ fn guard_of(limit: u64) -> Arc<PgBlobQuotaGuard> {
 
 fn workspace_service(pool: PgPool, limit: u64) -> WorkspaceService {
     let perm = Arc::new(PgPermissionService::new(pool.clone()));
+    let hooks = workspace_hooks_for_test(limit, &quota_contributors()).unwrap();
+    WorkspaceService::new(pool, perm, hooks)
+}
+
+fn workspace_service_closed(pool: PgPool, limit: u64) -> WorkspaceService {
+    let perm = Arc::new(PgPermissionService::new(pool.clone()));
     let hooks = workspace_hooks(limit, &quota_contributors()).unwrap();
     WorkspaceService::new(pool, perm, hooks)
 }
@@ -596,7 +633,7 @@ pub fn deck_service(
     let importers = OfficeImporters::new()
         .with(OfficeFormat::Xlsx, stub)
         .with(OfficeFormat::Pptx, Arc::new(DeckImporter(deck.clone())));
-    service_of(pool, child, store, 2, importers, limit)
+    service_of(pool, child, store, 2, importers, limit, false)
 }
 
 pub fn service_with(
@@ -606,7 +643,17 @@ pub fn service_with(
     jobs: usize,
     importers: OfficeImporters,
 ) -> Arc<OfficeImports> {
-    service_of(pool, child, store, jobs, importers, LIMIT)
+    service_of(pool, child, store, jobs, importers, LIMIT, false)
+}
+
+/// [`import_service`] under the closing hooks: every start refuses, and a claimed job's
+/// commit refuses its kind.
+fn service_closed(pool: PgPool, child: Arc<FakeChild>, store: MemStore) -> Arc<OfficeImports> {
+    let importer: Arc<dyn OfficeImporter> = Arc::new(StubImporter(child.clone()));
+    let importers = OfficeImporters::new()
+        .with(OfficeFormat::Xlsx, importer.clone())
+        .with(OfficeFormat::Csv, importer);
+    service_of(pool, child, store, 2, importers, LIMIT, true)
 }
 
 fn service_of(
@@ -616,6 +663,7 @@ fn service_of(
     jobs: usize,
     importers: OfficeImporters,
     limit: u64,
+    closed: bool,
 ) -> Arc<OfficeImports> {
     Arc::new(OfficeImports::new(OfficeImportsParts {
         pool: pool.clone(),
@@ -625,7 +673,11 @@ fn service_of(
         importers,
         child,
         store: Arc::new(store),
-        workspace: workspace_service(pool.clone(), limit),
+        workspace: if closed {
+            workspace_service_closed(pool.clone(), limit)
+        } else {
+            workspace_service(pool.clone(), limit)
+        },
         crdt: Arc::new(
             CrdtStore::new(pool).with_reservation_releaser(Arc::new(PgUploadReservationReleaser)),
         ),
@@ -653,7 +705,7 @@ fn router(
     let perm: Arc<dyn achilles_perm::PermissionService> =
         Arc::new(PgPermissionService::new(pool.clone()));
     let org = OrgState::new(auth.clone(), pool.clone(), Arc::clone(&perm))
-        .with_workspace_hooks(workspace_hooks(LIMIT, &quota_contributors()).unwrap())
+        .with_workspace_hooks(workspace_hooks_for_test(LIMIT, &quota_contributors()).unwrap())
         .with_office_imports(Some(imports));
     let blobs = blob_service(pool.clone(), store, LIMIT);
     let tickets = Arc::new(TicketStore::new(

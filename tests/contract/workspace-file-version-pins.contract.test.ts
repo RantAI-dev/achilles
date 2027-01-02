@@ -18,7 +18,7 @@ import {
   versionsPath,
   type FileVersion,
 } from "./workspace-file-versions-fixtures.ts";
-import { trashAsset } from "./workspace-fixtures.ts";
+import { oldAsset, trashAsset } from "./workspace-fixtures.ts";
 import {
   ASSETS_PATH,
   attachedFile,
@@ -95,7 +95,7 @@ describeContract("drive.versions", (target) => {
     const { org, asset, first } = await twoVersions();
     const space = await viewSpace(target(), org.owner);
     const readable = await attachedFile(target(), org.owner, { ...PLAN_V1, spaceId: space.id });
-    const doc = await createAssetAs(target(), org.owner, { kind: "doc", title: "Plan" });
+    const doc = await oldAsset(target(), org.owner, "doc", "Plan");
     const trashed = await attachedFile(target(), org.owner, PLAN_V1);
     await trashAsset(target(), trashed.id);
     const outsider = await person(target(), "owner");
@@ -132,7 +132,7 @@ describeContract("drive.versions", (target) => {
   test("refusals: without access, as a guest or as a share-link reader the route is 404, also on a document and in Trash", async () => {
     const { org, asset, first } = await twoVersions();
     const reader = await person(target(), "member", org.orgId);
-    const doc = await createAssetAs(target(), org.owner, { kind: "doc", title: "Plan" });
+    const doc = await oldAsset(target(), org.owner, "doc", "Plan");
     const trashed = await attachedFile(target(), org.owner, PLAN_V1);
     for (const assetId of [asset.id, trashed.id]) {
       await openedLink(target(), org.owner, reader, assetId);
@@ -153,7 +153,7 @@ describeContract("drive.versions", (target) => {
 
   test("refusals: a viewer or commenter is 403, also on a document, in Trash and for a version that is not there", async () => {
     const { org, space, asset, first, second } = await twoVersions(viewSpace);
-    const doc = await createAssetAs(target(), org.owner, { kind: "doc", title: "Plan", spaceId: space?.id });
+    const doc = await oldAsset(target(), org.owner, "doc", "Plan", space?.id);
     const trashed = await attachedFile(target(), org.owner, { ...PLAN_V1, spaceId: space?.id });
     await trashAsset(target(), trashed.id);
     await grantGuestSpaceRelation(target(), org.orgId, space?.id as string, org.guest.userId, "viewer");
@@ -182,8 +182,8 @@ describeContract("drive.versions", (target) => {
 
   test("refusals: for an editor a document is 409 conflict, also in Trash, and a trashed file is 409 asset_trashed", async () => {
     const { org, asset, first } = await twoVersions(editSpace);
-    const doc = await createAssetAs(target(), org.owner, { kind: "doc", title: "Plan" });
-    const trashedDoc = await createAssetAs(target(), org.owner, { kind: "doc", title: "Old plan" });
+    const doc = await oldAsset(target(), org.owner, "doc", "Plan");
+    const trashedDoc = await oldAsset(target(), org.owner, "doc", "Old plan");
     await trashAsset(target(), trashedDoc.id);
     await trashAsset(target(), asset.id);
     const before = await stateOf(target(), org.orgId, asset.id);

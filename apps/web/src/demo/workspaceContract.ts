@@ -1,3 +1,4 @@
+import { randomUuid } from '../lib/randomUuid';
 import type { DemoStore } from './store';
 import { guestSpaceKey, starKey } from './workspaceStore';
 
@@ -132,6 +133,20 @@ export function createWorkspaceContractHook(store: DemoStore) {
     /** How many blob.reclaim jobs name this blob in this org. */
     reclaimJobCount(orgId: string, blobId: string): number {
       return store.workspaceFiles.reclaimCount(orgId, blobId);
+    },
+    /** Writes one conversation grant row, as a chat-created document's grant would leave it. */
+    grantConversation(orgId: string, assetId: string, conversationId: string, role: 'viewer' | 'commenter' | 'editor', grantedBy: string): void {
+      ws.grants.push({
+        id: randomUuid(),
+        orgId,
+        assetId,
+        subjectType: 'conversation',
+        subjectId: conversationId,
+        role,
+        grantedBy,
+        createdAt: new Date().toISOString(),
+        seq: store.nextSeq(),
+      });
     },
     /** Gives a guest viewer and editor tuples on one Space, as a space membership grant would. */
     grantGuestSpaceAccess(orgId: string, spaceId: string, guestUserId: string): void {

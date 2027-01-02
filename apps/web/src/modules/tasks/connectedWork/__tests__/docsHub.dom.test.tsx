@@ -70,25 +70,20 @@ describe('WorkHub docs', () => {
     expect(body.title).toBe('Q4 Product Launch Plan');
   });
 
-  it('creates a real Workspace doc and links it to the context', async () => {
+  it('offers no New doc, and linking an existing document stays', async () => {
     const user = userEvent.setup();
     render(
       <Providers>
         <SurfaceHost />
       </Providers>
     );
-    const newButtons = await screen.findAllByRole('button', { name: /New doc/i });
-    await user.click(newButtons[0]);
-    await user.type(screen.getByLabelText('Document title'), 'Launch notes');
-    await user.click(screen.getByRole('button', { name: 'Create doc' }));
+    expect(await screen.findByText(/Link an existing document to get started\./)).toBeTruthy();
+    expectAbsent(screen.queryByRole('button', { name: /New doc/i }));
 
-    expect(await screen.findByRole('button', { name: 'Open Launch notes' })).toBeTruthy();
-    const response = await demoRuntime!.fetch('/v1/workspace/assets?view=my_drive&limit=100', {
-      method: 'GET',
-    });
-    expect(response.status).toBe(200);
-    const body = (await response.json()) as { data: { title: string }[] };
-    expect(body.data.some((row) => row.title === 'Launch notes')).toBe(true);
+    const linkButtons = await screen.findAllByRole('button', { name: /Link existing/i });
+    await user.click(linkButtons[0]);
+    expect(await screen.findByText('Link existing document')).toBeTruthy();
+    expectAbsent(screen.queryByRole('button', { name: /New doc/i }));
   });
 
   it('hides document actions when Workspace permission is not granted', async () => {

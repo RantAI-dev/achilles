@@ -3,6 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { waitFor } from '@testing-library/react';
 import { demoRuntime } from '../../../api/demoRuntime';
+import type { TransportRequest } from '../../../api/http';
 import {
   click,
   demoName,
@@ -50,11 +51,28 @@ const ends = async (seen: Mounted, ...expected: Mounted['restoreEvents']) => {
   await waitFor(() => expect(seen.restoreEvents).toEqual(expected));
 };
 
+/** The answer a landed restore gives, scripted instead of asked of the demo door. */
+const restoredAnswer = (req: { body?: unknown }) => ({
+  generation: (req.body as { expectedGeneration: number }).expectedGeneration + 1,
+  previousVersionId: null,
+  version: null,
+});
+
+/** A list read after a restore landed behind a failed answer: the generation has moved. */
+async function listAfterLanding(req: TransportRequest, pass: () => Promise<unknown>) {
+  const done = (await pass()) as { generation: number };
+  if (is(req, 'GET', LIST)) done.generation += 1;
+  return done;
+}
+
 describe('the events of a restore', () => {
   it('starts before the request and ends with the new generation', async () => {
     const answer = held();
     const seen = await restore(async (req, pass) => {
-      if (is(req, 'POST', RESTORE)) await answer.gate;
+      if (is(req, 'POST', RESTORE)) {
+        await answer.gate;
+        return restoredAnswer(req);
+      }
       return pass();
     });
     await ends(seen, 'started');
@@ -68,7 +86,10 @@ describe('the events of a restore', () => {
   ] as const)('still ends when %s before the answer', async (_name, leave) => {
     const answer = held();
     const seen = await restore(async (req, pass) => {
-      if (is(req, 'POST', RESTORE)) await answer.gate;
+      if (is(req, 'POST', RESTORE)) {
+        await answer.gate;
+        return restoredAnswer(req);
+      }
       return pass();
     });
     await leave();
@@ -82,20 +103,24 @@ describe('the events of a restore', () => {
   });
 
   it('an answer that may have landed ends with the generation of the list', async () => {
+    let landed = false;
     const seen = await restore(async (req, pass) => {
-      const done = await pass();
-      if (is(req, 'POST', RESTORE)) throw failure(503);
-      return done;
+      if (is(req, 'POST', RESTORE)) {
+        landed = true;
+        throw failure(503);
+      }
+      return landed ? listAfterLanding(req, pass) : pass();
     });
     await ends(seen, 'started', { kind: 'unclear', generation: 2 });
   });
 
   it('reads that list also when the panel was closed', async () => {
     const answer = held();
+    let landed = false;
     const seen = await restore(async (req, pass) => {
-      if (!is(req, 'POST', RESTORE)) return pass();
+      if (!is(req, 'POST', RESTORE)) return landed ? listAfterLanding(req, pass) : pass();
       await answer.gate;
-      await pass();
+      landed = true;
       throw failure(0);
     });
     await press('Close dialog');

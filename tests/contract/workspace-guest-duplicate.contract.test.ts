@@ -12,8 +12,8 @@ import { expect, setDefaultTimeout, test } from "bun:test";
 
 import { describeContract, expectErrorEnvelope } from "./harness.ts";
 import { api, json, orgWithRoles, type Page, type Person } from "./org-fixtures.ts";
-import { type Asset, type AssetKind, type Space, syncOrgTuples, trashAsset } from "./workspace-fixtures.ts";
-import { grantGuestSpaceAccess, grantGuestSpaceRelation } from "./workspace-files-fixtures.ts";
+import { type Asset, type AssetKind, oldAsset, type Space, syncOrgTuples, trashAsset } from "./workspace-fixtures.ts";
+import { attachedFile, bytesOf, grantGuestSpaceAccess, grantGuestSpaceRelation } from "./workspace-files-fixtures.ts";
 
 const ASSETS = "/v1/workspace/assets";
 const SPACES = "/v1/workspace/spaces";
@@ -24,6 +24,10 @@ setDefaultTimeout(30_000);
 
 describeContract("workspace-assets", (target) => {
   async function createAsset(caller: Person, body: { kind: AssetKind; title: string; spaceId?: string }): Promise<Asset> {
+    // A closed kind already exists as a row; the guest rule is judged before its refusal.
+    if (body.kind === "doc" || body.kind === "sheet" || body.kind === "slide") {
+      return oldAsset(target(), caller, body.kind, body.title, body.spaceId);
+    }
     return json<Asset>(await api(target(), "POST", ASSETS, { cookie: caller.cookie, body }), 201);
   }
 
@@ -115,7 +119,12 @@ describeContract("workspace-assets", (target) => {
     const org = await orgWithRoles(target());
     await syncOrgTuples(target(), org.orgId);
     const space = await createSpace(org.owner, { name: "Editable", visibility: "company", defaultAccess: "view" });
-    const source = await createAsset(org.owner, { kind: "doc", title: "Plan", spaceId: space.id });
+    const source = await attachedFile(target(), org.owner, {
+      filename: "plan.txt",
+      contentType: "text/plain",
+      bytes: bytesOf("plan"),
+      spaceId: space.id,
+    });
     await grantGuestSpaceAccess(target(), org.orgId, space.id, org.guest.userId);
 
     expect((await getAsset(org.guest, source.id)).access.canDuplicate).toBe(true);
@@ -125,22 +134,22 @@ describeContract("workspace-assets", (target) => {
     expect((await myDriveIds(org.guest))).not.toContain(copy.id);
   });
 
-  test("a guest who owns the source duplicates into My Drive", async () => {
+  test("a guest who owns the source is judged by duplication, not by the guest rule", async () => {
     const org = await orgWithRoles(target());
     await syncOrgTuples(target(), org.orgId);
-    const source = await createAsset(org.guest, { kind: "doc", title: "Guest notes" });
+    const source = await createAsset(org.guest, { kind: "base", title: "Guest notes" });
+    const before = await myDriveIds(org.guest);
 
     expect((await getAsset(org.guest, source.id)).access.canDuplicate).toBe(true);
-    const copy = await json<Asset>(await duplicate(org.guest, source.id), 201);
-    expect(copy.space).toBeNull();
-    expect(copy.owner.id).toBe(org.guest.userId);
-    expect(await myDriveIds(org.guest)).toContain(copy.id);
+    // A Base has no copy hook, so the answer is the duplication refusal — never the guest 403.
+    await expectErrorEnvelope(await duplicate(org.guest, source.id), "conflict");
+    expect(await myDriveIds(org.guest)).toEqual(before);
   });
 
   test("a member with a direct viewer grant duplicates into their My Drive", async () => {
     const org = await orgWithRoles(target());
     await syncOrgTuples(target(), org.orgId);
-    const source = await createAsset(org.owner, { kind: "doc", title: "Plan" });
+    const source = await attachedFile(target(), org.owner, { filename: "plan.txt", contentType: "text/plain", bytes: bytesOf("plan") });
     await grant(org.owner, source.id, org.member.email, "viewer");
 
     expect((await getAsset(org.member, source.id)).access.canDuplicate).toBe(true);
@@ -154,7 +163,7 @@ describeContract("workspace-assets", (target) => {
     const org = await orgWithRoles(target());
     await syncOrgTuples(target(), org.orgId);
 
-    const hidden = await createAsset(org.owner, { kind: "doc", title: "Private" });
+    const hidden = await createAsset(org.owner, { kind: "base", title: "Private" });
     await expectErrorEnvelope(await duplicate(org.guest, hidden.id), "not_found");
 
     const trashed = await createAsset(org.owner, { kind: "doc", title: "Old draft" });

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import * as Y from 'yjs';
-import { listDocumentVersions, nameLiveVersion, readVersionState, restoreVersion } from '../../api/clients/docVersions';
+import { listDocumentVersions, nameLiveVersion, readVersionState } from '../../api/clients/docVersions';
 import { createFetchTransport } from '../../api/http';
 import type { PmNode } from '../../lib/docCodec';
 import { docStateToPm } from '../../lib/docStateToPm';
@@ -68,14 +68,13 @@ describe('seeded histories', () => {
 describe('a document that is duplicated or purged', () => {
   const post = (body: unknown) => ({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
-  test('a copy starts with the live state and no version', async () => {
-    const { store, fetch, transport } = demo();
+  test('a duplicate is refused with 409 conflict and makes no copy', async () => {
+    const { store, fetch } = demo();
+    const before = store.workspace.assets.size;
     const res = await fetch(`/v1/workspace/assets/${LAUNCH}/duplicate`, post({}));
-    expect(res.status).toBe(201);
-    const { id } = (await res.json()) as { id: string };
-    expect((await listDocumentVersions(transport, id)).data).toEqual([]);
-    const copied = new Uint8Array(await (await fetch(`/v1/crdt/${id}/state`)).arrayBuffer());
-    expect([...copied]).toEqual([...store.docVersions.documentOf(LAUNCH).state]);
+    expect(res.status).toBe(409);
+    expect(((await res.json()) as { error: { code: string } }).error.code).toBe('conflict');
+    expect(store.workspace.assets.size).toBe(before);
   });
 
   test('a purge drops the state and the versions', async () => {
@@ -87,11 +86,12 @@ describe('a document that is duplicated or purged', () => {
     expect(store.docVersions.documents.has(LAUNCH)).toBe(false);
   });
 
-  test('a restore with nothing written since the head keeps no new version', async () => {
-    const { transport } = demo();
-    const before = (await listDocumentVersions(transport, LAUNCH)).data;
-    const done = await restoreVersion(transport, LAUNCH, before[before.length - 1].id, 1);
-    expect(done).toMatchObject({ generation: 2, previousVersionId: before[0].id });
-    expect((await listDocumentVersions(transport, LAUNCH)).data.length).toBe(before.length);
+  test('a restore is refused with 409 conflict and the versions stay as they were', async () => {
+    const { fetch, transport } = demo();
+    const before = await listDocumentVersions(transport, LAUNCH);
+    const res = await fetch(`/v1/crdt/${LAUNCH}/versions/${before.data[before.data.length - 1].id}/restore`, post({ expectedGeneration: 1 }));
+    expect(res.status).toBe(409);
+    expect(((await res.json()) as { error: { code: string } }).error.code).toBe('conflict');
+    expect(await listDocumentVersions(transport, LAUNCH)).toEqual(before);
   });
 });

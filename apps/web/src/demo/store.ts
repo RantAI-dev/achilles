@@ -503,6 +503,11 @@ export class DemoStore {
         }
         membership.updatedAt = this.nowIso();
       },
+      setAssetKind: async (assetId, kind) => {
+        const asset = this.workspace.assets.get(assetId);
+        if (!asset) throw new Error(`no asset ${assetId} to rekind`);
+        asset.kind = kind;
+      },
       addMembership: async (orgId, userId, role) => {
         const now = this.nowIso();
         this.memberships.push({

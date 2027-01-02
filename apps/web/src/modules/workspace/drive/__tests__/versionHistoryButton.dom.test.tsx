@@ -1,10 +1,10 @@
-// Who gets the header's "Version history" button, and the panel it opens (plan rules P1 to P3, P11).
+// Who gets the header's "Version history" button: nobody, for a closed kind.
+
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { QueryClient } from '@tanstack/react-query';
 import { act, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { AssetResponse } from '../../../../api/clients/workspace';
-import { ApiError } from '../../../../api/errors';
 import { PHONE_QUERY } from '../../../../lib/phone';
 import { setOpenedShareLink } from '../../shareLinkOpened';
 import {
@@ -19,10 +19,8 @@ import {
 } from './demoDriveHarness';
 
 const LAUNCH_ID = '5006adc9-ab6f-58c6-9997-b44aacfa4ef0';
-const ONBOARDING_ID = '59cd5757-90e0-5c1d-b6c4-0d478fabfd8c';
 const DECK_ID = '9e7fbcf7-b955-5fbb-9cbe-11b93ffa78af';
 const DETAIL = `/v1/workspace/assets/${LAUNCH_ID}`;
-const REFUSED = 'Only editors can see the version history.';
 const DOCS_DOOR = ['workspace', 'workspace.doc'];
 
 const originalMatchMedia = window.matchMedia;
@@ -78,22 +76,14 @@ const title = () => screen.findAllByRole('heading', { level: 1, name: 'Q4 Produc
 const button = () => screen.queryByRole('button', { name: 'Version history' });
 const panel = () => screen.queryByRole('dialog', { name: 'Version history' });
 
-async function openPanel(): Promise<void> {
-  await userEvent.click(await screen.findByRole('button', { name: 'Version history' }));
-  await screen.findByRole('dialog', { name: 'Version history' });
-}
-
 describe('the Version history button', () => {
-  it('is there for an editor and opens the history, with the prototype note above the saved text', async () => {
+  it('is not there for a document, and no panel opens', async () => {
     open();
     await header();
-    await openPanel();
-    expect((await screen.findByRole('note', {}, { timeout: 4000 })).textContent).toContain('This is the saved document.');
-    expect(screen.getByRole('list', { name: 'Versions' })).toBeTruthy();
-    await userEvent.click(screen.getByRole('button', { name: 'Close dialog' }));
-    await waitFor(() => expect(panel() === null).toBe(true));
-    await waitFor(() => expect(document.activeElement === button()).toBe(true));
-  }, 20000);
+    await title();
+    expect(button() === null).toBe(true);
+    expect(panel() === null).toBe(true);
+  });
 
   it.each([
     ['a viewer', { role: 'viewer', canRename: false }],
@@ -122,28 +112,6 @@ describe('the Version history button', () => {
     expect(button() === null).toBe(true);
   }, 20000);
 
-  it('goes away when a later read is refused, though a share link keeps the file open', async () => {
-    let refuse = false;
-    const rewrite: DemoRewrite = (req, body) => {
-      if (refuse && req.method === 'GET' && req.path === DETAIL) {
-        throw new ApiError({ status: 403, code: 'permission_denied', message: 'm' });
-      }
-      return body;
-    };
-    const { reread } = open(rewrite);
-    await header();
-    const res = await (await import('../../../../api/demoRuntime')).demoRuntime!.fetch(DETAIL);
-    const asset = (await res.json()) as AssetResponse;
-    act(() =>
-      setOpenedShareLink({ linkId: 'l1', assetId: LAUNCH_ID, asset, linkRole: 'editor', expiresAt: null, epoch: 0, userId: ALEX_ID }),
-    );
-    expect(button() !== null).toBe(true);
-    refuse = true;
-    await reread();
-    await waitFor(() => expect(button() === null).toBe(true));
-    expect((await title()).length).toBeGreaterThan(0);
-  }, 20000);
-
   it('is only for a Doc', async () => {
     mountDrive(driveRuntime([]), { extra: <PersonaSwitcher /> });
     act(() => openWorkspaceAsset!(DECK_ID));
@@ -157,65 +125,17 @@ describe('the Version history button', () => {
     expect(button() === null).toBe(true);
   }, 20000);
 
-  it('is there on a server door that has docs.versions', async () => {
+  it('is not there on a server door that has docs.versions', async () => {
     const keys = [...DOCS_DOOR, 'docs.versions'];
     open(undefined, { access: { capabilities: keys, migrated: keys } });
     await header();
-    expect(button() !== null).toBe(true);
-  }, 20000);
-});
-
-describe('the open panel', () => {
-  it('closes when the right to edit is lost', async () => {
-    let lost = false;
-    const { reread } = open(access(() => (lost ? { canRename: false } : null)));
-    await openPanel();
-    lost = true;
-    await reread();
-    await waitFor(() => expect(panel() === null).toBe(true));
     expect(button() === null).toBe(true);
-  }, 20000);
-
-  it('keeps the refusal on screen while the header drops the button', async () => {
-    let lost = false;
-    const rewrite = access(
-      () => (lost ? { canRename: false } : null),
-      (req, body) => {
-        if (lost && req.method === 'GET' && req.path.startsWith(`/v1/crdt/${LAUNCH_ID}/versions`)) {
-          throw new ApiError({ status: 403, code: 'permission_denied', message: 'm' });
-        }
-        return body;
-      },
-    );
-    const { recorded } = open(rewrite);
-    await header();
-    lost = true;
-    const reads = () => recorded.filter((req) => req.path === DETAIL).length;
-    const before = reads();
-    await openPanel();
-    expect(await screen.findByText(REFUSED)).toBeTruthy();
-    await waitFor(() => expect(reads()).toBeGreaterThan(before));
-    await waitFor(() => expect(button() === null).toBe(true));
-    expect(screen.getByText(REFUSED)).toBeTruthy();
-    await userEvent.click(screen.getByRole('button', { name: 'Close' }));
-    await waitFor(() => expect(panel() === null).toBe(true));
-    // The button that opened it is gone, so its neighbour takes the focus.
-    await waitFor(() => expect(document.activeElement?.getAttribute('aria-label')).toMatch(/^(Star|Unstar) file$|^Link to Project$/));
-  }, 20000);
-
-  it('closes when another file is opened, and does not come back with the first', async () => {
-    open();
-    await openPanel();
-    act(() => openWorkspaceAsset!(ONBOARDING_ID));
-    await waitFor(() => expect(panel() === null).toBe(true));
-    act(() => openWorkspaceAsset!(LAUNCH_ID));
-    await header();
     expect(panel() === null).toBe(true);
   }, 20000);
 });
 
 describe('on a phone', () => {
-  it('folds the header actions into More actions, and gives focus back to it', async () => {
+  it('folds the header actions into More actions, with no Version history in it', async () => {
     setPhone();
     open();
     const more = await screen.findByRole('button', { name: 'More actions' });
@@ -228,16 +148,7 @@ describe('on a phone', () => {
 
     await userEvent.click(more);
     const items = await screen.findAllByRole('menuitem');
-    expect(items.map((item) => item.textContent)).toEqual([
-      'Version history',
-      'Link to Project',
-      'Move to Space',
-      'Move to Trash',
-    ]);
-    await userEvent.click(items[0]);
-    await screen.findByRole('dialog', { name: 'Version history' });
-    await userEvent.click(screen.getByRole('button', { name: 'Done' }));
-    await waitFor(() => expect(panel() === null).toBe(true));
-    await waitFor(() => expect(document.activeElement === more).toBe(true));
+    expect(items.map((item) => item.textContent)).toEqual(['Link to Project', 'Move to Space', 'Move to Trash']);
+    expect(panel() === null).toBe(true);
   }, 20000);
 });

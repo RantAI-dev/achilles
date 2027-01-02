@@ -17,8 +17,9 @@ use crate::hooks::AssetCreateRequest;
 use crate::tuples::asset_owner_tuples;
 
 /// Inserts one asset for `ctx.caller`: locks the destination Space `FOR SHARE` when set,
-/// requires editor there (404 when the caller cannot view it, 403 when view only), calls
-/// the registered `AssetCreateGuard`, writes the row, the owner tuples and the audit row.
+/// requires editor there (404 when the caller cannot view it, 403 when view only), refuses
+/// a kind the hooks close, judges the title, calls the registered `AssetCreateGuard`,
+/// writes the row, the owner tuples and the audit row.
 pub async fn create_asset(
     conn: &mut PgConnection,
     ctx: &WorkspaceContext<'_>,
@@ -68,6 +69,12 @@ pub async fn create_asset_with_id(
         }
     }
 
+    // The last stop for every caller: after the Space answers, before the quota guard.
+    if ctx.hooks.is_closed(new.kind) {
+        return Err(WorkspaceError::KindClosed);
+    }
+    let title = valid_title(&new.title)?;
+
     let actor = caller.hook_actor();
     let request = AssetCreateRequest {
         org_id: caller.org_id,
@@ -89,7 +96,7 @@ pub async fn create_asset_with_id(
     .bind(asset_id)
     .bind(caller.org_id)
     .bind(new.kind.as_str())
-    .bind(&new.title)
+    .bind(&title)
     .bind(caller.user_id)
     .bind(new.space_id)
     .bind(new.ai_excluded)
@@ -137,25 +144,35 @@ impl WorkspaceService {
                 "A file asset is created by upload, not here.",
             ));
         }
-        let title = valid_title(&input.title)?;
         let ctx = WorkspaceContext::new(caller, self.perm.as_ref(), &self.hooks);
         // Loaded before the transaction, for the same reason as in attach: the view's
         // permission listings must not ask the pool for a second connection while this
         // request holds one.
         let access = AccessContext::load_from_pool(&self.pool, &ctx).await?;
         let mut tx = achilles_db::begin_request(&self.pool).await?;
+        // The closed-kind refusal stands behind the Space answers inside `create_asset`
+        // and ahead of the title and quota answers there; here it becomes the `/kind`
+        // field answer a create carries, like the file answer above.
         let row = create_asset(
             &mut tx,
             &ctx,
             NewAsset {
                 kind: input.kind,
-                title,
+                title: input.title,
                 space_id: input.space_id,
                 ai_excluded: false,
                 source: crate::hooks::AssetCreateSource::New,
             },
         )
-        .await?;
+        .await
+        .map_err(|err| match err {
+            WorkspaceError::KindClosed => WorkspaceError::field(
+                "/kind",
+                "invalid",
+                "Documents of this kind can no longer be created here.",
+            ),
+            other => other,
+        })?;
         let view = load_view_with_access(&mut tx, &ctx, &access, &row).await?;
         tx.commit().await?;
         Ok(view)

@@ -35,7 +35,7 @@ describe('workspace clients against the demo door', () => {
     const t = demoTransport();
     // The seed's My Drive is too short to need a second page, so this test adds its own rows.
     for (const title of ['Page check A', 'Page check B', 'Page check C']) {
-      await createAsset(t, { kind: 'doc', title });
+      await createAsset(t, { kind: 'base', title });
     }
     const query = { view: 'my_drive' as const, sort: 'title' };
     const whole = await listAssetsPage(t, query, null, 100);
@@ -56,7 +56,7 @@ describe('workspace clients against the demo door', () => {
 
   it('stars and unstars an asset, reflected in the starred view', async () => {
     const t = demoTransport();
-    const created: AssetResponse = await createAsset(t, { kind: 'doc', title: 'Client star check' });
+    const created: AssetResponse = await createAsset(t, { kind: 'base', title: 'Client star check' });
 
     await starAsset(t, created.id);
     expect(await starredIds(t)).toContain(created.id);

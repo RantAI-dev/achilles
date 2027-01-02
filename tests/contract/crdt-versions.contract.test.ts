@@ -7,9 +7,9 @@ import { EVIL_ORIGIN } from "./fixtures.ts";
 import { describeContract, expectErrorEnvelope } from "./harness.ts";
 import { api, auditRows, json, type Person, person } from "./org-fixtures.ts";
 import { ASSETS, createAsset, FIXTURE_DISPLAY_NAME, ownedDoc, sharedWith } from "./crdt-fixtures.ts";
-import { contentOf, editText, fieldsOf, listVersions, nameLive, type Version, versionsPath } from "./crdt-versions-fixtures.ts";
+import { contentOf, editText, fieldsOf, joinAndWrite, listVersions, nameLive, type Version, versionsPath, write } from "./crdt-versions-fixtures.ts";
 import { createAssetAs, editSpace, SPACES_PATH } from "./workspace-files-fixtures.ts";
-import { type Asset, syncOrgTuples, trashAsset } from "./workspace-fixtures.ts";
+import { type Asset, oldAsset, syncOrgTuples, trashAsset } from "./workspace-fixtures.ts";
 
 const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const VERSION_KEYS = ["createdAt", "id", "isCurrent", "kind", "name", "namedBy"];
@@ -97,7 +97,7 @@ describeContract("docs.versions", (target) => {
       const writer = await person(target(), "member", admin.orgId);
       await syncOrgTuples(target(), admin.orgId);
       const space = await editSpace(target(), admin);
-      const asset = await createAssetAs(target(), writer, { kind: "doc", title: "Launch plan", spaceId: space.id });
+      const asset = await oldAsset(target(), writer, "doc", "Launch plan", space.id);
       const { id } = await nameLive(target(), writer, asset.id, "Kickoff");
       const access = async () => (await json<Asset>(await api(target(), "GET", `${ASSETS}/${asset.id}`, { cookie: writer.cookie }), 200)).access;
       expect(await access()).toMatchObject({ role: "owner", canRename: true });
@@ -211,6 +211,18 @@ describeContract("docs.versions", (target) => {
   });
 
   describe("name the live state", () => {
+    test("12: naming a version and reading its content keep connected editors connected", async () => {
+      const { owner, asset } = await ownedDoc(target());
+      const joined = await joinAndWrite(target(), owner, asset.id, "Goals");
+      const { id } = await nameLive(target(), owner, asset.id, "First draft");
+      await write(joined, "Budget");
+      const read = await api(target(), "GET", `${versionsPath(asset.id)}/${id}/state`, { cookie: owner.cookie });
+      expect(read.status).toBe(200);
+      await write(joined, "Hiring");
+      expect((await listVersions(target(), owner, asset.id)).generation).toBe(joined.generation);
+      joined.socket.close();
+    });
+
     test("12: naming changes no content and no generation", async () => {
       const { owner, asset } = await ownedDoc(target());
       await editText(target(), owner, asset.id, "Goals");

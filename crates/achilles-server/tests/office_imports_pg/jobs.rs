@@ -307,7 +307,7 @@ async fn storage_that_stays_away_fails_the_job_as_unavailable() {
 }
 
 #[tokio::test]
-async fn a_job_of_a_format_this_server_cannot_import_waits() {
+async fn a_job_of_a_format_this_server_cannot_import_fails() {
     let world = World::new().await;
     let (older, source) = world.queued(&world.owner, None).await;
     // As a newer server queued it, in the middle of a deploy.
@@ -318,11 +318,20 @@ async fn a_job_of_a_format_this_server_cannot_import_waits() {
         .unwrap();
     let (younger, _) = world.queued(&world.owner, None).await;
 
+    // Every known format is claimed, so the unimportable job ends failed instead of
+    // waiting, and the importable one behind it still runs.
+    let run = world.imports.clone().run_next().await.unwrap().unwrap();
+    assert_eq!((run.id, run.status.as_str()), (older, "failed"), "{run:?}");
+    assert_eq!(
+        run.error.as_ref().map(|error| error.code.as_str()),
+        Some("unsupported_media_type"),
+        "{run:?}"
+    );
+    assert_eq!(world.job(&world.owner, older).await["status"], "failed");
+    assert!(!world.reserved(source).await);
     let run = world.imports.clone().run_next().await.unwrap().unwrap();
     assert_eq!((run.id, run.status.as_str()), (younger, "succeeded"));
     assert!(world.imports.clone().run_next().await.is_none());
-    assert_eq!(world.job(&world.owner, older).await["status"], "queued");
-    assert!(world.reserved(source).await);
     world.finish().await;
 }
 
@@ -496,5 +505,81 @@ async fn settlement_attach_and_space_delete_at_once_do_not_deadlock() {
         );
         assert!(matches!(status, "succeeded" | "failed"), "{view}");
     }
+    world.finish().await;
+}
+
+#[tokio::test]
+async fn a_job_queued_before_the_closing_fails_and_gives_up_its_source() {
+    let world = World::closed().await;
+    let source = world.upload(&world.owner, "Office budget.xlsx", XLSX).await;
+
+    // A start now refuses on /format and leaves no job row.
+    let (status, body) = world
+        .start(&world.owner, json!({ "blobId": source, "format": "xlsx" }))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(error_code(&body), "invalid_request", "{body}");
+    let fields: Vec<&str> = body["error"]["errors"]
+        .as_array()
+        .map(|errors| {
+            errors
+                .iter()
+                .filter_map(|error| error["field"].as_str())
+                .collect()
+        })
+        .unwrap_or_default();
+    assert!(fields.contains(&"/format"), "{body}");
+    let queued: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM office_import_jobs WHERE org_id = $1")
+            .bind(world.org_id)
+            .fetch_one(&world.pool)
+            .await
+            .unwrap();
+    assert_eq!(queued, 0, "the refused start leaves no job row");
+
+    // The job queued before the closing is claimed, ends failed with
+    // unsupported_media_type, and its source reservation is released.
+    assert!(world.reserved(source).await);
+    let job = world.queued_direct(&world.owner, source).await;
+    let run = world.imports.clone().run_next().await.unwrap().unwrap();
+    assert_eq!(run.status.as_str(), "failed", "{run:?}");
+    assert_eq!(
+        run.error.as_ref().map(|error| error.code.as_str()),
+        Some("unsupported_media_type"),
+        "{run:?}"
+    );
+    assert!(!world.reserved(source).await);
+    assert!(world.reclaim_scheduled(source).await);
+    let view = world.job(&world.owner, job).await;
+    assert_eq!(view["status"], "failed", "{view}");
+    assert_eq!(view["error"]["code"], "unsupported_media_type", "{view}");
+    assert!(world.imports.clone().run_next().await.is_none());
+    world.finish().await;
+}
+
+#[tokio::test]
+async fn a_closed_kind_job_whose_source_is_broken_fails_without_running_the_child() {
+    let world = World::closed().await;
+    // No readable file behind the upload, and the child would refuse it anyway: the
+    // closed kind is judged first, so neither changes the answer.
+    let source = world
+        .upload(&world.owner, "Office budget.xlsx", b"not a workbook")
+        .await;
+    world.child.fail(OfficeError::Invalid);
+    assert!(world.reserved(source).await);
+    let job = world.queued_direct(&world.owner, source).await;
+
+    let run = world.imports.clone().run_next().await.unwrap().unwrap();
+    assert_eq!(run.status.as_str(), "failed", "{run:?}");
+    assert_eq!(
+        run.error.as_ref().map(|error| error.code.as_str()),
+        Some("unsupported_media_type"),
+        "{run:?}"
+    );
+    assert_eq!(world.child.runs.load(Ordering::SeqCst), 0);
+    assert!(!world.reserved(source).await);
+    assert!(world.reclaim_scheduled(source).await);
+    let view = world.job(&world.owner, job).await;
+    assert_eq!(view["error"]["code"], "unsupported_media_type", "{view}");
     world.finish().await;
 }

@@ -24,7 +24,7 @@ import {
   uploadVersion,
   versionUploadBody,
 } from "./workspace-file-versions-fixtures.ts";
-import { trashAsset } from "./workspace-fixtures.ts";
+import { oldAsset, trashAsset } from "./workspace-fixtures.ts";
 import {
   ASSETS_PATH,
   assetCurrentVersionId,
@@ -265,7 +265,7 @@ describeContract("drive.versions", (target) => {
 
   test("refusals: a viewer is 403 on a file, a document and a trashed file, and so is a guest viewer", async () => {
     const { org, space, asset } = await ownedFile(viewSpace);
-    const doc = await createAssetAs(target(), org.owner, { kind: "doc", title: "Plan", spaceId: space?.id });
+    const doc = await oldAsset(target(), org.owner, "doc", "Plan", space?.id);
     const trashed = await attachedFile(target(), org.owner, { ...PLAN_V1, spaceId: space?.id });
     await trashAsset(target(), trashed.id);
     await grantGuestSpaceRelation(target(), org.orgId, space?.id as string, org.guest.userId, "viewer");
@@ -281,8 +281,8 @@ describeContract("drive.versions", (target) => {
 
   test("refusals: for an editor a document is 409 conflict, also in Trash, and a trashed file is 409 asset_trashed", async () => {
     const { org, asset } = await ownedFile();
-    const doc = await createAssetAs(target(), org.owner, { kind: "doc", title: "Plan" });
-    const trashedDoc = await createAssetAs(target(), org.owner, { kind: "doc", title: "Old plan" });
+    const doc = await oldAsset(target(), org.owner, "doc", "Plan");
+    const trashedDoc = await oldAsset(target(), org.owner, "doc", "Old plan");
     await trashAsset(target(), trashedDoc.id);
     await trashAsset(target(), asset.id);
     const before = await stateOf(target(), org.orgId, asset.id);
@@ -458,7 +458,7 @@ describeContract("drive.versions", (target) => {
     const other = await attachedFile(target(), org.owner, textFile("other.txt", "belongs to another file"));
     const picture = await imageFile(target(), org.owner);
     await json(await putVersionThumbnail(target(), org.owner, picture.id, currentVersionOf(picture).id, webpBytes(100, 80)), 200);
-    const doc = await createAssetAs(target(), org.owner, { kind: "doc", title: "Plan" });
+    const doc = await oldAsset(target(), org.owner, "doc", "Plan");
     const image = await readyPlainBlob(target(), org.owner, { filename: "chart.png", contentType: "image/png", bytes: pngBytes(64, 48) });
     const images = `${ASSETS_PATH}/${doc.id}/images`;
     await json(await api(target(), "POST", images, { cookie: org.owner.cookie, body: { blobId: image.blobId } }), 201);

@@ -55,7 +55,7 @@ async function linkedByChris() {
   const docRes = await demoRuntime!.fetch('/v1/workspace/assets', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ kind: 'doc', title: LINK_DOC, spaceId }),
+    body: JSON.stringify({ kind: 'base', title: LINK_DOC, spaceId }),
   });
   expect(docRes.status).toBeLessThan(300);
   const { id: assetId } = (await docRes.json()) as { id: string };
@@ -94,7 +94,7 @@ async function spaceDocWithManagers(managerIds: string[]) {
   const docRes = await demoRuntime!.fetch('/v1/workspace/assets', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ kind: 'doc', title: LINK_DOC, spaceId }),
+    body: JSON.stringify({ kind: 'base', title: LINK_DOC, spaceId }),
   });
   expect(docRes.status).toBeLessThan(300);
   const { id: assetId } = (await docRes.json()) as { id: string };

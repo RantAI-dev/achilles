@@ -17,6 +17,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { Tooltip } from '../../../components/ui/tooltip';
+import { isClosedKind } from '../../../lib/closedKinds';
 import type { AssetResponse } from '../../../api/clients/workspace';
 import { useDocWordExport } from '../exports/useDocWordExport';
 import type { DriveAssetActions } from './driveTypes';
@@ -86,7 +87,7 @@ export const AssetMoreMenu: React.FC<AssetMoreMenuProps> = ({
                 <span>Download</span>
               </Menu.Item>
             )}
-            {a.kind === 'doc' && wordExport.offered && (
+            {a.kind === 'doc' && !isClosedKind(a.kind) && wordExport.offered && (
               <Menu.Item
                 onClick={() => wordExport.start(a)}
                 disabled={wordExport.offered === 'needsServer'}
@@ -119,7 +120,7 @@ export const AssetMoreMenu: React.FC<AssetMoreMenuProps> = ({
                 <span>Rename</span>
               </Menu.Item>
             )}
-            {a.access.canDuplicate && (
+            {a.access.canDuplicate && !isClosedKind(a.kind) && (
               <Menu.Item onClick={() => actions.duplicate(a)} className={itemClass}>
                 <Copy className="h-4 w-4 text-muted-foreground" />
                 <span>Duplicate</span>

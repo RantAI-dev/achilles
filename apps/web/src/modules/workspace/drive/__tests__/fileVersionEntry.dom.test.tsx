@@ -406,3 +406,71 @@ describe('the open file', () => {
     await screen.findByRole('button', { name: 'Version history' });
   });
 });
+
+describe('the open panel of a file', () => {
+  const backToDrive = () => screen.getByRole('button', { name: 'Back to Drive' });
+
+  it('closes when another file is opened, and does not come back with the first', async () => {
+    const first = await twoVersions();
+    const second = await newFile(me(), { filename: 'second.txt', text: 'second file words', contentType: 'text/plain' });
+    await newVersion(me(), second.id, {
+      filename: 'second.txt',
+      text: 'second file, newer words',
+      contentType: 'text/plain',
+    });
+    mount();
+    openFile(first.id);
+    await download();
+    await userEvent.click(await screen.findByRole('button', { name: 'Version history' }));
+    await within(await screen.findByRole('dialog', { name: 'Version history' })).findByRole('list', {
+      name: 'Versions',
+    });
+
+    // The panel holds the background while it is open, so the other file is opened as a
+    // navigation to it would open it.
+    openFile(second.id);
+    await download();
+    await waitFor(() => expect(panel() === null).toBe(true));
+
+    await userEvent.click(backToDrive());
+    openFile(first.id);
+    await download();
+    expect(panel() === null).toBe(true);
+  });
+
+  it('closes when the person changes to one without the right to the file', async () => {
+    const file = await twoVersions();
+    mount();
+    openFile(file.id);
+    await download();
+    await userEvent.click(await screen.findByRole('button', { name: 'Version history' }));
+    await within(await screen.findByRole('dialog', { name: 'Version history' })).findByRole('list', {
+      name: 'Versions',
+    });
+
+    await act(async () => switchToUser!(JORDAN_ID));
+    await waitFor(() => expect(panel() === null).toBe(true));
+  });
+
+  it('puts focus on Back to Trash when the button that opened it is gone', async () => {
+    const file = await twoVersions();
+    const { client } = mount();
+    openFile(file.id);
+    await download();
+    await userEvent.click(await screen.findByRole('button', { name: 'Version history' }));
+    await within(await screen.findByRole('dialog', { name: 'Version history' })).findByRole('list', {
+      name: 'Versions',
+    });
+
+    await trashAsset(me().transport, file.id);
+    await act(() => client.invalidateQueries());
+    await screen.findByText('This file is in Trash. Restore it from Trash to see its versions.');
+    expect(historyButton() === null).toBe(true);
+
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(panel() === null).toBe(true));
+    await waitFor(() =>
+      expect(document.activeElement === screen.getByRole('button', { name: 'Back to Trash' })).toBe(true)
+    );
+  });
+});

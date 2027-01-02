@@ -3,3 +3,5 @@
 import type { DemoRuntime } from './demoRuntimeTypes';
 
 export const demoRuntime: DemoRuntime | null = null;
+
+export const demoStore: null = null;

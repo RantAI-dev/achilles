@@ -19,8 +19,8 @@ const WORD_KEYS = [
 describe('office import kinds', () => {
   // One `office.import` capability covers every format, so a listed kind is offered even while the
   // server answers 400 for its format. A kind joins the list with its importer.
-  it('ships no entry whose importer the server does not have yet', () => {
-    expect(OFFICE_IMPORT_KINDS).toEqual([CSV_IMPORT_KIND]);
+  it('ships no entry at all: an import becomes a kind that can no longer be created', () => {
+    expect(OFFICE_IMPORT_KINDS).toEqual([]);
   });
 
   it('takes .csv up to 10 MiB, for the new sheet screen only', () => {

@@ -63,8 +63,8 @@ async function apiPost(path: string, body?: unknown): Promise<Record<string, unk
 }
 
 /** Creates one doc in My Drive on the demo door. */
-async function createDoc(title: string): Promise<string> {
-  const created = await apiPost('/v1/workspace/assets', { kind: 'doc', title, spaceId: null });
+async function createBase(title: string): Promise<string> {
+  const created = await apiPost('/v1/workspace/assets', { kind: 'base', title, spaceId: null });
   return created.id as string;
 }
 
@@ -72,8 +72,8 @@ async function createDoc(title: string): Promise<string> {
  * Creates one doc and trashes it. Callers that need a Trash order trash in sequence with a
  * pause between, so each trashedAt is its own millisecond (the list is newest first).
  */
-async function createTrashedDoc(title: string): Promise<string> {
-  const id = await createDoc(title);
+async function createTrashedBase(title: string): Promise<string> {
+  const id = await createBase(title);
   await apiPost(`/v1/workspace/assets/${id}/trash`);
   return id;
 }
@@ -127,7 +127,7 @@ describe('the Trash view', () => {
   });
 
   it('a filter matching nothing says so, keeps Empty Trash enabled, and Clear filters restores the row', async () => {
-    await createTrashedDoc('Filterable file');
+    await createTrashedBase('Filterable file');
     mountDrive(driveRuntime([]));
     await screen.findByRole('table');
     await openTrash();
@@ -145,7 +145,7 @@ describe('the Trash view', () => {
   });
 
   it('a project scope does not hide Trash files or disable Empty Trash', async () => {
-    await createTrashedDoc('Scoped trash file');
+    await createTrashedBase('Scoped trash file');
     mountDrive(driveRuntime([]), { extra: <PersonaSwitcher /> });
     await screen.findByRole('table');
     act(() => setProjectScope!(Q4_LAUNCH_PROJECT_ID));
@@ -175,11 +175,11 @@ describe('the Trash view', () => {
   });
 
   it('lists newest trashed first, with where it was and when it goes forever', async () => {
-    await createTrashedDoc('First trashed');
+    await createTrashedBase('First trashed');
     await tick(10);
-    await createTrashedDoc('Second trashed');
+    await createTrashedBase('Second trashed');
     await tick(10);
-    await createTrashedDoc('Third trashed');
+    await createTrashedBase('Third trashed');
     mountDrive(driveRuntime([]));
     await screen.findByRole('table');
     await openTrash();
@@ -203,7 +203,7 @@ describe('the Trash view', () => {
   });
 
   it('restores a row, and the file is back in My Drive', async () => {
-    await createTrashedDoc('Restore me');
+    await createTrashedBase('Restore me');
     mountDrive(driveRuntime([]));
     await screen.findByRole('table');
     await openTrash();
@@ -216,7 +216,7 @@ describe('the Trash view', () => {
   });
 
   it('the phone actions menu restores a row, so the name keeps its width below sm', async () => {
-    await createTrashedDoc('Menu restore me');
+    await createTrashedBase('Menu restore me');
     mountDrive(driveRuntime([]));
     await screen.findByRole('table');
     await openTrash();
@@ -227,7 +227,7 @@ describe('the Trash view', () => {
   });
 
   it('a refused row Restore toasts the server message', async () => {
-    await createTrashedDoc('Refused restore');
+    await createTrashedBase('Refused restore');
     const refuse: DemoRewrite = (req, body) => {
       if (req.method === 'POST' && req.path.endsWith('/restore')) {
         throw new ApiError({
@@ -263,7 +263,7 @@ describe('the Trash view', () => {
     };
     const asset = {
       id: 'asset-1',
-      kind: 'doc',
+      kind: 'base',
       title: 'Held restore',
       owner: { id: ME.id, displayName: 'Alex Morgan' },
       space: null,
@@ -288,7 +288,7 @@ describe('the Trash view', () => {
   });
 
   it('opening a trashed row shows its trashed state, not the editor', async () => {
-    await createTrashedDoc('Open trashed');
+    await createTrashedBase('Open trashed');
     mountDrive(driveRuntime([]));
     await screen.findByRole('table');
     await openTrash();
@@ -302,7 +302,7 @@ describe('the Trash view', () => {
   });
 
   it('Back to Trash returns to the Trash list', async () => {
-    await createTrashedDoc('Back target');
+    await createTrashedBase('Back target');
     mountDrive(driveRuntime([]));
     await screen.findByRole('table');
     await openTrash();
@@ -347,8 +347,8 @@ describe('the Trash view', () => {
       return body;
     };
     const created = await apiPost('/v1/workspace/assets', {
-      kind: 'doc',
-      title: 'Manager pending doc',
+      kind: 'base',
+      title: 'Manager pending file',
       spaceId: ENGINEERING_SPACE_ID,
     });
     const id = created.id as string;
@@ -372,10 +372,10 @@ describe('the Trash view', () => {
     expect(screen.queryAllByRole('button', { name: 'Back to Drive' })).toHaveLength(0);
   });
 
-  it('a Space editor who is not a manager sees no Restore on a trashed Space doc; the manager does', async () => {
+  it('a Space editor who is not a manager sees no Restore on a trashed Space file; the manager does', async () => {
     const created = await apiPost('/v1/workspace/assets', {
-      kind: 'doc',
-      title: 'Editor trashed doc',
+      kind: 'base',
+      title: 'Editor trashed file',
       spaceId: ENGINEERING_SPACE_ID,
     });
     const id = created.id as string;
@@ -403,8 +403,8 @@ describe('the Trash view', () => {
 
   it('a Space manager who does not own the file sees Restore and Delete forever in Trash; a non-manager sees neither', async () => {
     const created = await apiPost('/v1/workspace/assets', {
-      kind: 'doc',
-      title: 'Manager trashed doc',
+      kind: 'base',
+      title: 'Manager trashed file',
       spaceId: ENGINEERING_SPACE_ID,
     });
     await apiPost(`/v1/workspace/assets/${created.id as string}/trash`);
@@ -422,8 +422,8 @@ describe('the Trash view', () => {
     // Jordan manages Engineering without owning the doc, so Jordan's Trash row for it
     // carries both actions.
     act(() => switchToUser!(JORDAN_ID));
-    expect(await screen.findByText('Manager trashed doc')).toBeTruthy();
-    const row = rowFor('Manager trashed doc');
+    expect(await screen.findByText('Manager trashed file')).toBeTruthy();
+    const row = rowFor('Manager trashed file');
     expect(await within(row).findByRole('button', { name: 'Restore' })).toBeTruthy();
     expect(within(row).getByRole('button', { name: 'Delete forever' })).toBeTruthy();
   });
@@ -434,8 +434,8 @@ describe('the Trash view', () => {
     // Engineering doc, with and without Engineering's manager flag.
     const asset = {
       id: 'asset-1',
-      kind: 'doc',
-      title: 'Alex trashed doc',
+      kind: 'base',
+      title: 'Alex trashed file',
       owner: { id: ME.id, displayName: 'Alex Morgan' },
       space: { id: ENGINEERING_SPACE_ID, name: 'Engineering' },
       aiExcluded: false,
@@ -469,19 +469,19 @@ describe('the Trash view', () => {
     };
 
     mountTrashView(false);
-    const heldRow = rowFor('Alex trashed doc');
+    const heldRow = rowFor('Alex trashed file');
     expect(within(heldRow).queryAllByRole('button', { name: 'Restore' })).toHaveLength(0);
     expect(within(heldRow).queryAllByRole('button', { name: 'Delete forever' })).toHaveLength(0);
     cleanup();
 
     mountTrashView(true);
-    const managerRow = rowFor('Alex trashed doc');
+    const managerRow = rowFor('Alex trashed file');
     expect(within(managerRow).getByRole('button', { name: 'Restore' })).toBeTruthy();
     expect(within(managerRow).getByRole('button', { name: 'Delete forever' })).toBeTruthy();
   });
 
   it('Delete forever confirms by name, then the row is gone', async () => {
-    await createTrashedDoc('Delete me forever');
+    await createTrashedBase('Delete me forever');
     const recorded: RecordedRequest[] = [];
     mountDrive(driveRuntime(recorded));
     await screen.findByRole('table');
@@ -498,7 +498,7 @@ describe('the Trash view', () => {
   });
 
   it('a refused Delete forever shows the server message in the dialog', async () => {
-    await createTrashedDoc('Held file');
+    await createTrashedBase('Held file');
     const refuse: DemoRewrite = (req, body) => {
       if (req.method === 'DELETE' && req.path.startsWith('/v1/workspace/assets/')) {
         throw new ApiError({
@@ -524,8 +524,8 @@ describe('the Trash view', () => {
   });
 
   it('Empty Trash repeats while hasMore, then toasts the totals', async () => {
-    await createTrashedDoc('Empty one');
-    await createTrashedDoc('Empty two');
+    await createTrashedBase('Empty one');
+    await createTrashedBase('Empty two');
     let calls = 0;
     const scripted: DemoRewrite = (req, body) => {
       if (req.method === 'POST' && req.path === '/v1/workspace/trash/empty') {
@@ -553,7 +553,7 @@ describe('the Trash view', () => {
   });
 
   it('stops after one call when a call purges nothing but hasMore stays true', async () => {
-    await createTrashedDoc('Stuck file');
+    await createTrashedBase('Stuck file');
     let calls = 0;
     const scripted: DemoRewrite = (req, body) => {
       if (req.method === 'POST' && req.path === '/v1/workspace/trash/empty') {
@@ -577,7 +577,7 @@ describe('the Trash view', () => {
   });
 
   it('a later Empty Trash call that throws toasts the purged totals with the error', async () => {
-    await createTrashedDoc('Empty throw one');
+    await createTrashedBase('Empty throw one');
     let calls = 0;
     const scripted: DemoRewrite = (req, body) => {
       if (req.method === 'POST' && req.path === '/v1/workspace/trash/empty') {
@@ -644,7 +644,7 @@ describe('the Trash view', () => {
 
 describe('the purge dialogs', () => {
   it('the Delete forever confirm wraps the file name instead of truncating it, with no empty band', async () => {
-    await createTrashedDoc('A very long file name that must stay readable in the confirm dialog');
+    await createTrashedBase('A very long file name that must stay readable in the confirm dialog');
     mountDrive(driveRuntime([]));
     await screen.findByRole('table');
     await openTrash();
@@ -702,7 +702,7 @@ describe('the purge dialogs', () => {
     let closed = false;
     const asset = {
       id: 'asset-1',
-      kind: 'doc',
+      kind: 'base',
       title: 'Pending purge',
       owner: { id: ME.id, displayName: 'Alex Morgan' },
       space: null,
@@ -738,7 +738,7 @@ describe('the purge dialogs', () => {
 
 describe('Move to Trash', () => {
   it('trashes from the list menu, and Undo restores it', async () => {
-    await createDoc('Trash from menu');
+    await createBase('Trash from menu');
     const recorded: RecordedRequest[] = [];
     mountDrive(driveRuntime(recorded));
     await screen.findByRole('table');
@@ -755,7 +755,7 @@ describe('Move to Trash', () => {
   });
 
   it('trashes from the grid menu', async () => {
-    await createDoc('Grid trash me');
+    await createBase('Grid trash me');
     mountDrive(driveRuntime([]));
     await screen.findByRole('table');
     await userEvent.click(screen.getByRole('button', { name: 'My Drive' }));
@@ -830,12 +830,12 @@ describe('Move to Trash', () => {
     mountDrive(driveRuntime([]), { extra: <PersonaSwitcher /> });
     await screen.findByRole('table');
 
-    // David only views the company Space: Duplicate proves the menu opened, Trash is not offered.
+    // David only views the company Space: Open proves the menu opened, Trash is not offered.
     act(() => switchToUser!(DAVID_ID));
     act(() => setSelectedSpace!(COMPANY_SPACE_ID));
     await screen.findByText('Employee handbook');
     await openRowMenu('Employee handbook');
-    expect(await screen.findByRole('menuitem', { name: 'Duplicate' })).toBeTruthy();
+    expect(await screen.findByRole('menuitem', { name: 'Open' })).toBeTruthy();
     expect(screen.queryAllByRole('menuitem', { name: 'Move to Trash' })).toHaveLength(0);
     await userEvent.keyboard('{Escape}');
 
@@ -859,14 +859,14 @@ describe('Move to Trash', () => {
   });
 
   it('is hidden for a direct editor grant in My Drive', async () => {
-    const id = await createDoc('Granted editor doc');
+    const id = await createBase('Granted editor file');
     await apiPost(`/v1/workspace/assets/${id}/grants`, { email: 'david@rantai.test', role: 'editor' });
     mountDrive(driveRuntime([]), { extra: <PersonaSwitcher /> });
     await screen.findByRole('table');
     act(() => switchToUser!(DAVID_ID));
     await userEvent.click(screen.getByRole('button', { name: 'Shared with Me' }));
-    await screen.findByText('Granted editor doc');
-    await openRowMenu('Granted editor doc');
+    await screen.findByText('Granted editor file');
+    await openRowMenu('Granted editor file');
     // Rename proves the grant really reads editor; Trash still follows owner-or-manager only.
     expect(await screen.findByRole('menuitem', { name: 'Rename' })).toBeTruthy();
     expect(screen.queryAllByRole('menuitem', { name: 'Move to Trash' })).toHaveLength(0);
@@ -874,8 +874,8 @@ describe('Move to Trash', () => {
 
   it('is hidden for a direct editor grant on a Space asset', async () => {
     const created = await apiPost('/v1/workspace/assets', {
-      kind: 'doc',
-      title: 'Granted Space doc',
+      kind: 'base',
+      title: 'Granted Space file',
       spaceId: ENGINEERING_SPACE_ID,
     });
     await apiPost(`/v1/workspace/assets/${created.id as string}/grants`, {
@@ -886,8 +886,8 @@ describe('Move to Trash', () => {
     await screen.findByRole('table');
     act(() => switchToUser!(ELENA_ID));
     await userEvent.click(screen.getByRole('button', { name: 'Shared with Me' }));
-    await screen.findByText('Granted Space doc');
-    await openRowMenu('Granted Space doc');
+    await screen.findByText('Granted Space file');
+    await openRowMenu('Granted Space file');
     expect(await screen.findByRole('menuitem', { name: 'Rename' })).toBeTruthy();
     expect(screen.queryAllByRole('menuitem', { name: 'Move to Trash' })).toHaveLength(0);
   });
@@ -1045,5 +1045,112 @@ describe('the storage-limit banner', () => {
     expect(await screen.findByRole('heading', { level: 1, name: 'Trash' })).toBeTruthy();
     expect(await screen.findByText('Trash is empty')).toBeTruthy();
     expect(recorded.filter((r) => r.path === '/v1/workspace/trash/empty')).toEqual([]);
+  });
+});
+
+describe('closed kinds in Trash', () => {
+  const trashed = (kind: string): AssetResponse =>
+    ({
+      id: 'asset-1',
+      kind,
+      title: 'Plan',
+      owner: { id: ME.id, displayName: ME.displayName },
+      space: null,
+      aiExcluded: false,
+      spaceScope: 'my_drive',
+      isStarred: false,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      trashedAt: '2026-01-02T00:00:00.000Z',
+      purgeAt: '2026-02-01T00:00:00.000Z',
+      access: { role: 'owner', canRename: false, canMove: false, canShare: false, canDuplicate: false },
+      fileSummary: null,
+      currentVersion: null,
+    }) as unknown as AssetResponse;
+
+  it('the trashed view of a closed kind offers no Restore, and says why, to its owner', async () => {
+    scriptedMount(
+      <TrashedAssetView
+        asset={trashed('doc')}
+        currentUserId={ME.id}
+        spacesById={new Map()}
+        onBack={() => {}}
+        onBackToDrive={() => {}}
+      />,
+      {}
+    );
+    expect(await screen.findByText(/is in Trash\./)).toBeTruthy();
+    expect(screen.queryAllByRole('button', { name: 'Restore' })).toHaveLength(0);
+    expect(screen.getByRole('button', { name: 'Back to Trash' })).toBeTruthy();
+    expect(screen.getByText('This type of file can no longer be restored.')).toBeTruthy();
+    expect(screen.queryAllByText('Only the owner or a Space manager can restore this file.')).toHaveLength(0);
+  });
+
+  it('the trashed view of a closed kind says why to a viewer too', async () => {
+    const viewed = {
+      ...trashed('sheet'),
+      owner: { id: 'someone-else', displayName: 'Someone Else' },
+      access: { role: 'viewer', canRename: false, canMove: false, canShare: false, canDuplicate: false },
+    } as unknown as AssetResponse;
+    scriptedMount(
+      <TrashedAssetView asset={viewed} currentUserId={ME.id} spacesById={new Map()} onBack={() => {}} />,
+      {}
+    );
+    expect(await screen.findByText(/is in Trash\./)).toBeTruthy();
+    expect(screen.queryAllByRole('button', { name: 'Restore' })).toHaveLength(0);
+    expect(screen.getByText('This type of file can no longer be restored.')).toBeTruthy();
+    expect(screen.queryAllByText('Only the owner or a Space manager can restore this file.')).toHaveLength(0);
+  });
+
+  it('the trashed view of a file still offers Restore', async () => {
+    scriptedMount(
+      <TrashedAssetView
+        asset={trashed('file')}
+        currentUserId={ME.id}
+        spacesById={new Map()}
+        onBack={() => {}}
+        onBackToDrive={() => {}}
+      />,
+      {}
+    );
+    expect(await screen.findByText(/is in Trash\./)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Restore' })).toBeTruthy();
+  });
+
+  it('the Trash row of a closed kind keeps Delete forever and drops Restore, while a form keeps both', async () => {
+    for (const [kind, restoreOffered] of [
+      ['doc', false],
+      ['sheet', false],
+      ['slide', false],
+      ['form', true],
+    ] as const) {
+      scriptedMount(
+        <TrashView
+          assets={[trashed(kind)]}
+          currentUserId={ME.id}
+          spacesById={new Map()}
+          onOpen={() => {}}
+          hasMore={false}
+          isFetchingNextPage={false}
+          onShowMore={() => {}}
+        />,
+        {},
+        { store: true }
+      );
+      const row = rowFor('Plan');
+      expect(within(row).getByRole('button', { name: 'Delete forever' })).toBeTruthy();
+      expect(within(row).queryAllByRole('button', { name: 'Restore' }).length > 0).toBe(restoreOffered);
+      cleanup();
+    }
+  });
+
+  it('trashing a document from the list menu offers no Undo', async () => {
+    mountDrive(driveRuntime([]));
+    await screen.findByRole('table');
+    await userEvent.click(screen.getByRole('button', { name: 'My Drive' }));
+    await openRowMenu('Personal Q1 Leadership Scratchpad');
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Move to Trash' }));
+    expect(await screen.findByText(/Moved “Personal Q1 Leadership Scratchpad” to Trash\./)).toBeTruthy();
+    expect(screen.queryAllByRole('button', { name: 'Undo' })).toHaveLength(0);
   });
 });

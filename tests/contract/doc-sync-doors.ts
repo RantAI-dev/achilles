@@ -26,7 +26,6 @@ import {
   type SyncFrame,
   TAG,
 } from "./crdt-fixtures.ts";
-import { nameLive, restore } from "./crdt-versions-fixtures.ts";
 import { createThread, deleteComment, setResolved, type Thread } from "./doc-comments-fixtures.ts";
 import { WEB_ORIGIN } from "./fixtures.ts";
 import { type ContractTarget, describeContract, type OpenSocket } from "./harness.ts";
@@ -66,8 +65,6 @@ export interface SyncDoor {
   state(doc: SyncDoc): Promise<{ generation: number; update: Uint8Array }>;
   /** Changes what a member may do; null takes the access away. */
   setRole(who: Who, doc: SyncDoc, role: GrantRole | null): Promise<void>;
-  /** Remembers the document as it is now; the answer restores it. */
-  checkpoint(doc: SyncDoc): Promise<() => Promise<void>>;
   /** Makes a comment thread; `resolve` and `remove` change it again. */
   thread(doc: SyncDoc): Promise<{ id: string; resolve(): Promise<void>; remove(): Promise<void> }>;
   endSession(who: Who): Promise<void>;
@@ -185,14 +182,6 @@ export function apiDoor(target: ContractTarget, opened: DocSocket[]): SyncDoor {
       if (grantId === undefined) throw new Error("this person holds no grant of their own here");
       if (role === null) await deleteGrant(target, personOf(doc.owner), doc.id, grantId);
       else await setGrantRole(target, personOf(doc.owner), doc.id, grantId, role);
-    },
-    async checkpoint(doc) {
-      const owner = personOf(doc.owner);
-      const version = await nameLive(target, owner, doc.id, "Before the review");
-      return async () => {
-        const { generation } = await fetchState(target, owner, doc.id);
-        await json(await restore(target, owner, doc.id, version.id, { expectedGeneration: generation }), 200);
-      };
     },
     async thread(doc) {
       const owner = personOf(doc.owner);
@@ -344,11 +333,6 @@ export function fakeDoor(rooms: Map<string, FakeRoom> = new Map()): SyncDoor {
       return { generation: room.generation, update: room.snapshot() };
     },
     setRole: async (who, doc, role) => roomOf(doc).setRole(who.userId, role),
-    async checkpoint(doc) {
-      const room = roomOf(doc);
-      const kept = room.snapshot();
-      return async () => room.restore(kept);
-    },
     async thread(doc) {
       const room = roomOf(doc);
       const id = "thread-1";

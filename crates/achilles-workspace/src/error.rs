@@ -60,6 +60,11 @@ pub enum WorkspaceError {
     /// `409 workspace_storage_limit_reached`.
     #[error("asset creation refused")]
     CreateRefused(AssetCreateRefusal),
+    /// The kind is closed here, so no create, copy, restore or import brings one into being.
+    /// Callers map it to their own answer (a create names `/kind`, a copy or restore is a
+    /// conflict, an import fails its job); the mapping here is the shared fallback.
+    #[error("kind closed")]
+    KindClosed,
     #[error(transparent)]
     Perm(#[from] PermError),
     /// A contacts lookup this crate asked for (`find_membership`); its cause is for the log.
@@ -110,6 +115,8 @@ impl From<WorkspaceError> for ApiError {
             WorkspaceError::CreateRefused(AssetCreateRefusal::StorageLimitReached) => {
                 Self::new(ErrorCode::WorkspaceStorageLimitReached)
             }
+            WorkspaceError::KindClosed => Self::new(ErrorCode::Conflict)
+                .with_message("This type of file can no longer be created, copied or restored."),
             WorkspaceError::Perm(err) => Self::from(err),
             WorkspaceError::Contacts(cause) => Self::new(ErrorCode::Internal).with_cause(cause),
             // 5xx responses always show the registry message; the cause is for the server log.

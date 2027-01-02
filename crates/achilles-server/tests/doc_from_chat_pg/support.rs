@@ -30,7 +30,9 @@ use achilles_realtime::gateway::{
 use achilles_realtime::ticket::{TicketSettings, TicketStore};
 use achilles_server::crdt::boot;
 use achilles_server::office::exports::ExportServices;
-use achilles_server::storage_boot::{quota_contributors, workspace_hooks};
+use achilles_server::storage_boot::{
+    quota_contributors, workspace_hooks_for_test as workspace_hooks,
+};
 use achilles_server::{
     AppState, AuthState, CAPABILITIES, CallsState, ChatState, LiveKitWebhookState, MeetingsState,
     NotificationsState, OrgState, ProbeError, ReadinessProbe, WsState,

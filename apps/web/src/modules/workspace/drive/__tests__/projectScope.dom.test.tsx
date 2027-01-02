@@ -7,7 +7,7 @@ import userEvent from '@testing-library/user-event';
 import { ApiError } from '../../../../api/errors';
 import { useAchilles } from '../../../../store/AchillesContext';
 import {
-  createBulkDocs,
+  createBulkFiles,
   driveRuntime,
   mountDrive,
   resetDemo,
@@ -69,7 +69,7 @@ describe('project UI and the tasks door', () => {
   });
 
   it('a scoped list whose next page fails shows the rows so far and Try again, and does not ask again by itself', async () => {
-    await createBulkDocs(51);
+    await createBulkFiles(51);
     const recorded: RecordedRequest[] = [];
     let refuse = true;
     const runtime = driveRuntime(recorded, (req, body) => {

@@ -22,6 +22,14 @@ pub enum OfficeFormat {
 }
 
 impl OfficeFormat {
+    /// Every format, in declaration order.
+    pub const ALL: [OfficeFormat; 4] = [
+        OfficeFormat::Docx,
+        OfficeFormat::Xlsx,
+        OfficeFormat::Pptx,
+        OfficeFormat::Csv,
+    ];
+
     /// The database and wire value (`docx`, `xlsx`, `pptx`, `csv`).
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -122,12 +130,16 @@ mod tests {
 
     #[test]
     fn format_values_round_trip() {
-        for format in [
-            OfficeFormat::Docx,
-            OfficeFormat::Xlsx,
-            OfficeFormat::Pptx,
-            OfficeFormat::Csv,
-        ] {
+        assert_eq!(
+            OfficeFormat::ALL,
+            [
+                OfficeFormat::Docx,
+                OfficeFormat::Xlsx,
+                OfficeFormat::Pptx,
+                OfficeFormat::Csv,
+            ]
+        );
+        for format in OfficeFormat::ALL {
             assert_eq!(OfficeFormat::parse(format.as_str()), Some(format));
         }
         assert_eq!(OfficeFormat::parse("pdf"), None);

@@ -316,13 +316,19 @@ describe('after a request that changes something', () => {
     expect(member.errors()).toEqual(['unauthenticated']);
   });
 
-  test('a restore closes the sockets as a conflict', async () => {
+  test('a restore is refused and the sockets stay open', async () => {
     const app = demo();
     const member = await join(app);
     const versions = (await listDocumentVersions(app.transport, LAUNCH)).data;
-    await restoreVersion(app.transport, LAUNCH, versions[versions.length - 1].id, 1);
-    await member.ends(4409);
-    expect(member.errors()).toEqual(['conflict']);
+    let code: string | undefined;
+    try {
+      await restoreVersion(app.transport, LAUNCH, versions[versions.length - 1].id, 1);
+    } catch (e) {
+      code = (e as { code?: string }).code;
+    }
+    expect(code).toBe('conflict');
+    expect(member.closed).toBeNull();
+    await member.write(1, 'Still here after the refusal');
   });
 
   test('a reset of the demo closes every socket 1001 and drops the rooms', async () => {
@@ -337,14 +343,20 @@ describe('after a request that changes something', () => {
   });
 });
 
-const restoreFirst = async (app: Demo) => {
+const refusedRestore = async (app: Demo) => {
   const versions = (await listDocumentVersions(app.transport, LAUNCH)).data;
-  await restoreVersion(app.transport, LAUNCH, versions[versions.length - 1].id, 1);
+  let code: string | undefined;
+  try {
+    await restoreVersion(app.transport, LAUNCH, versions[versions.length - 1].id, 1);
+  } catch (e) {
+    code = (e as { code?: string }).code;
+  }
+  expect(code).toBe('conflict');
 };
 const hasRoom = (app: Demo) => app.store.docVersions.sockets.roomOf(LAUNCH) !== undefined;
 
 describe('a room nobody is in', () => {
-  test('a refused HELLO leaves no room behind, and a restore is joined as usual', async () => {
+  test('a refused HELLO leaves no room behind, and a refused restore leaves the generation as it was', async () => {
     const app = demo();
     const refusedHello = async (code: number, hello: Uint8Array, before = () => {}) => {
       const ticket = await ticketOf(app, LAUNCH);
@@ -368,22 +380,22 @@ describe('a room nobody is in', () => {
       for (let strike = 0; strike < 3; strike += 1) app.store.docVersions.sockets.recordStrike(DEFAULT_DEMO_USER.id, LAUNCH);
     });
     setSystemTime(new Date(Date.now() + 5 * 60_000 + 1000));
-    await restoreFirst(app);
-    expect((await join(app, LAUNCH, 2)).count('sync')).toBe(1);
+    await refusedRestore(app);
+    expect((await join(app, LAUNCH, 1)).count('sync')).toBe(1);
   });
 
-  test('a restore drops an old room that has no members', async () => {
+  test('a refused restore drops no room that stands empty', async () => {
     const app = demo();
     getOrOpenDemoRoom(app.store, LAUNCH, await loadCodec());
-    await restoreFirst(app);
-    expect(hasRoom(app)).toBe(false);
-    expect((await join(app, LAUNCH, 2)).count('sync')).toBe(1);
+    await refusedRestore(app);
+    expect(hasRoom(app)).toBe(true);
+    expect((await join(app, LAUNCH, 1)).count('sync')).toBe(1);
   });
 });
 
 // Item 30.
 describe('the version routes see the room', () => {
-  test('naming the live state keeps what was just typed, and a restore keeps what it replaces', async () => {
+  test('naming the live state keeps what was just typed, and a refused restore changes nothing', async () => {
     const app = demo();
     const member = await join(app);
     await member.write(1, 'Launch moves to March');
@@ -396,13 +408,16 @@ describe('the version routes see the room', () => {
     expect(await read(march.id)).toContain('Launch moves to March');
 
     await member.write(1, 'Second thoughts');
-    await restoreVersion(app.transport, LAUNCH, march.id, 1);
-    await member.ends(4409);
-    const kept = await Promise.all((await listDocumentVersions(app.transport, LAUNCH)).data.map((v) => read(v.id)));
-    expect(kept.some((lines) => lines.includes('Second thoughts'))).toBe(true);
-    const after = await join(app, LAUNCH, 2);
-    expect(linesOf(after.doc)).toContain('Launch moves to March');
-    expect(linesOf(after.doc)).not.toContain('Second thoughts');
+    let code: string | undefined;
+    try {
+      await restoreVersion(app.transport, LAUNCH, march.id, 1);
+    } catch (e) {
+      code = (e as { code?: string }).code;
+    }
+    expect(code).toBe('conflict');
+    expect(member.closed).toBeNull();
+    expect(linesOf(member.doc)).toContain('Launch moves to March');
+    expect(linesOf(member.doc)).toContain('Second thoughts');
   });
 
   test('a state replaced behind the room is what the next one to join gets', async () => {

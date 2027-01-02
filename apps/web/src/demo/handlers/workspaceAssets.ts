@@ -1,4 +1,5 @@
 import type { components } from '../../api/schema.gen';
+import { isClosedKind } from '../../lib/closedKinds';
 import { randomUuid } from '../../lib/randomUuid';
 import { publishAssetMovedFrom } from '../accessRevokedEvents';
 import {
@@ -188,23 +189,28 @@ export async function handleCreateAsset(ctx: RequestContext): Promise<Response> 
   const { obj } = read;
   const errors = collectUnknownFields(obj, CREATE_KEYS);
   if (obj.kind === undefined || obj.kind === null || typeof obj.kind !== 'string' || !CREATE_KINDS.includes(obj.kind)) {
-    errors.push(fieldError('/kind', 'invalid', 'Use doc, sheet, slide, form or base.'));
+    errors.push(fieldError('/kind', 'invalid', 'Use form or base.'));
   }
   if (obj.spaceId !== undefined && obj.spaceId !== null && (typeof obj.spaceId !== 'string' || parseUuid(obj.spaceId) === null)) {
     errors.push(fieldError('/spaceId', 'invalid', 'Use a valid UUID.'));
   }
-  const title = typeof obj.title === 'string' ? obj.title : '';
-  const titleProblem = titleError(title);
-  if (titleProblem) errors.push(titleProblem);
   if (errors.length > 0) return invalid(ctx.requestId, errors);
 
   const caller = auth.caller;
   const spaceId = typeof obj.spaceId === 'string' ? obj.spaceId : null;
+  // The Space answers before the kind is refused: unseen is 404, view-only is 403.
   if (spaceId !== null) {
     const seen = viewedSpace(ctx, caller, spaceId);
     if (!seen) return errorResponse('not_found', ctx.requestId);
     if (!seen.rel.editor) return errorResponse('permission_denied', ctx.requestId);
   }
+  // A closed kind is refused on /kind before the title is judged and before the quota guard.
+  if (isClosedKind(obj.kind as string)) {
+    return invalid(ctx.requestId, [fieldError('/kind', 'invalid', 'Use form or base.')]);
+  }
+  const title = typeof obj.title === 'string' ? obj.title : '';
+  const titleProblem = titleError(title);
+  if (titleProblem) return invalid(ctx.requestId, [titleProblem]);
   if (storageFull(ctx, caller.orgId)) return errorResponse('workspace_storage_limit_reached', ctx.requestId);
   const asset = newAsset(ctx, caller, obj.kind as string, trimWhitespace(title), spaceId);
   ctx.store.workspace.assets.set(asset.id, asset);
@@ -276,6 +282,10 @@ export async function handleDuplicateAsset(ctx: RequestContext): Promise<Respons
   if (!asset) return errorResponse('not_found', ctx.requestId);
   if (asset.trashedAt !== null) return trashed(ctx.requestId);
   if (!assetAccess(ctx.store, asset, caller).canDuplicate) return errorResponse('permission_denied', ctx.requestId);
+  // A closed kind is refused here, after who may copy it is judged and before the title and quota.
+  if (isClosedKind(asset.kind)) {
+    return errorResponse('conflict', ctx.requestId, { message: 'This type of file cannot be copied.' });
+  }
   let title: string;
   if (typeof obj.title === 'string') {
     const problem = titleError(obj.title);

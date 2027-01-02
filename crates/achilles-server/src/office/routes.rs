@@ -292,7 +292,11 @@ async fn start(
     {
         return repeated(&job, &wanted);
     }
-    if imports.importers.get(wanted.format).is_none() {
+    let closed = imports
+        .importers
+        .get(wanted.format)
+        .is_some_and(|importer| imports.workspace.hooks().is_closed(importer.asset_kind()));
+    if imports.importers.get(wanted.format).is_none() || closed {
         return Err(field("/format", "This server cannot import that format."));
     }
     let target = wanted
@@ -395,7 +399,11 @@ async fn cancel(
     responses(
         (status = 200, description = "The job this request started before", body = ImportJobResponse),
         (status = 202, description = "Import queued", body = ImportJobResponse),
-        (status = 400, description = "Invalid body or field", body = ErrorEnvelope),
+        (
+            status = 400,
+            description = "Invalid body or field, or a format this server does not offer",
+            body = ErrorEnvelope
+        ),
         (status = 401, description = "No live session", body = ErrorEnvelope),
         (status = 403, description = "The caller may not add there", body = ErrorEnvelope),
         (status = 404, description = "No such upload of the caller, or no such Space", body = ErrorEnvelope),

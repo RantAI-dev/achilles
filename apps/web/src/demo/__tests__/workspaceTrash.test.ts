@@ -127,7 +127,7 @@ describe('Empty Trash cap and storage limit', () => {
       const record: AssetRecord = {
         id: crypto.randomUUID(),
         orgId: ORG,
-        kind: 'doc',
+        kind: 'file',
         title: `Trashed ${i}`,
         ownerId: ALEX_ID,
         spaceId: null,
@@ -170,7 +170,7 @@ describe('Empty Trash cap and storage limit', () => {
       const record: AssetRecord = {
         id: crypto.randomUUID(),
         orgId: ORG,
-        kind: 'doc',
+        kind: 'file',
         title: `Call Id ${i}`,
         ownerId: ALEX_ID,
         spaceId: null,

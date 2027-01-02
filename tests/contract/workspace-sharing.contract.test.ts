@@ -49,7 +49,7 @@ function grantsPath(assetId: string, rest = ""): string {
 
 describeContract("workspace-sharing", (target) => {
   async function createAsset(caller: Person, title: string): Promise<Asset> {
-    return json<Asset>(await api(target(), "POST", ASSETS, { cookie: caller.cookie, body: { kind: "doc", title } }), 201);
+    return json<Asset>(await api(target(), "POST", ASSETS, { cookie: caller.cookie, body: { kind: "base", title } }), 201);
   }
 
   async function getAsset(caller: Person, id: string): Promise<Asset> {
@@ -297,7 +297,7 @@ describeContract("workspace-sharing", (target) => {
     const doc = await json<Asset>(
       await api(target(), "POST", ASSETS, {
         cookie: org.owner.cookie,
-        body: { kind: "doc", title: "Edit draft", spaceId: space.id },
+        body: { kind: "base", title: "Edit draft", spaceId: space.id },
       }),
       201,
     );

@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use achilles_auth::OrgRole;
 use achilles_contacts::Caller;
+use achilles_core::asset_kind::AssetKind;
 use achilles_core::error::ApiError;
 use achilles_core::error_codes::ErrorCode;
 use achilles_core::idempotency::{
@@ -320,7 +321,7 @@ async fn create(
         (status = 401, description = "No live session", body = ErrorEnvelope),
         (status = 403, description = "Guest caller", body = ErrorEnvelope),
         (status = 404, description = "Conversation not found or caller is not a member", body = ErrorEnvelope),
-        (status = 409, description = "Chat hosted by another organization or archived, Idempotency-Key reused, or storage limit reached", body = ErrorEnvelope),
+        (status = 409, description = "Chat hosted by another organization or archived, Idempotency-Key reused, storage limit reached, or a document kind closed here", body = ErrorEnvelope),
     )
 )]
 pub(crate) async fn create_doc_from_chat(
@@ -338,6 +339,11 @@ pub(crate) async fn create_doc_from_chat(
         Ok(host) => host,
         Err(err) => return err.into_response(),
     };
+    // Behind the visible-chat and guest answers, ahead of the body, the key and any
+    // replay: a closed kind refuses the same way on every attempt.
+    if state.workspace_service().hooks().is_closed(AssetKind::Doc) {
+        return ApiError::from(WorkspaceError::KindClosed).into_response();
+    }
     let req: CreateChatDocRequest =
         match read_json_exact_within(&headers, body, DOCS_BODY_MAX_BYTES).await {
             Ok(req) => req,

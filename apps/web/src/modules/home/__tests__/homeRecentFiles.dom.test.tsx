@@ -121,7 +121,7 @@ describe('Home recent files from the server', () => {
     await setup.renameAsset(ROADMAP_ID, 'Renamed On Server');
     // The demo stamps updatedAt in milliseconds; a tie would leave the order to the ids.
     await tick(5);
-    await setup.createAsset('doc', 'Fresh Server File');
+    await setup.createAsset('base', 'Fresh Server File');
     renderOnDemo(setup, <HomeFilesCard columns={4} scopeProjectId={null} onOpen={() => {}} onAll={() => {}} />);
     expect(await screen.findByText('Fresh Server File')).toBeTruthy();
     const widget = await screen.findByRole('region', { name: 'Recent files' });

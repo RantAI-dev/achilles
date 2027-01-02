@@ -2,6 +2,7 @@ import { toast } from 'sonner';
 import type { AssetResponse, SpaceResponse } from '../../../api/clients/workspace';
 import { formatMutationError } from '../../../api/errors';
 import { useRestoreAsset, useTrashAsset } from '../../../api/queries/useWorkspaceTrash';
+import { isClosedKind } from '../../../lib/closedKinds';
 import { useAchilles } from '../../../store/AchillesContext';
 import { leaveShareLinkOpener } from '../shareLinkOpened';
 import { mayTrashAsset } from './driveTypes';
@@ -18,7 +19,7 @@ export function useDriveTrash(spacesById: ReadonlyMap<string, SpaceResponse>) {
 
   const canTrash = (asset: AssetResponse) => mayTrashAsset(asset, spacesById);
 
-  const trash = (asset: { id: string; title: string }) => {
+  const trash = (asset: { id: string; title: string; kind: string }) => {
     const wasOpen = activeAssetId === asset.id;
     void (async () => {
       try {
@@ -28,18 +29,24 @@ export function useDriveTrash(spacesById: ReadonlyMap<string, SpaceResponse>) {
         return;
       }
       if (wasOpen) setActiveAssetId(null);
+      // A closed kind cannot come back, so its toast offers no Undo.
+      const closed = isClosedKind(asset.kind);
       toast.success(`Moved “${asset.title}” to Trash.`, {
         description: wasOpen ? 'The file was open, so it closed.' : undefined,
         duration: 10000,
-        action: {
-          label: 'Undo',
-          onClick: () => {
-            void restoreAsset
-              .mutateAsync(asset.id)
-              .then(() => toast.success(`Restored “${asset.title}”.`))
-              .catch((err) => showToast('Could not restore file', formatMutationError(err), 'info'));
-          },
-        },
+        ...(closed
+          ? {}
+          : {
+              action: {
+                label: 'Undo',
+                onClick: () => {
+                  void restoreAsset
+                    .mutateAsync(asset.id)
+                    .then(() => toast.success(`Restored “${asset.title}”.`))
+                    .catch((err) => showToast('Could not restore file', formatMutationError(err), 'info'));
+                },
+              },
+            }),
       });
     })();
   };

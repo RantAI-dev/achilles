@@ -1,6 +1,7 @@
-// Duplicate on the demo door, like WorkspaceService::duplicate_asset on the server: doc, sheet,
-// slide and file are copied to the caller (in the source Space only when the caller can edit there),
-// the other kinds answer 409 conflict, and the checks run not found, trashed, permission, title, kind.
+// Duplicate on the demo door, like WorkspaceService::duplicate_asset on the server: a file is
+// copied to the caller (in the source Space only when the caller can edit there), a closed kind
+// answers 409 conflict, a form or base answers 409 for want of a copy hook, and the checks run
+// not found, trashed, permission, closed kind, title, hook.
 // A guest keeps no copy of someone else's asset in My Drive (403, canDuplicate false); a guest who
 // owns the source, and any member, are unaffected. A guest's Space standing comes only from
 // explicit guest tuples (spaceRelation in workspaceAccess.ts); the viewer-only and editor guest
@@ -63,6 +64,19 @@ async function createAsset(fetch: Fetch, cookie: string, body: Record<string, un
   return (await res.json()) as AssetLike;
 }
 
+/** A file as only an upload makes one: created as a base through the API, then rekinded in the store. */
+async function fileAsset(
+  store: DemoStore,
+  fetch: Fetch,
+  cookie: string,
+  title: string,
+  spaceId?: string
+): Promise<AssetLike> {
+  const created = await createAsset(fetch, cookie, { kind: 'base', title, ...(spaceId ? { spaceId } : {}) });
+  store.workspace.assets.get(created.id)!.kind = 'file';
+  return created;
+}
+
 function duplicate(fetch: Fetch, cookie: string, id: string, body: Record<string, unknown>): Promise<Response> {
   return call(fetch, cookie, 'POST', `/v1/workspace/assets/${id}/duplicate`, body);
 }
@@ -95,26 +109,20 @@ async function createSpace(fetch: Fetch, cookie: string, body: Record<string, un
   return ((await res.json()) as { id: string }).id;
 }
 
-describe('POST duplicate: doc, sheet and slide are copied like the server hook does', () => {
-  test('each copied kind lands as a new record owned by the caller, titled Copy of the source', async () => {
-    const { fetch } = demo();
+describe('POST duplicate: kinds that can be copied, and kinds that cannot', () => {
+  test('each closed kind is refused with 409 conflict, before the title, and no copy appears', async () => {
+    const { store, fetch } = demo();
     const alex = await login(fetch, 'alex@rantai.test');
     for (const kind of ['doc', 'sheet', 'slide']) {
-      const source = await createAsset(fetch, alex, { kind, title: 'Plan' });
-      const res = await duplicate(fetch, alex, source.id, {});
-      expect(res.status).toBe(201);
-      const copy = (await res.json()) as AssetLike;
-      expect(copy.id).not.toBe(source.id);
-      expect(copy).toMatchObject({
-        kind,
-        title: 'Copy of Plan',
-        owner: { id: ALEX },
-        space: null,
-        isStarred: false,
-        trashedAt: null,
-        purgeAt: null,
-      });
-      expect((await call(fetch, alex, 'GET', `/v1/workspace/assets/${copy.id}`)).status).toBe(200);
+      const created = await createAsset(fetch, alex, { kind: 'base', title: 'Plan' });
+      store.workspace.assets.get(created.id)!.kind = kind;
+      const before = await myDriveIds(fetch, alex);
+      for (const body of [{}, { title: '   ' }]) {
+        const res = await duplicate(fetch, alex, created.id, body);
+        expect(res.status).toBe(409);
+        expect((await errorOf(res)).code).toBe('conflict');
+      }
+      expect(await myDriveIds(fetch, alex)).toEqual(before);
     }
   });
 
@@ -138,24 +146,22 @@ describe('POST duplicate: doc, sheet and slide are copied like the server hook d
   test('a file is copied, as the server does since it has a copy hook for files', async () => {
     const { store, fetch } = demo();
     const alex = await login(fetch, 'alex@rantai.test');
-    // The demo has no route that creates a file, so the record is a doc record with its kind changed.
-    const doc = await createAsset(fetch, alex, { kind: 'doc', title: 'Scan source' });
-    const fileId = crypto.randomUUID();
-    store.workspace.assets.set(fileId, { ...store.workspace.assets.get(doc.id)!, id: fileId, kind: 'file' });
+    const source = await fileAsset(store, fetch, alex, 'Scan source');
 
-    const res = await duplicate(fetch, alex, fileId, {});
+    const res = await duplicate(fetch, alex, source.id, {});
     expect(res.status).toBe(201);
     const copy = (await res.json()) as AssetLike;
-    expect(copy.id).not.toBe(fileId);
+    expect(copy.id).not.toBe(source.id);
     expect(copy.kind).toBe('file');
     expect(copy.title).toBe('Copy of Scan source');
+    expect(copy).toMatchObject({ owner: { id: ALEX }, space: null, isStarred: false, trashedAt: null, purgeAt: null });
   });
 
   test('the default title is cut to 255 characters, counted as code points', async () => {
-    const { fetch } = demo();
+    const { store, fetch } = demo();
     const alex = await login(fetch, 'alex@rantai.test');
     const title = `${'a'.repeat(246)}\u{1F600}${'b'.repeat(8)}`;
-    const source = await createAsset(fetch, alex, { kind: 'doc', title });
+    const source = await fileAsset(store, fetch, alex, title);
     const res = await duplicate(fetch, alex, source.id, {});
     expect(res.status).toBe(201);
     const copy = (await res.json()) as AssetLike;
@@ -164,9 +170,9 @@ describe('POST duplicate: doc, sheet and slide are copied like the server hook d
   });
 
   test('a given title is validated like create: blank or overlong is 400 on /title', async () => {
-    const { fetch } = demo();
+    const { store, fetch } = demo();
     const alex = await login(fetch, 'alex@rantai.test');
-    const source = await createAsset(fetch, alex, { kind: 'doc', title: 'Plan' });
+    const source = await fileAsset(store, fetch, alex, 'Plan');
     for (const title of ['   ', 'x'.repeat(256)]) {
       const res = await duplicate(fetch, alex, source.id, { title });
       expect(res.status).toBe(400);
@@ -177,7 +183,7 @@ describe('POST duplicate: doc, sheet and slide are copied like the server hook d
   });
 
   test('the copy lands in the source Space for its editor, in My Drive for a viewer', async () => {
-    const { fetch } = demo();
+    const { store, fetch } = demo();
     const alex = await login(fetch, 'alex@rantai.test');
     const maya = await login(fetch, 'maya@rantai.test');
     const spaceRes = await call(fetch, alex, 'POST', '/v1/workspace/spaces', {
@@ -187,7 +193,7 @@ describe('POST duplicate: doc, sheet and slide are copied like the server hook d
     });
     expect(spaceRes.status).toBe(201);
     const { id: spaceId } = (await spaceRes.json()) as { id: string };
-    const source = await createAsset(fetch, alex, { kind: 'doc', title: 'Plan', spaceId });
+    const source = await fileAsset(store, fetch, alex, 'Plan', spaceId);
 
     const ownRes = await duplicate(fetch, alex, source.id, {});
     expect(ownRes.status).toBe(201);
@@ -207,9 +213,9 @@ describe('POST duplicate: doc, sheet and slide are copied like the server hook d
   });
 
   test('a null title copies with the default title, like the server Option', async () => {
-    const { fetch } = demo();
+    const { store, fetch } = demo();
     const alex = await login(fetch, 'alex@rantai.test');
-    const source = await createAsset(fetch, alex, { kind: 'doc', title: 'Plan' });
+    const source = await fileAsset(store, fetch, alex, 'Plan');
     const res = await duplicate(fetch, alex, source.id, { title: null });
     expect(res.status).toBe(201);
     const copy = (await res.json()) as AssetLike;
@@ -219,7 +225,7 @@ describe('POST duplicate: doc, sheet and slide are copied like the server hook d
   test('a duplicate audits asset_created then asset_duplicated for the copy, like the server', async () => {
     const { store, fetch } = demo();
     const alex = await login(fetch, 'alex@rantai.test');
-    const source = await createAsset(fetch, alex, { kind: 'doc', title: 'Plan' });
+    const source = await fileAsset(store, fetch, alex, 'Plan');
     const res = await duplicate(fetch, alex, source.id, {});
     expect(res.status).toBe(201);
     const copy = (await res.json()) as AssetLike;
@@ -231,7 +237,7 @@ describe('POST duplicate: doc, sheet and slide are copied like the server hook d
   test('a trashed source answers 409 asset_trashed', async () => {
     const { store, fetch } = demo();
     const alex = await login(fetch, 'alex@rantai.test');
-    const source = await createAsset(fetch, alex, { kind: 'doc', title: 'Plan' });
+    const source = await fileAsset(store, fetch, alex, 'Plan');
     const record = store.workspace.assets.get(source.id)!;
     const now = Date.now();
     record.trashedAt = new Date(now).toISOString();
@@ -256,17 +262,18 @@ describe('POST duplicate: doc, sheet and slide are copied like the server hook d
 
 describe('POST duplicate: a guest keeps no copy of someone else\'s asset in My Drive', () => {
   test('a guest with a direct viewer or editor grant is refused, for a copyable kind and a form', async () => {
-    const { fetch } = demo();
+    const { store, fetch } = demo();
     const alex = await login(fetch, 'alex@rantai.test');
     const taylor = await login(fetch, 'taylor@northstar.test');
     const before = await myDriveIds(fetch, taylor);
 
     for (const [kind, role] of [
-      ['doc', 'viewer'],
-      ['doc', 'editor'],
+      ['file', 'viewer'],
+      ['file', 'editor'],
       ['form', 'viewer'],
     ] as const) {
-      const source = await createAsset(fetch, alex, { kind, title: 'Plan' });
+      const source =
+        kind === 'form' ? await createAsset(fetch, alex, { kind, title: 'Plan' }) : await fileAsset(store, fetch, alex, 'Plan');
       await grantByEmail(fetch, alex, source.id, 'taylor@northstar.test', role);
       expect((await fetched(fetch, taylor, source.id)).access.canDuplicate).toBe(false);
       const res = await duplicate(fetch, taylor, source.id, {});
@@ -280,11 +287,11 @@ describe('POST duplicate: a guest keeps no copy of someone else\'s asset in My D
   });
 
   test('a guest who only reaches a Space asset by a direct grant is refused', async () => {
-    const { fetch } = demo();
+    const { store, fetch } = demo();
     const alex = await login(fetch, 'alex@rantai.test');
     const taylor = await login(fetch, 'taylor@northstar.test');
     const spaceId = await createSpace(fetch, alex, { name: 'Read only', visibility: 'company', defaultAccess: 'view' });
-    const source = await createAsset(fetch, alex, { kind: 'doc', title: 'Plan', spaceId });
+    const source = await fileAsset(store, fetch, alex, 'Plan', spaceId);
     await grantByEmail(fetch, alex, source.id, 'taylor@northstar.test', 'editor');
 
     expect((await fetched(fetch, taylor, source.id)).access.canDuplicate).toBe(false);
@@ -294,9 +301,9 @@ describe('POST duplicate: a guest keeps no copy of someone else\'s asset in My D
   });
 
   test('a guest who owns the source duplicates into My Drive', async () => {
-    const { fetch } = demo();
+    const { store, fetch } = demo();
     const taylor = await login(fetch, 'taylor@northstar.test');
-    const source = await createAsset(fetch, taylor, { kind: 'doc', title: 'Guest notes' });
+    const source = await fileAsset(store, fetch, taylor, 'Guest notes');
     expect((await fetched(fetch, taylor, source.id)).access.canDuplicate).toBe(true);
 
     const res = await duplicate(fetch, taylor, source.id, {});
@@ -312,7 +319,7 @@ describe('POST duplicate: a guest keeps no copy of someone else\'s asset in My D
     const alex = await login(fetch, 'alex@rantai.test');
     const taylor = await login(fetch, 'taylor@northstar.test');
     const spaceId = await createSpace(fetch, alex, { name: 'Shared', visibility: 'company', defaultAccess: 'view' });
-    const seed = await createAsset(fetch, alex, { kind: 'doc', title: 'Seed' });
+    const seed = await fileAsset(store, fetch, alex, 'Seed');
     const record = store.workspace.assets.get(seed.id)!;
     const ownedId = crypto.randomUUID();
     store.workspace.assets.set(ownedId, { ...record, id: ownedId, title: 'Guest in space', ownerId: TAYLOR, spaceId });
@@ -330,10 +337,10 @@ describe('POST duplicate: a guest keeps no copy of someone else\'s asset in My D
   });
 
   test('a member with a direct viewer grant duplicates into their My Drive', async () => {
-    const { fetch } = demo();
+    const { store, fetch } = demo();
     const alex = await login(fetch, 'alex@rantai.test');
     const maya = await login(fetch, 'maya@rantai.test');
-    const source = await createAsset(fetch, alex, { kind: 'doc', title: 'Plan' });
+    const source = await fileAsset(store, fetch, alex, 'Plan');
     await grantByEmail(fetch, alex, source.id, 'maya@rantai.test', 'viewer');
 
     expect((await fetched(fetch, maya, source.id)).access.canDuplicate).toBe(true);

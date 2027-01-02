@@ -1,7 +1,7 @@
 // Two people on one sheet in the demo, on its document socket. What any client sees of the server's
 // socket is in tests/contract/crdt-sheet.contract.test.ts.
 import { afterEach, describe, expect, test } from 'bun:test';
-import { listDocumentVersions, nameLiveVersion, restoreVersion } from '../../api/clients/docVersions';
+import { listDocumentVersions, nameLiveVersion } from '../../api/clients/docVersions';
 import { cellsOf, closeAllSockets, demo, JORDAN, join, type Member, modelOf, newSheet, post, share, stateOf, until } from './sheetSocketSupport';
 
 afterEach(closeAllSockets);
@@ -79,20 +79,21 @@ describe('two people on one sheet', () => {
     expect(owner.closed).toBeNull();
   });
 
-  test('a restore closes both, and they edit again from the restored sheet', async () => {
+  test('a restore is refused and both stay editing the sheet as it is', async () => {
     const { app, sheet, owner, jordan } = await shared('editor');
     const first = await nameLiveVersion(app.transport, sheet, 'First');
     await jordan.write(2, 1, 'After');
-    await restoreVersion(app.transport, sheet, first.id, 1);
-    await owner.ends(4409);
-    await jordan.ends(4409);
-    expect((await listDocumentVersions(app.transport, sheet)).generation).toBe(2);
+    const res = await app.fetch(`/v1/crdt/${sheet}/versions/${first.id}/restore`, post({ expectedGeneration: 1 }));
+    expect(res.status).toBe(409);
+    expect([owner.closed, jordan.closed]).toEqual([null, null]);
+    expect((await listDocumentVersions(app.transport, sheet)).generation).toBe(1);
 
-    const back = await join(app, sheet, { generation: 2 });
-    const other = await join(app, sheet, { as: JORDAN, generation: 2 });
-    expect(cellsOf(back.model)).toEqual([[1, 1, 'Item']]);
-    await other.write(3, 1, 'Again');
-    await sees(back, 2);
+    expect(cellsOf(owner.model)).toEqual([
+      [1, 1, 'Item'],
+      [2, 1, 'After'],
+    ]);
+    await jordan.write(3, 1, 'Again');
+    await sees(owner, 3);
   });
 });
 

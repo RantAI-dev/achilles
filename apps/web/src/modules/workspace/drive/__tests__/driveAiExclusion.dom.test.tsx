@@ -74,7 +74,7 @@ async function apiPost(path: string, body?: unknown): Promise<Record<string, unk
 
 /** Creates one doc on the demo door, in My Drive unless a Space is named. */
 async function createDoc(title: string, spaceId: string | null = null): Promise<string> {
-  const created = await apiPost('/v1/workspace/assets', { kind: 'doc', title, spaceId });
+  const created = await apiPost('/v1/workspace/assets', { kind: 'base', title, spaceId });
   return created.id as string;
 }
 

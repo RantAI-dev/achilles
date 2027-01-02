@@ -4,6 +4,7 @@ import { expect, setDefaultTimeout, test } from "bun:test";
 
 import { describeContract, expectCamelCaseKeys, expectErrorEnvelope } from "./harness.ts";
 import { api, json, orgWithRoles, person } from "./org-fixtures.ts";
+import { exec } from "./fixtures.ts";
 import {
   type Conversation,
   createChannel,
@@ -11,6 +12,7 @@ import {
   key,
   type Message,
   MESSAGE_KEYS,
+  messagesPage,
   openDm,
   outboxSettled,
   say,
@@ -34,6 +36,7 @@ import {
   voteCount,
 } from "./chat-w2-pr3b-actions.ts";
 import { connect } from "./ws-fixtures.ts";
+import { grantConversation, syncOrgTuples, oldAsset } from "./workspace-fixtures.ts";
 
 setDefaultTimeout(120_000);
 
@@ -78,6 +81,17 @@ describeContract("chat", (target) => {
       "Idempotency-Key",
       "/cardType",
     ]);
+  });
+
+  test("C2b: a member cannot post a document card by hand", async () => {
+    const org = await orgWithRoles(target());
+    await syncOrgTuples(target(), org.orgId);
+    const room = await createChannel(target(), org.member, [org.admin.userId]);
+    const asset = await oldAsset(target(), org.member, "doc", "Plan");
+    await expectFieldSet(
+      await postCard(target(), org.member, room.id, { cardType: "docs.document", input: { assetId: asset.id } }),
+      ["/cardType"],
+    );
   });
 
   test("C3: a guest cannot create a card, but a guest can vote on one", async () => {
@@ -234,5 +248,62 @@ describeContract("chat", (target) => {
     } finally {
       hostSock.close();
     }
+  });
+});
+
+// Server only: `chat card rows` is not a migrated module, so the demo half never registers it. No
+// route makes a document card, so the rows are written as one made from a chat left them.
+describeContract("chat card rows", (target) => {
+  test("a card of a document made from the chat shows, names its file and opens it", async () => {
+    const org = await orgWithRoles(target());
+    await syncOrgTuples(target(), org.orgId);
+    const room = await createChannel(target(), org.member, [org.admin.userId]);
+    const title = "Rencana peluncuran Q1";
+    const asset = await oldAsset(target(), org.member, "doc", title);
+    await grantConversation(target(), org.orgId, asset.id, room.id, "editor", org.member.userId);
+
+    const value = { assetId: asset.id };
+    const open = { id: "open", label: "Open document", style: "primary", value, isDisabled: false, allowedUserIds: null, selectedUserIds: [] };
+    const text = "Contract User created a document. Members of this chat in the same organization can edit it.";
+    const view = { cardType: "docs.document", title, text, status: null, fields: [], actions: [open] };
+    const payload = { v: 1, cardType: "docs.document", state: value, view };
+    const messageId = Bun.randomUUIDv7();
+    const clientMsgId = `docs.document.${asset.id}`;
+    await exec("UPDATE chat_channel_counters SET last_seq = last_seq + 1, updated_at = clock_timestamp() WHERE conversation_id = $1", room.id);
+    await exec(
+      "INSERT INTO messages (id, conversation_id, seq, sender_org_id, sender_id, client_msg_id, request_hash, kind, body, payload) " +
+        "VALUES ($1, $2, (SELECT last_seq FROM chat_channel_counters WHERE conversation_id = $2), $3, $4, $5, " +
+        "sha256(convert_to($5, 'UTF8')), 'card', $6, ($7::text)::jsonb)",
+      messageId,
+      room.id,
+      org.orgId,
+      org.member.userId,
+      clientMsgId,
+      title,
+      JSON.stringify(payload),
+    );
+    await exec(
+      "UPDATE conversation_members SET last_read_seq = (SELECT last_seq FROM chat_channel_counters WHERE conversation_id = $1) " +
+        "WHERE conversation_id = $1 AND org_id = $2 AND user_id = $3",
+      room.id,
+      org.orgId,
+      org.member.userId,
+    );
+    await exec("UPDATE conversations SET last_message_at = clock_timestamp(), updated_at = clock_timestamp() WHERE id = $1", room.id);
+
+    const shown = async () => {
+      const page = await json<{ data: Message[] }>(await messagesPage(target(), org.admin, room.id), 200);
+      return page.data.filter((message) => message.card?.cardType === "docs.document");
+    };
+    const cards = await shown();
+    expect(cards.map((message) => message.id)).toEqual([messageId]);
+    expect(cards[0].senderId).toBe(org.member.userId);
+    expect(cardOf(cards[0])).toMatchObject({ title, text });
+    expect(cardOf(cards[0]).actions.map((action) => [action.id, action.value])).toEqual([["open", value]]);
+    expect((await api(target(), "GET", `/v1/workspace/assets/${asset.id}`, { cookie: org.admin.cookie })).status).toBe(200);
+
+    const acted = await cardAction(target(), org.admin, room.id, messageId, { actionId: "open", value });
+    expect(acted.status).toBe(200);
+    expect((await shown()).map((message) => [message.id, message.rev])).toEqual([[messageId, cards[0].rev]]);
   });
 });

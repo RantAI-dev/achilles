@@ -1,16 +1,6 @@
 import React, { useMemo, useState } from 'react';
-import {
-  ArrowUpRight,
-  FileText,
-  FolderOpen,
-  Link2,
-  Pin,
-  PinOff,
-  Plus,
-  Unlink,
-} from 'lucide-react';
+import { ArrowUpRight, FileText, FolderOpen, Link2, Pin, PinOff, Unlink } from 'lucide-react';
 import { formatMutationError } from '../../../api/errors';
-import { useCreateAsset } from '../../../api/queries/useWorkspaceAssets';
 import type { AssetResponse } from '../../../api/clients/workspace';
 import { Button } from '../../../components/ui/button';
 import { Dialog, DialogContent } from '../../../components/ui/dialog';
@@ -43,28 +33,18 @@ function contextArchived(props: WorkHubProps): boolean {
 export const DocsHub: React.FC<WorkHubProps> = (props) => {
   const { state, actions } = useConnectedWork();
   const resources = useConnectedResources();
-  const createAsset = useCreateAsset();
-  const [createdAssets, setCreatedAssets] = useState<AssetResponse[]>([]);
   const [linkOpen, setLinkOpen] = useState(false);
   const [selectedDocId, setSelectedDocId] = useState('');
-  const [newOpen, setNewOpen] = useState(false);
-  const [newTitle, setNewTitle] = useState('');
-  const [newLocation, setNewLocation] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
 
   const contextName = contextNameOf(props);
   const archived = contextArchived(props);
-  const canCreate = resources.canUseDocs && !archived;
 
   const docs = useMemo(() => {
     const byId = new Map<string, AssetResponse>();
     for (const doc of resources.docs) byId.set(doc.id, doc);
-    for (const asset of createdAssets) {
-      if (asset.kind === 'doc') byId.set(asset.id, asset);
-    }
     return [...byId.values()];
-  }, [resources.docs, createdAssets]);
+  }, [resources.docs]);
 
   const docById = useMemo(() => new Map(docs.map((doc) => [doc.id, doc])), [docs]);
 
@@ -90,22 +70,10 @@ export const DocsHub: React.FC<WorkHubProps> = (props) => {
     [docs, linkedIds]
   );
 
-  const writableSpaces = useMemo(
-    () => resources.spaces.filter((space) => space.access.canCreateAssets),
-    [resources.spaces]
-  );
-
   const openLinkDialog = () => {
     setFormError(null);
     setSelectedDocId(candidates[0]?.id ?? '');
     setLinkOpen(true);
-  };
-
-  const openNewDialog = () => {
-    setFormError(null);
-    setNewTitle('');
-    setNewLocation('');
-    setNewOpen(true);
   };
 
   const submitLink = () => {
@@ -119,35 +87,6 @@ export const DocsHub: React.FC<WorkHubProps> = (props) => {
       return;
     }
     setLinkOpen(false);
-  };
-
-  const submitNew = async (event: React.FormEvent) => {
-    event.preventDefault();
-    const title = newTitle.trim();
-    if (!title) {
-      setFormError('Enter a document title.');
-      return;
-    }
-    setBusy(true);
-    setFormError(null);
-    try {
-      const asset = await createAsset.mutateAsync({
-        kind: 'doc',
-        title,
-        spaceId: newLocation || null,
-      });
-      setCreatedAssets((prev) => [...prev.filter((row) => row.id !== asset.id), asset]);
-      const error = actions.linkContextDoc(props.context, asset.id);
-      if (error) {
-        setFormError(error);
-        return;
-      }
-      setNewOpen(false);
-    } catch (err) {
-      setFormError(formatMutationError(err));
-    } finally {
-      setBusy(false);
-    }
   };
 
   return (
@@ -168,12 +107,6 @@ export const DocsHub: React.FC<WorkHubProps> = (props) => {
               <Button variant="outline" size="md" onClick={openLinkDialog}>
                 <Link2 className="h-4 w-4" />
                 Link existing
-              </Button>
-            )}
-            {canCreate && (
-              <Button variant="default" size="md" onClick={openNewDialog}>
-                <Plus className="h-4 w-4" />
-                New doc
               </Button>
             )}
           </div>
@@ -228,8 +161,8 @@ export const DocsHub: React.FC<WorkHubProps> = (props) => {
           <div className="mt-8 rounded-lg border border-dashed border-border py-12 text-center">
             <p className="text-sm font-medium text-foreground">No documents linked yet</p>
             <p className="mx-auto mt-1 max-w-md text-xs text-muted-foreground">
-              Link an existing Workspace document or create a new one. You can pin links for this
-              context and unlink them without touching the file.
+              Link an existing document to get started. You can pin links for this context and unlink
+              them without touching the file.
             </p>
             {resources.canUseDocs && (
               <div className="mt-4 flex flex-wrap justify-center gap-2">
@@ -237,12 +170,6 @@ export const DocsHub: React.FC<WorkHubProps> = (props) => {
                   <Link2 className="h-4 w-4" />
                   Link existing
                 </Button>
-                {canCreate && (
-                  <Button variant="default" size="md" onClick={openNewDialog}>
-                    <Plus className="h-4 w-4" />
-                    New doc
-                  </Button>
-                )}
               </div>
             )}
           </div>
@@ -375,60 +302,6 @@ export const DocsHub: React.FC<WorkHubProps> = (props) => {
         </DialogContent>
       </Dialog>
 
-      <Dialog
-        open={newOpen}
-        onOpenChange={(open) => {
-          if (!open && !busy) setNewOpen(false);
-        }}
-      >
-        <DialogContent
-          title="New document"
-          description="Creates a real Workspace document and links it to this context."
-        >
-          <form className="space-y-3 p-4" onSubmit={(event) => void submitNew(event)}>
-            <label className="block text-xs font-medium text-muted-foreground">
-              Title
-              <input
-                value={newTitle}
-                onChange={(event) => setNewTitle(event.target.value)}
-                placeholder="Document title"
-                aria-label="Document title"
-                className="mt-1 h-10 w-full rounded-md border border-border bg-background px-3 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
-                autoFocus
-              />
-            </label>
-            <label className="block text-xs font-medium text-muted-foreground">
-              Workspace location
-              <select
-                value={newLocation}
-                onChange={(event) => setNewLocation(event.target.value)}
-                aria-label="Workspace location"
-                className="mt-1 h-10 w-full rounded-md border border-border bg-background px-3 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
-              >
-                <option value="">My Drive</option>
-                {writableSpaces.map((space) => (
-                  <option key={space.id} value={space.id}>
-                    {space.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            {formError && (
-              <p role="alert" className="text-xs text-destructive">
-                {formError}
-              </p>
-            )}
-            <div className="flex justify-end gap-2 pt-1">
-              <Button variant="outline" size="md" onClick={() => setNewOpen(false)} disabled={busy}>
-                Cancel
-              </Button>
-              <Button variant="default" size="md" type="submit" disabled={busy}>
-                {busy ? 'Creating…' : 'Create doc'}
-              </Button>
-            </div>
-          </form>
-        </DialogContent>
-      </Dialog>
     </div>
   );
 };

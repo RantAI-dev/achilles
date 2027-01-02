@@ -9,6 +9,8 @@ import type { ApiConfig } from '../../../../api/config';
 import { createAppRuntime } from '../../../../api/runtime';
 import { RuntimeProvider } from '../../../../api/RuntimeProvider';
 import { createDemoRuntime } from '../../../../demo';
+import { DemoStore } from '../../../../demo/store';
+import { isClosedKind } from '../../../../lib/closedKinds';
 import { seedWorkspaceDataSource } from '../../../../demo/seedDataSource';
 import usersFixture from '../../../../demo/fixtures/users.json';
 import { AchillesProvider } from '../../../../store/AchillesContext';
@@ -52,7 +54,8 @@ export interface ReaderSetup {
 
 /** A fresh demo door whose fetch is recorded and, where a test needs it, intercepted. */
 export function readerSetup(intercept?: Intercept): ReaderSetup {
-  const demo = createDemoRuntime();
+  const store = new DemoStore();
+  const demo = createDemoRuntime(store);
   // Seed rows carry the instant the door was made, and Recent breaks a tie by id. A row made in
   // that same millisecond may sort below them, so each new row waits for a later one.
   let lastRowAt = Date.now();
@@ -79,7 +82,14 @@ export function readerSetup(intercept?: Intercept): ReaderSetup {
     api,
     createAsset: async (kind, title) => {
       while (Date.now() <= lastRowAt) await tick(1);
-      const row = await api<{ id: string }>('POST', '/v1/workspace/assets', { kind, title, spaceId: null });
+      // A closed kind is made behind the API, as a row written before the closure.
+      const closed = isClosedKind(kind);
+      const row = await api<{ id: string }>('POST', '/v1/workspace/assets', {
+        kind: closed ? 'base' : kind,
+        title,
+        spaceId: null,
+      });
+      if (closed) store.workspace.assets.get(row.id)!.kind = kind;
       lastRowAt = Date.now();
       return row.id;
     },

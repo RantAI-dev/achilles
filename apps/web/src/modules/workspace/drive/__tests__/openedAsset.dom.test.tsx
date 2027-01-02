@@ -154,13 +154,12 @@ describe('opened file on the demo door', () => {
     expect(headingTexts()).toEqual(['Recent']);
   });
 
-  it('a file the New menu creates opens in its editor', async () => {
+  it('a file the New menu creates opens', async () => {
     mountDrive();
     await userEvent.click(await screen.findByRole('button', { name: /^New$/ }));
     const items = await screen.findAllByRole('menuitem');
-    await userEvent.click(items.find((item) => item.textContent?.trim() === 'Document')!);
-    expect(await screen.findByRole('button', { name: 'AI Writing Assist' })).toBeTruthy();
-    expect(headingTexts()).toContain('Untitled Document');
+    await userEvent.click(items.find((item) => item.textContent?.trim() === 'Form')!);
+    expect(await screen.findByRole('heading', { level: 1, name: 'Untitled Form' })).toBeTruthy();
   });
 
   it('a file kind opens the file view, and not that access was lost', async () => {

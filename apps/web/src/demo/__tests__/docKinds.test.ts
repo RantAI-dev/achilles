@@ -15,9 +15,13 @@ function demo() {
 const post = (body: unknown) => ({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
 async function made(app: ReturnType<typeof demo>, kind: string): Promise<string> {
-  const res = await app.fetch('/v1/workspace/assets', post({ kind, title: 'Plan' }));
+  // A closed kind is made behind the API, as a row written before the closure.
+  const closed = kind === 'doc' || kind === 'sheet' || kind === 'slide';
+  const res = await app.fetch('/v1/workspace/assets', post({ kind: closed ? 'base' : kind, title: 'Plan' }));
   expect(res.status).toBe(201);
-  return ((await res.json()) as { id: string }).id;
+  const id = ((await res.json()) as { id: string }).id;
+  if (closed) app.store.workspace.assets.get(id)!.kind = kind;
+  return id;
 }
 
 async function codeOf(res: Response): Promise<[number, string]> {

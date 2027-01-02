@@ -26,7 +26,7 @@ import {
 } from "./crdt-fixtures.ts";
 import { type ContractTarget, describeContract, expectErrorEnvelope } from "./harness.ts";
 import { api, json, person, type Person } from "./org-fixtures.ts";
-import type { Asset, Space } from "./workspace-fixtures.ts";
+import { oldAsset, type Asset, type Space } from "./workspace-fixtures.ts";
 
 const SPACES = "/v1/workspace/spaces";
 
@@ -192,10 +192,7 @@ describeContract("crdt-revocation", (target) => {
       }),
       201,
     );
-    const spaceDoc = await json<Asset>(
-      await api(t, "POST", ASSETS, { cookie: owner.cookie, body: { kind: "doc", title: "Space plan", spaceId: space.id } }),
-      201,
-    );
+    const spaceDoc = await oldAsset(t, owner, "doc", "Space plan", space.id);
     await grantWithId(t, owner, otherDoc.id, who, "viewer");
     const editorWho = await person(t, "member", owner.orgId);
     await grantWithId(t, owner, otherDoc.id, editorWho, "editor");

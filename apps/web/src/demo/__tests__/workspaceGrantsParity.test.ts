@@ -55,8 +55,8 @@ async function errorOf(res: Response): Promise<{ code: string; errors?: FieldErr
   return ((await res.json()) as { error: { code: string; errors?: FieldErr[] } }).error;
 }
 
-async function createDoc(fetch: Fetch, cookie: string, title: string, spaceId?: string): Promise<string> {
-  const res = await call(fetch, cookie, 'POST', '/v1/workspace/assets', { kind: 'doc', title, ...(spaceId ? { spaceId } : {}) });
+async function createBase(fetch: Fetch, cookie: string, title: string, spaceId?: string): Promise<string> {
+  const res = await call(fetch, cookie, 'POST', '/v1/workspace/assets', { kind: 'base', title, ...(spaceId ? { spaceId } : {}) });
   expect(res.status).toBe(201);
   return ((await res.json()) as { id: string }).id;
 }
@@ -115,7 +115,7 @@ describe('order of checks: guest, then viewable, then trashed, then canShare (sh
   test('a guest is refused 403 on an asset they own, but a bad body is 400 before that', async () => {
     const { fetch } = setup();
     const taylor = await login(fetch, 'taylor@northstar.test');
-    const own = await createDoc(fetch, taylor, 'Guest notes');
+    const own = await createBase(fetch, taylor, 'Guest notes');
 
     expect((await errorOf(await call(fetch, taylor, 'GET', grantsPath(own)))).code).toBe('permission_denied');
     expect((await errorOf(await grant(fetch, taylor, own, { email: 'maya@rantai.test', role: 'viewer' }))).code).toBe('permission_denied');
@@ -131,7 +131,7 @@ describe('order of checks: guest, then viewable, then trashed, then canShare (sh
     const { fetch } = setup();
     const alex = await login(fetch, 'alex@rantai.test');
     const jordan = await login(fetch, 'jordan@rantai.test');
-    const doc = await createDoc(fetch, alex, 'Private draft');
+    const doc = await createBase(fetch, alex, 'Private draft');
 
     const res = await grant(fetch, jordan, doc, { email: 'nobody@nowhere.test', role: 'viewer' });
     expect(res.status).toBe(404);
@@ -143,7 +143,7 @@ describe('order of checks: guest, then viewable, then trashed, then canShare (sh
     const { store, fetch } = setup();
     const alex = await login(fetch, 'alex@rantai.test');
     const maya = await login(fetch, 'maya@rantai.test');
-    const doc = await createDoc(fetch, alex, 'Old draft');
+    const doc = await createBase(fetch, alex, 'Old draft');
     expect((await grant(fetch, alex, doc, { email: 'maya@rantai.test', role: 'viewer' })).status).toBe(201);
     trash(store, doc);
 
@@ -158,7 +158,7 @@ describe('order of checks: guest, then viewable, then trashed, then canShare (sh
     const { fetch } = setup();
     const alex = await login(fetch, 'alex@rantai.test');
     const maya = await login(fetch, 'maya@rantai.test');
-    const doc = await createDoc(fetch, alex, 'Viewer draft');
+    const doc = await createBase(fetch, alex, 'Viewer draft');
     expect((await grant(fetch, alex, doc, { email: 'maya@rantai.test', role: 'viewer' })).status).toBe(201);
 
     const res = await grant(fetch, maya, doc, { email: 'nobody@nowhere.test', role: 'viewer' });
@@ -170,7 +170,7 @@ describe('order of checks: guest, then viewable, then trashed, then canShare (sh
     const { fetch } = setup();
     const alex = await login(fetch, 'alex@rantai.test');
     const maya = await login(fetch, 'maya@rantai.test');
-    const doc = await createDoc(fetch, alex, 'Patch order');
+    const doc = await createBase(fetch, alex, 'Patch order');
     const mayaGrant = await grantIdOf(await grant(fetch, alex, doc, { email: 'maya@rantai.test', role: 'viewer' }), 201);
     const jordanGrant = await grantIdOf(await grant(fetch, alex, doc, { email: 'jordan@rantai.test', role: 'viewer' }), 201);
     expect(mayaGrant).not.toBe(jordanGrant);
@@ -192,7 +192,7 @@ describe('order of checks: guest, then viewable, then trashed, then canShare (sh
     const { fetch } = setup();
     const alex = await login(fetch, 'alex@rantai.test');
     const maya = await login(fetch, 'maya@rantai.test');
-    const doc = await createDoc(fetch, alex, 'Cursor order');
+    const doc = await createBase(fetch, alex, 'Cursor order');
     expect((await grant(fetch, alex, doc, { email: 'maya@rantai.test', role: 'viewer' })).status).toBe(201);
 
     expect((await call(fetch, maya, 'GET', `${grantsPath(doc)}?cursor=garbage`)).status).toBe(403);
@@ -206,7 +206,7 @@ describe('order of checks: guest, then viewable, then trashed, then canShare (sh
   test('the limit is capped at 200 and read as the server parses it', async () => {
     const { store, fetch } = setup();
     const alex = await login(fetch, 'alex@rantai.test');
-    const doc = await createDoc(fetch, alex, 'Many grants');
+    const doc = await createBase(fetch, alex, 'Many grants');
     for (let i = 0; i < 201; i += 1) {
       store.workspace.grants.push({
         id: crypto.randomUUID(), orgId: ORG_ID, assetId: doc, subjectType: 'group', subjectId: crypto.randomUUID(),
@@ -230,8 +230,8 @@ describe('order of checks: guest, then viewable, then trashed, then canShare (sh
   test('a cursor holds a position and no asset, so another asset takes it', async () => {
     const { fetch } = setup();
     const alex = await login(fetch, 'alex@rantai.test');
-    const first = await createDoc(fetch, alex, 'Cursor source');
-    const second = await createDoc(fetch, alex, 'Cursor target');
+    const first = await createBase(fetch, alex, 'Cursor source');
+    const second = await createBase(fetch, alex, 'Cursor target');
     for (const email of ['maya@rantai.test', 'jordan@rantai.test']) {
       expect((await grant(fetch, alex, first, { email, role: 'viewer' })).status).toBe(201);
     }
@@ -242,7 +242,7 @@ describe('order of checks: guest, then viewable, then trashed, then canShare (sh
   test('the path ids come before the body, and its size before its type (read_json)', async () => {
     const { fetch } = setup();
     const alex = await login(fetch, 'alex@rantai.test');
-    const doc = await createDoc(fetch, alex, 'Body order');
+    const doc = await createBase(fetch, alex, 'Body order');
     const text = (method: string, path: string, body: string) =>
       fetch(path, { method, headers: { cookie: alex, 'Content-Type': 'text/plain' }, body });
 
@@ -264,7 +264,7 @@ describe('order of checks: guest, then viewable, then trashed, then canShare (sh
     const { store, fetch } = setup();
     const alex = await login(fetch, 'alex@rantai.test');
     const maya = await login(fetch, 'maya@rantai.test');
-    const doc = await createDoc(fetch, alex, 'Changed owner');
+    const doc = await createBase(fetch, alex, 'Changed owner');
     const grantId = await grantIdOf(await grant(fetch, alex, doc, { email: 'maya@rantai.test', role: 'viewer' }), 201);
     store.workspace.assets.get(doc)!.ownerId = MAYA;
 
@@ -279,7 +279,7 @@ describe('the role ceiling: a grant never exceeds the caller role, and grants co
     const { fetch } = setup();
     const alex = await login(fetch, 'alex@rantai.test');
     const maya = await login(fetch, 'maya@rantai.test');
-    const doc = await createDoc(fetch, alex, 'Ceiling draft');
+    const doc = await createBase(fetch, alex, 'Ceiling draft');
     expect((await grant(fetch, alex, doc, { email: 'maya@rantai.test', role: 'editor' })).status).toBe(201);
 
     const view = await assetView(fetch, maya, doc);
@@ -287,7 +287,7 @@ describe('the role ceiling: a grant never exceeds the caller role, and grants co
     expect((await grant(fetch, maya, doc, { email: 'jordan@rantai.test', role: 'viewer' })).status).toBe(403);
     expect((await call(fetch, maya, 'GET', grantsPath(doc))).status).toBe(403);
 
-    const commenterDoc = await createDoc(fetch, alex, 'Commenter draft');
+    const commenterDoc = await createBase(fetch, alex, 'Commenter draft');
     expect((await grant(fetch, alex, commenterDoc, { email: 'maya@rantai.test', role: 'commenter' })).status).toBe(201);
     expect((await grant(fetch, maya, commenterDoc, { email: 'jordan@rantai.test', role: 'viewer' })).status).toBe(403);
   });
@@ -303,7 +303,7 @@ describe('the role ceiling: a grant never exceeds the caller role, and grants co
     });
     expect(spaceRes.status).toBe(201);
     const spaceId = ((await spaceRes.json()) as { id: string }).id;
-    const doc = await createDoc(fetch, alex, 'Space draft', spaceId);
+    const doc = await createBase(fetch, alex, 'Space draft', spaceId);
 
     expect((await grant(fetch, alex, doc, { email: 'maya@rantai.test', role: 'viewer' })).status).toBe(201);
     expect((await assetView(fetch, maya, doc)).access.role).toBe('editor');
@@ -333,7 +333,7 @@ describe('access: the strongest of owner, Space and grants wins (asset_view)', (
     const { store, fetch } = setup();
     const alex = await login(fetch, 'alex@rantai.test');
     const maya = await login(fetch, 'maya@rantai.test');
-    const doc = await createDoc(fetch, alex, 'Org scoped');
+    const doc = await createBase(fetch, alex, 'Org scoped');
     store.workspace.grants.push({
       id: crypto.randomUUID(),
       orgId: OTHER_ORG,
@@ -373,7 +373,7 @@ describe('group changes count at once: leaving or deleting the group ends the ac
     const { fetch } = setup();
     const alex = await login(fetch, 'alex@rantai.test');
     const maya = await login(fetch, 'maya@rantai.test');
-    const doc = await createDoc(fetch, alex, 'Crew draft');
+    const doc = await createBase(fetch, alex, 'Crew draft');
     const crew = await createGroup(fetch, alex, [MAYA]);
     expect((await grant(fetch, alex, doc, { groupId: crew, role: 'editor' })).status).toBe(201);
     expect((await assetView(fetch, maya, doc)).access.role).toBe('editor');
@@ -387,7 +387,7 @@ describe('group changes count at once: leaving or deleting the group ends the ac
     const { fetch } = setup();
     const alex = await login(fetch, 'alex@rantai.test');
     const maya = await login(fetch, 'maya@rantai.test');
-    const doc = await createDoc(fetch, alex, 'Crew draft two');
+    const doc = await createBase(fetch, alex, 'Crew draft two');
     const crew = await createGroup(fetch, alex, [MAYA]);
     expect((await grant(fetch, alex, doc, { groupId: crew, role: 'viewer' })).status).toBe(201);
     expect((await call(fetch, maya, 'GET', `/v1/workspace/assets/${doc}`)).status).toBe(200);
@@ -409,7 +409,7 @@ describe('group changes count at once: leaving or deleting the group ends the ac
     const teamSpace = ((await team.json()) as { id: string }).id;
     store.workspace.spaceMembers.push({ ...store.workspace.spaceMembers.find((m) => m.spaceId === leadership)!, userId: MAYA, role: 'member', orgAdmin: false });
     engineering.leadId = MAYA;
-    const docs = [await createDoc(fetch, alex, 'Private one', leadership), await createDoc(fetch, alex, 'Team one', teamSpace)];
+    const docs = [await createBase(fetch, alex, 'Private one', leadership), await createBase(fetch, alex, 'Team one', teamSpace)];
     const maya = await login(fetch, 'maya@rantai.test');
     for (const doc of docs) await assetView(fetch, maya, doc);
 
@@ -422,7 +422,7 @@ describe('group changes count at once: leaving or deleting the group ends the ac
     const alex = await login(fetch, 'alex@rantai.test');
     const maya = await login(fetch, 'maya@rantai.test');
     const taylor = await login(fetch, 'taylor@northstar.test');
-    const doc = await createDoc(fetch, alex, 'Crew draft three');
+    const doc = await createBase(fetch, alex, 'Crew draft three');
     const crew = await createGroup(fetch, alex, [MAYA]);
     // The group APIs refuse guest members, as the server's do; a roster row can still hold
     // one (the server's own tests insert it), and the grant must never reach them.
@@ -440,7 +440,7 @@ describe('notifications: a new or raised role notifies, everything else stays si
     const { fetch } = setup();
     const alex = await login(fetch, 'alex@rantai.test');
     const maya = await login(fetch, 'maya@rantai.test');
-    const doc = await createDoc(fetch, alex, 'Notify draft');
+    const doc = await createBase(fetch, alex, 'Notify draft');
     const path = grantsPath(doc);
 
     const grantId = await grantIdOf(await grant(fetch, alex, doc, { email: 'maya@rantai.test', role: 'viewer' }), 201);
@@ -478,7 +478,7 @@ describe('notifications: a new or raised role notifies, everything else stays si
     const { fetch } = setup();
     const alex = await login(fetch, 'alex@rantai.test');
     const maya = await login(fetch, 'maya@rantai.test');
-    const doc = await createDoc(fetch, alex, 'Quiet draft');
+    const doc = await createBase(fetch, alex, 'Quiet draft');
     const grantId = await grantIdOf(await grant(fetch, alex, doc, { email: 'maya@rantai.test', role: 'viewer', notify: false }), 201);
     expect(await shareNotifications(fetch, maya)).toHaveLength(0);
 
@@ -490,7 +490,7 @@ describe('notifications: a new or raised role notifies, everything else stays si
     const { store, fetch } = setup();
     const alex = await login(fetch, 'alex@rantai.test');
     const maya = await login(fetch, 'maya@rantai.test');
-    const doc = await createDoc(fetch, alex, 'Crew notify');
+    const doc = await createBase(fetch, alex, 'Crew notify');
     const crew = await createGroup(fetch, alex, [MAYA, JORDAN, ALEX]);
     store.findMembership(ORG_ID, JORDAN)!.deactivatedAt = store.nowIso();
     expect((await grant(fetch, alex, doc, { groupId: crew, role: 'viewer' })).status).toBe(201);
@@ -508,7 +508,7 @@ describe('notifications: a new or raised role notifies, everything else stays si
     const maya = await login(fetch, 'maya@rantai.test');
     const unread = async () => ((await (await call(fetch, maya, 'GET', '/v1/notifications/unread-count')).json()) as { unreadCount: number }).unreadCount;
     const before = await unread();
-    const doc = await createDoc(fetch, alex, 'Counted draft');
+    const doc = await createBase(fetch, alex, 'Counted draft');
     const grantId = await grantIdOf(await grant(fetch, alex, doc, { email: 'maya@rantai.test', role: 'viewer' }), 201);
     expect(await unread()).toBe(before + 1);
 
@@ -524,7 +524,7 @@ describe('notifications: a new or raised role notifies, everything else stays si
     const { store, fetch } = setup();
     const alex = await login(fetch, 'alex@rantai.test');
     const maya = await login(fetch, 'maya@rantai.test');
-    const doc = await createDoc(fetch, alex, 'Trash notify');
+    const doc = await createBase(fetch, alex, 'Trash notify');
     expect((await grant(fetch, alex, doc, { email: 'maya@rantai.test', role: 'viewer' })).status).toBe(201);
     const [row] = await shareNotifications(fetch, maya);
     expect(row).toMatchObject({ isRestricted: false, target: { type: 'asset', id: doc, parentId: null } });
@@ -545,7 +545,7 @@ describe('notifications: a new or raised role notifies, everything else stays si
     const { fetch } = setup();
     const alex = await login(fetch, 'alex@rantai.test');
     const taylor = await login(fetch, 'taylor@northstar.test');
-    const doc = await createDoc(fetch, alex, 'Guest notify');
+    const doc = await createBase(fetch, alex, 'Guest notify');
     expect((await grant(fetch, alex, doc, { email: 'taylor@northstar.test', role: 'viewer' })).status).toBe(201);
     const rows = await shareNotifications(fetch, taylor);
     expect(rows).toHaveLength(1);
@@ -558,8 +558,8 @@ describe('lists: a grant shows in shared_with_me and wherever the server shows i
     const { fetch } = setup();
     const alex = await login(fetch, 'alex@rantai.test');
     const maya = await login(fetch, 'maya@rantai.test');
-    const direct = await createDoc(fetch, alex, 'Direct shared');
-    const grouped = await createDoc(fetch, alex, 'Group shared');
+    const direct = await createBase(fetch, alex, 'Direct shared');
+    const grouped = await createBase(fetch, alex, 'Group shared');
     const crew = await createGroup(fetch, alex, [MAYA]);
     expect((await grant(fetch, alex, direct, { email: 'maya@rantai.test', role: 'viewer' })).status).toBe(201);
     expect((await grant(fetch, alex, grouped, { groupId: crew, role: 'viewer' })).status).toBe(201);
@@ -592,7 +592,7 @@ describe('lists: a grant shows in shared_with_me and wherever the server shows i
     const { fetch } = setup();
     const alex = await login(fetch, 'alex@rantai.test');
     const maya = await login(fetch, 'maya@rantai.test');
-    const doc = await createDoc(fetch, alex, 'Starred shared');
+    const doc = await createBase(fetch, alex, 'Starred shared');
     const grantId = await grantIdOf(await grant(fetch, alex, doc, { email: 'maya@rantai.test', role: 'viewer' }), 201);
     expect((await call(fetch, maya, 'PUT', `/v1/workspace/assets/${doc}/star`)).status).toBe(204);
     expect(await listIds(fetch, maya, 'view=starred')).toContain(doc);
@@ -604,7 +604,7 @@ describe('lists: a grant shows in shared_with_me and wherever the server shows i
   test('the grant list is newest first and pages by cursor', async () => {
     const { store, fetch } = setup();
     const alex = await login(fetch, 'alex@rantai.test');
-    const doc = await createDoc(fetch, alex, 'Paging grants');
+    const doc = await createBase(fetch, alex, 'Paging grants');
     // One clock reading for every grant: only the creation sequence can order them.
     const now = store.nowIso();
     store.nowIso = () => now;
@@ -628,10 +628,12 @@ describe('lists: a grant shows in shared_with_me and wherever the server shows i
 
 describe('other asset routes use the grant access with no second rule set (rename, moving, duplicate)', () => {
   test('a direct editor renames a My Drive asset but cannot move it; a direct viewer may do neither', async () => {
-    const { fetch } = setup();
+    const { store, fetch } = setup();
     const alex = await login(fetch, 'alex@rantai.test');
     const maya = await login(fetch, 'maya@rantai.test');
-    const doc = await createDoc(fetch, alex, 'Route draft');
+    const doc = await createBase(fetch, alex, 'Route draft');
+    // Duplicate has a copy hook only for a file, so the asset under the routes is one.
+    store.workspace.assets.get(doc)!.kind = 'file';
     const grantId = await grantIdOf(await grant(fetch, alex, doc, { email: 'maya@rantai.test', role: 'editor' }), 201);
 
     const renamed = await call(fetch, maya, 'PATCH', `/v1/workspace/assets/${doc}`, { title: 'Renamed by editor' });
@@ -656,7 +658,7 @@ describe('other asset routes use the grant access with no second rule set (renam
     const alex = await login(fetch, 'alex@rantai.test');
     const maya = await login(fetch, 'maya@rantai.test');
     const leadership = '7a1e0000-0000-4000-8000-000000000002';
-    const doc = await createDoc(fetch, alex, 'Leadership draft', leadership);
+    const doc = await createBase(fetch, alex, 'Leadership draft', leadership);
     expect((await grant(fetch, alex, doc, { email: 'maya@rantai.test', role: 'editor' })).status).toBe(201);
 
     expect((await call(fetch, maya, 'PATCH', `/v1/workspace/assets/${doc}`, { title: 'Renamed inside' })).status).toBe(200);

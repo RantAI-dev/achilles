@@ -3,6 +3,7 @@ import { useAccess } from '../../../api/AccessProvider';
 import type { AssetResponse } from '../../../api/clients/workspace';
 import { isRefused } from '../../../api/errors';
 import { VersionHistoryPanel } from '../../../components/version-history/VersionHistoryPanel';
+import { isClosedKind } from '../../../lib/closedKinds';
 import { useOwnRestore } from '../docs/docSessions';
 import { useShowsDocScreen, useShowsSheetScreen } from '../docs/liveEditor';
 
@@ -34,6 +35,7 @@ function openSheetId(): string | undefined {
  * the normal read says (`canRename`, which a share link does not raise), and a refused
  * re-read takes it away though it keeps the old answer. The panel closes with another file or person
  * (`screenKey`) and with the right, unless it is the panel that is saying the right is gone.
+ * A closed kind is never allowed here, so neither the button nor the panel shows for one.
  */
 export function useDocVersionHistory(screenKey: string, asset: AssetResponse | undefined, readError: unknown) {
   const { canAccess, route } = useAccess();
@@ -41,6 +43,7 @@ export function useDocVersionHistory(screenKey: string, asset: AssetResponse | u
   const liveSheet = useShowsSheetScreen(asset, readError);
   const allowed = Boolean(
     asset &&
+      !isClosedKind(asset.kind) &&
       (asset.kind === 'doc' || liveSheet) &&
       asset.access.canRename &&
       !asset.trashedAt &&

@@ -64,7 +64,7 @@ function setup() {
 
   async function makeAsset(owner: Person, spaceId?: string): Promise<string> {
     const res = await call(owner, 'POST', '/v1/workspace/assets', {
-      kind: 'doc',
+      kind: 'base',
       title: 'Roadmap',
       ...(spaceId ? { spaceId } : {}),
     });

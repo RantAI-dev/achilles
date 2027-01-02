@@ -108,7 +108,7 @@ describeContract("workspace-storage", (target) => {
     const org = await freshOrg(target());
     const bytes = jpegBytes(800, 600);
     const file = await attachedFile(target(), org.member, { filename: "photo.jpg", contentType: "image/jpeg", bytes });
-    const doc = await createAssetAs(target(), org.member, { kind: "doc", title: "Plan" });
+    const other = await createAssetAs(target(), org.member, { kind: "base", title: "Plan" });
 
     expect((await myDriveRow(org.member, file.id)).fileSummary).toEqual({
       currentVersionId: currentVersionOf(file).id,
@@ -116,7 +116,7 @@ describeContract("workspace-storage", (target) => {
       contentType: "image/jpeg",
       hasThumbnail: false,
     });
-    expect((await myDriveRow(org.member, doc.id)).fileSummary).toBeNull();
+    expect((await myDriveRow(org.member, other.id)).fileSummary).toBeNull();
 
     await json(await putThumbnail(target(), org.member, file.id, webpBytes(320, 240), "image/webp"), 200);
     expect((await myDriveRow(org.member, file.id)).fileSummary?.hasThumbnail).toBe(true);

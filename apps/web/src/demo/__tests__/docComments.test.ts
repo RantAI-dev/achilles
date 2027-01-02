@@ -63,8 +63,9 @@ async function signedIn() {
       headers: { cookie, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...headers },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
-  const created = await call('POST', '/v1/workspace/assets', { kind: 'doc', title: 'Rencana peluncuran' });
+  const created = await call('POST', '/v1/workspace/assets', { kind: 'base', title: 'Rencana peluncuran' });
   const assetId = ((await created.json()) as { id: string }).id;
+  store.workspace.assets.get(assetId)!.kind = 'doc';
   const thread = {
     anchor: { start: 'AAEAAA==', end: 'AAEBAA==' },
     generation: 1,
@@ -78,8 +79,9 @@ describe('demo comment rows', () => {
   test('a purge drops the comments of its document only', async () => {
     const { store, call, assetId, thread, threads } = await signedIn();
     expect((await call('POST', threads, thread)).status).toBe(201);
-    const other = await call('POST', '/v1/workspace/assets', { kind: 'doc', title: 'Notulen' });
+    const other = await call('POST', '/v1/workspace/assets', { kind: 'base', title: 'Notulen' });
     const otherId = ((await other.json()) as { id: string }).id;
+    store.workspace.assets.get(otherId)!.kind = 'doc';
     expect((await call('POST', `${DOCS_API}/${otherId}/comment-threads`, thread)).status).toBe(201);
 
     expect((await call('POST', `/v1/workspace/assets/${assetId}/trash`)).status).toBe(200);

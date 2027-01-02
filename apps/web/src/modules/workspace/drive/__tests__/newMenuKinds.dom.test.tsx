@@ -1,9 +1,8 @@
-// The New menus on a server door without hybrid, where no kind has a capability of its own: a
-// browser that chose a new screen is offered that kind, in every menu and every place.
+// The New menus on a server door: a document, spreadsheet or presentation is offered in no
+// menu and no place, whatever the door or screen choice; a form is made in every place.
 import { afterEach, describe, expect, it } from 'bun:test';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import * as Y from 'yjs';
 import { AccessProvider } from '../../../../api/AccessProvider';
 import type { CreateAssetRequest, SpaceResponse } from '../../../../api/clients/workspace';
 import { readApiConfig } from '../../../../api/config';
@@ -16,11 +15,11 @@ import { AchillesProvider } from '../../../../store/AchillesContext';
 import { HomeModule } from '../../../home/HomeModule';
 import { setDocEditorOn, setSheetEditorOn, setSlideEditorOn } from '../../docs/liveEditor';
 import { screenSetup, type Screen } from '../../docs/__tests__/screenHarness';
-import { SHEET_SEED } from '../../sheets/model/seed';
 import {
   ENGINEERING_SPACE_ID,
   Q4_LAUNCH_PROJECT_ID,
   PersonaSwitcher,
+  driveRuntime,
   mountDrive,
   resetDemo,
   setProjectScope,
@@ -140,23 +139,15 @@ async function quickKinds(): Promise<string[]> {
 const driveKinds = (labels: string[]) => labels.filter((l) => (LABELS as string[]).includes(l));
 const homeKinds = (labels: string[]) => LABELS.filter((l) => labels.includes(`New ${l}`));
 
-/** The new screen is up: neither the card for a hidden kind nor a prototype editor. */
-async function expectNewScreen(room: Screen): Promise<void> {
-  await screen.findByRole('button', { name: 'Editor options' }, { timeout: 8000 });
-  await waitFor(() => expect(room.loads()).toBeGreaterThan(0));
-  expect(screen.queryByText("This file can't be opened here yet.") === null).toBe(true);
-  expect(screen.queryByRole('note') === null).toBe(true);
-}
-
 describe('the New menus on a server door without hybrid', () => {
-  for (const { kind, label, turnOn } of KINDS) {
-    it(`offers a ${kind} alone when only its screen is chosen, in all three menus`, async () => {
+  for (const { label, turnOn } of KINDS) {
+    it(`offers no ${label} when only its screen is chosen, in all three menus`, async () => {
       turnOn(true);
       openDrive();
       await ready();
-      expect(driveKinds(await driveLabels())).toEqual([label]);
-      expect(await quickKinds()).toEqual([label]);
-      expect(homeKinds(await homeLabels(SERVER_CAPABILITIES))).toEqual([label]);
+      expect(driveKinds(await driveLabels())).toEqual([]);
+      expect(await quickKinds()).toEqual([]);
+      expect(homeKinds(await homeLabels(SERVER_CAPABILITIES))).toEqual([]);
     }, 30000);
   }
 
@@ -168,14 +159,14 @@ describe('the New menus on a server door without hybrid', () => {
     expect(homeKinds(await homeLabels(SERVER_CAPABILITIES))).toEqual([]);
   }, 30000);
 
-  it('follows a choice made or taken back while the page is open', async () => {
+  it('a choice made or taken back while the page is open offers none of the three', async () => {
     openDrive();
     await ready();
     turnAllOn();
-    expect(driveKinds(await driveLabels())).toEqual(LABELS);
+    expect(driveKinds(await driveLabels())).toEqual([]);
     act(() => setSheetEditorOn(false));
-    expect(driveKinds(await driveLabels())).toEqual(['Document', 'Presentation']);
-    expect(await quickKinds()).toEqual(['Document', 'Presentation']);
+    expect(driveKinds(await driveLabels())).toEqual([]);
+    expect(await quickKinds()).toEqual([]);
   }, 30000);
 
   it('offers none of the three where the server has no shared document', async () => {
@@ -186,9 +177,9 @@ describe('the New menus on a server door without hybrid', () => {
     expect(await quickKinds()).toEqual([]);
   }, 30000);
 
-  it('takes the choice in the address on Home too', async () => {
+  it('a sheet-editor choice in the address offers no Spreadsheet on Home', async () => {
     window.history.replaceState(null, '', '/?sheet-editor=on');
-    expect(homeKinds(await homeLabels(SERVER_CAPABILITIES))).toEqual(['Spreadsheet']);
+    expect(homeKinds(await homeLabels(SERVER_CAPABILITIES))).toEqual([]);
     window.history.replaceState(null, '', '/?sheet-editor=off');
     expect(homeKinds(await homeLabels(SERVER_CAPABILITIES))).toEqual([]);
     expect(window.location.search).toBe('');
@@ -209,13 +200,38 @@ describe('the New menus on a server door without hybrid', () => {
     expect(home).not.toContain('New Base');
   }, 30000);
 
-  it('keeps offering all of them on a hybrid door with no screen chosen', async () => {
+  it('offers no document, spreadsheet or presentation on a hybrid door, whatever is chosen', async () => {
+    turnAllOn();
     openDrive({ hybrid: true });
     await ready();
-    expect(await driveLabels()).toEqual(expect.arrayContaining([...LABELS, 'Form', 'Base']));
+    const drive = await driveLabels();
+    expect(driveKinds(drive)).toEqual([]);
+    expect(drive).toContain('Form');
+    expect(drive).toContain('Base');
+    expect(await quickKinds()).toEqual([]);
+    const home = await homeLabels(SERVER_CAPABILITIES, true);
+    expect(homeKinds(home)).toEqual([]);
+    expect(home).toContain('New Form');
   }, 30000);
 
-  it('offers the three in the mode of the staging web build', async () => {
+  it('offers no document, spreadsheet or presentation on the demo door', async () => {
+    mountDrive(driveRuntime([]));
+    await ready();
+    const drive = await driveLabels();
+    expect(driveKinds(drive)).toEqual([]);
+    expect(drive).toContain('Form');
+    expect(drive).toContain('Base');
+  }, 30000);
+
+  it('offers none of the three on a hybrid door with no screen chosen', async () => {
+    openDrive({ hybrid: true });
+    await ready();
+    const drive = await driveLabels();
+    expect(driveKinds(drive)).toEqual([]);
+    expect(drive).toEqual(expect.arrayContaining(['Form', 'Base']));
+  }, 30000);
+
+  it('offers none of the three in the mode of the staging web build', async () => {
     // The two variables deploy/staging/web.Dockerfile builds with.
     const config = readApiConfig(
       { VITE_API_MODE: 'api', VITE_HYBRID_DEMO: 'false' },
@@ -224,9 +240,9 @@ describe('the New menus on a server door without hybrid', () => {
     turnAllOn();
     openDrive({ hybrid: config.hybrid });
     await ready();
-    expect(driveKinds(await driveLabels())).toEqual(LABELS);
-    expect(await quickKinds()).toEqual(LABELS);
-    expect(homeKinds(await homeLabels(SERVER_CAPABILITIES, config.hybrid))).toEqual(LABELS);
+    expect(driveKinds(await driveLabels())).toEqual([]);
+    expect(await quickKinds()).toEqual([]);
+    expect(homeKinds(await homeLabels(SERVER_CAPABILITIES, config.hybrid))).toEqual([]);
   }, 30000);
 });
 
@@ -246,20 +262,15 @@ const PLACES = [
 ];
 
 describe('a file made on that door', () => {
-  for (const { kind, label, turnOn } of KINDS) {
-    for (const { place, spaceId, enter } of PLACES) {
-      it(`posts a ${kind} to ${place} and opens its new screen`, async () => {
-        turnOn(true);
-        const door = openDrive();
-        if (kind === 'sheet') Y.applyUpdate(door.room.h.room.doc, SHEET_SEED);
-        await ready();
-        enter();
-        await userEvent.click(screen.getByRole('button', { name: /^New$/ }));
-        await userEvent.click(await screen.findByRole('menuitem', { name: label }));
-        await expectNewScreen(door.room);
-        expect(door.posts).toEqual([{ kind, title: `Untitled ${label}`, spaceId }]);
-      }, 30000);
-    }
+  for (const { place, spaceId, enter } of PLACES) {
+    it(`posts a form to ${place}`, async () => {
+      const door = openDrive({ hybrid: true });
+      await ready();
+      enter();
+      await userEvent.click(screen.getByRole('button', { name: /^New$/ }));
+      await userEvent.click(await screen.findByRole('menuitem', { name: 'Form' }));
+      await waitFor(() => expect(door.posts).toEqual([{ kind: 'form', title: 'Untitled Form', spaceId }]));
+    }, 30000);
   }
 
   it('is not offered in a Space without the right to create', async () => {
@@ -273,19 +284,19 @@ describe('a file made on that door', () => {
   }, 30000);
 
   it('that the server refuses says so, opens nothing and adds no row', async () => {
-    turnAllOn();
     const door = openDrive({
+      hybrid: true,
       refuse: new ApiError({ status: 403, code: 'permission_denied', message: 'You may not create files here.' }),
     });
     await ready();
     const before = screen.getAllByRole('row').length;
     await userEvent.click(screen.getByRole('button', { name: /^New$/ }));
-    await userEvent.click(await screen.findByRole('menuitem', { name: 'Document' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Form' }));
     expect(await screen.findByText('Could not create file')).toBeTruthy();
-    expect(door.posts).toHaveLength(1);
+    expect(door.posts).toEqual([{ kind: 'form', title: 'Untitled Form', spaceId: null }]);
     expect(door.room.loads()).toBe(0);
     expect(screen.queryByRole('button', { name: 'Editor options' }) === null).toBe(true);
     expect(screen.getAllByRole('row')).toHaveLength(before);
-    expect(screen.queryAllByText('Untitled Document')).toHaveLength(0);
+    expect(screen.queryAllByText('Untitled Form')).toHaveLength(0);
   }, 30000);
 });

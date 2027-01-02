@@ -260,20 +260,7 @@ describeContract("docs.comments", (target) => {
     });
   });
 
-  describe("duplicate and live frame", () => {
-    test("N9: a duplicate of the document has no comments", async () => {
-      const t = target();
-      const c = await cast(t);
-      const thread = await createThread(t, c.commenter, c.assetId);
-      await reply(t, c.editor, c.assetId, thread.id);
-      const copy = await json<{ id: string }>(
-        await api(t, "POST", `${ASSETS}/${c.assetId}/duplicate`, { cookie: c.owner.cookie, body: {} }),
-        201,
-      );
-      expect((await listThreads(t, c.owner, copy.id, "?status=all")).data).toEqual([]);
-      expect((await send(t, c.owner, "GET", docsPath(copy.id, `/comments/${thread.rootComment.id}`))).status).toBe(404);
-      expect((await getThread(t, c.owner, c.assetId, thread.id)).replyCount).toBe(1);
-    });
+  describe("live frame", () => {
 
     test("N10 (server): frame 0x07 reaches commenters and editors with no text, and never a viewer", async () => {
       const t = target();

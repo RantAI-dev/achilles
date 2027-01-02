@@ -6,7 +6,7 @@ import { expect } from "bun:test";
 
 import { exec, postAdvanceJobs } from "./fixtures.ts";
 import type { ContractTarget } from "./harness.ts";
-import { json } from "./org-fixtures.ts";
+import { api, json, type Person } from "./org-fixtures.ts";
 
 export type SpaceVisibility = "company" | "team" | "private";
 export type SpaceDefaultAccess = "view" | "edit";
@@ -88,6 +88,68 @@ export async function syncOrgTuples(target: ContractTarget, orgId: string): Prom
     200,
   );
   expect(report.succeeded).toBeGreaterThanOrEqual(1);
+}
+
+/**
+ * An asset of a closed kind, as rows written before the closure remain: created as a Base
+ * through the API, then rekinded behind it. The returned object carries the changed kind.
+ */
+export async function oldAsset(
+  target: ContractTarget,
+  who: Person,
+  kind: AssetKind,
+  title = "Old plan",
+  spaceId?: string,
+): Promise<Asset> {
+  const base = await json<Asset>(
+    await api(target, "POST", "/v1/workspace/assets", {
+      cookie: who.cookie,
+      body: { kind: "base", title, ...(spaceId === undefined ? {} : { spaceId }) },
+    }),
+    201,
+  );
+  if (kind === "base") return base;
+  await target.fixtures.setAssetKind(base.id, kind);
+  return { ...base, kind };
+}
+
+/**
+ * A conversation grant behind the API, as a chat-created document's grant row and its
+ * asset tuples leave it (crates/achilles-workspace/src/tuples.rs `grant_tuples`).
+ */
+export async function grantConversation(
+  target: ContractTarget,
+  orgId: string,
+  assetId: string,
+  conversationId: string,
+  role: "viewer" | "commenter" | "editor",
+  grantedBy: string,
+): Promise<void> {
+  if (target.name === "demo") {
+    const { contractWorkspace } = await import("../../apps/web/src/demo/transport.ts");
+    contractWorkspace.grantConversation(orgId, assetId, conversationId, role, grantedBy);
+    return;
+  }
+  await exec(
+    "INSERT INTO workspace_asset_grants (id, org_id, asset_id, subject_type, subject_id, role, granted_by) VALUES ($1, $2, $3, 'conversation', $4, $5, $6)",
+    Bun.randomUUIDv7(),
+    orgId,
+    assetId,
+    conversationId,
+    role,
+    grantedBy,
+  );
+  const relations = role === "editor" ? ["editor", "commenter", "viewer"] : role === "commenter" ? ["commenter", "viewer"] : ["viewer"];
+  for (const relation of relations) {
+    await exec(
+      "INSERT INTO permission_tuples (id, org_id, object_type, object_id, relation, subject_type, subject_id, subject_relation) VALUES ($1, $2, 'asset', $3, $4, 'conversation', $5, 'member')",
+      Bun.randomUUIDv7(),
+      orgId,
+      assetId,
+      relation,
+      conversationId,
+    );
+  }
 }
 
 /** Trashes an asset behind the API, the way W4-2d will: the trash pair set by SQL, updated_at untouched. */

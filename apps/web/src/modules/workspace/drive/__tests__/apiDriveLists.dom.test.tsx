@@ -6,7 +6,7 @@ import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/re
 import userEvent from '@testing-library/user-event';
 import { useAchilles } from '../../../../store/AchillesContext';
 import {
-  createBulkDocs,
+  createBulkFiles,
   driveRuntime,
   mountDrive,
   resetDemo,
@@ -190,7 +190,7 @@ describe('Drive lists on the API hooks', () => {
 
   it('Show more loads the next page, and the badge counts loaded rows with a plus while more exist', async () => {
     // The fixtures hold fewer than one page, so bulk-create past it on the demo door itself.
-    await createBulkDocs(51);
+    await createBulkFiles(51);
     mountDrive(driveRuntime([]));
     await listRows();
     await userEvent.click(screen.getByRole('button', { name: 'My Drive' }));

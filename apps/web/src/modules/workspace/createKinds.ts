@@ -1,5 +1,6 @@
 import { workspaceKindKey } from '../../api/access';
 import { useAccess } from '../../api/AccessProvider';
+import { isClosedKind } from '../../lib/closedKinds';
 import type { WorkspaceAssetType } from '../../types/achilles';
 import { useOpensNewDocs, useOpensNewSheets, useOpensNewSlides } from './docs/liveEditor';
 
@@ -29,8 +30,10 @@ export const CREATE_FILE_META: Record<
 };
 
 /**
- * Whether a file of a kind may be made here: the viewer has its editor, or this browser chose its
- * new screen. The new screens have no capability key, so a server door only knows the choice.
+ * Whether a file of a kind may be made here: the kind is not closed, and the viewer has its
+ * editor or this browser chose its new screen. The new screens have no capability key, so a
+ * server door only knows the choice. Every New menu and the create hook ask this, so a closed
+ * kind is offered nowhere and made nowhere, on any door.
  */
 export function useCanCreate(): (type: WorkspaceAssetType) => boolean {
   const { canAccess } = useAccess();
@@ -39,7 +42,7 @@ export function useCanCreate(): (type: WorkspaceAssetType) => boolean {
     sheet: useOpensNewSheets(),
     slide: useOpensNewSlides(),
   };
-  return (type) => canAccess(workspaceKindKey(type)) || newScreen[type] === true;
+  return (type) => !isClosedKind(type) && (canAccess(workspaceKindKey(type)) || newScreen[type] === true);
 }
 
 /** The kinds a New menu offers, so it never offers a file that cannot be opened. */

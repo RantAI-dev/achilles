@@ -5,6 +5,7 @@ import { formatMutationError } from '../../../api/errors';
 import type { AssetResponse, SpaceResponse } from '../../../api/clients/workspace';
 import { useRestoreAsset } from '../../../api/queries/useWorkspaceTrash';
 import { Button } from '../../../components/ui/button';
+import { isClosedKind } from '../../../lib/closedKinds';
 import { useAchilles } from '../../../store/AchillesContext';
 import { AssetKindIcon, fullDateLabel, placeLabel } from './driveCells';
 import { mayRestoreAsset } from './driveTypes';
@@ -146,15 +147,17 @@ export const TrashView: React.FC<TrashViewProps> = ({
                         {/* From `sm` up the two named buttons fit; below it they would squeeze
                             the name to a few characters, so one menu trigger stands in. */}
                         <div className="hidden sm:inline-flex items-center justify-end gap-1.5">
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            disabled={restore.isPending && restoringId === a.id}
-                            onClick={() => handleRestore(a)}
-                          >
-                            Restore
-                          </Button>
+                          {!isClosedKind(a.kind) && (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              disabled={restore.isPending && restoringId === a.id}
+                              onClick={() => handleRestore(a)}
+                            >
+                              Restore
+                            </Button>
+                          )}
                           <Button
                             type="button"
                             variant="ghost"
@@ -175,14 +178,16 @@ export const TrashView: React.FC<TrashViewProps> = ({
                           <Menu.Portal>
                             <Menu.Positioner sideOffset={4} align="end" className="z-50">
                               <Menu.Popup className="w-48 rounded-lg border border-border bg-popover text-popover-foreground shadow-lg p-1 outline-none origin-[var(--transform-origin)] transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] data-[starting-style]:opacity-0 data-[starting-style]:scale-[0.96] data-[ending-style]:opacity-0 data-[ending-style]:scale-[0.96]">
-                                <Menu.Item
-                                  disabled={restore.isPending && restoringId === a.id}
-                                  onClick={() => handleRestore(a)}
-                                  className={menuItemClass}
-                                >
-                                  <RotateCcw className="h-4 w-4 text-muted-foreground" />
-                                  <span>Restore</span>
-                                </Menu.Item>
+                                {!isClosedKind(a.kind) && (
+                                  <Menu.Item
+                                    disabled={restore.isPending && restoringId === a.id}
+                                    onClick={() => handleRestore(a)}
+                                    className={menuItemClass}
+                                  >
+                                    <RotateCcw className="h-4 w-4 text-muted-foreground" />
+                                    <span>Restore</span>
+                                  </Menu.Item>
+                                )}
                                 <Menu.Item onClick={() => setPurging(a)} className={menuItemClass}>
                                   <Trash2 className="h-4 w-4 text-destructive" />
                                   <span className="text-destructive">Delete forever</span>

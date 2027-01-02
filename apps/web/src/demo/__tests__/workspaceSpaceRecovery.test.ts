@@ -168,7 +168,7 @@ describe('deleting a team on the demo door', () => {
     const hannah = await login(fetch, 'hannah@rantai.test');
     const { team, space } = await createTeamSpace(fetch, alex, MAYA, [DAVID]);
     const assetRes = await call(fetch, alex, 'POST', '/v1/workspace/assets', {
-      kind: 'doc',
+      kind: 'base',
       title: 'Shared plan',
       spaceId: space,
     });
@@ -207,7 +207,7 @@ describe('deleting a team on the demo door', () => {
     const hannah = await login(fetch, 'hannah@rantai.test');
     const { team, space } = await createTeamSpace(fetch, alex, MAYA, [DAVID]);
     const assetRes = await call(fetch, alex, 'POST', '/v1/workspace/assets', {
-      kind: 'doc',
+      kind: 'base',
       title: 'Team member shared plan',
       spaceId: space,
     });
@@ -241,7 +241,7 @@ describe('recovering a locked Space on the demo door', () => {
     const maya = await login(fetch, 'maya@rantai.test');
     const { team, space } = await createTeamSpace(fetch, alex, MAYA, [DAVID]);
     const assetRes = await call(fetch, alex, 'POST', '/v1/workspace/assets', {
-      kind: 'doc',
+      kind: 'base',
       title: 'Kept file',
       spaceId: space,
     });

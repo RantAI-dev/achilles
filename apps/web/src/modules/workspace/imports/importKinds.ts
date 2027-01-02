@@ -58,7 +58,8 @@ export const CSV_IMPORT_KIND: OfficeImportKind = {
 };
 
 /**
- * The kinds the menu offers. `office.import` is announced once any format imports, so a kind is
- * added here by the change that gives the server its importer; before that its start answers 400.
+ * The kinds the menu offers: none. An import becomes a document or a spreadsheet, kinds that
+ * can no longer be created, so the New menu offers no import entry; the kinds above stay for
+ * the dialog that an offered kind would open.
  */
-export const OFFICE_IMPORT_KINDS: readonly OfficeImportKind[] = [CSV_IMPORT_KIND];
+export const OFFICE_IMPORT_KINDS: readonly OfficeImportKind[] = [];

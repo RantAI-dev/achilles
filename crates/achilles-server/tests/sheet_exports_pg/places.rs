@@ -13,7 +13,7 @@ use achilles_office::jobs::NewImport;
 use achilles_office::{OfficeFormat, OfficeImportService, OfficeWorker};
 use achilles_perm::PgPermissionService;
 use achilles_server::office::{OfficeImports, OfficeImportsParts, registered_importers};
-use achilles_server::storage_boot::{quota_contributors, workspace_hooks};
+use achilles_server::storage_boot::{quota_contributors, workspace_hooks_for_test};
 use achilles_workspace::WorkspaceService;
 use achilles_workspace::storage::PgBlobQuotaGuard;
 use axum::http::{StatusCode, header};
@@ -29,7 +29,7 @@ impl Exports {
     fn imports(&self, child: impl Into<PathBuf>) -> Arc<OfficeImports> {
         let pool = self.world.pool.clone();
         let perm = Arc::new(PgPermissionService::new(pool.clone()));
-        let hooks = workspace_hooks(QUOTA, &quota_contributors()).unwrap();
+        let hooks = workspace_hooks_for_test(QUOTA, &quota_contributors()).unwrap();
         Arc::new(OfficeImports::new(OfficeImportsParts {
             pool: pool.clone(),
             quota_guard: Arc::new(PgBlobQuotaGuard::new(QUOTA, quota_contributors())),

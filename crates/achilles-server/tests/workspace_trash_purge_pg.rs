@@ -575,13 +575,13 @@ async fn delete_route_follows_owner_or_space_manager() {
     let (status, body) = delete_over_http(&app, &owner_cookie, closed).await;
     assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
 
-    // A live asset answers 409 conflict; an owner-purged My Drive doc answers 204.
+    // A live asset answers 409 conflict; an owner-purged My Drive asset answers 204.
     let (status, body) = request(
         &app,
         &owner_cookie,
         "POST",
         "/v1/workspace/assets",
-        Some(json!({ "kind": "doc", "title": "Live" })),
+        Some(json!({ "kind": "base", "title": "Live" })),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
@@ -596,7 +596,7 @@ async fn delete_route_follows_owner_or_space_manager() {
         &owner_cookie,
         "POST",
         "/v1/workspace/assets",
-        Some(json!({ "kind": "doc", "title": "Mine" })),
+        Some(json!({ "kind": "base", "title": "Mine" })),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
@@ -642,7 +642,7 @@ async fn empty_trash_route_counts_only_callers_trash_and_audits() {
             &owner_cookie,
             "POST",
             "/v1/workspace/assets",
-            Some(json!({ "kind": "doc", "title": title })),
+            Some(json!({ "kind": "base", "title": title })),
         )
         .await;
         assert_eq!(status, StatusCode::CREATED, "{body}");
@@ -655,7 +655,7 @@ async fn empty_trash_route_counts_only_callers_trash_and_audits() {
         &other_cookie,
         "POST",
         "/v1/workspace/assets",
-        Some(json!({ "kind": "doc", "title": "Theirs" })),
+        Some(json!({ "kind": "base", "title": "Theirs" })),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
@@ -760,7 +760,7 @@ async fn crdt_bytes_count_toward_org_quota_at_attach() {
     let auth = auth_service_for(&pool);
     let (org_id, owner, _cookie) = owner_session(&pool, &auth).await;
     let contributors = storage_boot::quota_contributors();
-    let hooks = storage_boot::workspace_hooks(1000, &contributors).unwrap();
+    let hooks = storage_boot::workspace_hooks_for_test(1000, &contributors).unwrap();
     let svc = service(pool.clone(), hooks);
     let me = owner_caller(owner, org_id);
 
@@ -804,7 +804,8 @@ async fn boot_purge_hook_removes_crdt_rows_and_schedules_reclaim_for_the_pinned_
     let pool = db.pool.clone();
     let auth = auth_service_for(&pool);
     let (org_id, owner, _cookie) = owner_session(&pool, &auth).await;
-    let hooks = boot_hooks();
+    let contributors = storage_boot::quota_contributors();
+    let hooks = storage_boot::workspace_hooks_for_test(1_000_000, &contributors).unwrap();
     let svc = service(pool.clone(), hooks.clone());
     let me = owner_caller(owner, org_id);
 

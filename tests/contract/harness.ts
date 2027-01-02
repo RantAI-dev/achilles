@@ -22,6 +22,8 @@ export interface ContractFixtures {
   createUser(opts?: { orgId?: string; role?: string; status?: string }): Promise<{ userId: string; orgId: string; email: string; password: string }>;
   /** Changes a membership behind the API: deactivated or not, and the reporting line. */
   setMembership(orgId: string, userId: string, change: { deactivated?: boolean; managerId?: string | null }): Promise<void>;
+  /** Changes one asset's kind behind the API, as a row written before kinds were closed. */
+  setAssetKind(assetId: string, kind: string): Promise<void>;
   /** Adds an existing user to another org. */
   addMembership(orgId: string, userId: string, role: string): Promise<void>;
   /** Stores an unexpired token the test knows; an invite token replaces the user's current invite. */
@@ -66,6 +68,7 @@ const FIXTURE_METHODS: readonly (keyof ContractFixtures)[] = [
   "createOrg",
   "createUser",
   "setMembership",
+  "setAssetKind",
   "addMembership",
   "setAuthToken",
   "addPendingOutgoingContact",
