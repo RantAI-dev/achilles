@@ -890,7 +890,6 @@ async fn recording_routes_enforce_guard_orders_flags_dispositions_and_active_rec
         StatusCode::OK
     );
 
-    // 4. Start guards: 404 outsider -> 403 member -> 409 call -> 409 ended -> 409 not live (idle).
     // 3b. All-zero meeting id answers 404 not_found (never 500) across recordings and neighbouring
     // meeting routes, and writes nothing to meeting_recordings.
     let nil_id = Uuid::nil();
@@ -978,7 +977,7 @@ async fn recording_routes_enforce_guard_orders_flags_dispositions_and_active_rec
         ),
         (
             "POST",
-            format!("/v1/meetings/{nil_id}/participants/{dummy_rec}/remove"),
+            format!("/v1/meetings/{nil_id}/participants/{dummy_rec}/kick"),
             None,
             None,
         ),
@@ -1016,6 +1015,7 @@ async fn recording_routes_enforce_guard_orders_flags_dispositions_and_active_rec
         .unwrap();
     assert_eq!(recordings_after, recordings_before);
 
+    // 4. Start guards: 404 outsider -> 403 member -> 409 call -> 409 ended -> 409 not live (idle).
     assert_eq!(
         req(
             &app_on,
