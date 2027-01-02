@@ -32,7 +32,6 @@ achilles-notify.workspace = true
 achilles-office.workspace = true
 achilles-perm.workspace = true
 achilles-realtime.workspace = true
-achilles-sheet-files.workspace = true
 achilles-sheets.workspace = true
 achilles-slides.workspace = true
 achilles-tasks.workspace = true
