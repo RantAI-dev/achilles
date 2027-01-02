@@ -296,7 +296,8 @@ export const WorkShell: React.FC<WorkShellProps> = ({ renderTeamPage }) => {
         ) {
           inspectorOpenerRef.current = active;
         }
-        if (isPhone && current.view.kind === 'my') {
+        // On a phone the item opens over My work or a team page without a new address, so Back returns there.
+        if (isPhone && (current.view.kind === 'my' || teams.page)) {
           const next = { ...current, itemId: destination.id };
           writeState(next, { url: false });
           app.setSelectedTaskId(destination.id);

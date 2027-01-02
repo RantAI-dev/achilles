@@ -1,7 +1,8 @@
 import { TeamIntake } from '../../../approvals/TeamIntake';
 import { useAccess } from '../../../../api/AccessProvider';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { CalendarDays, Layers, MoreHorizontal, PanelRight, Pin, Plus, UsersRound } from 'lucide-react';
+import { toast } from 'sonner';
+import { Layers, MoreHorizontal, PanelRight, Pin, Plus, UsersRound } from 'lucide-react';
 import { useAchilles } from '../../../../store/AchillesContext';
 import { canManageTeam } from '../../../../lib/permissions';
 import { useIsPhone } from '../../../../lib/phone';
@@ -10,15 +11,17 @@ import { MenuContent, MenuItem, MenuRoot, MenuTrigger } from '../../../../compon
 import { Tooltip } from '../../../../components/ui/tooltip';
 import { ManageTeamDialog } from '../../../../components/overlays/ManageTeamDialog';
 import { teamMemberIds } from '../../../contacts/teamMembers';
-import { TaskListTable } from '../../TaskListTable';
-import { PhoneTaskGroupMenu, PhoneTaskList, usePhoneTaskGrouping } from '../../PhoneTaskList';
+import { ExpandingSearch } from '../../../../components/ui/ExpandingSearch';
+import { PhoneTaskGroupMenu, type PhoneTaskGrouping } from '../../PhoneTaskList';
+import { ViewRow } from '../../workShell/MyWorkHeader';
+import { PhoneViewChips, phoneViews } from '../../workShell/PhoneViewChips';
+import { useTeamWorkViews } from '../../workShell/myWorkViews';
 import type { ContextKey, WorkTeams } from '../contract';
 import { LinkTeamDialog } from './LinkTeamDialog';
-import { TeamCalendar } from './TeamCalendar';
+import { TeamWork } from './TeamWork';
 import { AvatarStack, contextName, openPeopleTeamsDirectory } from './WorkTeamBits';
 import { TeamDetailsPanel } from './TeamDetailsPanel';
 import { TeamTile } from '../TeamIcon';
-import { useWorkPrefs } from '../../registryWork/useWorkPrefs';
 import { isOpen } from '../../connectedWork/itemRules';
 
 interface TeamPageProps {
@@ -27,20 +30,15 @@ interface TeamPageProps {
   onOpenWork?: (id: string) => void;
 }
 
-type TeamTab = 'work' | 'intake' | 'calendar';
+type TeamTab = 'work' | 'intake';
 
 
-function navigateTeamTab(workTeams: WorkTeams, teamId: string, tab: TeamTab, openOnly?: boolean) {
-  workTeams.navigate({ kind: 'team', teamId, tab, ...(openOnly ? { openOnly } : {}) });
-}
+const TEAM_GROUPS: PhoneTaskGrouping[] = ['status', 'assignee', 'due', 'project'];
 
-const tabClass = (active: boolean) =>
-  `relative inline-flex h-10 shrink-0 items-center gap-1.5 px-1 text-[13px] font-medium transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 rounded-sm ${
-    active ? 'text-foreground after:absolute after:inset-x-0 after:bottom-0 after:h-0.5 after:rounded-full after:bg-foreground' : 'text-fg-2 hover:text-foreground'
-  }`;
+const linkClass =
+  'inline-flex h-7 items-center rounded-md px-1.5 text-xs font-medium text-primary transition-colors duration-150 hover:bg-hover cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40';
 
 export const TeamPage: React.FC<TeamPageProps> = ({ workTeams, onCreateWork, onOpenWork }) => {
-  const { customTypes } = useWorkPrefs().state;
   const {
     currentUser,
     users,
@@ -48,15 +46,11 @@ export const TeamPage: React.FC<TeamPageProps> = ({ workTeams, onCreateWork, onO
     projects,
     selectedTaskId,
     setSelectedTaskId,
-    toggleTask,
-    updateTask,
-    getUserById,
     setActiveModule,
     setContactsTab,
   } = useAchilles();
   const isPhone = useIsPhone();
   const intakeEnabled = useAccess().canAccess('approvals');
-  const [phoneGrouping, setPhoneGrouping] = usePhoneTaskGrouping();
   const rawPage = workTeams.page;
   const page = rawPage?.kind === 'team' ? rawPage : null;
   const team = page ? directoryTeams.find((t) => t.id === page.teamId) : undefined;
@@ -66,6 +60,10 @@ export const TeamPage: React.FC<TeamPageProps> = ({ workTeams, onCreateWork, onO
   const linkedToDetails = page?.tab === 'members' || page?.tab === 'contexts';
   const [detailsOpen, setDetailsOpen] = useState(linkedToDetails);
   const detailsButton = useRef<HTMLButtonElement>(null);
+  const [query, setQuery] = useState('');
+  const views = useTeamWorkViews(currentUser.id, page?.teamId ?? '');
+  // A phone has no timeline, so a timeline view opens there as the first view a phone can show.
+  const view = isPhone && views.current.type === 'timeline' ? phoneViews(views.views)[0] ?? views.current : views.current;
 
   useEffect(() => {
     setManageOpen(false);
@@ -76,13 +74,19 @@ export const TeamPage: React.FC<TeamPageProps> = ({ workTeams, onCreateWork, onO
     if (linkedToDetails) setDetailsOpen(true);
   }, [linkedToDetails, team?.id]);
 
+  // The Calendar tab became a view: an old link to it opens the team's first calendar view.
+  const linkedCalendar = page?.tab === 'calendar' ? views.views.find((v) => v.type === 'calendar')?.id : undefined;
+  useEffect(() => {
+    if (linkedCalendar) views.select(linkedCalendar);
+  }, [linkedCalendar, team?.id]);
+
   // One side panel at a time: opening work closes the team's details.
   useEffect(() => {
     if (selectedTaskId) setDetailsOpen(false);
   }, [selectedTaskId]);
 
   const rawTab = page?.tab === 'intake' && !intakeEnabled ? 'work' : page?.tab ?? 'work';
-  const tab: TeamTab = rawTab === 'members' || rawTab === 'contexts' ? 'work' : rawTab;
+  const tab: TeamTab = rawTab === 'members' || rawTab === 'contexts' || rawTab === 'calendar' ? 'work' : rawTab;
   const memberIds = useMemo(() => (team ? teamMemberIds(team) : []), [team]);
   const members = useMemo(
     () => memberIds.map((id) => users.find((u) => u.id === id)).filter((u): u is (typeof users)[number] => Boolean(u)),
@@ -119,8 +123,26 @@ export const TeamPage: React.FC<TeamPageProps> = ({ workTeams, onCreateWork, onO
   const openCount = work.filter(isOpen).length;
   const lead = users.find((u) => u.id === team.leadId);
   const canManage = canManageTeam(currentUser, team);
-  const projectDefault = focusContext?.key.startsWith('project:') ? focusContext.key.slice(8) : undefined;
-  const goTab = (next: TeamTab) => navigateTeamTab(workTeams, team.id, next);
+  // A view's saved project counts only while it exists and is open; otherwise the view shows everything.
+  const viewProject = projects.find((p) => p.id === view.projectId && p.status !== 'archived');
+  const projectDefault = viewProject?.id ?? (focusContext?.key.startsWith('project:') ? focusContext.key.slice(8) : undefined);
+  const teamProjects = projects.filter((p) => p.id === viewProject?.id || work.some((task) => task.projectId === p.id));
+  const q = query.trim().toLowerCase();
+  const shown = work.filter((task) => {
+    // Epics span weeks, so a calendar day would misplace them.
+    if (view.type === 'calendar' && task.issueType === 'epic') return false;
+    if (viewProject && task.projectId !== viewProject.id) return false;
+    return !q || [task.key ?? '', task.title, task.notes ?? '', ...(task.labels ?? [])].join(' ').toLowerCase().includes(q);
+  });
+  const openWork = onOpenWork ?? setSelectedTaskId;
+  const scope = focusContext ? ` in ${contextName(workTeams.contexts, workTeams.focus)}` : '';
+  const empty = q
+    ? 'No work matches this search.'
+    : page.openOnly
+      ? `No open work for ${team.name}${scope}.`
+      : focusContext
+        ? `No work for ${team.name}${scope}.`
+        : `No work in ${team.name} yet.`;
 
   const toggleDetails = () => {
     setDetailsOpen((open) => !open);
@@ -155,11 +177,12 @@ export const TeamPage: React.FC<TeamPageProps> = ({ workTeams, onCreateWork, onO
               type="button"
               onClick={toggleDetails}
               aria-label={`${members.length} ${members.length === 1 ? 'member' : 'members'}${lead ? `, led by ${lead.name}` : ''}`}
-              className="inline-flex h-8 items-center rounded-full px-1.5 transition-colors duration-150 hover:bg-hover cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+              className="inline-flex h-8 items-center rounded-full px-1.5 max-sm:hidden transition-colors duration-150 hover:bg-hover cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
             >
               <AvatarStack ids={memberIds} users={users} />
             </button>
           </div>
+          {tab !== 'intake' && !isPhone && <ExpandingSearch value={query} onChange={setQuery} label={`Search ${team.name}`} />}
           <TeamMoreMenu
             pinned={pinned}
             detailsOpen={detailsOpen}
@@ -167,115 +190,69 @@ export const TeamPage: React.FC<TeamPageProps> = ({ workTeams, onCreateWork, onO
             onPin={() => workTeams.togglePin(team.id)}
             onPeople={openPeople}
           />
-          {isPhone && <PhoneTaskGroupMenu value={phoneGrouping} onChange={setPhoneGrouping} />}
+          {isPhone && tab !== 'intake' && (view.type === 'table' || view.type === 'list') && (
+            <PhoneTaskGroupMenu value={view.group} groups={TEAM_GROUPS} onChange={(group) => views.update(view.id, { group })} />
+          )}
           <Button size="sm" className="h-8" onClick={() => onCreateWork({ teamId: team.id, projectId: projectDefault, context: workTeams.focus ?? undefined })}>
             <Plus className="h-4 w-4" aria-hidden="true" />
-            New work
+            <span className="max-sm:sr-only">New work</span>
           </Button>
         </div>
-        <div role="tablist" aria-label="Team views" className="mt-1 flex items-center gap-5 border-b border-border">
-          <button type="button" role="tab" aria-selected={tab === 'work'} onClick={() => goTab('work')} className={tabClass(tab === 'work')}>
-            Work
-            <span aria-hidden="true" className="text-xs font-normal tabular-nums text-fg-3">{work.length}</span>
-          </button>
-          <button type="button" role="tab" aria-selected={tab === 'calendar'} onClick={() => goTab('calendar')} className={tabClass(tab === 'calendar')}>
-            <CalendarDays className="h-3.5 w-3.5" aria-hidden="true" />
-            Calendar
-          </button>
-        </div>
+        {tab === 'intake' ? null : isPhone ? (
+          <PhoneViewChips views={phoneViews(views.views)} current={view} onSelect={views.select} project={viewProject} />
+        ) : (
+          <ViewRow
+            views={views.views}
+            current={view}
+            onSelect={views.select}
+            onAdd={views.add}
+            onRename={(id, name) => views.update(id, { name })}
+            onDuplicate={views.duplicate}
+            onDelete={(id) => {
+              const name = views.views.find((v) => v.id === id)?.name ?? 'View';
+              const undo = views.remove(id);
+              toast(`Deleted ${name}`, { action: { label: 'Undo', onClick: undo } });
+            }}
+            onChangeView={(patch) => views.update(view.id, patch)}
+            projects={teamProjects}
+            groupings={TEAM_GROUPS}
+          />
+        )}
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto scroll-fade-y">
-        {tab === 'intake' && <TeamIntake key={team.id} teamId={team.id} />}
-        {tab === 'calendar' && (
-          <div className="mx-auto w-full max-w-[1180px] px-6 py-4 max-md:px-4">
-            <TeamCalendar workTeams={workTeams} team={team} onOpenWork={onOpenWork} />
-          </div>
-        )}
-        {tab === 'work' && (
-          <div className="mx-auto w-full max-w-[1180px] px-6 py-4 max-md:px-4">
-            <div className="mb-3 flex flex-wrap items-center gap-2 text-xs text-fg-2">
-              {focusContext ? (
+      {tab === 'intake' ? (
+        <div className="min-h-0 flex-1 overflow-y-auto scroll-fade-y">
+          <TeamIntake key={team.id} teamId={team.id} />
+        </div>
+      ) : (
+        <div className={`flex min-h-0 flex-1 flex-col overflow-y-auto ${isPhone ? 'px-4 py-4 pb-24' : 'px-6 pb-6'}`}>
+          {(focusContext || page.openOnly) && (
+            <div className="flex shrink-0 flex-wrap items-center gap-2 pt-3 text-xs text-fg-2">
+              {focusContext && (
                 <>
                   <Layers className="h-3.5 w-3.5 shrink-0 text-fg-3" aria-hidden="true" />
                   <span>
                     Work in <span className="font-medium text-foreground">{contextName(workTeams.contexts, workTeams.focus)}</span> by focus.
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => workTeams.setFocus(null)}
-                    className="inline-flex h-7 items-center rounded-md px-1.5 text-xs font-medium text-primary transition-colors duration-150 hover:bg-hover cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
-                  >
+                  <button type="button" onClick={() => workTeams.setFocus(null)} className={linkClass}>
                     Clear focus
                   </button>
                 </>
-              ) : (
-                <span>All contexts</span>
               )}
               {page.openOnly && (
                 <>
-                  <span className="text-fg-3" aria-hidden="true">
-                    ·
-                  </span>
+                  {focusContext && <span className="text-fg-3" aria-hidden="true">·</span>}
                   <span>Open work only</span>
-                  <button
-                    type="button"
-                    onClick={() => workTeams.navigate({ kind: 'team', teamId: team.id, tab: 'work' })}
-                    className="inline-flex h-7 items-center rounded-md px-1.5 text-xs font-medium text-primary transition-colors duration-150 hover:bg-hover cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
-                  >
+                  <button type="button" onClick={() => workTeams.navigate({ kind: 'team', teamId: team.id, tab: 'work' })} className={linkClass}>
                     Show all work
                   </button>
                 </>
               )}
             </div>
-            {work.length === 0 ? (
-              <div className="flex flex-col items-center gap-2 py-16 text-center text-sm text-fg-3">
-                <p>
-                  {page.openOnly
-                    ? `No open work for ${team.name}${focusContext ? ` in ${contextName(workTeams.contexts, workTeams.focus)}` : ''}.`
-                    : focusContext
-                      ? `No work for ${team.name} in ${contextName(workTeams.contexts, workTeams.focus)}.`
-                      : `No work in ${team.name} yet.`}
-                </p>
-                {page.openOnly && (
-                  <Button variant="outline" size="sm" onClick={() => workTeams.navigate({ kind: 'team', teamId: team.id, tab: 'work' })}>
-                    Show all work
-                  </Button>
-                )}
-                {focusContext && (
-                  <Button variant="ghost" size="sm" onClick={() => workTeams.setFocus(null)}>
-                    Clear focus
-                  </Button>
-                )}
-              </div>
-            ) : isPhone ? (
-              <PhoneTaskList
-                tasks={work}
-                projects={projects}
-                grouping={phoneGrouping}
-                onOpen={setSelectedTaskId}
-                onUpdate={updateTask}
-                empty={`No work in ${team.name} yet.`}
-              />
-            ) : (
-              <TaskListTable
-                customTypes={customTypes}
-                ariaLabel={`${team.name} work`}
-                omitColumns={['type', 'points']}
-                tasks={work}
-                projects={projects}
-                getUser={getUserById}
-                selectedId={selectedTaskId}
-                onOpen={setSelectedTaskId}
-                onToggle={toggleTask}
-                empty={`No work in ${team.name} yet.`}
-              />
-            )}
-          </div>
-        )}
-
-      </div>
-
+          )}
+          <TeamWork teamName={team.name} tasks={shown} view={view} projects={projects} people={members} isPhone={isPhone} onOpen={openWork} empty={empty} />
+        </div>
+      )}
     </div>
       {detailsOpen && (
         <TeamDetailsPanel

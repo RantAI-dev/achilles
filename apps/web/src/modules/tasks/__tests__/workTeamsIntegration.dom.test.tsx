@@ -62,7 +62,7 @@ async function focusProjectAndOpenEngineering(user: ReturnType<typeof userEvent.
   await user.click(await screen.findByRole('button', { name: 'Focus on Q4 Launch' }));
   const engineering = await screen.findByRole('button', { name: /^Engineering/ });
   await user.click(engineering);
-  expect(await screen.findByRole('tablist', { name: 'Team views' })).toBeTruthy();
+  expect(await screen.findByRole('tablist', { name: 'Views' })).toBeTruthy();
   expect(screen.getByTestId('calendar-probe').dataset.focus).toBe(Q4L);
 }
 
@@ -111,39 +111,35 @@ describe('Team calendar and focus integration', () => {
 
     await focusProjectAndOpenEngineering(user);
     await user.click(screen.getByRole('tab', { name: 'Calendar' }));
-    await waitFor(() => expect(window.location.search).toBe(`?team=${ENGINEERING}&tab=calendar`));
     const calendar = await screen.findByRole('region', { name: 'Engineering calendar' });
-
-    const publication = within(calendar).getByRole('button', { name: 'Publication' });
-    const deadline = within(calendar).getByRole('button', { name: 'Deadline' });
-    expect(publication.getAttribute('aria-pressed')).toBe('true');
-    expect(deadline.getAttribute('aria-pressed')).toBe('false');
+    const dateField = screen.getByRole('button', { name: /^Calendar date: / });
+    expect(dateField.textContent).toContain('Publish date');
 
     expect(within(calendar).getByRole('button', { name: 'Publication: Launch pricing page' })).toBeTruthy();
     expectAbsent(within(calendar).queryByRole('button', { name: 'Deadline: Launch pricing page' }));
     expect(within(calendar).getByRole('button', { name: 'Deadline: Pricing page brief' })).toBeTruthy();
-    expect(within(calendar).getByRole('button', { name: /Dec 15 · 1 entry/ })).toBeTruthy();
-    expect(within(calendar).getByRole('button', { name: /Dec 14 · 0 entries/ })).toBeTruthy();
-    expect(within(calendar).getByRole('button', { name: /Dec 10 · 1 entry/ })).toBeTruthy();
-    const unscheduled = within(calendar).getByRole('region', { name: 'Unscheduled work' });
-    expect(within(unscheduled).getByRole('button', { name: 'Unscheduled: Backlog idea' })).toBeTruthy();
+    expect(within(calendar).getByRole('group', { name: /Dec 15, 1 entry$/ })).toBeTruthy();
+    expect(within(calendar).getByRole('group', { name: /Dec 14, 0 entries$/ })).toBeTruthy();
+    expect(within(calendar).getByRole('group', { name: /Dec 10, 1 entry$/ })).toBeTruthy();
+    await user.click(within(calendar).getByRole('button', { name: /without a date/ }));
+    const unscheduled = await screen.findByRole('menu', { name: 'Unscheduled work' });
+    expect(within(unscheduled).getByRole('menuitem', { name: /Backlog idea/ })).toBeTruthy();
+    await user.keyboard('{Escape}');
     expectAbsent(within(calendar).queryByText('Website focus check'));
 
-    await user.click(deadline);
-    await waitFor(() => expect(deadline.getAttribute('aria-pressed')).toBe('true'));
-    expect(publication.getAttribute('aria-pressed')).toBe('false');
-    expect(within(calendar).getByRole('button', { name: 'Deadline: Launch pricing page' })).toBeTruthy();
+    await user.click(dateField);
+    await user.click(await screen.findByRole('menuitemradio', { name: 'Due date' }));
+    expect(await within(calendar).findByRole('button', { name: 'Deadline: Launch pricing page' })).toBeTruthy();
     expectAbsent(within(calendar).queryByRole('button', { name: 'Publication: Launch pricing page' }));
-    expect(within(calendar).getByRole('button', { name: /Dec 14 · 1 entry/ })).toBeTruthy();
-    expect(within(calendar).getByRole('button', { name: /Dec 15 · 0 entries/ })).toBeTruthy();
-    expect(within(calendar).getByRole('button', { name: /Dec 10 · 1 entry/ })).toBeTruthy();
+    expect(within(calendar).getByRole('group', { name: /Dec 14, 1 entry$/ })).toBeTruthy();
+    expect(within(calendar).getByRole('group', { name: /Dec 15, 0 entries$/ })).toBeTruthy();
 
-    await user.click(within(calendar).getByRole('button', { name: 'Clear focus' }));
-    expect(await within(calendar).findByRole('button', { name: 'Deadline: Website focus check' })).toBeTruthy();
+    const focusNote = screen.getByText(/by focus\./).parentElement!;
+    await user.click(within(focusNote).getByRole('button', { name: 'Clear focus' }));
+    expect(await within(calendar).findByText('Website focus check')).toBeTruthy();
     expect(screen.getByTestId('calendar-probe').dataset.focus).toBe('');
-    expect(screen.getByTestId('calendar-probe').dataset.page).toBe(`team:${ENGINEERING}:calendar`);
 
-    await user.click(within(calendar).getByRole('button', { name: 'Deadline: Launch pricing page' }));
+    await user.click(within(calendar).getByText('Launch pricing page'));
     const inspector = await screen.findByRole('complementary', { name: /details$/ });
     expect(within(inspector).getByLabelText('Title')).toBeTruthy();
 
@@ -179,6 +175,7 @@ describe('Team calendar and focus integration', () => {
     mountCockpit([], path);
     await ready();
     expect(await screen.findByRole('region', { name: 'Engineering calendar' })).toBeTruthy();
+    expect(screen.getByRole('tab', { name: 'Calendar' }).getAttribute('aria-selected')).toBe('true');
     expect(window.location.pathname + window.location.search).toBe(path);
     expect(screen.getByTestId('calendar-probe').dataset.page).toBe(`team:${ENGINEERING}:calendar`);
   }, 20000);
@@ -209,14 +206,12 @@ describe('Team calendar and focus integration', () => {
     });
 
     await user.click(screen.getByRole('button', { name: /^Engineering/ }));
-    expect(await screen.findByRole('tablist', { name: 'Team views' })).toBeTruthy();
+    expect(await screen.findByRole('tablist', { name: 'Views' })).toBeTruthy();
     await user.click(screen.getByRole('tab', { name: 'Calendar' }));
-    const calendar = await screen.findByRole('region', { name: 'Engineering calendar' });
-    expect(within(calendar).getByRole('button', { name: 'Publication: Phone publication' })).toBeTruthy();
-    await user.click(within(calendar).getByRole('button', { name: 'Deadline' }));
-    expect(await within(calendar).findByRole('button', { name: 'Deadline: Phone publication' })).toBeTruthy();
+    // A phone shows a calendar view as its list by day.
+    expect(await screen.findByText('Phone publication')).toBeTruthy();
 
-    await user.click(screen.getByRole('tab', { name: /^Work/ }));
+    await user.click(screen.getByRole('tab', { name: 'Table' }));
     await user.click(screen.getByRole('button', { name: 'New work' }));
     const dialog = await screen.findByRole('dialog', { name: 'New work' });
     await user.type(within(dialog).getByLabelText('Title'), 'Phone partner brief');

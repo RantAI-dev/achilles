@@ -69,7 +69,7 @@ describe('WorkTeams tasks integration', () => {
     await openTeamsRoster(user);
 
     await user.click(screen.getByRole('button', { name: /Release readiness/ }));
-    expect(await screen.findByRole('tablist', { name: 'Team views' })).toBeTruthy();
+    expect(await screen.findByRole('tablist', { name: 'Views' })).toBeTruthy();
     await user.click(screen.getByRole('button', { name: 'New work' }));
     const dialog = await screen.findByRole('dialog', { name: 'New work' });
     const projectSelect = within(dialog).getByLabelText('Project') as HTMLSelectElement;
@@ -137,7 +137,7 @@ describe('WorkTeams tasks integration', () => {
     const user = userEvent.setup();
     mountTasks();
     await user.click(screen.getByRole('button', { name: /^Engineering/ }));
-    expect(await screen.findByRole('tablist', { name: 'Team views' })).toBeTruthy();
+    expect(await screen.findByRole('tablist', { name: 'Views' })).toBeTruthy();
     await user.click(screen.getByRole('button', { name: 'Engineering details' }));
     const members = await screen.findByRole('list', { name: 'Team members' });
     expect(within(members).getByText('Jordan Lee')).toBeTruthy();
