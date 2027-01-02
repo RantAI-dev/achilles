@@ -1,7 +1,7 @@
 // Fixtures for the file version history suite, on top of the Drive file fixtures. Both targets.
 import { expect } from "bun:test";
 
-import { freshIp, WEB_ORIGIN } from "./fixtures.ts";
+import { exec, freshIp, WEB_ORIGIN } from "./fixtures.ts";
 import { expectCamelCaseKeys, type ContractTarget } from "./harness.ts";
 import { api, json, type Person } from "./org-fixtures.ts";
 import {
@@ -202,4 +202,11 @@ export async function openedLink(
 
 export async function linkDownloadOf(target: ContractTarget, caller: Person, token: string): Promise<Downloaded> {
   return fetchDownload(target, await api(target, "POST", "/v1/workspace/share-links/download", { cookie: caller.cookie, body: { token } }));
+}
+
+/** A picture on an old document, as its removed route left the row. False on the demo, which keeps none. */
+export async function registerDocumentImage(target: ContractTarget, orgId: string, assetId: string, blobId: string): Promise<boolean> {
+  if (target.name === "demo") return false;
+  await exec("INSERT INTO workspace_asset_images (org_id, asset_id, blob_id, width, height) VALUES ($1, $2, $3, 64, 48)", orgId, assetId, blobId);
+  return true;
 }

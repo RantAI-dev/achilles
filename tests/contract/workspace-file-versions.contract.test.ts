@@ -16,6 +16,7 @@ import {
   postVersion,
   putVersionThumbnail,
   readyVersionBlob,
+  registerDocumentImage,
   startedVersionUpload,
   startVersionUpload,
   stateOf,
@@ -460,21 +461,20 @@ describeContract("drive.versions", (target) => {
     await json(await putVersionThumbnail(target(), org.owner, picture.id, currentVersionOf(picture).id, webpBytes(100, 80)), 200);
     const doc = await oldAsset(target(), org.owner, "doc", "Plan");
     const image = await readyPlainBlob(target(), org.owner, { filename: "chart.png", contentType: "image/png", bytes: pngBytes(64, 48) });
-    const images = `${ASSETS_PATH}/${doc.id}/images`;
-    await json(await api(target(), "POST", images, { cookie: org.owner.cookie, body: { blobId: image.blobId } }), 201);
+    // The demo keeps no pictures of old documents, so this blob counts on the server only.
+    const registered = await registerDocumentImage(target(), org.orgId, doc.id, image.blobId);
 
     const inUse = [
       (await fileVersionsOf(target(), org.orgId, other.id))[0]?.blobId,
       (await fileVersionsOf(target(), org.orgId, asset.id))[0]?.blobId,
       (await fileVersionsOf(target(), org.orgId, picture.id))[0]?.thumbnailBlobId,
-      image.blobId,
+      ...(registered ? [image.blobId] : []),
     ];
     const before = await stateOf(target(), org.orgId, asset.id);
     for (const blobId of inUse) {
       await expectErrorEnvelope(await postVersion(target(), org.owner, asset.id, { blobId }), "conflict");
     }
     expect(await stateOf(target(), org.orgId, asset.id)).toEqual(before);
-    await json(await api(target(), "GET", `${images}/${image.blobId}/download`, { cookie: org.owner.cookie }), 200);
     expect((await downloadOf(target(), org.owner, picture.id, "thumbnail")).bytes).toEqual(webpBytes(100, 80));
   });
 
