@@ -35,13 +35,13 @@ pub(crate) async fn seed_content(
     sqlx::query(
         "INSERT INTO crdt_snapshots (id, org_id, asset_id, generation, compacted_seq, kind, name, \
          size_bytes, sha256, compression, storage_backend, storage_key) \
-         VALUES ($1, $2, $3, 1, 1, 'working', NULL, $4, $5, 'zstd', 'pg', NULL)",
+         VALUES ($1, $2, $3, 1, 1, 'working', NULL, $4, sha256($5), 'zstd', 'pg', NULL)",
     )
     .bind(snapshot)
     .bind(org)
     .bind(asset)
     .bind(snapshot_bytes.len() as i64)
-    .bind(vec![7_u8; 32])
+    .bind(snapshot_bytes)
     .execute(pool)
     .await
     .unwrap();
