@@ -114,6 +114,12 @@ impl WorkspaceService {
         self
     }
 
+    /// The registered hooks, for callers that judge a kind before they call the service.
+    #[must_use]
+    pub fn hooks(&self) -> &WorkspaceHooks {
+        &self.hooks
+    }
+
     /// Call after the commit, or the listener may read the old role. `previous` is `None` for a
     /// new grant and for a stored role that does not parse.
     pub(crate) fn tell_changed_grant(
