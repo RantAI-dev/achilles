@@ -143,8 +143,13 @@ describe('signOut closes OS alerts', () => {
     await waitFor(() => expect(events).toContain('navigate /login'));
     await waitFor(() => expect(events).toContain('broadcast'));
     stop();
-    expect(events.indexOf('alert closed')).toBeLessThan(events.indexOf('request POST /v1/auth/logout'));
-    expect(events.indexOf('request POST /v1/auth/logout')).toBeLessThan(events.indexOf('navigate /login'));
+    // The bus delivers the broadcast after the request has gone out, at no fixed place in the list,
+    // so only that it happened once is held; everything else is held in its exact order.
     expect(events.filter((event) => event === 'broadcast').length).toBe(1);
+    expect(events.filter((event) => event !== 'broadcast')).toEqual([
+      'alert closed',
+      'request POST /v1/auth/logout',
+      'navigate /login',
+    ]);
   });
 });
