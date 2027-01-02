@@ -25,7 +25,8 @@ It is a worker's job, not the lead's. One sweep is one small pull request in the
    smaller.
 4. Open the pull request from the template. Under "Intent" write which count went from what to what.
 5. If the same mistake shows up in several places, do not fix them all. Log it with
-   `scripts/corrections.sh add <key> --found review "..."`, so that it becomes a check.
+   `scripts/corrections.sh add <key> --found review "..."`, so that it becomes a check. A finding
+   about security, access or cost is not logged: it goes only to the maintainer.
 
 Stop and report instead of changing anything when the audit shows a skipped test, a secret, or a
 protected file that changed without the owner's label.

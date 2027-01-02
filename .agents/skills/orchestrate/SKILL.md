@@ -91,11 +91,12 @@ commit range. Give it none of your reasoning and no summary of the change.
   Fix it if it is real. If it is not, say why." You read only the outcome.
 - **You judge severity and disputes.** Cheap reviewers over-call BLOCKER on ambiguous cases.
 - **A lead-class reviewer in a new task**, with `risk-brief.md`, is for auth, money, tenancy, migrations
-  or deletes. When `.agents/team` is `lean`, a worker-pool model does it for every other slice too.
+  or deletes, in addition to the first pass. When `.agents/team` is `lean`, a worker-pool model does it for every other slice too.
 
 Two rounds at most. After that, take the slice over yourself or bring the owner in. Then, if the
-slice has `verify` examples or changes what a user sees, start a verifier: one more new
+slice has `verify` examples or changes what a user can see or call, start a verifier: one more new
 `delegate_task`, with `../verify/verify-brief.md`. It has seen neither your reasoning nor the diff.
+A slice with neither needs no verifier.
 
 ## 7. Integrate, one writer
 
@@ -106,5 +107,10 @@ line of each script above and of the verifier's handoff. Paste `scripts/merge-la
 
 ## 8. Close
 
-Before the merge, on the same branch, log each real review finding and each thing the verifier
-broke (`scripts/corrections.sh add`); one that is due goes to `improve`. Then update the tracker.
+Before you open the pull request, on the same branch, log each real review finding and each thing
+the verifier broke (`scripts/corrections.sh add`); one that is due goes to `improve`. Then update
+the tracker.
+
+The repository is public. A finding about security, access or cost, its steps, its effect and where
+it is in the code go only to the maintainer, never into a file, a commit, an issue or a pull
+request. Do not log such a finding.
