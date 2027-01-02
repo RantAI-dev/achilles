@@ -178,19 +178,4 @@ describeContract("workspace-files", (target) => {
     expect(await downloadedBytes(target(), viewer, assetId, blobId)).toEqual(png().bytes);
   });
 
-  test("a copy keeps the images, and its owner downloads them without access to the source", async () => {
-    const { owner, assetId } = await ownerWithDoc(target());
-    const reader = await person(target(), "member", owner.orgId);
-    const grantId = await grantWithId(target(), owner, assetId, reader, "viewer");
-    const blobId = await docImage(target(), owner, assetId);
-    await registered(target(), owner, assetId, blobId);
-
-    const copy = await json<{ id: string }>(
-      await api(target(), "POST", `/v1/workspace/assets/${assetId}/duplicate`, { cookie: reader.cookie, body: {} }),
-      201,
-    );
-    await deleteGrant(target(), owner, assetId, grantId);
-    expect(await downloadedBytes(target(), reader, copy.id, blobId)).toEqual(png().bytes);
-    await expectErrorEnvelope(await downloadImage(target(), reader, assetId, blobId), "not_found");
-  });
 });

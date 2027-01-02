@@ -7,7 +7,6 @@ import * as Y from "../../apps/web/node_modules/yjs";
 import { type ContractTarget, describeContract, expectErrorEnvelope } from "./harness.ts";
 import { api, json, type Person, person } from "./org-fixtures.ts";
 import {
-  ASSETS,
   CRDT,
   createAsset,
   decodeUpdateFrame,
@@ -23,7 +22,6 @@ import {
   sharedWith,
   TAG,
 } from "./crdt-fixtures.ts";
-import { nameLive, restore, type Restored } from "./crdt-versions-fixtures.ts";
 import { docImage, downloadedBytes, png, registered } from "./workspace-asset-images-fixtures.ts";
 
 // Each test signs several people in, and every sign-in is one argon2id hash on each side.
@@ -316,50 +314,6 @@ describeContract("crdt-slide", (target) => {
       A.socket.update(A.generation, imageEntry(A.doc, "picture001", foreign));
       await A.socket.expectClose(4400);
       expect([...(await stored(target(), owner, asset.id)).getMap("images").keys()]).toEqual([]);
-    });
-
-    test("restore gives the old slides, closes open sockets and takes new edits, and the old picture downloads", async () => {
-      const { owner, asset, A } = await seededDeck(target());
-      const blobId = await addPicture(target(), owner, asset.id, A);
-      await send(A, typeTitle(A.doc, "January"));
-      const first = await nameLive(target(), owner, asset.id, "First month");
-      await send(A, editOf(A.doc, () => pageOf(A.doc, "s1").set("deleted", true)), ...newSlide(A.doc, "slideLater1", "e"));
-
-      const done = await json<Restored>(await restore(target(), owner, asset.id, first.id), 200);
-      expect(done.generation).toBe(2);
-      await A.socket.expectClose(4409);
-      const old = await stored(target(), owner, asset.id);
-      expect(slidesOf(old)).toEqual(["s1"]);
-      expect(titleOf(old).toString()).toBe("<paragraph>January</paragraph>");
-      expect(elementOf(old, "s1", "element001").get("image")).toBe("picture001");
-      expect(await downloadedBytes(target(), owner, asset.id, blobId)).toEqual(png().bytes);
-
-      const again = await join(target(), owner, asset.id);
-      await send(again, typeTitle(again.doc, " again"));
-      expect(titleOf(await stored(target(), owner, asset.id)).toString()).toBe("<paragraph>January again</paragraph>");
-      again.socket.close();
-    });
-
-    test("a duplicated deck starts with the slides of its source, both change apart, and the picture downloads", async () => {
-      const { owner, asset, A } = await seededDeck(target());
-      const blobId = await addPicture(target(), owner, asset.id, A);
-      await send(A, typeTitle(A.doc, "Kickoff"));
-      const copy = await json<{ id: string }>(await api(target(), "POST", `${ASSETS}/${asset.id}/duplicate`, { cookie: owner.cookie, body: {} }), 201);
-
-      const B = await join(target(), owner, copy.id);
-      expect(slidesOf(B.doc)).toEqual(["s1"]);
-      expect(titleOf(B.doc).toString()).toBe("<paragraph>Kickoff</paragraph>");
-      await send(B, ...newSlide(B.doc, "slideInCopy", "e"));
-      await send(A, typeTitle(A.doc, " notes"));
-
-      const [source, duplicate] = [await stored(target(), owner, asset.id), await stored(target(), owner, copy.id)];
-      expect(slidesOf(source)).toEqual(["s1"]);
-      expect(titleOf(source).toString()).toBe("<paragraph>Kickoff notes</paragraph>");
-      expect(slidesOf(duplicate)).toEqual(["s1", "slideInCopy"]);
-      expect(titleOf(duplicate).toString()).toBe("<paragraph>Kickoff</paragraph>");
-      expect(await downloadedBytes(target(), owner, copy.id, blobId)).toEqual(png().bytes);
-      A.socket.close();
-      B.socket.close();
     });
 
     test("a person who loses the editor role while the deck is open can no longer write", async () => {

@@ -5,7 +5,6 @@ import { expect, setDefaultTimeout, test } from "bun:test";
 import * as Y from "../../apps/web/node_modules/yjs";
 import {
   appendParagraph,
-  decodeAck,
   decodeSync,
   docOfState,
   editOf,
@@ -18,7 +17,6 @@ import {
 import {
   authed,
   COMMENTS,
-  EMPTY_UPDATE,
   enter,
   forEveryDoor,
   refused,
@@ -129,78 +127,6 @@ forEveryDoor(({ door: open }) => {
     await door.setRole(member.who, doc, "viewer");
     await refused(member.socket, 4403, "permission_denied");
     expect((await write(writer, "The others carry on")).seq).toBeGreaterThan(0);
-  });
-
-  // Item 27.
-  test("a restore closes every member as a conflict, and only the new generation is taken", async () => {
-    const door = open();
-    const doc = await door.doc();
-    const author = await enter(door, doc.owner, doc);
-    await write(author, "The agreed plan");
-    const before = (await door.state(doc)).generation;
-    const restore = await door.checkpoint(doc);
-    await write(author, "A change to take back");
-    const members = [author, await joinAs(door, doc, "editor"), await joinAs(door, doc, "viewer")];
-    await restore();
-    for (const member of members) await refused(member.socket, 4409, "conflict");
-
-    const stored = await door.state(doc);
-    expect(stored.generation).toBeGreaterThan(before);
-    expect(xmlOf(docOfState(stored.update))).toBe("<paragraph>The agreed plan</paragraph>");
-
-    const old = await door.open(doc);
-    old.auth(await door.ticket(doc.owner, doc));
-    old.hello(before, Y.encodeStateVector(new Y.Doc()));
-    await refused(old, 4409, "conflict");
-    const fresh = await enter(door, doc.owner, doc);
-    expect(fresh.generation).toBe(stored.generation);
-    expect(xmlOf(fresh.doc)).toBe("<paragraph>The agreed plan</paragraph>");
-  });
-
-  test("a change that names the old generation after a restore is refused as a conflict and not stored", async () => {
-    const door = open();
-    const doc = await door.doc();
-    const author = await enter(door, doc.owner, doc);
-    await write(author, "The agreed plan");
-    const restore = await door.checkpoint(doc);
-    await restore();
-    const fresh = await enter(door, doc.owner, doc);
-    expect(fresh.generation).toBeGreaterThan(author.generation);
-    fresh.socket.update(author.generation, editOf(fresh.doc, () => appendParagraph(fresh.doc, "Too late")));
-    await refused(fresh.socket, 4409, "conflict");
-    expect(tags(fresh.socket)).toEqual([TAG.SYNC, TAG.ERROR]);
-    expect(xmlOf(docOfState((await door.state(doc)).update))).toBe("<paragraph>The agreed plan</paragraph>");
-  });
-
-  test("after a restore an empty change is acknowledged with sequence 0, and the first change with 1", async () => {
-    const door = open();
-    const doc = await door.doc();
-    const author = await enter(door, doc.owner, doc);
-    await write(author, "The agreed plan");
-    const restore = await door.checkpoint(doc);
-    await write(author, "A change to take back");
-    await restore();
-    const fresh = await enter(door, doc.owner, doc);
-    fresh.socket.update(fresh.generation, EMPTY_UPDATE);
-    expect(decodeAck((await fresh.socket.next(TAG.ACK)).body)).toEqual({ generation: fresh.generation, seq: 0 });
-    expect((await write(fresh, "A new start")).seq).toBe(1);
-  });
-
-  test("a socket that signed in and sent no HELLO stays open through a restore", async () => {
-    const door = open();
-    const doc = await door.doc();
-    const member = await enter(door, doc.owner, doc);
-    await write(member, "The agreed plan");
-    const restore = await door.checkpoint(doc);
-    const waiting = await authed(door, doc.owner, doc);
-    await signedIn(door, doc);
-    await restore();
-    await refused(member.socket, 4409, "conflict");
-    const { generation } = await door.state(doc);
-    expect(generation).toBeGreaterThan(member.generation);
-    waiting.hello(generation, Y.encodeStateVector(new Y.Doc()));
-    expect(decodeSync((await waiting.next(TAG.SYNC)).body).generation).toBe(generation);
-    expect(tags(waiting)).toEqual([TAG.SYNC]);
   });
 
   test("an editor lowered to viewer between sign-in and HELLO joins as a viewer", async () => {

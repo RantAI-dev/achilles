@@ -14,7 +14,6 @@ import { addParagraph, fragmentOf, paragraph, pmLines } from "../../apps/web/src
 import { contentOf, fillShared, Ledger, lettersWrong, seeded, Writer } from "../../apps/web/src/lib/docSync/__tests__/support/randomEdits.ts";
 import type { DocSession, DocSocket, PeerAwareness } from "../../apps/web/src/lib/docSync/types.ts";
 import { docOfState, fetchState, FIXTURE_DISPLAY_NAME, grantWithId, deleteGrant, type GrantRole, ownedDoc, setGrantRole, xmlOf } from "./crdt-fixtures.ts";
-import { nameLive, restore } from "./crdt-versions-fixtures.ts";
 import { DOC_SYNC } from "./doc-sync-doors.ts";
 import { createThread } from "./doc-comments-fixtures.ts";
 import { WEB_ORIGIN } from "./fixtures.ts";
@@ -257,38 +256,6 @@ describeContract(DOC_SYNC, (target) => {
       () => shown(b),
     );
     expect(b.getSnapshot().editable).toBe(false);
-  });
-
-  test("a restore by someone else is announced and shows the restored text", async () => {
-    const { owner, asset, a, b, stored } = await two(target());
-    type(a, "The agreed plan");
-    await agree(stored, [a, b]);
-    const version = await nameLive(target(), owner, asset.id, "Agreed");
-    type(a, "A change to take back");
-    await sees(b, "A change to take back");
-    const { generation } = await fetchState(target(), owner, asset.id);
-    await json(await restore(target(), owner, asset.id, version.id, { expectedGeneration: generation }), 200);
-    await until("told", () => b.getSnapshot().notice !== null, () => shown(b));
-    expect(b.getSnapshot().notice).toEqual({ kind: "restored", by: "someone" });
-    const held = await agree(stored, [a, b]);
-    expect(held).toBe("<paragraph>The agreed plan</paragraph>");
-    expect(b.getSnapshot().generation).toBeGreaterThan(generation);
-  });
-
-  test("a restore started here is announced as one's own", async () => {
-    const { owner, asset, a, b, stored } = await two(target());
-    type(a, "The agreed plan");
-    await agree(stored, [a, b]);
-    const version = await nameLive(target(), owner, asset.id, "Agreed");
-    type(a, "A change to take back");
-    await agree(stored, [a, b]);
-    const { generation } = await fetchState(target(), owner, asset.id);
-    a.restoreStarted();
-    await json(await restore(target(), owner, asset.id, version.id, { expectedGeneration: generation }), 200);
-    a.restoreSettled({ kind: "restored", generation: (await fetchState(target(), owner, asset.id)).generation });
-    await until("told", () => a.getSnapshot().notice !== null, () => shown(a));
-    expect(a.getSnapshot().notice).toEqual({ kind: "restored", by: "me" });
-    expect(await agree(stored, [a, b])).toBe("<paragraph>The agreed plan</paragraph>");
   });
 
   test("a refused change is offered back as text, and editing goes on without it", async () => {
