@@ -18,6 +18,8 @@ export interface DatePickerProps {
   variant?: 'default' | 'cell' | 'property';
   /** Quick picks above the calendar, such as Today and Tomorrow. */
   presets?: ReadonlyArray<{ label: string; value: string }>;
+  /** Writes the chosen day on the trigger, such as "Today"; a short date when left out. */
+  formatLabel?: (isoDate: string) => string;
   /** Extra class for the label, such as a red overdue date. */
   labelClassName?: string;
   /** Show the calendar icon on a `property` trigger too, as on the phone's task chips. */
@@ -40,6 +42,7 @@ export const DatePicker: React.FC<DatePickerProps> = ({
   clearable = false,
   variant = 'default',
   presets,
+  formatLabel,
   labelClassName,
   icon = false,
   weekStartsOn = 1,
@@ -72,13 +75,14 @@ export const DatePicker: React.FC<DatePickerProps> = ({
 
   const formattedLabel = useMemo(() => {
     if (!selectedDate) return null;
+    if (formatLabel) return formatLabel(value);
     if (variant === 'cell') return value;
     if (variant === 'property') {
       const sameYear = selectedDate.getFullYear() === new Date().getFullYear();
       return `${formatShortDate(value)}${sameYear ? '' : `, ${selectedDate.getFullYear()}`}`;
     }
     return `${formatShortDate(value)}, ${selectedDate.getFullYear()}`;
-  }, [selectedDate, value, variant]);
+  }, [selectedDate, value, variant, formatLabel]);
 
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
