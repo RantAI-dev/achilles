@@ -26,8 +26,6 @@ use sqlx::PgPool;
 use tokio::sync::Notify;
 use uuid::Uuid;
 
-use crate::assets::{AssetGrant, AssetRole};
-
 pub use caller::{WorkspaceCaller, WorkspaceContext};
 pub use error::WorkspaceError;
 pub use hooks::{
