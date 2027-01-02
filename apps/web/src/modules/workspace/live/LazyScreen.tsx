@@ -3,6 +3,7 @@
 import React, { Suspense, type ComponentType } from 'react';
 import { LazyLoadBoundary } from '../../../components/lazy/LazyLoadBoundary';
 import { lazyWithRetry } from '../../../lib/lazyLoad';
+import { EditorCrashBoundary } from '../docs/LiveDocScreen';
 
 export interface FileScreenProps {
   assetId: string;
@@ -23,19 +24,21 @@ function screenOf(load: LoadScreen): ComponentType<FileScreenProps> {
 export const LazyScreen: React.FC<FileScreenProps & { load: LoadScreen; loading: string; useOld?: () => void }> = ({ load, loading, useOld, ...props }) => {
   const Screen = screenOf(load);
   return (
-    <LazyLoadBoundary
-      label="the editor"
-      extraAction={useOld ? { label: 'Use the old screen', onClick: useOld } : undefined}
-    >
-      <Suspense
-        fallback={
-          <p role="status" className="flex-1 p-8 text-center text-sm text-muted-foreground">
-            {loading}
-          </p>
-        }
+    <EditorCrashBoundary useOld={useOld}>
+      <LazyLoadBoundary
+        label="the editor"
+        extraAction={useOld ? { label: 'Use the old screen', onClick: useOld } : undefined}
       >
-        <Screen {...props} />
-      </Suspense>
-    </LazyLoadBoundary>
+        <Suspense
+          fallback={
+            <p role="status" className="flex-1 p-8 text-center text-sm text-muted-foreground">
+              {loading}
+            </p>
+          }
+        >
+          <Screen {...props} />
+        </Suspense>
+      </LazyLoadBoundary>
+    </EditorCrashBoundary>
   );
 };

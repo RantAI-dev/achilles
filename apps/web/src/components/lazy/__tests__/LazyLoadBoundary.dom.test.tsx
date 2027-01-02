@@ -6,6 +6,7 @@ import { ChunkLoadError, isChunkLoadError, lazyWithRetry } from '../../../lib/la
 import { CallsContext, idleCallsValue, type CallsValue } from '../../../modules/calls/callsContext';
 import { initialCallState } from '../../../modules/calls/state/callRing';
 import { setHasActiveMeeting } from '../../../modules/meetings/state/activeMeetingStore';
+import { LazyScreen } from '../../../modules/workspace/live/LazyScreen';
 import { LazyLoadBoundary } from '../LazyLoadBoundary';
 import { expectAbsent } from '../../../test/expectAbsent';
 
@@ -221,5 +222,70 @@ describe('LazyLoadBoundary', () => {
     await user.click(screen.getByRole('button', { name: 'Try again' }));
     expect(await screen.findByText('Loaded module')).toBeTruthy();
     expect(input.value).toBe('draft text');
+  });
+
+  it('retries when a keyed wrapper like PageEnter remounts the boundary on return, and focuses Try again if still failing', async () => {
+    const user = userEvent.setup();
+    const { load, attempts } = flaky(2);
+    const Lazy = lazyWithRetry(load);
+    const Harness = () => {
+      const [page, setPage] = useState<'a' | 'b'>('a');
+      return (
+        <div>
+          <button type="button" onClick={() => setPage('a')}>
+            Go to a
+          </button>
+          <button type="button" onClick={() => setPage('b')}>
+            Go to b
+          </button>
+          <div key={page}>
+            <LazyLoadBoundary resetKey={page}>
+              <Suspense fallback={<p role="status">Loading…</p>}>
+                {page === 'a' ? <Lazy /> : <p>Module B</p>}
+              </Suspense>
+            </LazyLoadBoundary>
+          </div>
+        </div>
+      );
+    };
+    render(<Harness />);
+
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(attempts()).toBe(1);
+
+    await user.click(screen.getByRole('button', { name: 'Go to b' }));
+    expect(await screen.findByText('Module B')).toBeTruthy();
+
+    // Returning remounts LazyLoadBoundary (new token), retries loader (2nd attempt fails), and focuses Try again.
+    await user.click(screen.getByRole('button', { name: 'Go to a' }));
+    const retry = await screen.findByRole('button', { name: 'Try again' });
+    expect(attempts()).toBe(2);
+    expect(document.activeElement).toBe(retry);
+
+    // Clicking Try again succeeds on the 3rd attempt.
+    await user.click(retry);
+    expect(await screen.findByText('Loaded module')).toBeTruthy();
+    expect(attempts()).toBe(3);
+  });
+
+  it('isolates runtime render crashes in LazyScreen without disguising them as network errors', async () => {
+    const user = userEvent.setup();
+    const useOld = mock(() => {});
+    const CrashingEditor = () => {
+      throw new TypeError('unexpected null state');
+    };
+    const load = () => Promise.resolve({ default: CrashingEditor });
+    render(
+      <div>
+        <p>Shell stays alive</p>
+        <LazyScreen assetId="a1" title="Sheet 1" load={load} loading="Loading…" useOld={useOld} />
+      </div>,
+    );
+
+    expect(await screen.findByText('Something went wrong while showing this file.')).toBeTruthy();
+    expect(screen.getByText('Shell stays alive')).toBeTruthy();
+    expectAbsent(screen.queryByText(/Check your connection/));
+    await user.click(screen.getByRole('button', { name: 'Use the old screen' }));
+    expect(useOld).toHaveBeenCalledTimes(1);
   });
 });

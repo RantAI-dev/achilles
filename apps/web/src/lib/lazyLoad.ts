@@ -31,13 +31,20 @@ export function isChunkLoadError(error: unknown): boolean {
   return false;
 }
 
-/** Generation counter a boundary bumps on "Try again" so a failed lazy() is replaced, not rethrown. */
+/** Generation counter a boundary bumps on mount and on "Try again" so a failed lazy() is replaced, not rethrown. */
 export const LazyRetryContext = createContext<number>(0);
+
+let nextGeneration = 1;
+
+/** Returns a fresh monotonic token so even a remounted boundary retries a previously failed loader. */
+export function nextLazyRetryGeneration(): number {
+  return nextGeneration++;
+}
 
 /**
  * Like React.lazy, but retryable: React.lazy caches a rejected import forever, so this wrapper
- * swaps in a fresh lazy() when the surrounding boundary bumps the retry generation. Once the
- * module has loaded it is kept, so a later retry elsewhere never re-suspends a loaded sibling.
+ * swaps in a fresh lazy() when the surrounding boundary mounts fresh or bumps the retry token.
+ * Once the module has loaded it is kept, so a later retry elsewhere never re-suspends a loaded sibling.
  */
 // Two shapes: infer the component type like React.lazy, or name its props type explicitly.
 export function lazyWithRetry<T extends ComponentType<any>>(loader: () => Promise<{ default: T }>): T;
@@ -48,33 +55,44 @@ export function lazyWithRetry(loader: () => Promise<{ default: ComponentType<any
   const cache: {
     generation: number;
     resolved: boolean;
-    component: LazyExoticComponent<ComponentType<any>>;
+    failed: boolean;
+    failedAtGeneration: number | null;
+    component: LazyExoticComponent<ComponentType<any>> | null;
   } = {
-    generation: 0,
+    generation: -1,
     resolved: false,
-    // Replaced by makeLazy() below, before the wrapper can render.
-    component: undefined as unknown as LazyExoticComponent<ComponentType<any>>,
+    failed: false,
+    failedAtGeneration: null,
+    component: null,
   };
 
-  const makeLazy = () =>
+  const makeLazy = (gen: number) =>
     lazy(async () => {
       try {
         const loaded = await loader();
         cache.resolved = true;
+        cache.failed = false;
+        cache.failedAtGeneration = null;
         return loaded;
       } catch (error) {
+        cache.failed = true;
+        cache.failedAtGeneration = gen;
         throw error instanceof ChunkLoadError
           ? error
           : new ChunkLoadError('Failed to load this page', { cause: error });
       }
     });
-  cache.component = makeLazy();
 
   const Wrapper: FC<any> = (props) => {
     const generation = useContext(LazyRetryContext);
-    if (!cache.resolved && generation !== cache.generation) {
+    if (
+      !cache.component ||
+      (!cache.resolved &&
+        (cache.failed ? generation !== cache.failedAtGeneration : generation !== cache.generation))
+    ) {
       cache.generation = generation;
-      cache.component = makeLazy();
+      cache.failed = false;
+      cache.component = makeLazy(generation);
     }
     const Inner = cache.component;
     return createElement(Inner, props);
