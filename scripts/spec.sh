@@ -19,9 +19,11 @@
 # and in place of the slug's hyphens, any of - _ . : / # or a space will do, in any letter case, so
 # `test("save-draft E1: ...")`, `fn save_draft_e1_...()` and `def test_save_draft_e1_...()` all count.
 # An example checked by `verify` is covered only by a flow (a file under verify/ or e2e/ at the top
-# of the repository): a unit test that names it does not show the running product. A comment and a
-# skipped test on the same line do not count. "Approved" means on the branch the owner merges into: origin's
-# default branch, else main or master; set SPEC_BASE when it has another name.
+# of the repository): a unit test that names it does not show the running product. A comment, a
+# skipped test on the same line and a Markdown file do not count. The script reads line by line, so a
+# name inside a multi-line comment still counts, and a skipped call hides another call on its line.
+# "Approved" means on the branch the owner merges into: origin's default branch, else main or master;
+# set SPEC_BASE when it has another name.
 set -uo pipefail
 cd "$(git rev-parse --show-toplevel)"
 dir="${SPEC_DIR:-docs/specs}"
@@ -124,9 +126,16 @@ check_one() {  # slug -> prints each problem, returns 1 if there is one
     [ -n "$id" ] || continue
     grep -Eq '.+(→|->|=>).+' <<<"$text" || no "$id is not a situation and an outcome. Write it as: what happens → what must then be true."
   done <<<"$later"
+  stray="$(section "$f" "Not built yet" | awk -F'|' '
+    !/^[[:space:]]*\|/ || /^[[:space:]|:-]*$/ { next }   # not a row, or the line under a header
+    { id = $2; gsub(/[`*[:space:]]/, "", id); if (tolower(id) != "id" && id !~ /^P[0-9]+$/) print (id == "" ? "(no id)" : id) }' | sort -u | tr '\n' ' ')"
+  [ -z "${stray// /}" ] || no "row(s) under Not built yet without a P id: $stray. Give each one P1, P2, ...: a row with another id is read by nothing."
   planned="$(printf '%s\n' "$later" | cut -f1 | grep . | paste -sd'|' -)"
   stray="$({ [ -z "$planned" ] || { section "$f" "Risks"; section "$f" "Slices"; } | grep '^[[:space:]]*|' | grep -owE "$planned"
-             rows "$f" "Slices" S | cut -f3 | grep -owE 'P[0-9]+'; } | sort -u | tr '\n' ' ')"
+             rows "$f" "Slices" S | cut -f3 | grep -owE 'P[0-9]+'
+             # An answer that lists examples holds ids. One that starts with "none:" may speak of a P95.
+             section "$f" "Risks" | awk -F'|' '/^[[:space:]]*\|/ { print $3 }' | grep -viE '^[[:space:]]*none:' | grep -wE 'E[0-9]+' | grep -owE 'P[0-9]+'
+           } | sort -u | tr '\n' ' ')"
   [ -z "${stray// /}" ] || no "Risks or Slices name $stray, which is not built yet. Name E ids only: move the row into Examples of done first."
 
   # Each risk has an example that settles it, or a reason why it cannot happen here.
@@ -208,7 +217,8 @@ case "$cmd" in
     [ -z "${2:-}" ] || [ -n "$(claimed "$f" "$2")" ] || { echo "spec: $s has no slice $2."; exit 1; }
     if [ "$(design_kind "$f")" = "new flow" ]; then
       for img in $(images_of "$f" "$s"); do
-        git cat-file -e "$ref:$dir/$img" 2>/dev/null || { echo "spec: $s: the design image $img is not on $ref. Commit it in the spec's pull request: the owner approves it by merging."; exit 1; }
+        grep -qE '^100(644|755) blob [0-9a-f]+ +[1-9]' <<<"$(git ls-tree -l "$ref" -- "$dir/$img")" \
+          || { echo "spec: $s: the design image $img is not on $ref as a file with content. Commit it in the spec's pull request: the owner approves it by merging."; exit 1; }
       done
     fi
     echo "spec: $s is ready ($(rows "$f" "Examples of done" E | grep -c .) examples, $n slices, approved at $ref $(git rev-parse --short "$ref"))" ;;
@@ -217,10 +227,10 @@ case "$cmd" in
     slice=""; only=""
     for a in "${@:2}"; do case "$a" in test|verify) only="$a" ;; S[0-9]*) slice="$a" ;; *) echo "spec: trace takes a slice (S1) and test or verify, not '$a'" >&2; exit 2 ;; esac; done
     want=""; [ -z "$slice" ] || { want="$(claimed "$f" "$slice")"; [ -n "$want" ] || { echo "spec: $s has no slice $slice with examples" >&2; exit 1; }; }
-    files="$(git ls-files --cached --others --exclude-standard | grep -E "$test_file" || true)"
+    files="$(git ls-files --cached --others --exclude-standard | grep -E "$test_file" | grep -vi '\.md$' || true)"
     slugpat="$(printf '%s' "$s" | sed 's/-/[-_ ]?/g')"
     # A skipped test proves nothing. The x in xit( must not be the end of a longer word.
-    skip_line='^[^:]*:.*(\.(skip|todo|fixme)[.(]|#\[ignore|@(pytest\.mark|unittest)\.skip|\bt\.Skip(Now)?\()|^[^:]*(:|:.*[^A-Za-z0-9_])x(it|test|describe)\('
+    skip_line='^[^:]*:.*(\.(skip|todo|fixme)[[:space:]]*[.(]|#\[ignore|@(pytest\.mark|unittest)\.skip|\bt\.Skip(Now)?\()|^[^:]*(:|:.*[^A-Za-z0-9_])x(it|test|describe)\('
     covered=0; missing=0; person=0
     while IFS=$'\t' read -r id kind text by _; do
       [ -n "$id" ] || continue
@@ -238,5 +248,5 @@ case "$cmd" in
     done < <(rows "$f" "Examples of done" E)
     echo "trace: $s${slice:+ $slice}${only:+ ($only only)}: $covered covered, $missing missing, $person for a person"
     [ "$missing" -eq 0 ] || { echo "       Name each missing example in what checks it, for example \"$s E1: ...\": a test for 'test', a flow under verify/ for 'verify'."; exit 1; } ;;
-  *) sed -n '2,24p' scripts/spec.sh | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,26p' scripts/spec.sh | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
