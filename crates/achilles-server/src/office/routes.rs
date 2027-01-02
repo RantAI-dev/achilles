@@ -399,7 +399,11 @@ async fn cancel(
     responses(
         (status = 200, description = "The job this request started before", body = ImportJobResponse),
         (status = 202, description = "Import queued", body = ImportJobResponse),
-        (status = 400, description = "Invalid body or field", body = ErrorEnvelope),
+        (
+            status = 400,
+            description = "Invalid body or field, or a format this server does not offer",
+            body = ErrorEnvelope
+        ),
         (status = 401, description = "No live session", body = ErrorEnvelope),
         (status = 403, description = "The caller may not add there", body = ErrorEnvelope),
         (status = 404, description = "No such upload of the caller, or no such Space", body = ErrorEnvelope),

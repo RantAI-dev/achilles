@@ -300,7 +300,11 @@ pub(crate) async fn list_assets(
     request_body = CreateAssetRequest,
     responses(
         (status = 201, description = "Asset created", body = AssetResponse),
-        (status = 400, description = "Invalid kind, title or spaceId", body = ErrorEnvelope),
+        (
+            status = 400,
+            description = "Invalid kind (a file kind, or a kind closed here), title or spaceId",
+            body = ErrorEnvelope
+        ),
         (status = 401, description = "No live session", body = ErrorEnvelope),
         (status = 403, description = "The caller may not create in that Space", body = ErrorEnvelope),
         (status = 404, description = "Space not found or not viewable", body = ErrorEnvelope),
@@ -435,7 +439,11 @@ pub(crate) async fn rename_asset(
         (status = 401, description = "No live session", body = ErrorEnvelope),
         (status = 403, description = "A guest may not copy another person's asset into My Drive", body = ErrorEnvelope),
         (status = 404, description = "Asset not found or not viewable", body = ErrorEnvelope),
-        (status = 409, description = "Asset is trashed, or its kind cannot be copied yet", body = ErrorEnvelope),
+        (
+            status = 409,
+            description = "Asset is trashed, its kind cannot be copied yet, or its kind is closed here",
+            body = ErrorEnvelope
+        ),
     )
 )]
 pub(crate) async fn duplicate_asset(
@@ -634,7 +642,11 @@ pub(crate) async fn trash_asset(
         (status = 401, description = "No live session", body = ErrorEnvelope),
         (status = 403, description = "The caller may not restore this asset", body = ErrorEnvelope),
         (status = 404, description = "Asset not found or not viewable", body = ErrorEnvelope),
-        (status = 409, description = "Asset is not in Trash", body = ErrorEnvelope),
+        (
+            status = 409,
+            description = "Asset is not in Trash, or its kind is closed here",
+            body = ErrorEnvelope
+        ),
     )
 )]
 pub(crate) async fn restore_asset(
