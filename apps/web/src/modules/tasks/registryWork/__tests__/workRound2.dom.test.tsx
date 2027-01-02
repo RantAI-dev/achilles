@@ -316,6 +316,31 @@ describe('Demo Work round-2 review fixes', () => {
     expect(notifications.filter((n) => n.kind === 'work_status')).toHaveLength(0);
   }, 15000);
 
+  it('tells the watchers when work is completed in the List view', async () => {
+    const notifications: DemoNotifyDraft[] = [];
+    const { app } = mountDemo((surface) => <MyWork {...surface} bucket="all" isPhone={false} />, {
+      onNotify: (d) => notifications.push(d),
+    });
+    await ready(app);
+    const project = app().projects.find((p) => p.status !== 'archived' && p.visibility === 'company')!;
+    const coworker = app().users.find((u) => u.id !== app().currentUser.id && u.orgRole !== 'guest')!;
+    let listed = '';
+    act(() => {
+      listed = app().addTask({ title: 'Listed work', projectId: project.id, assigneeId: app().currentUser.id, status: 'todo' });
+    });
+    act(() => {
+      app().updateTask(listed, { watcherIds: [coworker.id] });
+    });
+    await waitFor(() => expect(app().tasks.find((t) => t.id === listed)?.watcherIds).toEqual([coworker.id]));
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Add a view' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'List' }));
+    fireEvent.keyDown(await screen.findByRole('textbox', { name: 'View name' }), { key: 'Enter' });
+    notifications.length = 0;
+    await user.click(await screen.findByRole('checkbox', { name: /Listed work/ }));
+    await waitFor(() => expect(notifications.some((n) => n.kind === 'work_status')).toBe(true), { timeout: 3000 });
+  }, 15000);
+
   it('preserves uploaded demo images and comment mention highlights across persona switches, denies unreadable personas, and clears on demo reset', async () => {
     (globalThis as { IntersectionObserver?: unknown }).IntersectionObserver = undefined;
     let selectId!: (id: string | null) => void;

@@ -113,6 +113,18 @@ export const MyWork: React.FC<MyWorkProps> = ({ bucket, isPhone, ...surface }) =
   const targetProjectId = [viewProjectId ?? undefined, focusProjectId].find(isOpenProject);
 
   const openItem = (id: string) => surface.open({ kind: 'item', id });
+  const [tabFocus, setTabFocus] = useState(0);
+
+  // Every list tells the watchers, as the table and the board do.
+  const updateAndNotify = (id: string, patch: Partial<Omit<TaskItem, 'id'>>) => {
+    const target = tasks.find((item) => item.id === id);
+    const ok = updateTask(id, patch);
+    if (ok && target) {
+      if (patch.status && patch.status !== target.status) notifier.notifyStatusChanged(target, patch.status);
+      if (patch.assigneeId && patch.assigneeId !== target.assigneeId) notifier.notifyAssigned(target, patch.assigneeId);
+    }
+    return ok;
+  };
 
   const handleQuickAdd = (event: React.FormEvent) => {
     event.preventDefault();
@@ -219,8 +231,17 @@ export const MyWork: React.FC<MyWorkProps> = ({ bucket, isPhone, ...surface }) =
           onDelete={(id) => {
             const name = views.views.find((v) => v.id === id)?.name ?? 'View';
             const undo = views.remove(id);
-            toast(`Deleted ${name}`, { action: { label: 'Undo', onClick: undo } });
+            toast(`Deleted ${name}`, {
+              action: {
+                label: 'Undo',
+                onClick: () => {
+                  undo();
+                  setTabFocus((n) => n + 1);
+                },
+              },
+            });
           }}
+          focusRequest={tabFocus}
           onChangeView={(patch) => views.update(view.id, patch)}
           projects={surface.projects}
         />
@@ -234,26 +255,14 @@ export const MyWork: React.FC<MyWorkProps> = ({ bucket, isPhone, ...surface }) =
               projects={surface.projects}
               grouping={phoneGrouping}
               onOpen={openItem}
-              onUpdate={(id, patch) => {
-                const target = tasks.find((item) => item.id === id);
-                const ok = updateTask(id, patch);
-                if (ok && target) {
-                  if (patch.status && patch.status !== target.status) {
-                    notifier.notifyStatusChanged(target, patch.status);
-                  }
-                  if (patch.assigneeId && patch.assigneeId !== target.assigneeId) {
-                    notifier.notifyAssigned(target, patch.assigneeId);
-                  }
-                }
-                return ok;
-              }}
+              onUpdate={updateAndNotify}
               empty={empty}
             />
             {quickAdd}
           </>
         ) : view.type === 'list' ? (
           <div className="mx-auto max-w-3xl pt-2">
-            <PhoneTaskList tasks={tasks} projects={surface.projects} grouping={view.group} onOpen={openItem} onUpdate={updateTask} empty={empty} />
+            <PhoneTaskList tasks={tasks} projects={surface.projects} grouping={view.group} onOpen={openItem} onUpdate={updateAndNotify} empty={empty} />
             {quickAdd}
           </div>
         ) : timeline ? (

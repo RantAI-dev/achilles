@@ -105,7 +105,10 @@ export function useMyWorkViews(userId: string) {
     write((prev) => {
       const at = prev.views.findIndex((v) => v.id === id);
       if (at < 0) return prev;
-      const copy = { ...prev.views[at], id: randomUuid(), name: `${prev.views[at].name} copy` };
+      const taken = new Set(prev.views.map((v) => v.name));
+      let name = `${prev.views[at].name} copy`;
+      for (let n = 2; taken.has(name); n += 1) name = `${prev.views[at].name} copy ${n}`;
+      const copy = { ...prev.views[at], id: randomUuid(), name };
       return { views: [...prev.views.slice(0, at + 1), copy, ...prev.views.slice(at + 1)], current: copy.id };
     });
   /** Removes a view, never the last one, and returns what puts it back. */
