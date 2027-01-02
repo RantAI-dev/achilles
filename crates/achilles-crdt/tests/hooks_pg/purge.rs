@@ -165,6 +165,29 @@ async fn purge_queues_orphan_key_for_keyed_snapshot_only() {
 }
 
 #[tokio::test]
+async fn purge_schedules_one_reclaim_for_a_blob_pinned_by_two_snapshots_of_the_asset() {
+    let db = TestDb::new().await;
+    let pool = &db.pool;
+    let org = support::org(pool).await;
+    let owner = support::member(pool, org).await;
+    let (asset, blob) = seed_purgeable_doc(pool, org, owner).await;
+    // The seeded checkpoint already pins `blob`; a second snapshot of the same asset pins it too.
+    let second =
+        support::insert_pg_snapshot_with_body(pool, org, asset, "checkpoint", b"ijkl").await;
+    support::insert_pin(pool, org, asset, second, blob).await;
+
+    run_purge_hook(pool, org, asset, AssetKind::Doc)
+        .await
+        .expect("the purge succeeds");
+
+    assert_eq!(
+        support::reclaim_jobs(pool, org).await,
+        vec![blob.to_string()]
+    );
+    db.finish().await;
+}
+
+#[tokio::test]
 async fn purge_of_an_asset_without_crdt_rows_does_nothing() {
     let db = TestDb::new().await;
     let pool = &db.pool;

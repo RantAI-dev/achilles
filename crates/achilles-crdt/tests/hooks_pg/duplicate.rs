@@ -295,6 +295,43 @@ async fn a_duplicate_writes_one_content_updated_row_for_the_copy() {
 }
 
 #[tokio::test]
+async fn the_content_updated_event_names_each_crdt_kind() {
+    let db = TestDb::new().await;
+    let pool = &db.pool;
+    for kind in [AssetKind::Doc, AssetKind::Sheet, AssetKind::Slide] {
+        let (org, source, _, _, _) =
+            seed_source_with_snapshot_and_updates(pool, kind.as_str()).await;
+        let copy = duplicate(pool, &CrdtDuplicateHook::default(), org, source)
+            .await
+            .unwrap();
+        let copy_snapshot = support_rows::head_row(pool, copy)
+            .await
+            .unwrap()
+            .current_snapshot_id
+            .unwrap();
+        let rows: Vec<OutboxRow> = support_rows::content_updated_rows(pool, org)
+            .await
+            .into_iter()
+            .filter(|row| row.aggregate_id == copy)
+            .collect();
+        assert_eq!(rows.len(), 1, "{kind:?}");
+        assert_eq!(
+            rows[0].payload,
+            json!({
+                "assetId": copy.to_string(),
+                "assetKind": kind.as_str(),
+                "generation": 1,
+                "snapshotId": copy_snapshot.to_string(),
+                "compactedSeq": 0,
+                "reason": "duplicate",
+            }),
+            "{kind:?}"
+        );
+    }
+    db.finish().await;
+}
+
+#[tokio::test]
 async fn the_head_of_a_copy_starts_fresh() {
     let db = TestDb::new().await;
     let pool = &db.pool;

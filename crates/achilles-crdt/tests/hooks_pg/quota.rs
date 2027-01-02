@@ -85,6 +85,32 @@ async fn quota_skips_pinned_blobs_counted_by_file_refs_or_reservations() {
 }
 
 #[tokio::test]
+async fn quota_skips_a_blob_counted_by_a_trashed_file_ref_without_a_reservation() {
+    let db = TestDb::new().await;
+    let pool = &db.pool;
+    let org = support::org(pool).await;
+    let owner = support::member(pool, org).await;
+    let asset = support::asset(pool, org, owner, "doc").await;
+    let snap = support::insert_snapshot(pool, &Snap::new(org, asset, "checkpoint", 1_000)).await;
+
+    let trashed_only = support::blob(pool, org, 500).await;
+    let unshared = support::blob(pool, org, 300).await;
+    support::insert_pin(pool, org, asset, snap, trashed_only).await;
+    support::insert_pin(pool, org, asset, snap, unshared).await;
+    // The only file reference is a trashed file; there is no upload reservation.
+    support::insert_blob_ref(pool, org, trashed_only, 500, 0, 1).await;
+
+    let mut conn = pool.acquire().await.unwrap();
+    let used = CrdtQuotaContributor
+        .used_bytes(&mut *conn, org)
+        .await
+        .expect("the quota reads");
+    assert_eq!(used, 1_000 + 300);
+    drop(conn);
+    db.finish().await;
+}
+
+#[tokio::test]
 async fn quota_ignores_other_orgs_and_returns_zero_when_empty() {
     let db = TestDb::new().await;
     let pool = &db.pool;
