@@ -91,7 +91,7 @@ describe('My work views', () => {
     const other = app().tasks.find(
       (t) => t.assigneeId === app().currentUser.id && t.projectId !== project.id && t.issueType !== 'epic' && !t.completed && t.status === 'todo',
     )!;
-    await waitFor(() => expect(screen.queryByText(other.title)).toBeNull());
+    await waitFor(() => expect(screen.queryByText(other.title) === null).toBe(true));
 
     shape((projects) => projects.filter((p) => p.id !== project.id));
     expect(screen.getByRole('button', { name: 'Project: All projects' })).toBeTruthy();
