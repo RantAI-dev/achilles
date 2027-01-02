@@ -155,14 +155,17 @@ describe('LazyLoadBoundary', () => {
     expectAbsent(screen.queryByRole('button', { name: 'Reload page' }));
   });
 
-  it('clears the failure when resetKey changes, so the next module shows at once', async () => {
+  it('clears the failure when resetKey changes, so the next module shows and returning retries', async () => {
     const user = userEvent.setup();
-    const { load } = flaky(Number.POSITIVE_INFINITY);
+    const { load } = flaky(1);
     const Lazy = lazyWithRetry(load);
     const Harness = () => {
       const [page, setPage] = useState<'a' | 'b'>('a');
       return (
         <div>
+          <button type="button" onClick={() => setPage('a')}>
+            Go to a
+          </button>
           <button type="button" onClick={() => setPage('b')}>
             Go to b
           </button>
@@ -179,6 +182,11 @@ describe('LazyLoadBoundary', () => {
     expect(await screen.findByRole('alert')).toBeTruthy();
     await user.click(screen.getByRole('button', { name: 'Go to b' }));
     expect(await screen.findByText('Module B')).toBeTruthy();
+    expectAbsent(screen.queryByRole('alert'));
+
+    // Coming back to the failed module retries it rather than replaying its cached rejection.
+    await user.click(screen.getByRole('button', { name: 'Go to a' }));
+    expect(await screen.findByText('Loaded module')).toBeTruthy();
     expectAbsent(screen.queryByRole('alert'));
   });
 

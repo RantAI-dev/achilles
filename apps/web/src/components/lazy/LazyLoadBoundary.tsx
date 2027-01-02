@@ -50,7 +50,14 @@ class LazyBoundary extends Component<BoundaryProps, BoundaryState> {
     state: BoundaryState,
   ): Partial<BoundaryState> | null {
     if (props.resetKey !== state.resetKeyValue) {
-      return { resetKeyValue: props.resetKey, loadError: null, nonLoadError: null, failures: 0 };
+      return {
+        resetKeyValue: props.resetKey,
+        loadError: null,
+        nonLoadError: null,
+        failures: 0,
+        // Returning to a module that failed earlier should try loading it again instead of replaying its cached rejection.
+        generation: state.loadError !== null ? state.generation + 1 : state.generation,
+      };
     }
     return null;
   }
