@@ -11,30 +11,6 @@ import { PRIORITY_TEXT, PriorityIcon, STATUS_TEXT } from './taskVisuals';
 
 export type PhoneTaskGrouping = 'due' | 'status' | 'project' | 'assignee';
 
-const GROUPING_KEY = 'achilles.tasks.phoneGrouping';
-const GROUPINGS: PhoneTaskGrouping[] = ['due', 'status', 'project', 'assignee'];
-
-/** The phone list's grouping, remembered on this device. */
-export const usePhoneTaskGrouping = () => {
-  const [grouping, setGrouping] = useState<PhoneTaskGrouping>(() => {
-    try {
-      const saved = localStorage.getItem(GROUPING_KEY);
-      return GROUPINGS.includes(saved as PhoneTaskGrouping) ? (saved as PhoneTaskGrouping) : 'due';
-    } catch {
-      return 'due';
-    }
-  });
-  const set = (next: PhoneTaskGrouping) => {
-    setGrouping(next);
-    try {
-      localStorage.setItem(GROUPING_KEY, next);
-    } catch {
-      // Private mode: the choice lasts for this visit only.
-    }
-  };
-  return [grouping, set] as const;
-};
-
 /** The ⋯ menu in the phone header. Group by Status is the phone's Board. */
 const GROUP_NAME: Record<PhoneTaskGrouping, string> = { due: 'Due date', status: 'Status', project: 'Project', assignee: 'Assignee' };
 
