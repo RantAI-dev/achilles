@@ -10,9 +10,9 @@
 # Exit 0: every flow passed and left evidence, or there is no flow yet and no feature on the map
 # names one. 1: a flow failed, or passed and left nothing to look at (an empty file is nothing), or
 # the map names a flow this script cannot find, or verify/findings.md lists something the verifier
-# broke that nobody has settled. 3: nobody has configured this script yet. CI runs it on every pull
-# request and keeps the evidence folder as an artifact. Edit the CONFIGURE block for this repo and
-# leave the rest alone.
+# broke that nobody has settled. 3: nobody has configured this script yet. Once it is configured and
+# runs in CI, CI keeps the evidence folder as an artifact of the pull request's run. Edit the
+# CONFIGURE block for this repo and leave the rest alone.
 set -uo pipefail
 cd "$(git rev-parse --show-toplevel)"
 
@@ -43,8 +43,19 @@ case "$SURFACE" in
   web|api|cli) ;;
   *) echo "verify: SURFACE is '$SURFACE'. Use web, api, cli or none." >&2; exit 2 ;;
 esac
+# The folder is emptied before every run, so it may hold nothing that cannot be made again.
+refuse() { echo "verify: EVIDENCE_DIR $1. It is emptied before every run: use a folder like .evidence." >&2; exit 2; }
 [[ "$EVIDENCE_DIR" =~ ^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$ ]] && [[ "$EVIDENCE_DIR" != *..* ]] && [ "$EVIDENCE_DIR" != . ] \
-  || { echo "verify: EVIDENCE_DIR must be a folder inside the repository, like .evidence (it is emptied before every run)." >&2; exit 2; }
+  || refuse "must be a folder inside the repository"
+[[ "/${EVIDENCE_DIR,,}/" != */.git/* ]] || refuse "is inside .git"
+IFS=/ read -r -a parts <<<"$EVIDENCE_DIR"; part_path=""
+for part in "${parts[@]}"; do
+  part_path="${part_path:+$part_path/}$part"
+  [ ! -L "$part_path" ] || refuse "goes through the symlink $part_path"
+done
+[ ! -e "$EVIDENCE_DIR" ] || [ -d "$EVIDENCE_DIR" ] || refuse "is a file, not a folder"
+tracked="$(GIT_LITERAL_PATHSPECS=0 git ls-files -- ":(icase)$EVIDENCE_DIR")" || refuse "could not be checked for tracked files"
+[ -z "$tracked" ] || refuse "holds files that git tracks"
 
 # What the verifier broke and no example decides: one "- " line each. It is not a flow, because nobody
 # has said what the right outcome is, and a green run beside it would hide it.
@@ -85,10 +96,12 @@ fi
 files="$(find "$EVIDENCE_DIR" -type f -size +0 ! -name MANIFEST.txt | sort)"
 count="$(printf '%s' "$files" | grep -c . || true)"
 empty="$(find "$EVIDENCE_DIR" -type f -size 0 | grep -c . || true)"
+# The manifest says what this script's exit code says, not only whether the flows ran through.
+verdict="$result"; [ "$count" -gt 0 ] && [ "$open" -eq 0 ] || verdict=fail
 {
   echo "commit: $sha$dirty"
   echo "when: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
-  echo "result: $result"
+  echo "result: $verdict"
   echo "open findings: $open"
   echo "flows: ${flows[*]}"
   echo "files:"
