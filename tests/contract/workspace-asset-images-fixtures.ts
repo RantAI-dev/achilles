@@ -2,8 +2,7 @@
 // the build; do not edit to make the suites pass. Image bytes are built here from their headers only.
 import { expect } from "bun:test";
 
-import { joinedAs } from "./doc-comments-fixtures.ts";
-import { createAsset } from "./crdt-fixtures.ts";
+import { createAsset, grant, type GrantRole } from "./crdt-fixtures.ts";
 import { exec } from "./fixtures.ts";
 import type { ContractTarget } from "./harness.ts";
 import { api, json, type Person, person } from "./org-fixtures.ts";
@@ -16,6 +15,18 @@ import {
   webpBytes,
 } from "./workspace-files-fixtures.ts";
 import { syncOrgTuples } from "./workspace-fixtures.ts";
+
+export async function joinedAs(
+  target: ContractTarget,
+  owner: Person,
+  assetId: string,
+  role: GrantRole,
+  orgRole: "member" | "guest" = "member",
+): Promise<Person> {
+  const who = await person(target, orgRole, owner.orgId);
+  await grant(target, owner, assetId, who, role);
+  return who;
+}
 
 export interface Image {
   blobId: string;

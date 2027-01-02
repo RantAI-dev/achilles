@@ -2,11 +2,27 @@
 // chat calls the refusals are asserted through, on both doors.
 import type { ContractTarget, ErrorEnvelope } from "./harness.ts";
 import { createChannel, key, messagesPage, type Conversation, type Message } from "./chat-fixtures.ts";
-import { send } from "./doc-comments-fixtures.ts";
+import { freshIp, WEB_ORIGIN } from "./fixtures.ts";
 import { api, json, person, type Page, type Person } from "./org-fixtures.ts";
 import { syncOrgTuples, type Asset, type Space } from "./workspace-fixtures.ts";
 
 export const ASSETS = "/v1/workspace/assets";
+
+/** One request as `who` (no session when undefined), with an Idempotency-Key when `key` is given. */
+export function send(
+  target: ContractTarget,
+  who: Person | undefined,
+  method: string,
+  path: string,
+  body?: unknown,
+  key?: string,
+): Promise<Response> {
+  if (key === undefined) return api(target, method, path, { cookie: who?.cookie, body });
+  const headers: Record<string, string> = { "x-forwarded-for": freshIp(), origin: WEB_ORIGIN, "idempotency-key": key };
+  if (who !== undefined) headers.cookie = `achilles_session=${who.cookie}`;
+  if (body !== undefined) headers["content-type"] = "application/json";
+  return target.fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+}
 export const SPACES = "/v1/workspace/spaces";
 export const CHAT_TITLE = "Rencana peluncuran Q1";
 

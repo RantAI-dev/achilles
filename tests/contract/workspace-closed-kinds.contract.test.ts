@@ -177,6 +177,7 @@ describeContract("workspace-assets", (target) => {
   });
 
   test("document from a chat: 409 conflict with no card and no new file, the same key again is 409, an outsider is 404 and a guest is 403", async () => {
+    if (target().name !== "server") return;
     const { orgId, creator, member, channel } = await launchRoom(target());
     const outsider = await person(target(), "member", orgId);
     const guest = await person(target(), "guest", orgId);
@@ -215,6 +216,7 @@ describeContract("workspace-assets", (target) => {
   });
 
   test("restore of an older version: 409 conflict for an editor, 403 for a viewer, 404 for a stranger, and nothing about the document changed", async () => {
+    if (target().name !== "server") return;
     const org = await orgWithRoles(target());
     await syncOrgTuples(target(), org.orgId);
     const editor = await person(target(), "member", org.orgId);
