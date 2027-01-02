@@ -1,7 +1,7 @@
 import { Component, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Button } from '../ui/button';
-import { isChunkLoadError, LazyRetryContext } from '../../lib/lazyLoad';
+import { isChunkLoadError, LazyRetryContext, nextLazyRetryGeneration } from '../../lib/lazyLoad';
 import { useCalls } from '../../modules/calls/callsContext';
 import { useHasActiveMeeting } from '../../modules/meetings/state/activeMeetingStore';
 
@@ -32,7 +32,7 @@ class LazyBoundary extends Component<BoundaryProps, BoundaryState> {
     loadError: null,
     nonLoadError: null,
     failures: 0,
-    generation: 0,
+    generation: nextLazyRetryGeneration(),
     resetKeyValue: this.props.resetKey,
   };
   private retryButton: HTMLButtonElement | null = null;
@@ -56,7 +56,7 @@ class LazyBoundary extends Component<BoundaryProps, BoundaryState> {
         nonLoadError: null,
         failures: 0,
         // Returning to a module that failed earlier should try loading it again instead of replaying its cached rejection.
-        generation: state.loadError !== null ? state.generation + 1 : state.generation,
+        generation: state.loadError !== null ? nextLazyRetryGeneration() : state.generation,
       };
     }
     return null;
@@ -68,17 +68,25 @@ class LazyBoundary extends Component<BoundaryProps, BoundaryState> {
     }
   }
 
+  private focusRetryIfNeeded(): void {
+    const focused = document.activeElement;
+    if (!(this.alertBox && focused && this.alertBox.contains(focused))) {
+      this.retryButton?.focus();
+    }
+  }
+
+  componentDidMount(): void {
+    if (this.state.loadError !== null) this.focusRetryIfNeeded();
+  }
+
   componentDidUpdate(_prevProps: BoundaryProps, prevState: BoundaryState): void {
     if (prevState.loadError === null && this.state.loadError !== null) {
-      const focused = document.activeElement;
-      if (!(this.alertBox && focused && this.alertBox.contains(focused))) {
-        this.retryButton?.focus();
-      }
+      this.focusRetryIfNeeded();
     }
   }
 
   private retry = (): void => {
-    this.setState((prev) => ({ generation: prev.generation + 1, loadError: null }));
+    this.setState({ generation: nextLazyRetryGeneration(), loadError: null });
   };
 
   render(): ReactNode {
