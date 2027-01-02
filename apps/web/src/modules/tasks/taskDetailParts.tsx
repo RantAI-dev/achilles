@@ -45,7 +45,7 @@ export const GrowingText: React.FC<React.TextareaHTMLAttributes<HTMLTextAreaElem
 export const Prop: React.FC<{ label: string; children: React.ReactNode }> = ({ label, children }) => (
   <>
     <dt className="flex h-8 items-center text-[13px] max-md:h-10 text-fg-3">{label}</dt>
-    <dd className="flex min-h-8 min-w-0 items-center max-md:min-h-10 max-md:[&>button]:h-10">{children}</dd>
+    <dd className="flex min-h-8 min-w-0 items-center max-md:min-h-11 max-md:[&>button]:h-11">{children}</dd>
   </>
 );
 
