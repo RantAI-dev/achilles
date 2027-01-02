@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { cleanup, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { QueryClient } from '@tanstack/react-query';
 import { expectAbsent } from '../../../test/expectAbsent';
 import { installLayoutStubs, mountView, restoreLayoutStubs, roomRow, roomsHandlers } from './calendarFullDay.harness';
 
@@ -57,5 +58,37 @@ describe('rooms sentence filter', () => {
     expect(screen.getByText('Boardroom')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Room size: Any size' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Equipment: Any equipment' })).toBeTruthy();
+  });
+
+  it('stops filtering by an equipment that no room has after the rooms reload', async () => {
+    let rooms = ROOMS;
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    await mountView('rooms', '2026-12-15', {
+      handlers: { 'GET /v1/calendar/rooms': () => Response.json({ data: rooms, nextCursor: null }) },
+      queryClient,
+    });
+    await screen.findByText('Huddle');
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Equipment: Any equipment' }));
+    await user.click(await screen.findByRole('menuitemradio', { name: 'Video Bar' }));
+    await waitFor(() => expectAbsent(screen.queryByText('Boardroom')));
+
+    rooms = [ROOMS[0]!, { ...ROOMS[1]!, equipment: ['Speakerphone'] }];
+    await queryClient.invalidateQueries();
+    expect(await screen.findByRole('button', { name: 'Equipment: Any equipment' })).toBeTruthy();
+    expect(screen.getByText('Boardroom')).toBeTruthy();
+    expect(screen.getByText('Huddle')).toBeTruthy();
+  });
+
+  it('moves the focus to the sentence after Show all rooms', async () => {
+    await mountView('rooms', '2026-12-15', { handlers: roomsHandlers([], ROOMS) });
+    await screen.findByText('Huddle');
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Room size: Any size' }));
+    await user.click(await screen.findByRole('menuitemradio', { name: '10+ people' }));
+    await user.click(screen.getByRole('button', { name: 'Equipment: Any equipment' }));
+    await user.click(await screen.findByRole('menuitemradio', { name: 'Video Bar' }));
+    await user.click(await screen.findByRole('button', { name: 'Show all rooms' }));
+    await waitFor(() => expect(document.activeElement?.getAttribute('aria-label')).toBe('Room size: Any size'));
   });
 });

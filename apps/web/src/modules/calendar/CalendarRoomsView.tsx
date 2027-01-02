@@ -81,6 +81,9 @@ export const CalendarRoomsView: React.FC<CalendarRoomsViewProps> = ({
       ),
     [rooms]
   );
+  // A picked equipment that no room has any more (rooms reloaded, renamed in Admin) stops filtering, so the
+  // sentence and the list always agree.
+  const activeEquipment = equipmentNames.includes(equipmentFilter) ? equipmentFilter : ANY_EQUIPMENT;
 
   const filteredRooms = useMemo(() => {
     const capDef = CAPACITY_FILTER_OPTIONS.find((c) => c.value === capacityFilter);
@@ -88,13 +91,13 @@ export const CalendarRoomsView: React.FC<CalendarRoomsViewProps> = ({
 
     return rooms.filter((room) => {
       if (room.capacity < minSeats) return false;
-      if (equipmentFilter !== ANY_EQUIPMENT) {
-        const needle = equipmentFilter.toLowerCase();
+      if (activeEquipment !== ANY_EQUIPMENT) {
+        const needle = activeEquipment.toLowerCase();
         if (!room.equipment.some((eq) => eq.toLowerCase().includes(needle))) return false;
       }
       return true;
     });
-  }, [rooms, capacityFilter, equipmentFilter]);
+  }, [rooms, capacityFilter, activeEquipment]);
 
   const gridScroll = useGridScroll({ workStartHour, axis: 'horizontal', restoreOnRemount: true, focusRequest });
   const slotInfos = useMemo(
@@ -113,11 +116,11 @@ export const CalendarRoomsView: React.FC<CalendarRoomsViewProps> = ({
   const [bandStart, bandEnd] = clampedWorkHours(workStartHour, workEndHour);
 
   return (
-    <div className="flex-1 flex flex-col min-h-0 bg-background">
+    <div className="flex-1 flex flex-col min-h-0 bg-background" data-rooms-view>
       <RoomsFilterBar
         capacity={capacityFilter}
         onCapacity={setCapacityFilter}
-        equipment={equipmentFilter}
+        equipment={activeEquipment}
         equipmentNames={equipmentNames}
         onEquipment={setEquipmentFilter}
         shown={filteredRooms.length}
@@ -133,9 +136,12 @@ export const CalendarRoomsView: React.FC<CalendarRoomsViewProps> = ({
             variant="outline"
             size="sm"
             className="mt-3"
-            onClick={() => {
+            onClick={(e) => {
+              // The button leaves with the empty state, so the focus goes to the first choice of the sentence.
+              const bar = e.currentTarget.closest('[data-rooms-view]')?.querySelector<HTMLElement>('[data-rooms-filter] button');
               setCapacityFilter('any');
               setEquipmentFilter(ANY_EQUIPMENT);
+              requestAnimationFrame(() => bar?.focus());
             }}
           >
             Show all rooms
