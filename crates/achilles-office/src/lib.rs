@@ -1,16 +1,12 @@
 //! Shared Office import/export infrastructure (docs/ARCHITECTURE.md §4.6): the bounded job
-//! semaphore, the streaming ZIP/XML safety guard, and the async `202` import job runner reused
-//! by Sheets, Slides and Docs import. [`docx`] writes a Docs document as a Word file.
+//! semaphore, the streaming ZIP/XML safety guard, and the async `202` import job runner.
 
 pub mod archive;
-// `ooxml::PackageReader` takes every entry at once, so a reader of single entries stays.
 mod checked;
-pub mod docx;
 pub mod error;
 pub mod format;
 pub mod importer;
 pub mod jobs;
-pub mod ooxml;
 pub mod payload;
 pub mod semaphore;
 pub mod worker;

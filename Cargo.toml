@@ -20,7 +20,6 @@ achilles-contacts = { path = "crates/achilles-contacts" }
 achilles-core = { path = "crates/achilles-core" }
 achilles-crdt = { path = "crates/achilles-crdt" }
 achilles-db = { path = "crates/achilles-db" }
-achilles-doc-codec = { path = "crates/achilles-doc-codec" }
 achilles-media-token = { path = "crates/achilles-media-token" }
 achilles-meetings = { path = "crates/achilles-meetings" }
 achilles-message = { path = "crates/achilles-message" }
@@ -28,7 +27,6 @@ achilles-notify = { path = "crates/achilles-notify" }
 achilles-office = { path = "crates/achilles-office" }
 achilles-perm = { path = "crates/achilles-perm" }
 achilles-realtime = { path = "crates/achilles-realtime" }
-achilles-slide-codec = { path = "crates/achilles-slide-codec" }
 achilles-tasks = { path = "crates/achilles-tasks" }
 achilles-workspace = { path = "crates/achilles-workspace" }
 # Media engine (achilles-media): the copies in vendor/, each a workspace of its own.
@@ -42,18 +40,12 @@ axum = { version = "0.8.9", default-features = false, features = ["http1", "json
 axum-core = "0.5.6"
 base64ct = { version = "1.8.3", features = ["std"] }
 bytes = "1.12.2"
-# CSV export (achilles-sheet-files).
-csv = { version = "1.4", default-features = false }
 # Media server only (achilles-media): the join request of the clients is compressed with gzip.
 flate2 = { version = "1.1.11", default-features = false, features = ["rust_backend"] }
 hex = "0.4.3"
 hmac = "0.13.0"
 http = "1.6.0"
 http-body-util = "0.1.5"
-# Sheet calculation (achilles-sheet-calc): formula lexer and evaluator. It has no default features.
-ironcalc_base = { version = "=0.9.1", default-features = false }
-# Server only (achilles-sheet-files): the XLSX reader, fed only the entries the ZIP guard checked.
-ironcalc = { version = "=0.9.1", default-features = false }
 # Time zones only, from the bundled tzdb: the runtime image ships no /usr/share/zoneinfo.
 jiff = { version = "0.2.46", default-features = false, features = ["tzdb-bundle-always"] }
 hyper = { version = "1.13.0", default-features = false, features = ["client", "http1"] }
