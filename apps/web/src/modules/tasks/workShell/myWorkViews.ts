@@ -13,6 +13,8 @@ export interface WorkView {
   projectId: string | null;
   /** Sections of a table or list. */
   group: PhoneTaskGrouping;
+  /** Which date a calendar places work on; a team's publish date falls back to the due date. */
+  dateField?: 'due' | 'publish';
 }
 
 export const VIEW_TYPE_NAME: Record<WorkViewType, string> = {
@@ -30,13 +32,21 @@ export const DEFAULT_VIEWS: WorkView[] = [
   { id: 'timeline', name: 'Timeline', type: 'timeline', projectId: null, group: 'project' },
 ];
 
+/** A team's work starts grouped by status, the way the team moves it along. */
+export const TEAM_DEFAULT_VIEWS: WorkView[] = [
+  { id: 'table', name: 'Table', type: 'table', projectId: null, group: 'status' },
+  { id: 'board', name: 'Board', type: 'board', projectId: null, group: 'status' },
+  { id: 'calendar', name: 'Calendar', type: 'calendar', projectId: null, group: 'due', dateField: 'publish' },
+  { id: 'timeline', name: 'Timeline', type: 'timeline', projectId: null, group: 'project' },
+];
+
 interface Saved {
   views: WorkView[];
   current: string;
 }
 
 const TYPES = Object.keys(VIEW_TYPE_NAME) as WorkViewType[];
-const GROUPS: PhoneTaskGrouping[] = ['due', 'status', 'project'];
+const GROUPS: PhoneTaskGrouping[] = ['due', 'status', 'project', 'assignee'];
 
 const isView = (v: unknown): v is WorkView => {
   const view = v as WorkView;
@@ -46,16 +56,15 @@ const isView = (v: unknown): v is WorkView => {
     typeof view.name === 'string' &&
     TYPES.includes(view.type) &&
     (view.projectId === null || typeof view.projectId === 'string') &&
-    GROUPS.includes(view.group)
+    GROUPS.includes(view.group) &&
+    (view.dateField === undefined || view.dateField === 'due' || view.dateField === 'publish')
   );
 };
 
-const keyFor = (userId: string) => `achilles.myWork.views.${userId}`;
-
-const read = (userId: string): Saved => {
-  const fallback = { views: DEFAULT_VIEWS, current: DEFAULT_VIEWS[0].id };
+const read = (key: string, defaults: WorkView[]): Saved => {
+  const fallback = { views: defaults, current: defaults[0].id };
   try {
-    const raw = JSON.parse(localStorage.getItem(keyFor(userId)) ?? 'null') as Saved | null;
+    const raw = JSON.parse(localStorage.getItem(key) ?? 'null') as Saved | null;
     const views = Array.isArray(raw?.views) ? raw.views.filter(isView) : [];
     if (views.length === 0) return fallback;
     return { views, current: views.some((v) => v.id === raw?.current) ? raw!.current : views[0].id };
@@ -65,22 +74,30 @@ const read = (userId: string): Saved => {
 };
 
 /** The viewer's My work tabs, kept on this device. */
-export function useMyWorkViews(userId: string) {
-  const [saved, setSaved] = useState<Saved>(() => read(userId));
-  useEffect(() => setSaved(read(userId)), [userId]);
+export const useMyWorkViews = (userId: string) => useWorkViews(`achilles.myWork.views.${userId}`, DEFAULT_VIEWS);
+
+/** The viewer's tabs for one team's work, kept on this device. */
+export const useTeamWorkViews = (userId: string, teamId: string) =>
+  useWorkViews(`achilles.teamWork.views.${userId}.${teamId}`, TEAM_DEFAULT_VIEWS);
+
+/** A set of view tabs saved under one key; the defaults are only read when nothing is saved. */
+export function useWorkViews(key: string, defaults: WorkView[]) {
+  const [saved, setSaved] = useState<Saved>(() => read(key, defaults));
+  // The defaults are module constants, so the key alone says when to read again.
+  useEffect(() => setSaved(read(key, defaults)), [key]);
 
   const write = useCallback(
     (next: (prev: Saved) => Saved) =>
       setSaved((prev) => {
         const value = next(prev);
         try {
-          localStorage.setItem(keyFor(userId), JSON.stringify(value));
+          localStorage.setItem(key, JSON.stringify(value));
         } catch {
           // Private mode: the views last for this visit only.
         }
         return value;
       }),
-    [userId]
+    [key]
   );
 
   const current = saved.views.find((v) => v.id === saved.current) ?? saved.views[0];
@@ -96,7 +113,7 @@ export function useMyWorkViews(userId: string) {
       const taken = new Set(prev.views.map((v) => v.name));
       let name = base;
       for (let n = 2; taken.has(name); n += 1) name = `${base} ${n}`;
-      const view: WorkView = { id, name, type, projectId: null, group: type === 'board' ? 'status' : type === 'timeline' ? 'project' : 'due' };
+      const view: WorkView = { id, name, type, projectId: null, group: type === 'board' ? 'status' : type === 'timeline' ? 'project' : defaults[0].group, ...(type === 'calendar' && defaults.some((d) => d.dateField) ? { dateField: 'publish' as const } : {}) };
       return { views: [...prev.views, view], current: id };
     });
     return id;
