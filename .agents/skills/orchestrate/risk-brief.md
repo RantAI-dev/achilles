@@ -16,6 +16,9 @@ Run the product or write throwaway tests, and try to make each of these happen:
   and read its plan with EXPLAIN (ANALYZE). Look for work inside a loop, a lock held while waiting for a
   network, a list without a limit, a screen that asks again for each row.
 
+The repository is public. What you find goes to whoever asked you, for the maintainer: write it into no
+file, commit, issue or pull request.
+
 Do not commit and do not fix anything. Report only what you made happen, one line each:
 
 BLOCKER | SHOULD-FIX - file:line - what you did - what happened - for speed, the time or the plan
