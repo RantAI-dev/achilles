@@ -16,7 +16,6 @@ pub mod sharing;
 pub mod stars;
 pub mod trash;
 pub mod trash_summary;
-mod versions;
 pub mod view;
 
 use achilles_core::asset_kind::AssetKind;
