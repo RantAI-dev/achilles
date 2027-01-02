@@ -58,7 +58,12 @@ export const AssetHeader: React.FC<AssetHeaderProps> = ({
     iconActions.push({ icon: 'link', label: 'Link to Project', run: () => actions.linkToProject(target) });
   }
   if (canMove) iconActions.push({ icon: 'move', label: 'Move to Space', run: () => actions.moveToSpace(target) });
-  if (canTrash) iconActions.push({ icon: 'trash', label: 'Move to Trash', run: () => actions.trash(asset) });
+  if (canTrash)
+    iconActions.push({
+      icon: 'trash',
+      label: 'Move to Trash',
+      run: () => actions.trash({ id: asset.id, title: asset.title, kind: asset.type }),
+    });
 
   return (
     <div className="h-14 px-6 border-b border-border bg-card flex items-center justify-between gap-3 shrink-0">

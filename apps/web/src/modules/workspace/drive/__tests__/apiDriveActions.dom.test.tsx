@@ -5,6 +5,7 @@ import { expectAbsent } from '../../../../test/expectAbsent';
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { AssetResponse } from '../../../../api/clients/workspace';
+import { demoRuntime } from '../../../../api/demoRuntime';
 import { ApiError } from '../../../../api/errors';
 import { TooltipProvider } from '../../../../components/ui/tooltip';
 import { AssetMoreMenu } from '../AssetMoreMenu';
@@ -138,11 +139,18 @@ describe('Drive row actions on the API hooks', () => {
     mountDrive(driveRuntime(recorded));
     await listRows();
     await uploadNotesTxt();
+    const listed = await demoRuntime!.fetch('/v1/workspace/assets?view=my_drive&limit=100');
+    const uploaded = ((await listed.json()) as { data: { id: string; title: string }[] }).data.find(
+      (a) => a.title === 'notes.txt'
+    )!;
     await openUploadedMenu();
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Duplicate' }));
 
     expect(await screen.findByText('Copy of notes.txt')).toBeTruthy();
-    await waitForRequest(recorded, (r) => r.method === 'POST' && r.path.includes('/duplicate'));
+    await waitForRequest(
+      recorded,
+      (r) => r.method === 'POST' && r.path === `/v1/workspace/assets/${uploaded.id}/duplicate`
+    );
   });
 
   it('a refused duplicate shows the server error as a toast, and no copy', async () => {

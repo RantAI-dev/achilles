@@ -160,7 +160,6 @@ describe('opened file on the demo door', () => {
     const items = await screen.findAllByRole('menuitem');
     await userEvent.click(items.find((item) => item.textContent?.trim() === 'Form')!);
     expect(await screen.findByRole('heading', { level: 1, name: 'Untitled Form' })).toBeTruthy();
-    expect(headingTexts()).toContain('Untitled Form');
   });
 
   it('a file kind opens the file view, and not that access was lost', async () => {

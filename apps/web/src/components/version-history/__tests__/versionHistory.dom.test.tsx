@@ -273,7 +273,7 @@ describe('restoring', () => {
     await restoreOldest();
     expect(await screen.findByText(REFUSED)).toBeTruthy();
     await click((await rows())[1]);
-    expect(screen.queryByText(REFUSED)).toBeNull();
+    expect(screen.queryByText(REFUSED) === null).toBe(true);
   });
 
   it('says nothing when another version was chosen while the server answered', async () => {

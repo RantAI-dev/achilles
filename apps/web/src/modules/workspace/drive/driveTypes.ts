@@ -45,7 +45,7 @@ export interface DriveAssetActions {
   rename: (asset: { id: string; title: string }) => void;
   duplicate: (asset: { id: string }) => void;
   download: (asset: { id: string }) => void;
-  trash: (asset: { id: string; title: string; kind?: string; type?: string }) => void;
+  trash: (asset: { id: string; title: string; kind: string }) => void;
   toggleAiExclusion: (asset: { id: string; aiExcluded: boolean }) => void;
 }
 

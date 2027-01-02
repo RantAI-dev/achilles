@@ -11,6 +11,7 @@ import { ApiError } from '../../../../api/errors';
 import { demoRuntime } from '../../../../api/demoRuntime';
 import { PERSISTENCE_STORAGE_KEY } from '../../../../data/persistence';
 import { getAssetContent, setAssetContent } from '../../../../store/assetContent';
+import { CREATE_FILE_META } from '../../createKinds';
 import { resetShareLinkSession } from '../../shareLinkOpened';
 import { useCreateFile, type CreateFileOptions, type CreateFileResult } from '../../useCreateFile';
 import {
@@ -410,7 +411,9 @@ describe('one create at a time, and who may finish it', () => {
     release();
     const result = await act(async () => pending);
     expect(result?.ok).toBe(true);
-    expect(getAssetContent((result as { asset: AssetResponse }).asset.id)?.description).toBeTruthy();
+    expect(getAssetContent((result as { asset: AssetResponse }).asset.id)?.description).toBe(
+      CREATE_FILE_META.form.description
+    );
     expect(screen.queryAllByRole('heading', { level: 1, name: 'Untitled Form' })).toHaveLength(0);
 
     // The toast carries an Open action; invoke it as a click on it would.

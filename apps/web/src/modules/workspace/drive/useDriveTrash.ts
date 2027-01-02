@@ -19,7 +19,7 @@ export function useDriveTrash(spacesById: ReadonlyMap<string, SpaceResponse>) {
 
   const canTrash = (asset: AssetResponse) => mayTrashAsset(asset, spacesById);
 
-  const trash = (asset: { id: string; title: string; kind?: string; type?: string }) => {
+  const trash = (asset: { id: string; title: string; kind: string }) => {
     const wasOpen = activeAssetId === asset.id;
     void (async () => {
       try {
@@ -30,7 +30,7 @@ export function useDriveTrash(spacesById: ReadonlyMap<string, SpaceResponse>) {
       }
       if (wasOpen) setActiveAssetId(null);
       // A closed kind cannot come back, so its toast offers no Undo.
-      const closed = isClosedKind(asset.kind ?? asset.type ?? '');
+      const closed = isClosedKind(asset.kind);
       toast.success(`Moved “${asset.title}” to Trash.`, {
         description: wasOpen ? 'The file was open, so it closed.' : undefined,
         duration: 10000,
