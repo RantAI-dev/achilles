@@ -6,8 +6,9 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::pin::Pin;
 use std::str::FromStr;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use achilles_audit::{Actor, AuditContext};
 use achilles_auth::{AuthService, AuthSettings, ClientInfo, LogOnly, NewInvite, OrgRole};
 use achilles_blobs::{BlobService, BoxFuture, ObjectStore, StoreError, VerifiedObject};
 use achilles_contacts::bootstrap::{OrgCreation, create_org_with_owner};
@@ -15,7 +16,7 @@ use achilles_core::config::{AppEnv, WebConfig};
 use achilles_core::s3_config::S3Config;
 use achilles_meetings::calls::CallService;
 use achilles_notify::{NotificationEvent, NotificationPublisher, NotificationRegistry};
-use achilles_perm::{PermissionService, PgPermissionService};
+use achilles_perm::{OrgId, PermissionService, PgPermissionService, PgTupleWriter};
 use achilles_realtime::bus::BroadcastBus;
 use achilles_realtime::clock::SystemClock;
 use achilles_realtime::gateway::{
@@ -29,15 +30,18 @@ use achilles_server::{
     AppState, AuthState, CAPABILITIES, CallsState, ChatState, LiveKitWebhookState, MeetingsState,
     NotificationsState, OrgState, ProbeError, ReadinessProbe, WsState, build_app_with_meetings,
 };
+use achilles_workspace::assets::grants::{AssetRole, GrantSubject};
 use achilles_workspace::storage::PgBlobQuotaGuard;
+use achilles_workspace::tuples::grant_tuples;
 use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
-use sqlx::PgPool;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+use sqlx::{Connection, PgConnection, PgPool};
 use tokio::sync::Notify;
+use tokio::task::JoinHandle;
 use tower::ServiceExt;
 use uuid::Uuid;
 
@@ -370,9 +374,11 @@ impl World {
         id_of(&self.ok(request, StatusCode::CREATED).await["id"])
     }
 
-    /// A Base `who` creates in My Drive and grants to `chat` as editor.
+    /// A Base `who` creates in My Drive and grants to `chat` as editor, with the grant's
+    /// permission tuples as the grant write leaves them.
     pub async fn shared_base(&self, who: &Person, chat: Uuid, title: &str) -> Uuid {
         let asset = self.asset(who, "base", title).await;
+        let mut tx = self.pool.begin().await.unwrap();
         sqlx::query(
             "INSERT INTO workspace_asset_grants \
              (id, org_id, asset_id, subject_type, subject_id, role, granted_by) \
@@ -383,9 +389,27 @@ impl World {
         .bind(asset)
         .bind(chat)
         .bind(who.id)
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await
         .unwrap();
+        let tuples = grant_tuples(
+            self.org_id,
+            asset,
+            &GrantSubject::Conversation(chat),
+            AssetRole::Editor,
+        );
+        PgTupleWriter::write(
+            &mut tx,
+            OrgId::new(self.org_id).unwrap(),
+            &AuditContext {
+                actor: Actor::system(),
+                request_id: None,
+            },
+            &tuples,
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
         asset
     }
 
@@ -396,4 +420,62 @@ impl World {
         let request = call(who, "POST", uri, Some(body));
         id_of(&self.ok(request, StatusCode::CREATED).await["id"])
     }
+
+    pub async fn count(&self, sql: &'static str, id: Uuid) -> i64 {
+        sqlx::query_scalar(sql)
+            .bind(id)
+            .fetch_one(&self.pool)
+            .await
+            .unwrap()
+    }
+
+    /// A second connection with an open transaction, and its backend's pid.
+    pub async fn holder(&self) -> (PgConnection, i32) {
+        let options = (*self.pool.connect_options()).clone();
+        let mut conn = PgConnection::connect_with(&options).await.unwrap();
+        sqlx::query("BEGIN").execute(&mut conn).await.unwrap();
+        let pid = sqlx::query_scalar("SELECT pg_backend_pid()")
+            .fetch_one(&mut conn)
+            .await
+            .unwrap();
+        (conn, pid)
+    }
+
+    /// The pid PostgreSQL reports waiting behind `pid`. `task` finishing first never waited.
+    pub async fn blocked_by<T>(&self, pid: i32, task: &JoinHandle<T>) -> i32 {
+        let sql = "SELECT pid FROM pg_stat_activity WHERE $1 = ANY (pg_blocking_pids(pid)) LIMIT 1";
+        // Under the request's 5 s lock wait, so a late commit is a failure here and not a 503.
+        let deadline = Instant::now() + Duration::from_secs(4);
+        loop {
+            let waiting: Option<i32> = sqlx::query_scalar(sql)
+                .bind(pid)
+                .fetch_optional(&self.pool)
+                .await
+                .unwrap();
+            if let Some(waiting) = waiting {
+                return waiting;
+            }
+            assert!(!task.is_finished(), "finished without waiting for {pid}");
+            assert!(Instant::now() < deadline, "nothing waited for {pid}");
+        }
+    }
+
+    /// Sends `request` on its own task and returns once it waits behind `pid`.
+    pub async fn behind(&self, pid: i32, request: Call) -> (i32, JoinHandle<(StatusCode, Value)>) {
+        let task = tokio::spawn(send(self.app.clone(), request));
+        let waiting = self.blocked_by(pid, &task).await;
+        (waiting, task)
+    }
+}
+
+pub async fn exec(conn: &mut PgConnection, sql: &'static str, ids: &[Uuid]) -> u64 {
+    let mut query = sqlx::query(sql);
+    for id in ids {
+        query = query.bind(*id);
+    }
+    query.execute(conn).await.unwrap().rows_affected()
+}
+
+pub async fn commit(mut holder: PgConnection) {
+    sqlx::query("COMMIT").execute(&mut holder).await.unwrap();
 }
