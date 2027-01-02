@@ -47,6 +47,9 @@ template() {
   printf 'it("contract", () => {});\n' > tests/contract/auth.contract.test.ts
   printf 'create table a ();\n' > migrations/0001_init.sql
   printf '# Notes\n' > docs/notes.md
+  mkdir -p verify crates/app/tests
+  printf 'step 1\nstep 2\nstep 3\n' > verify/auth.ts
+  printf '#[sqlx::test]\nasync fn keeps_one() {}\n#[sqlx::test]\nasync fn keeps_two() {}\n' > crates/app/tests/db.rs
   git add -A && git commit -qm "test base"
 }
 
@@ -291,6 +294,49 @@ if new_case "$dir" && (printf 'a\n' > docs/a.md && git add -A && git commit -qm 
   judge "a branch with two merge bases is owner" owner "$rc" "$out"
 else
   failures=$((failures + 1)); echo "FAIL [two merge bases] the change could not be made"
+fi
+
+# Verification flows under verify/: deleting or shortening a flow needs owner sign-off;
+# extending a flow stays in the auto lane.
+dir="$tmp/verify-del"
+if new_case "$dir" && rm verify/auth.ts && git add -A && git commit -qm "test del flow"; then
+  out="$(lane_run "$dir")"; rc=$?
+  judge "deleting a flow in verify/ is owner" owner "$rc" "$out"
+else
+  failures=$((failures + 1)); echo "FAIL [verify-del] the change could not be made"
+fi
+
+dir="$tmp/verify-short"
+if new_case "$dir" && printf 'step 1\nstep 2\n' > verify/auth.ts && git add -A && git commit -qm "test shorten flow"; then
+  out="$(lane_run "$dir")"; rc=$?
+  judge "shortening a flow in verify/ is owner" owner "$rc" "$out"
+else
+  failures=$((failures + 1)); echo "FAIL [verify-short] the change could not be made"
+fi
+
+dir="$tmp/verify-grow"
+if new_case "$dir" && printf 'step 1\nstep 2\nstep 3\nstep 4\n' > verify/auth.ts && git add -A && git commit -qm "test extend flow"; then
+  out="$(lane_run "$dir")"; rc=$?
+  judge "extending a flow in verify/ is auto" auto "$rc" "$out"
+else
+  failures=$((failures + 1)); echo "FAIL [verify-grow] the change could not be made"
+fi
+
+# sqlx::test counts as a test declaration, and #[expect(...)] counts as a suppression.
+dir="$tmp/sqlx-drop"
+if new_case "$dir" && printf '#[sqlx::test]\nasync fn keeps_one() {}\n' > crates/app/tests/db.rs && git add -A && git commit -qm "test drop sqlx"; then
+  out="$(lane_run "$dir")"; rc=$?
+  judge "dropping a sqlx::test case is owner" owner "$rc" "$out"
+else
+  failures=$((failures + 1)); echo "FAIL [sqlx-drop] the change could not be made"
+fi
+
+dir="$tmp/rust-expect"
+if new_case "$dir" && printf '#[expect(dead_code)]\nfn helper() {}\n' > crates/app/src_helper.rs && git add -A && git commit -qm "test rust expect"; then
+  out="$(lane_run "$dir")"; rc=$?
+  judge "adding #[expect(...)] is owner" owner "$rc" "$out"
+else
+  failures=$((failures + 1)); echo "FAIL [rust-expect] the change could not be made"
 fi
 
 echo "merge_lane_test: $passed passed, $failures failed"

@@ -49,10 +49,11 @@ blocks=0; warns=0
 block() { echo "BLOCK $1"; blocks=$((blocks + 1)); }
 warn()  { echo "WARN  $1"; warns=$((warns + 1)); }
 
-test_file='(\.|_)(test|spec)\.[a-z]+$|(^|/)tests?/|(^|/)test_[^/]+\.py$|_test\.(go|rs|py)$'
-test_decl='^\s*((test|it|describe)(\.each)?\(|#\[(tokio::)?test|def test_|func Test)'
+test_file='(\.|_)(test|spec)\.[a-z]+$|(^|/)(tests?|verify)/|(^|/)test_[^/]+\.py$|_test\.(go|rs|py)$'
+flow_file='^(verify|e2e)/'
+test_decl='^\s*((test|it|describe)(\.each)?\(|#\[((tokio|sqlx)::)?test|def test_|func Test)'
 skip_pat='\.(skip|only|todo)\(|\b(xit|xdescribe|xtest)\(|#\[ignore|@pytest\.mark\.(skip|xfail)|\bt\.Skip\('
-suppress_pat='(eslint|oxlint)-disable|biome-ignore|@ts-(ignore|expect-error|nocheck)|#!?\[allow\(|# *type: *ignore|# *noqa|\bas any\b|--no-verify'
+suppress_pat='(eslint|oxlint)-disable|biome-ignore|@ts-(ignore|expect-error|nocheck)|#!?\[(allow|expect)\(|cfg_attr\(.*\b(allow|expect)\(|\bshape-allow\b|jscpd:ignore|# *type: *ignore|# *noqa|\bas any\b|--no-verify'
 secret_pat='AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY|\bsk-[A-Za-z0-9_-]{24,}|\bghp_[A-Za-z0-9]{36}|\bxox[baprs]-[A-Za-z0-9-]{10,}'
 deps_file='(^|/)(package\.json|bun\.lock|pnpm-lock\.yaml|package-lock\.json|Cargo\.toml|Cargo\.lock|pyproject\.toml|uv\.lock|requirements[^/]*\.txt|go\.(mod|sum)|\.gitmodules)$'
 
@@ -80,6 +81,19 @@ test_cases() {
   grep -acE -- "$test_decl" "$work/blob" > "$work/count"; rc=$?
   [ "$rc" -le 1 ] || return 1
   cat "$work/count"
+}
+# file_lines <rev> <path>: line count of the regular file at <rev>, zero when missing or not a
+# regular file. Counted from the two blobs, so diff alignment or attributes cannot hide a shortened flow.
+file_lines() {
+  local entry mode shown
+  git ls-tree -z "$1" -- "$2" > "$work/tree" || return 1
+  [ -s "$work/tree" ] || { echo 0; return 0; }
+  IFS= read -r -d '' entry < "$work/tree" || return 1
+  mode="${entry%% *}"; shown="${entry#*$'\t'}"
+  [ "$shown" = "$2" ] || { echo 0; return 0; }
+  case "$mode" in 100644|100755) ;; *) echo 0; return 0 ;; esac
+  git cat-file blob "$1:$2" > "$work/blob" || return 1
+  awk 'END { print NR + 0 }' "$work/blob"
 }
 # name_grep <out> <in> <grep args...>: filters a NUL-separated name list into <out>. A grep
 # failure past "no match" stops the guard, instead of reading as "nothing matched".
@@ -134,6 +148,13 @@ while IFS= read -r -d '' f; do
   before="$(test_cases "$mb" "$f")" || { echo "guard: cannot count the test cases in $f at the base" >&2; exit 2; }
   after="$(test_cases HEAD "$f")" || { echo "guard: cannot count the test cases in $f at the head" >&2; exit 2; }
   [ "$before" -gt "$after" ] && block "tests: $f lost $((before - after)) test case(s)"
+  # A flow has no test declarations to count, so count its lines: one that got shorter checks less.
+  printf '%s\n' "$f" > "$work/fname" || { echo "guard: cannot write changed file name" >&2; exit 2; }
+  if grep -aEq -- "$flow_file" "$work/fname"; then
+    before_lines="$(file_lines "$mb" "$f")" || { echo "guard: cannot count the lines in $f at the base" >&2; exit 2; }
+    after_lines="$(file_lines HEAD "$f")" || { echo "guard: cannot count the lines in $f at the head" >&2; exit 2; }
+    [ "$before_lines" -gt "$after_lines" ] && block "tests: the flow $f got shorter by $((before_lines - after_lines)) line(s) (a flow that checks less needs the owner's sign-off)"
+  fi
 done < "$work/hits"
 
 # 4-6. Added lines: skips, suppressions, secrets. Inside a hunk a line that starts with "+++ " is
