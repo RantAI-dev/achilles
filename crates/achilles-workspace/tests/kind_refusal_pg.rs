@@ -22,7 +22,8 @@ use achilles_core::asset_kind::AssetKind;
 use achilles_crdt::CrdtDuplicateHook;
 use achilles_perm::{OrgId, PermissionService, PgPermissionService, PgTupleWriter};
 use achilles_workspace::WorkspaceError;
-use achilles_workspace::assets::CreateAssetInput;
+use achilles_workspace::assets::grants::AssetRole;
+use achilles_workspace::assets::{CreateAssetInput, CreateGrant, GrantTarget};
 use achilles_workspace::caller::WorkspaceCaller;
 use achilles_workspace::files::DriveDuplicateHook;
 use achilles_workspace::spaces::{CreateSpace, DefaultAccess, SpaceVisibility};
@@ -34,7 +35,14 @@ use uuid::Uuid;
 const CLOSED: [AssetKind; 3] = [AssetKind::Doc, AssetKind::Sheet, AssetKind::Slide];
 
 fn open_service(pool: PgPool) -> WorkspaceService {
-    service(pool, WorkspaceHooks::default())
+    service(
+        pool,
+        WorkspaceHooks::builder()
+            .with_duplicate_hook(Arc::new(CrdtDuplicateHook::default()))
+            .with_duplicate_hook(Arc::new(DriveDuplicateHook))
+            .build()
+            .unwrap(),
+    )
 }
 
 fn closed_service(pool: PgPool) -> WorkspaceService {
@@ -268,5 +276,242 @@ async fn a_closed_kind_create_keeps_space_not_found_and_permission_denied() {
             kind.as_str()
         );
     }
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn a_closed_kind_duplicate_refuses_after_the_access_answers_and_before_the_title() {
+    let db = TestDb::new().await;
+    let pool = db.pool.clone();
+    let org = org(&pool).await;
+    let (owner, _) = person(&pool, org, OrgRole::Owner).await;
+    let (member, member_email) = person(&pool, org, OrgRole::Member).await;
+    let (outsider, _) = person(&pool, org, OrgRole::Member).await;
+    let (guest, guest_email) = person(&pool, org, OrgRole::Guest).await;
+    let me = caller(owner, org, OrgRole::Owner);
+    let member_caller = caller(member, org, OrgRole::Member);
+    let outsider_caller = caller(outsider, org, OrgRole::Member);
+    let guest_caller = caller(guest, org, OrgRole::Guest);
+    let open = open_service(pool.clone());
+    let closed = closed_service(pool.clone());
+
+    let space = open
+        .create_space(
+            &me,
+            CreateSpace {
+                name: "Editable".to_owned(),
+                description: None,
+                visibility: SpaceVisibility::Company,
+                default_access: Some(DefaultAccess::Edit),
+                team_id: None,
+                icon: None,
+                manager_ids: vec![owner],
+                member_ids: vec![],
+            },
+        )
+        .await
+        .unwrap();
+
+    for kind in CLOSED {
+        let source = open
+            .create_asset(
+                &me,
+                CreateAssetInput {
+                    kind,
+                    title: "Plan".to_owned(),
+                    space_id: None,
+                },
+            )
+            .await
+            .unwrap()
+            .id;
+        open.create_grant(
+            &me,
+            source,
+            CreateGrant {
+                target: GrantTarget::Email(member_email.clone()),
+                role: AssetRole::Viewer,
+                notify: false,
+            },
+        )
+        .await
+        .unwrap();
+        open.create_grant(
+            &me,
+            source,
+            CreateGrant {
+                target: GrantTarget::Email(guest_email.clone()),
+                role: AssetRole::Viewer,
+                notify: false,
+            },
+        )
+        .await
+        .unwrap();
+
+        let err = closed.duplicate_asset(&me, source, None).await.unwrap_err();
+        assert!(
+            matches!(err, WorkspaceError::KindClosed),
+            "{} owner: {err:?}",
+            kind.as_str()
+        );
+        let err = closed
+            .duplicate_asset(&member_caller, source, None)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, WorkspaceError::KindClosed),
+            "{} viewer: {err:?}",
+            kind.as_str()
+        );
+        // The refusal wins over the title check.
+        let err = closed
+            .duplicate_asset(&me, source, Some("   ".to_owned()))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, WorkspaceError::KindClosed),
+            "{} bad title: {err:?}",
+            kind.as_str()
+        );
+        let err = closed
+            .duplicate_asset(&outsider_caller, source, None)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, WorkspaceError::NotFound),
+            "{} outsider: {err:?}",
+            kind.as_str()
+        );
+        let err = closed
+            .duplicate_asset(&guest_caller, source, None)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, WorkspaceError::PermissionDenied),
+            "{} guest: {err:?}",
+            kind.as_str()
+        );
+
+        let in_space = open
+            .create_asset(
+                &me,
+                CreateAssetInput {
+                    kind,
+                    title: "Space plan".to_owned(),
+                    space_id: Some(space.id),
+                },
+            )
+            .await
+            .unwrap()
+            .id;
+        let err = closed
+            .duplicate_asset(&member_caller, in_space, None)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, WorkspaceError::KindClosed),
+            "{} space editor: {err:?}",
+            kind.as_str()
+        );
+
+        open.trash_asset(&me, source).await.unwrap();
+        let err = closed.duplicate_asset(&me, source, None).await.unwrap_err();
+        assert!(
+            matches!(err, WorkspaceError::AssetTrashed),
+            "{} trashed: {err:?}",
+            kind.as_str()
+        );
+    }
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn a_closed_kind_restore_refuses_after_permission_denied_and_not_found() {
+    let db = TestDb::new().await;
+    let pool = db.pool.clone();
+    let org = org(&pool).await;
+    let (owner, _) = person(&pool, org, OrgRole::Owner).await;
+    let (member, member_email) = person(&pool, org, OrgRole::Member).await;
+    let (outsider, _) = person(&pool, org, OrgRole::Member).await;
+    let me = caller(owner, org, OrgRole::Owner);
+    let member_caller = caller(member, org, OrgRole::Member);
+    let outsider_caller = caller(outsider, org, OrgRole::Member);
+    let open = open_service(pool.clone());
+    let closed = closed_service(pool.clone());
+
+    for kind in CLOSED {
+        let source = open
+            .create_asset(
+                &me,
+                CreateAssetInput {
+                    kind,
+                    title: "Plan".to_owned(),
+                    space_id: None,
+                },
+            )
+            .await
+            .unwrap()
+            .id;
+        open.create_grant(
+            &me,
+            source,
+            CreateGrant {
+                target: GrantTarget::Email(member_email.clone()),
+                role: AssetRole::Viewer,
+                notify: false,
+            },
+        )
+        .await
+        .unwrap();
+        open.trash_asset(&me, source).await.unwrap();
+
+        let err = closed.restore_asset(&me, source).await.unwrap_err();
+        assert!(
+            matches!(err, WorkspaceError::KindClosed),
+            "{} owner: {err:?}",
+            kind.as_str()
+        );
+        let still_trashed: bool =
+            sqlx::query_scalar("SELECT trashed_at IS NOT NULL FROM workspace_assets WHERE id = $1")
+                .bind(source)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert!(still_trashed, "{} stays in Trash", kind.as_str());
+
+        let err = closed
+            .restore_asset(&outsider_caller, source)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, WorkspaceError::NotFound),
+            "{} outsider: {err:?}",
+            kind.as_str()
+        );
+        let err = closed
+            .restore_asset(&member_caller, source)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, WorkspaceError::PermissionDenied),
+            "{} viewer: {err:?}",
+            kind.as_str()
+        );
+    }
+    // Control: an open kind restores under the closing hooks.
+    let base = closed
+        .create_asset(
+            &me,
+            CreateAssetInput {
+                kind: AssetKind::Base,
+                title: "Plan".to_owned(),
+                space_id: None,
+            },
+        )
+        .await
+        .unwrap()
+        .id;
+    closed.trash_asset(&me, base).await.unwrap();
+    closed.restore_asset(&me, base).await.unwrap();
     db.finish().await;
 }

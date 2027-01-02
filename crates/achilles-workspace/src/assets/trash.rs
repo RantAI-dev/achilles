@@ -204,6 +204,7 @@ impl WorkspaceService {
     /// `purge_at` and shifts every version blob's references back to live; quota never blocks
     /// a restore. When the asset's Space no longer exists the asset falls back to the owner's
     /// My Drive through the same `set_location` a move uses. Not trashed is `409 conflict`.
+    /// A kind the hooks close refuses after the trash permission, before the storage lock.
     #[tracing::instrument(
         name = "workspace.asset_restore",
         skip(self, caller),
@@ -257,6 +258,9 @@ impl WorkspaceService {
             || !self.may_trash_on(&mut tx, &live, &row).await?
         {
             return Err(WorkspaceError::PermissionDenied);
+        }
+        if self.hooks.is_closed(row.kind) {
+            return Err(WorkspaceError::KindClosed);
         }
         lock_org_storage(&mut tx, caller.org_id).await?;
         let refs = asset_blob_refs(&mut tx, caller.org_id, asset_id).await?;
