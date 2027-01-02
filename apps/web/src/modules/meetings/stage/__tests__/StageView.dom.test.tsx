@@ -217,12 +217,12 @@ describe('StageView controls', () => {
     expect(used).toBeLessThanOrEqual(562 - 16 + 0.001);
   });
 
-  it('centres the filmstrip track when the self view is hidden (class only: centring is a style)', () => {
-    const cases: Array<{ size: { width: number; height: number }; centring: string }> = [
-      { size: { width: 800, height: 500 }, centring: 'my-auto' },
-      { size: { width: 500, height: 700 }, centring: 'mx-auto' },
+  it('centres the lone filmstrip tile when the self view is hidden', () => {
+    const cases: Array<{ size: { width: number; height: number }; axis: 'left' | 'top' }> = [
+      { size: { width: 800, height: 500 }, axis: 'top' },
+      { size: { width: 500, height: 700 }, axis: 'left' },
     ];
-    for (const { size, centring } of cases) {
+    for (const { size, axis } of cases) {
       const { unmount } = render(
         <Harness
           participants={[ME, ANA, BUDI]}
@@ -230,13 +230,15 @@ describe('StageView controls', () => {
           initial={{ mode: 'speaker', pinnedIdentity: 'ana', hideSelf: true }}
         />
       );
-      const filmstrip = root().querySelector('[data-slot="filmstrip"]') as HTMLElement;
-      expect(filmstrip).not.toBeNull();
-      const track = filmstrip.querySelector('[data-slot="filmstrip-track"]') as HTMLElement;
-      expect(track).not.toBeNull();
-      expect(track.children).toHaveLength(1);
-      expect(track.querySelector('[data-slot="strip"]')).not.toBeNull();
-      expect(track.className).toContain(centring);
+      const wrappers = Array.from(slot('strip')).map((t) => t.parentElement as HTMLElement);
+      expect(wrappers).toHaveLength(1);
+      const wrapper = wrappers[0];
+      // Centred on the strip axis: equal margins on both sides inside the padded content box.
+      if (axis === 'left') {
+        expect(parseFloat(wrapper.style.left) * 2 + parseFloat(wrapper.style.width)).toBeCloseTo(size.width - 16, 5);
+      } else {
+        expect(parseFloat(wrapper.style.top) * 2 + parseFloat(wrapper.style.height)).toBeCloseTo(size.height - 16, 5);
+      }
       unmount();
     }
   });
@@ -275,9 +277,7 @@ describe('StageView compact filmstrip', () => {
       />
     );
     expect(root().getAttribute('data-layout')).toBe('screen');
-    const tiles = Array.from(
-      root().querySelectorAll<HTMLElement>('[data-slot="filmstrip"] [data-slot="filmstrip-track"] > div')
-    );
+    const tiles = Array.from(slot('strip')).map((t) => t.parentElement as HTMLElement);
     expect(tiles).toHaveLength(3);
     const heights = tiles.map((tile) => parseFloat(tile.style.height));
     const gaps = 8 * (tiles.length - 1);

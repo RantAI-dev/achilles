@@ -17,14 +17,16 @@ export interface LayoutMenuProps {
   onViewChange: (next: StageViewState) => void;
   /** Adds the "Picture in picture" item. Omit it when the browser cannot do picture in picture. */
   onPictureInPicture?: () => void;
+  /** True shows the Layout words at any width, false hides them; omitted keeps the container rule. */
+  labelVisible?: boolean;
 }
 
 /** Layout choices: the auto layout, the two fixed views, hiding one's own view, picture in picture. */
-export const LayoutMenu: React.FC<LayoutMenuProps> = ({ view, onViewChange, onPictureInPicture }) => (
+export const LayoutMenu: React.FC<LayoutMenuProps> = ({ view, onViewChange, onPictureInPicture, labelVisible }) => (
   <MenuRoot>
-    <MenuTrigger aria-label="Layout" className={controlButtonClass({ label: true })}>
+    <MenuTrigger aria-label="Layout" className={controlButtonClass({ label: true, showLabel: labelVisible })}>
       <LayoutGrid aria-hidden="true" className="h-[18px] w-[18px] shrink-0" />
-      <span className="sr-only @6xl:not-sr-only">Layout</span>
+      <span className={labelVisible === false ? 'sr-only' : labelVisible === true ? undefined : 'sr-only @6xl:not-sr-only'}>Layout</span>
     </MenuTrigger>
     <MenuContent aria-label="Layout options" side="top" align="center">
       <MenuRadioGroup
