@@ -13,11 +13,10 @@ use achilles_core::asset_kind::AssetKind;
 use achilles_core::workspace_hooks::{
     AssetDuplicate, AssetDuplicateHook, BoxFuture, StorageHookError,
 };
-use sqlx::PgConnection;
-use uuid::Uuid;
-
 use achilles_db::outbox::{DeliveryMode, NewOutboxEvent, OutboxError, insert_outbox_event};
 use serde_json::json;
+use sqlx::PgConnection;
+use uuid::Uuid;
 
 use crate::error::CrdtError;
 use crate::hooks::hook_error;

@@ -3,7 +3,8 @@
 //! an asset or head row first would wait for that delete while the delete waited for the write
 //! (40P01). Taking the organization first keeps one order for both.
 //!
-//! Writes that take it: the purge and the duplicate (`duplicate.rs`).
+//! Writes that take it: the purge and the duplicate (`duplicate.rs`). A new write that locks
+//! an asset or head row takes this lock first.
 
 use sqlx::PgConnection;
 use uuid::Uuid;
