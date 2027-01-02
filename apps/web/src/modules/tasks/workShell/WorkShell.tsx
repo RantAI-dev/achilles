@@ -380,7 +380,10 @@ export const WorkShell: React.FC<WorkShellProps> = ({ renderTeamPage }) => {
   const triageView = state.view.kind === 'legacy' && state.view.scope === 'triage';
   const inspectorOpen = !!state.itemId && !triageView;
   const peekMode = usePeekMode();
-  const peek = { mode: state.view.kind === 'my' && !isPhone && !teams.page ? peekMode : null, back: state.view.kind === 'my' ? BUCKET_LABEL[state.view.bucket] : 'Work' };
+  const teamPage = teams.page?.kind === 'team' ? teams.page : null;
+  const peekTeam = teamPage ? app.teams.find((t) => t.id === teamPage.teamId) : undefined;
+  const myPage = state.view.kind === 'my' && !teams.page;
+  const peek = { mode: !isPhone && (myPage || peekTeam) ? peekMode : null, back: peekTeam?.name ?? (state.view.kind === 'my' ? BUCKET_LABEL[state.view.bucket] : 'Work') };
   const wasInspectorOpenRef = useRef(inspectorOpen);
   useEffect(() => {
     const closing = wasInspectorOpenRef.current && !inspectorOpen;

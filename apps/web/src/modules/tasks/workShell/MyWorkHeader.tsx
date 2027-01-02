@@ -137,9 +137,35 @@ const PEEK: Record<PeekMode, { label: string; icon: React.FC<{ className?: strin
   page: { label: 'Full page', icon: Maximize },
 };
 
+/** "Open work in" side, center or full page: a group for any ⋯ menu over work. */
+export const PeekModeGroup: React.FC<{ onPicked?: () => void }> = ({ onPicked }) => {
+  const mode = usePeekMode();
+  return (
+    <MenuGroup>
+      <MenuLabel>Open work in</MenuLabel>
+      <MenuRadioGroup
+        value={mode}
+        onValueChange={(v: string) => {
+          setPeekMode(v as PeekMode);
+          onPicked?.();
+        }}
+      >
+        {PEEK_MODES.map((m) => {
+          const Icon = PEEK[m].icon;
+          return (
+            <MenuRadioItem key={m} value={m}>
+              <Icon className="h-4 w-4 text-fg-2" />
+              {PEEK[m].label}
+            </MenuRadioItem>
+          );
+        })}
+      </MenuRadioGroup>
+    </MenuGroup>
+  );
+};
+
 /** ⋯: how a work item opens. */
 const MoreMenu: React.FC = () => {
-  const mode = usePeekMode();
   const [open, setOpen] = useState(false);
   return (
     <MenuRoot open={open} onOpenChange={setOpen}>
@@ -152,26 +178,7 @@ const MoreMenu: React.FC = () => {
         </MenuTrigger>
       </Tooltip>
       <MenuContent side="bottom" align="end" className="min-w-48">
-        <MenuGroup>
-          <MenuLabel>Open work in</MenuLabel>
-          <MenuRadioGroup
-            value={mode}
-            onValueChange={(v: string) => {
-              setPeekMode(v as PeekMode);
-              setOpen(false);
-            }}
-          >
-            {PEEK_MODES.map((m) => {
-              const Icon = PEEK[m].icon;
-              return (
-                <MenuRadioItem key={m} value={m}>
-                  <Icon className="h-4 w-4 text-fg-2" />
-                  {PEEK[m].label}
-                </MenuRadioItem>
-              );
-            })}
-          </MenuRadioGroup>
-        </MenuGroup>
+        <PeekModeGroup onPicked={() => setOpen(false)} />
       </MenuContent>
     </MenuRoot>
   );
