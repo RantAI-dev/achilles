@@ -50,10 +50,6 @@ pub type CommitSeam = Arc<
         + Sync,
 >;
 
-/// Told the asset and the direct grant that was just created, raised or lowered. It runs inside
-/// the request, so it must neither wait nor fail.
-pub type ChangedGrantListener = Arc<dyn Fn(Uuid, &AssetGrant) + Send + Sync>;
-
 /// Workspace operations over PostgreSQL, the permission service and the storage hooks.
 /// One method per HTTP operation, each in the module of the slice that owns it.
 #[derive(Clone)]
@@ -62,7 +58,6 @@ pub struct WorkspaceService {
     perm: Arc<dyn PermissionService>,
     hooks: WorkspaceHooks,
     outbox_wake: Option<Arc<Notify>>,
-    changed_grant_listener: Option<ChangedGrantListener>,
     commit_seam: Option<CommitSeam>,
 }
 
@@ -80,7 +75,6 @@ impl WorkspaceService {
             perm,
             hooks,
             outbox_wake: None,
-            changed_grant_listener: None,
             commit_seam: None,
         }
     }
@@ -107,31 +101,9 @@ impl WorkspaceService {
         }
     }
 
-    /// Binds the listener for direct grants whose role changed.
-    #[must_use]
-    pub fn with_changed_grant_listener(mut self, listener: ChangedGrantListener) -> Self {
-        self.changed_grant_listener = Some(listener);
-        self
-    }
-
     /// The registered hooks, for callers that judge a kind before they call the service.
     #[must_use]
     pub fn hooks(&self) -> &WorkspaceHooks {
         &self.hooks
-    }
-
-    /// Call after the commit, or the listener may read the old role. `previous` is `None` for a
-    /// new grant and for a stored role that does not parse.
-    pub(crate) fn tell_changed_grant(
-        &self,
-        asset_id: Uuid,
-        previous: Option<AssetRole>,
-        grant: &AssetGrant,
-    ) {
-        if previous != Some(grant.role)
-            && let Some(listener) = &self.changed_grant_listener
-        {
-            listener(asset_id, grant);
-        }
     }
 }
