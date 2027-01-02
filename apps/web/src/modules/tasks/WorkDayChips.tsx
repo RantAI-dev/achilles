@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { PopoverContent, PopoverRoot, PopoverTrigger } from '../../components/ui/popover';
 import { cn } from '../../lib/cn';
 import { formatShortDate } from '../../lib/schedule';
@@ -33,7 +33,13 @@ export const WorkDayChips: React.FC<{ iso: string; items: TaskItem[]; selectedId
   selectedId,
   onOpen,
 }) => {
+  const [open, setOpen] = useState(false);
   const shown = items.length > CHIPS_PER_DAY ? items.slice(0, CHIPS_PER_DAY - 1) : items;
+  // Picking from the list opens the item, so the list closes instead of covering it.
+  const openFromList = (id: string) => {
+    setOpen(false);
+    onOpen(id);
+  };
   const hidden = items.length - shown.length;
   return (
     <>
@@ -41,8 +47,8 @@ export const WorkDayChips: React.FC<{ iso: string; items: TaskItem[]; selectedId
         <WorkChip key={task.id} task={task} selected={selectedId === task.id} onOpen={onOpen} />
       ))}
       {hidden > 0 && (
-        <PopoverRoot>
-          <PopoverTrigger className="h-6 w-full shrink-0 rounded-[5px] px-1 text-left text-xs font-medium tabular-nums text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring/40">
+        <PopoverRoot open={open} onOpenChange={setOpen}>
+          <PopoverTrigger className="h-6 w-full shrink-0 truncate whitespace-nowrap rounded-[5px] px-1 text-left text-xs font-medium tabular-nums text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring/40">
             +{hidden} more
           </PopoverTrigger>
           <PopoverContent side="bottom" align="start" sideOffset={4} aria-label={`Work due ${formatShortDate(iso)}`} className="w-[min(18rem,calc(100vw-1rem))]">
@@ -52,7 +58,7 @@ export const WorkDayChips: React.FC<{ iso: string; items: TaskItem[]; selectedId
             </div>
             <div className="flex max-h-72 flex-col gap-0.5 overflow-y-auto">
               {items.map((task) => (
-                <WorkChip key={task.id} task={task} selected={selectedId === task.id} onOpen={onOpen} />
+                <WorkChip key={task.id} task={task} selected={selectedId === task.id} onOpen={openFromList} />
               ))}
             </div>
           </PopoverContent>
