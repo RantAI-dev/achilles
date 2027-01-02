@@ -407,12 +407,8 @@ describeContract("admin", (target) => {
     // W3-7 added calls (calls.contract.test.ts), listed exactly when meetings is.
     // calendar.recurrence: recurring events (calendar-recurrence.contract.test.ts).
     // calendar.rsvp and calendar.notifications: calendar-rsvp and calendar-notifications contract tests.
-    // docs.comments: comment threads and mentions on a document (doc-comments*.contract.test.ts).
-    // slides.comments: comment threads on a slide or an object of a deck (slide-comments*.contract.test.ts).
-    // docs.versions: the version history of a document (crdt-version*.contract.test.ts).
     // drive.versions: the version history of a Drive file (workspace-file-version*.contract.test.ts).
     // office.import is on neither: the kinds an import makes are closed (workspace-closed-kinds.contract.test.ts).
-    // docs.export: on the server only, the demo builds no Word file (doc-docx-export.contract.test.ts).
-    expect([...me.capabilities].sort()).toEqual(["admin", "admin.chats", "admin.departments", "admin.groups", "approvals", "calendar.events", "calendar.notifications", "calendar.recurrence", "calendar.rsvp", "calendar.settings", "calls", "chat", "contacts", "contacts.departments", "contacts.groups", "docs.comments", "docs.versions", "drive.versions", "meetings", "meetings.host", "meetings.recording", "notifications", "slides.comments", "tasks", "workspace", ...(target().name === "server" ? ["docs.export", "sheets.export"] : [])].sort());
+    expect([...me.capabilities].sort()).toEqual(["admin", "admin.chats", "admin.departments", "admin.groups", "approvals", "calendar.events", "calendar.notifications", "calendar.recurrence", "calendar.rsvp", "calendar.settings", "calls", "chat", "contacts", "contacts.departments", "contacts.groups", "drive.versions", "meetings", "meetings.host", "meetings.recording", "notifications", "tasks", "workspace"].sort());
   });
 });

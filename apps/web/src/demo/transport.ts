@@ -549,9 +549,6 @@ export const contractFetch: DemoFetch = createDemoFetchWithStore(contractStore, 
     'contacts',
     'contacts.departments',
     'contacts.groups',
-    // The server lists the document keys as long as it has their routes; no screen reads them.
-    'docs.comments',
-    'docs.versions',
     'drive.versions',
     // W3-5: the contract server runs a noop media plane, so it lists meetings; the demo matches it.
     'meetings',
@@ -560,7 +557,6 @@ export const contractFetch: DemoFetch = createDemoFetchWithStore(contractStore, 
     // Meeting recordings, listed exactly when meetings is (the contract server runs Egress enabled).
     'meetings.recording',
     'notifications',
-    'slides.comments',
     'approvals', 'tasks',
     // W4-2w: Spaces, settings and assets, listed as the server lists it.
     'workspace',
