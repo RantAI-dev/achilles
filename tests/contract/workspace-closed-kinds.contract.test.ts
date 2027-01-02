@@ -4,10 +4,12 @@
 // are asserted, never message text; a create refusal also names its field.
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
 
+import * as Y from "../../apps/web/node_modules/yjs";
 import openapi from "../../apps/web/src/api/openapi.json";
 import { type Conversation, externalPair, rows } from "./chat-fixtures.ts";
 import { addMembers, createExternalGroup } from "./chat-w2-pr3b-actions.ts";
-import { contentOf, editText, listVersions, nameLive, restore } from "./crdt-versions-fixtures.ts";
+import { appendParagraph, docOfState, fetchState, sameState } from "./crdt-fixtures.ts";
+import { edit, listVersions, nameLive, restore } from "./crdt-versions-fixtures.ts";
 import { exec } from "./fixtures.ts";
 import { type ContractFetch, type ContractFixtures, type ContractTarget, describeContract, expectErrorEnvelope } from "./harness.ts";
 import { api, auditRows, json, orgWithRoles, person, type Person } from "./org-fixtures.ts";
@@ -32,6 +34,18 @@ import {
 setDefaultTimeout(30_000);
 
 const CLOSED: AssetKind[] = ["doc", "sheet", "slide"];
+
+const SEEDS = {
+  sheet: new URL("../../crates/achilles-sheets/tests/fixtures/sheet-seed.v1.bin", import.meta.url),
+  slide: new URL("../../crates/achilles-slides/tests/fixtures/slide-seed.v1.bin", import.meta.url),
+};
+
+/** First content in the shape of its kind: the server refuses a paragraph in a sheet or a deck. */
+async function firstContent(kind: AssetKind): Promise<(doc: Y.Doc) => void> {
+  if (kind !== "sheet" && kind !== "slide") return (doc) => appendParagraph(doc, "Goals for the quarter");
+  const seed = new Uint8Array(await Bun.file(SEEDS[kind]).arrayBuffer());
+  return (doc) => Y.applyUpdate(doc, seed);
+}
 
 interface ImportJob {
   id: string;
@@ -209,12 +223,13 @@ describeContract("workspace-assets", (target) => {
 
     for (const kind of CLOSED) {
       const asset = await oldAsset(target(), org.owner, kind, "Plan");
-      await editText(target(), org.owner, asset.id, "Goals for the quarter");
+      await edit(target(), org.owner, asset.id, await firstContent(kind));
       const version = await nameLive(target(), org.owner, asset.id, "Kickoff");
       await grant(target(), org.owner, asset.id, editor.email, "editor");
       await grant(target(), org.owner, asset.id, viewer.email, "viewer");
 
-      const before = await contentOf(target(), org.owner, asset.id);
+      const stored = async () => docOfState((await fetchState(target(), org.owner, asset.id)).update);
+      const before = await stored();
       const versions = await listVersions(target(), org.owner, asset.id);
 
       await expectErrorEnvelope(await restore(target(), editor, asset.id, version.id), "conflict");
@@ -222,7 +237,7 @@ describeContract("workspace-assets", (target) => {
       await expectErrorEnvelope(await restore(target(), stranger, asset.id, version.id), "not_found");
       await expectErrorEnvelope(await restore(target(), editor, asset.id, version.id), "conflict");
 
-      expect(await contentOf(target(), org.owner, asset.id)).toBe(before);
+      expect(sameState(await stored(), before)).toBe(true);
       expect(await listVersions(target(), org.owner, asset.id)).toEqual(versions);
     }
     expect((await auditRows(target(), org.orgId)).filter((row) => row.action === "workspace.asset_version_restored")).toEqual([]);
