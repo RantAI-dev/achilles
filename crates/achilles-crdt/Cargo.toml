@@ -30,7 +30,6 @@ name = "acceptance"
 path = "tests/acceptance/main.rs"
 required-features = ["pg-tests"]
 
-
 # Plain-SQL hook tests covering quota, purge, duplicate and lock ordering.
 [[test]]
 name = "hooks_pg"
