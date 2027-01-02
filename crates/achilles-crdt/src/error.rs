@@ -3,8 +3,6 @@
 use achilles_core::asset_kind::AssetKind;
 use achilles_core::workspace_hooks::StorageHookError;
 
-use crate::extract::ExtractError;
-
 /// Why a CRDT operation failed.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
@@ -51,9 +49,6 @@ pub enum CrdtError {
     /// The merged document still has pending structs or a pending delete set.
     #[error("merged document has pending structs")]
     PendingStructs,
-    /// The extractor failed.
-    #[error(transparent)]
-    Extract(#[from] ExtractError),
     /// A storage hook failed.
     #[error(transparent)]
     Hook(#[from] StorageHookError),

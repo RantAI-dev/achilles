@@ -29,7 +29,7 @@ tracing.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
-achilles-crdt = { workspace = true, features = ["test-support"] }
+achilles-crdt.workspace = true
 tracing-subscriber.workspace = true
 # The paused clock measures the storage retry backoff in the unit tests.
 tokio = { workspace = true, features = ["test-util"] }

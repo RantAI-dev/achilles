@@ -9,7 +9,6 @@ use achilles_core::workspace_hooks::{AssetPurgeHook, StorageHookError, StorageQu
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use crate::compact::steps;
 use crate::error::CrdtError;
 use crate::lock_order::lock_organization;
 
@@ -104,11 +103,24 @@ impl AssetPurgeHook<PgConnection> for CrdtPurgeHook {
     }
 }
 
+const LOCK_HEAD_SQL: &str = "SELECT generation, last_seq, compacted_seq, current_snapshot_id, \
+     compaction_failures::bigint, pins_incomplete FROM crdt_heads WHERE org_id = $1 AND asset_id = $2 FOR UPDATE";
+
+/// Locks the head `FOR UPDATE`. `None` when the asset has no head.
+async fn lock_head(conn: &mut PgConnection, org_id: Uuid, asset_id: Uuid) -> Result<(), CrdtError> {
+    sqlx::query(LOCK_HEAD_SQL)
+        .bind(org_id)
+        .bind(asset_id)
+        .fetch_optional(conn)
+        .await?;
+    Ok(())
+}
+
 /// The organization, then the head `FOR UPDATE`: the canonical order puts both before the org
 /// storage row.
 async fn lock(conn: &mut PgConnection, org_id: Uuid, asset_id: Uuid) -> Result<(), CrdtError> {
     if lock_organization(conn, org_id).await? {
-        steps::lock_head(conn, org_id, asset_id).await?;
+        lock_head(conn, org_id, asset_id).await?;
     }
     Ok(())
 }
