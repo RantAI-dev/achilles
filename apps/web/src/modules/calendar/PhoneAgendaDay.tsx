@@ -52,7 +52,9 @@ export const PhoneAgendaDay: React.FC<PhoneAgendaDayProps> = ({
   const startOf = (e: AgendaEntry) => Date.parse(e.kind === 'event' ? e.event.startAt : e.busy.startAt);
   const endOf = (e: AgendaEntry) => Date.parse(e.kind === 'event' ? e.event.endAt : e.busy.endAt);
   // Today, the Now line goes before the first row that has not started, unless a row is running now.
-  const running = isToday && timed.some((e) => startOf(e) <= nowAtMs && nowAtMs < endOf(e));
+  // A cancelled event is not running, so its time keeps the line.
+  const live = (e: AgendaEntry) => e.kind === 'busy' || !isCancelledEvent(e.event);
+  const running = isToday && timed.some((e) => live(e) && startOf(e) <= nowAtMs && nowAtMs < endOf(e));
   const nowBefore = isToday && !running ? timed.findIndex((e) => startOf(e) > nowAtMs) : -1;
   const empty = !holiday && allDay.length === 0 && timed.length === 0;
   const nowLine = (
@@ -80,21 +82,27 @@ export const PhoneAgendaDay: React.FC<PhoneAgendaDayProps> = ({
           {holiday.name}
         </div>
       )}
-      {allDay.map((e) =>
-        e.kind === 'event' ? (
+      {allDay.map((e) => {
+        if (e.kind !== 'event') return null;
+        const cancelled = isCancelledEvent(e.event);
+        return (
           <button
             key={e.key}
             type="button"
             onClick={() => onOpen(e.key)}
             className={cn(
-              'mb-2 flex h-7 w-full cursor-pointer items-center rounded-lg px-2.5 text-left text-[13px] font-medium transition-transform duration-150 active:scale-[0.98]',
-              isCancelledEvent(e.event) ? CANCELLED_CHIP_CLASS : COLOR_STYLES[e.event.color]
+              'mb-2 flex h-7 w-full cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-left text-[13px] font-medium transition-transform duration-150 active:scale-[0.98]',
+              cancelled ? CANCELLED_CHIP_CLASS : COLOR_STYLES[e.event.color]
             )}
           >
-            <span className="truncate">{e.event.title}</span>
+            <span className={cn('truncate', cancelled && 'line-through decoration-muted-foreground')}>
+              <SeriesMark row={e.event} />
+              {e.event.title}
+            </span>
+            {cancelled && <CancelledEventBadge wordAlways />}
           </button>
-        ) : null
-      )}
+        );
+      })}
 
       {empty && (
         <button type="button" onClick={onAdd} className="block w-full cursor-pointer pt-1 pb-2 text-left text-[13px] text-muted-foreground">
@@ -135,7 +143,6 @@ const AgendaRow: React.FC<{
   const people = ev ? ev.attendees.length : 0;
   const conf = ev && !cancelled ? achillesConferenceOf(ev.conference) : null;
   const canJoin = now && conf !== null && canAccess('meetings');
-  const title = busy ? `Busy · ${busy.ownerDisplayName}` : ev!.title;
   const sub = busy
     ? busy.ownerDisplayName
     : [room?.name.split(' · ')[0], people > 1 ? `${people} people` : 'Just you'].filter(Boolean).join(' · ');
@@ -145,7 +152,6 @@ const AgendaRow: React.FC<{
       <button
         type="button"
         onClick={() => onOpen(entry.key)}
-        aria-label={`${range}, ${title}`}
         className={cn(
           'relative flex w-full cursor-pointer items-stretch gap-3 overflow-hidden rounded-[14px] py-2.5 pr-3 pl-3 text-left transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98]',
           busy
@@ -159,9 +165,12 @@ const AgendaRow: React.FC<{
           canJoin && 'pr-24'
         )}
       >
-        <span aria-hidden="true" className={cn('w-1 shrink-0 rounded-full', now ? 'bg-white/70' : 'bg-[var(--ce-bar)]')} />
-        <span aria-hidden="true" className="w-11 shrink-0 text-[13px] leading-tight font-medium tabular-nums">
+        {/* Only a filled event row needs the white bar; a busy block stays light while it runs. */}
+        <span aria-hidden="true" className={cn('w-1 shrink-0 rounded-full', now && ev ? 'bg-white/70' : 'bg-[var(--ce-bar)]')} />
+        {/* The visible text names the row, so a screen reader hears the time, the title, Cancelled and the room. */}
+        <span className="w-11 shrink-0 text-[13px] leading-tight font-medium tabular-nums">
           {start}
+          <span className="sr-only"> to </span>
           <span className="block font-normal opacity-75">{end}</span>
         </span>
         <span className="min-w-0 flex-1">

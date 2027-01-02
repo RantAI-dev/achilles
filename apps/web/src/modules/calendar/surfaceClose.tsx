@@ -19,7 +19,7 @@ export const SurfaceClose: React.FC<React.ButtonHTMLAttributes<HTMLButtonElement
         {...props}
         onClick={(e) => {
           onClick?.(e);
-          close();
+          if (!e.defaultPrevented) close();
         }}
       >
         {children}
