@@ -12,6 +12,13 @@ meant to build, not what is there.
 
 Decide what to check from the spec and the feature map, not from the diff.
 
+**The repository is public.** A finding about security, access or cost, its steps, its effect and
+where it is in the code go only to the maintainer, never into a file, a commit, an issue or a pull
+request. This wins over every step below: such a finding gets no flow step, no line in
+`verify/findings.md` and no capture in the evidence folder. Put it under BROKEN in your report,
+marked `PRIVATE`. The lead sends that part to the maintainer and pastes none of it anywhere. A spec
+may hold the target in neutral words under "Not built yet": what must be true, not what is wrong.
+
 ## 1. Know where to go
 
 ```bash
@@ -98,8 +105,9 @@ NOT VERIFIED: <what you did not see happen in this run, or "none">
 FOR A PERSON: <each person example and the capture to look at, or "none">
 ```
 
-The lead pastes VERIFY and TRACE under Evidence in the pull request. CI runs the same flows and
-keeps the evidence folder with the run, which is where a person opens it.
+The lead pastes VERIFY and TRACE under Evidence in the pull request. Once `scripts/verify.sh` is
+configured and runs in CI, CI runs the same flows and keeps the evidence folder with the run, which
+is where a person opens it.
 
 ## Never
 

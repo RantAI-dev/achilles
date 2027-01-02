@@ -23,6 +23,11 @@ scripts/corrections.sh add <key> --found owner|review|verify|production "<what w
 | Something the verifier broke | A one-off slip with no pattern, such as a typo |
 | A bug in production | |
 
+**The repository is public.** A finding about security, access or cost, its steps, its effect and
+where it is in the code go only to the maintainer, never into a file, a commit, an issue or a pull
+request. Do not log such a finding with `corrections.sh`. When it is fixed, the fix and its test say
+only what the code does now. A spec may hold the target in neutral words under "Not built yet".
+
 The key names the kind of mistake, not the place: `timer-without-cancel`, not `drafts-bug`. The
 same mistake in another file is the same key. The script says when a key is due: the second time,
 or the first time after it was already turned into a check.

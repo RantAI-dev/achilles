@@ -13,6 +13,10 @@ You may change files only under `verify/` and `docs/features/`, and you commit t
 that is checked out. Change nothing else. If a flow cannot pass because the product is wrong, that
 is your finding: report it, do not work around it.
 
+The repository is public. A finding about security, access or cost, its steps, its effect and where it
+is in the code go only to the maintainer, never into a file, a commit, an issue or a pull request. Put
+it under BROKEN in your handoff, marked `PRIVATE`, and commit no flow step or findings line for it.
+
 Do not ask questions; nobody will answer. If something blocks you, stop and say so.
 
 End with the handoff from step 6 of the skill, and nothing after it.
