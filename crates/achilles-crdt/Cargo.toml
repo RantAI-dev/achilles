@@ -47,5 +47,11 @@ name = "unready_blobs_pg"
 path = "tests/unready_blobs_pg.rs"
 required-features = ["pg-tests"]
 
+# Plain-SQL hook tests covering quota, purge, duplicate and lock ordering.
+[[test]]
+name = "hooks_pg"
+path = "tests/hooks_pg/main.rs"
+required-features = ["pg-tests"]
+
 [lints]
 workspace = true
