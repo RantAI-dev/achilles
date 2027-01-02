@@ -14,6 +14,10 @@
 # write), lint, type, test, flow, prose (a line in AGENTS.md, for judgement no script can make).
 # <path> is the file that holds the check. One file per key in .agents/corrections/, one line per
 # time it happened, so two pull requests that log different mistakes never conflict.
+#
+# The repository is public. A finding about security, access or cost, its steps, its effect and where
+# it is in the code go only to the maintainer, never into a file, a commit, an issue or a pull
+# request. So such a finding is not logged here.
 set -uo pipefail
 cd "$(git rev-parse --show-toplevel)"
 dir=.agents/corrections
@@ -32,8 +36,8 @@ case "$cmd" in
     found="${2:-}"; text="${3:-}"
     case "$found" in owner|review|verify|production) ;; *) echo "corrections: --found is who caught it: owner, review, verify or production." >&2; exit 2 ;; esac
     [ -n "$text" ] || { echo "corrections: say what was wrong, in one sentence." >&2; exit 2; }
-    mkdir -p "$dir"
-    printf '%s\t%s\t%s\n' "$(date -u +%F)" "$found" "$(printf '%s' "$text" | tr '\t\n' '  ')" >>"$dir/$key.tsv"
+    mkdir -p "$dir" && printf '%s\t%s\t%s\n' "$(date -u +%F)" "$found" "$(printf '%s' "$text" | tr '\t\n' '  ')" >>"$dir/$key.tsv" \
+      || { echo "corrections: could not write $dir/$key.tsv, so nothing was logged." >&2; exit 2; }
     n="$(since "$key")"
     if [ "$(promoted "$key")" -gt 0 ]; then echo "corrections: $key came back after it was turned into a check. That check did not hold: load the improve skill and move it up a layer."
     elif [ "$n" -ge 2 ]; then echo "corrections: $key has now happened $n times. It is due: load the improve skill and turn it into a check."
@@ -56,8 +60,9 @@ case "$cmd" in
     [ -f "$dir/$key.tsv" ] || { echo "corrections: no such key: $key. Run scripts/corrections.sh keys." >&2; exit 2; }
     case "$layer" in codebase|lint|type|test|flow|prose) ;; *) echo "corrections: the layer is one of codebase, lint, type, test, flow, prose." >&2; exit 2 ;; esac
     [ -n "$path" ] && [ -e "$path" ] || { echo "corrections: name the file that holds the check, and it must exist. Got '${path:-nothing}'." >&2; exit 2; }
-    printf '# promoted\t%s\t%s\t%s\n' "$(date -u +%F)" "$layer" "$path" >>"$dir/$key.tsv"
+    printf '# promoted\t%s\t%s\t%s\n' "$(date -u +%F)" "$layer" "$path" >>"$dir/$key.tsv" \
+      || { echo "corrections: could not write $dir/$key.tsv, so nothing was recorded." >&2; exit 2; }
     echo "corrections: $key is now caught by $layer ($path)."
     [ "$layer" != prose ] || echo "             Prose is the weakest layer: a rule a script could check will be broken there. Keep it only for judgement." ;;
-  *) sed -n '2,16p' scripts/corrections.sh | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,20p' scripts/corrections.sh | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
