@@ -98,6 +98,7 @@ export const CalendarModule: React.FC = () => {
   // A persona switch keeps this component mounted; an event selected as the last person stays shut.
   useEffect(() => setSelectedEventKey(null), [callerId]);
   const isPhone = useIsPhone();
+  const [todayRequest, setTodayRequest] = useState(0);
   // A phone shows Week and Day as one agenda of the week.
   const effectiveViewMode: CalendarViewMode =
     (isGuest && viewMode === 'rooms') || (isPhone && viewMode === 'day') ? 'week' : viewMode;
@@ -464,7 +465,10 @@ export const CalendarModule: React.FC = () => {
         smartScheduledLabel={smartScheduledLabel}
         onPrev={handlePrev}
         // Today clears the pick ('' = follow the zone's today), so the day follows midnight again.
-        onToday={() => setSelectedDate('')}
+        onToday={() => {
+          setSelectedDate('');
+          setTodayRequest((n) => n + 1);
+        }}
         onNext={handleNext}
         onViewModeChange={setViewMode}
         onSmartSchedule={() => void handleSmartSchedule()}
@@ -528,6 +532,7 @@ export const CalendarModule: React.FC = () => {
           onPickDate={setSelectedDate}
           onOpenCreateModal={handleOpenCreate}
           onEditEvent={handleEditEvent}
+          todayRequest={todayRequest}
         />
       )}
 

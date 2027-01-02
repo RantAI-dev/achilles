@@ -80,9 +80,9 @@ export const PhoneWeekStrip: React.FC<PhoneWeekStripProps> = ({
         onClick={onToggle}
         aria-expanded={expanded}
         aria-label={expanded ? 'Show one week' : 'Show the month'}
-        className="group relative block h-[18px] w-full cursor-pointer outline-none"
+        className="group relative block h-6 w-full cursor-pointer outline-none"
       >
-        <span className="absolute top-[6px] left-1/2 h-1 w-9 -translate-x-1/2 rounded-full bg-border transition-colors duration-150 group-hover:bg-muted-foreground/60 group-focus-visible:bg-ring" />
+        <span className="absolute top-[8px] left-1/2 h-1 w-9 -translate-x-1/2 rounded-full bg-border transition-colors duration-150 group-hover:bg-muted-foreground/60 group-focus-visible:bg-ring" />
       </button>
     </div>
   );

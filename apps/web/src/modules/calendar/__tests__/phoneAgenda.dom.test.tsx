@@ -3,29 +3,10 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { PHONE_QUERY } from '../../../lib/phone';
 import { useCalendarUiStore } from '../../../store/calendarUiStore';
 import { expectAbsent } from '../../../test/expectAbsent';
 import { installLayoutStubs, mountView, restoreLayoutStubs, timedEvent } from './calendarFullDay.harness';
-
-const originalMatchMedia = window.matchMedia;
-// happy-dom never ends a CSS animation, and a closing sheet waits for its own before it goes.
-const noMotion = document.createElement('style');
-noMotion.textContent = '[role="dialog"], [data-vaul-overlay] { animation-name: none !important; }';
-
-function setPhone(phone: boolean) {
-  window.matchMedia = ((query: string) =>
-    ({
-      matches: query === PHONE_QUERY ? phone : false,
-      media: query,
-      onchange: null,
-      addEventListener: () => {},
-      removeEventListener: () => {},
-      addListener: () => {},
-      removeListener: () => {},
-      dispatchEvent: () => false,
-    }) as MediaQueryList);
-}
+import { endPhone, startPhone } from './phoneAgenda.harness';
 
 const EVENTS = [
   timedEvent('ev-plan', 'Sprint planning', '2026-12-15T10:00:00.000Z', '2026-12-15T11:00:00.000Z'),
@@ -34,14 +15,12 @@ const EVENTS = [
 
 beforeEach(() => {
   installLayoutStubs();
-  setPhone(true);
-  document.head.append(noMotion);
+  startPhone();
 });
 afterEach(() => {
   cleanup();
   restoreLayoutStubs();
-  window.matchMedia = originalMatchMedia;
-  noMotion.remove();
+  endPhone();
 });
 
 const section = (name: string) => screen.getByRole('region', { name });
@@ -50,8 +29,8 @@ describe('phone agenda', () => {
   it('lists the week by day instead of the hour grid, with an add link on an empty day', async () => {
     await mountView('week', '2026-12-15', { events: EVENTS });
     const tuesday = await waitFor(() => section('Tuesday 15 December'));
-    expect(within(tuesday).getByRole('button', { name: '10:00–11:00, Sprint planning' })).toBeTruthy();
-    expect(within(tuesday).getByRole('button', { name: '20:00–21:00, Late review' })).toBeTruthy();
+    expect(within(tuesday).getByRole('button', { name: /^10:00 to 11:00 Sprint planning/ })).toBeTruthy();
+    expect(within(tuesday).getByRole('button', { name: /^20:00 to 21:00 Late review/ })).toBeTruthy();
     expectAbsent(document.querySelector('[data-calendar-scroll="week"]'));
     expect(within(section('Saturday 19 December')).getByRole('button', { name: /Nothing planned/ })).toBeTruthy();
     expect(screen.getAllByRole('button', { name: /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun)/ }).length).toBeGreaterThanOrEqual(7);
@@ -70,7 +49,7 @@ describe('phone agenda', () => {
   it('opens a tapped event in a sheet and closes it again', async () => {
     await mountView('week', '2026-12-15', { events: EVENTS });
     const user = userEvent.setup();
-    await user.click(await screen.findByRole('button', { name: '10:00–11:00, Sprint planning' }));
+    await user.click(await screen.findByRole('button', { name: /^10:00 to 11:00 Sprint planning/ }));
     const sheet = await screen.findByRole('dialog', { name: 'Sprint planning' });
     expect(within(sheet).getByRole('heading', { name: 'Sprint planning', level: 3 })).toBeTruthy();
     // A click, not a pointer sequence: vaul reads a CSS transform on pointer up that happy-dom does not compute.
