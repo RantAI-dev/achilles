@@ -112,7 +112,7 @@ What each risk means for this feature: the examples that settle it, or `none:` a
 
 - Pagination: `limit` default `50`, min `1`, clamped max `100`; `Idempotency-Key` max `128` bytes; `expectedVersion >= 1`.
 - Work items: title `1..=160`, description `<= 20,000`, acceptance `<= 10,000`, reason `1..=500`, labels `<= 50` (`1..=60` each), checklist `<= 100` (`1..=160` each), images `<= 20` on create / `100` total, comments `1..=10,000` (`<= 20` attachments, `<= 50` mentions), watchers `<= 200`, bulk-edit `1..=100`, links `<= 200`/array, hierarchy depth `<= 3`.
-- Explorer AST: max depth `12`, `200` nodes, `3` order keys, `2` group keys, `65,536` bytes JSON.
+- Explorer AST: max depth `12`, `200` nodes, `3` order keys, `2` group keys, `65,536` bytes JSON in the validator. Over HTTP the `16 KiB` body limit applies first (`413 payload_too_large`).
 - Requests: title `1..=160`, description `<= 4,000`, max `20` approver steps.
 - Sprints & Releases: max `1` active sprint per project, max `500` items per sprint/release, release `reviewToken` `1..=128` chars.
 - Time blocks: title `1..=200`, allowlisted IANA `timeZone`, duration `1..=10,080` whole minutes.
