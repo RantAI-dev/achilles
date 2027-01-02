@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { Check, Plus } from 'lucide-react';
+import { Bell, BellRing, Check, Plus } from 'lucide-react';
 import { PopoverContent, PopoverRoot, PopoverTrigger } from '../../../components/ui/popover';
 import { UserAvatar } from '../../../components/ui/UserAvatar';
 import { cn } from '../../../lib/cn';
@@ -93,3 +93,25 @@ export const InspectorWatchers: React.FC<InspectorWatchersProps> = ({ watcherIds
     </div>
   );
 };
+
+/** Follow this work from the header: one toggle for yourself, the people list stays under People. */
+export const WatchButton: React.FC<{ watching: boolean; disabled: boolean; onToggle: (on: boolean) => void }> = ({
+  watching,
+  disabled,
+  onToggle,
+}) => (
+  <button
+    type="button"
+    aria-pressed={watching}
+    aria-label={watching ? 'Stop watching' : 'Watch'}
+    title={watching ? 'Stop watching' : 'Watch'}
+    disabled={disabled}
+    onClick={() => onToggle(!watching)}
+    className={cn(
+      'grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-md transition-colors duration-150 hover:bg-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 active:scale-[0.96] disabled:pointer-events-none disabled:opacity-50 max-md:h-11 max-md:w-11',
+      watching ? 'bg-hover text-foreground' : 'text-muted-foreground',
+    )}
+  >
+    {watching ? <BellRing className="h-4 w-4" /> : <Bell className="h-4 w-4" />}
+  </button>
+);

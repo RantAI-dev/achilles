@@ -20,8 +20,9 @@ export interface WorkItemInspectorProps extends WorkSurface {
   backLabel?: string;
 }
 
-const ConnectedInspectorContent: React.FC<ItemSurfaceProps & { onClose: () => void }> = ({
+const ConnectedInspectorContent: React.FC<ItemSurfaceProps & { onClose: () => void; inPhonePage: boolean }> = ({
   onClose,
+  inPhonePage,
   ...itemProps
 }) => {
   const resources = useDemoItemResources(itemProps);
@@ -29,6 +30,7 @@ const ConnectedInspectorContent: React.FC<ItemSurfaceProps & { onClose: () => vo
     <WorkInspector
       {...itemProps}
       onClose={onClose}
+      inPhonePage={inPhonePage}
       attachments={<ItemAttachmentsSection state={resources} />}
       attachmentCount={resources.attachmentCount}
       product={<ItemProductLinks {...itemProps} />}
@@ -63,7 +65,7 @@ export const WorkItemInspector: React.FC<WorkItemInspectorProps> = ({
   );
 
   const content = item ? (
-    <ConnectedInspectorContent {...surface} item={item} onClose={onClose} />
+    <ConnectedInspectorContent {...surface} item={item} onClose={onClose} inPhonePage={phone} />
   ) : (
     missing
   );

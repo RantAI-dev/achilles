@@ -272,6 +272,8 @@ describe('Work item inspector, routes and phone', () => {
       return dialog!;
     });
     expect(within(page).getByLabelText('Title')).toBeTruthy();
+    // One way back on a phone: the page's Back, not a second close button in the panel.
+    expect(within(page).getByRole('button', { name: 'Close details' }).className).toContain('hidden');
     fireEvent.click(within(page).getByRole('button', { name: 'Add product' }));
     expect((await within(page).findAllByText('Product context')).length).toBeGreaterThan(0);
     fireEvent.click(within(page).getByRole('button', { name: 'Back to Work' }));

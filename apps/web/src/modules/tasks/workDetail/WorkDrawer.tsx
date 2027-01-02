@@ -11,11 +11,15 @@ export interface WorkDrawerProps {
   itemKey: string;
   onClose: () => void;
   footer?: React.ReactNode;
+  /** Icon buttons before the close button, such as Watch. */
+  actions?: React.ReactNode;
+  /** Inside the phone's full-screen page, whose Back already leaves: no second way out. */
+  hideClose?: boolean;
   children: React.ReactNode;
 }
 
 /** The details panel over the right side of a work list. Its parent must be positioned. */
-export const WorkDrawer: React.FC<WorkDrawerProps> = ({ label, project, itemKey, onClose, footer, children }) => {
+export const WorkDrawer: React.FC<WorkDrawerProps> = ({ label, project, itemKey, onClose, footer, actions, hideClose = false, children }) => {
   const asideRef = useRef<HTMLElement>(null);
   const { mode, back } = useWorkPeek();
 
@@ -70,6 +74,7 @@ export const WorkDrawer: React.FC<WorkDrawerProps> = ({ label, project, itemKey,
         )}
         <span className="shrink-0 tabular-nums text-fg-2">{itemKey}</span>
       </div>
+      {actions}
       <button
         type="button"
         onClick={onClose}
@@ -78,7 +83,7 @@ export const WorkDrawer: React.FC<WorkDrawerProps> = ({ label, project, itemKey,
           'grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-md text-muted-foreground transition-colors duration-150 hover:bg-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 max-md:h-11 max-md:w-11',
           // One way out each: the dividing line beside a side peek, the breadcrumb on a page.
           mode === 'side' && 'xl:hidden',
-          mode === 'page' && 'hidden'
+          (mode === 'page' || hideClose) && 'hidden'
         )}
       >
         <X className="h-4 w-4" />
