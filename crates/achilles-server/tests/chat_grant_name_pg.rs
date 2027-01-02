@@ -49,24 +49,39 @@ async fn an_owner_who_left_the_chat_no_longer_reads_its_name() {
     world.finish().await;
 }
 
-/// The people the handler frames for the pending outbox rows of `event` about `asset`.
-async fn framed(
-    world: &World,
-    handler: &dyn OutboxAggregateHandler,
-    event: &str,
-    asset: Uuid,
-) -> Vec<Uuid> {
-    let rows = sqlx::query(
-        "SELECT id, org_id, aggregate_type, aggregate_id, payload FROM outbox_events \
-         WHERE event_type = $1 AND (aggregate_id = $2 OR payload->>'objectId' = $2::text \
-         OR payload->>'assetId' = $2::text)",
+/// The outbox rows of `event` about `asset` that are there now.
+async fn events(world: &World, event: &str, asset: Uuid) -> Vec<Uuid> {
+    sqlx::query_scalar(
+        "SELECT id FROM outbox_events WHERE event_type = $1 AND (aggregate_id = $2 \
+         OR payload->>'objectId' = $2::text OR payload->>'assetId' = $2::text)",
     )
     .bind(event)
     .bind(asset)
     .fetch_all(&world.pool)
     .await
+    .unwrap()
+}
+
+/// The people the handler frames for the outbox rows of `event` about `asset` that are not
+/// among the `earlier` ones.
+async fn framed(
+    world: &World,
+    handler: &dyn OutboxAggregateHandler,
+    event: &str,
+    asset: Uuid,
+    earlier: &[Uuid],
+) -> Vec<Uuid> {
+    let mut fresh = events(world, event, asset).await;
+    fresh.retain(|id| !earlier.contains(id));
+    let rows = sqlx::query(
+        "SELECT id, org_id, aggregate_type, aggregate_id, payload FROM outbox_events \
+         WHERE id = ANY($1)",
+    )
+    .bind(&fresh)
+    .fetch_all(&world.pool)
+    .await
     .unwrap();
-    assert!(!rows.is_empty(), "no {event} row for the asset");
+    assert!(!rows.is_empty(), "no new {event} row for the asset");
     let mut people = Vec::new();
     let mut conn = world.pool.acquire().await.unwrap();
     for row in rows {
@@ -112,7 +127,7 @@ async fn a_guest_of_the_chat_is_never_told_that_the_asset_was_trashed_or_unshare
     let uri = format!("/v1/workspace/assets/{shared}/trash");
     let trash = call(&world.owner, "POST", uri, None);
     world.ok(trash, StatusCode::OK).await;
-    let told = framed(&world, &AssetTrashedHandler, "asset.trashed", shared).await;
+    let told = framed(&world, &AssetTrashedHandler, "asset.trashed", shared, &[]).await;
     assert!(told.contains(&member.id), "the member is told");
     assert!(!told.contains(&guest.id), "the guest is not");
     let uri = format!("/v1/workspace/assets/{shared}/restore");
@@ -134,6 +149,8 @@ async fn a_guest_of_the_chat_is_never_told_that_the_asset_was_trashed_or_unshare
         0,
         "a chat is not notified"
     );
+    // The role changes above revoked tuples too. Only what the removal writes counts here.
+    let earlier = events(&world, "permission.revoked", shared).await;
     let remove = call(&world.owner, "DELETE", format!("{uri}/{grant}"), None);
     world.ok(remove, StatusCode::NO_CONTENT).await;
     let told = framed(
@@ -141,6 +158,7 @@ async fn a_guest_of_the_chat_is_never_told_that_the_asset_was_trashed_or_unshare
         &PermissionRevokedHandler,
         "permission.revoked",
         shared,
+        &earlier,
     )
     .await;
     assert!(told.contains(&member.id), "the member is told");
