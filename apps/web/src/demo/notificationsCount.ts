@@ -48,17 +48,6 @@ export function isTargetVisible(
     if (!user || !membership || !org) return false;
     return canViewAsset(store, asset, { userId, orgId, role: membership.role, user, membership, org });
   }
-  if (row.source === 'docs') {
-    // An old document row stays readable while its file is live and the viewer may still view it.
-    const assetId = row.target.type === 'doc_comment' ? row.target.parentId : row.target.id;
-    const asset = assetId ? store.workspace.assets.get(assetId) : undefined;
-    if (!asset || asset.orgId !== orgId || asset.trashedAt !== null) return false;
-    const user = store.users.get(userId);
-    const membership = store.findMembership(orgId, userId);
-    const org = store.orgs.get(orgId);
-    if (!user || !membership || !org) return false;
-    return canViewAsset(store, asset, { userId, orgId, role: membership.role, user, membership, org });
-  }
   if (row.source === 'work' || row.target.type === 'work_item') return isWorkTargetVisible(store, row, orgId, userId);
   return row.source === 'demo';
 }
