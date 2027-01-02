@@ -549,32 +549,9 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
     Ok(())
 }
 
-/// How long a room shutdown may wait for checkpoints when the whole shutdown has
-/// `shutdown_timeout`: the timeout minus 2 s, and never less than half of it, so a
-/// short timeout still leaves room for a checkpoint to land. The gateway's share is
-/// the rest of the timeout: at 4 s or more it is the whole 2 s margin, and below
-/// 4 s it is half the timeout, because the checkpoint share is then the other half.
-fn checkpoint_wait(shutdown_timeout: Duration) -> Duration {
-    let minus_two = shutdown_timeout
-        .checked_sub(Duration::from_secs(2))
-        .unwrap_or(Duration::ZERO);
-    (shutdown_timeout / 2).max(minus_two)
-}
-
-/// Splits the whole shutdown timeout into the gateway drain's share and the reserved
-/// checkpoint share: `(gateway, checkpoint)`. The shares sum to at most
-/// `shutdown_timeout`, and the whole timeout still bounds the shutdown.
-fn shutdown_budget(shutdown_timeout: Duration) -> (Duration, Duration) {
-    let checkpoint = checkpoint_wait(shutdown_timeout);
-    let gateway = shutdown_timeout.saturating_sub(checkpoint);
-    (gateway, checkpoint)
-}
-
-/// The gateway drain's share of the shutdown timeout: what [`shutdown_budget`] leaves
-/// after the reserved checkpoint share. Never the whole timeout while that share is
-/// positive, so the total bound the rest of the shutdown runs under is unchanged.
 fn gateway_wait(config: &Config) -> Duration {
-    shutdown_budget(config.shutdown_timeout).0
+    // The rest of the timeout is for the background workers.
+    (config.shutdown_timeout / 2).min(Duration::from_secs(2))
 }
 
 /// Drains the gateway and joins every background worker in the same
@@ -802,26 +779,23 @@ mod tests {
     }
 
     #[test]
-    fn gateway_wait_is_the_budget_share_and_less_than_the_timeout() {
+    fn gateway_wait_is_half_the_timeout_capped_at_two_seconds() {
         let mut config = Config::from_lookup(|key| {
             (key == "DATABASE_URL").then(|| "postgres://u:p@127.0.0.1:1/db".to_owned())
         })
         .unwrap();
-        for timeout in [
-            Duration::from_millis(500),
-            Duration::from_secs(1),
-            Duration::from_secs(10),
-            Duration::from_secs(120),
+        for (timeout, expected) in [
+            (Duration::ZERO, Duration::ZERO),
+            (Duration::from_secs(1), Duration::from_millis(500)),
+            (Duration::from_secs(3), Duration::from_millis(1500)),
+            (Duration::from_secs(4), Duration::from_secs(2)),
+            (Duration::from_secs(30), Duration::from_secs(2)),
         ] {
             config.shutdown_timeout = timeout;
             let wait = gateway_wait(&config);
-            assert_eq!(
-                wait,
-                shutdown_budget(timeout).0,
-                "the gateway gets its budget share of {timeout:?}"
-            );
+            assert_eq!(wait, expected, "the gateway share of {timeout:?}");
             assert!(
-                wait < timeout,
+                timeout == Duration::ZERO || wait < timeout,
                 "the gateway wait {wait:?} must stay below the whole timeout {timeout:?}"
             );
         }
