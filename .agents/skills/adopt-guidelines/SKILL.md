@@ -76,6 +76,10 @@ For each area on the list, write characterization tests on its public surface: w
 today for real inputs, including behaviour that looks wrong. Commit them and add them to
 `.agents/protected-paths`. They are the acceptance tests for every slice that follows.
 
+For a product people use, also put the five to ten paths the business cannot lose on the feature
+map (`docs/features/`, from `spec/feature.md`) and give each one a flow with the `verify` skill.
+Old code has no spec: the map and its flows are what say the product still works.
+
 ## 8. One kind of change per slice
 
 | Kind of slice | What makes it safe |

@@ -11,6 +11,9 @@ It is a worker's job, not the lead's. One sweep is one small pull request in the
 1. Run `scripts/check.sh`, `scripts/audit.sh` and `scripts/ratchet.sh`. Pick **one** thing:
    - if the gate printed `check: SLOW`, that comes first: find the slowest step and shorten it
      (a cache, a smaller crate or package), without removing or skipping any test;
+   - a correction that is due (`scripts/corrections.sh due`): load the `improve` skill for that one
+     key and turn it into a check. When that check would be a test or a protected file, hand the key
+     to a lead and pick another thing from this list;
    - the ratchet metric that is cheapest to lower, in one directory;
    - one oversized file from `scripts/file-size.sh --list`: move one cohesive part into its own
      module, with no change in behaviour;
@@ -22,8 +25,9 @@ It is a worker's job, not the lead's. One sweep is one small pull request in the
 3. Run `scripts/merge-lane.sh <base>`. If it says `owner`, the sweep was too ambitious: make it
    smaller.
 4. Open the pull request from the template. Under "Intent" write which count went from what to what.
-5. If the same mistake shows up in several places, do not fix them all. Report it, so that it
-   becomes a lint rule.
+5. If the same mistake shows up in several places, do not fix them all. Log it with
+   `scripts/corrections.sh add <key> --found review "..."`, so that it becomes a check. A finding
+   about security, access or cost is not logged: it goes only to the maintainer.
 
 Stop and report instead of changing anything when the audit shows a skipped test, a secret, or a
 protected file that changed without the owner's label.

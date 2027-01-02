@@ -12,5 +12,15 @@
 /.githooks/                @sulthannauval
 /.github/                  @sulthannauval
 /tests/contract/           @sulthannauval
+# Approving a spec: somebody who did not write it. The images beside it: design. A later line wins.
+/docs/specs/               @mtharreqq @sulthannauval
+/docs/specs/*/             @mtharreqq
+/docs/features/            @Rizkyepk @sulthannauval
+/.agents/team              @sulthannauval
+/scripts/verify.sh         @sulthannauval
+/scripts/spec.sh           @sulthannauval
+/scripts/feature-map.sh    @sulthannauval
+/scripts/red-green.sh      @sulthannauval
+/scripts/corrections.sh    @sulthannauval
 /AGENTS.md                 @sulthannauval
 

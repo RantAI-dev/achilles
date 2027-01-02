@@ -25,8 +25,7 @@ Most of what the lead costs is re-reading its own context on every turn, not wha
   Never poll.
 - **Say less.** Answer first. No preamble, no recap, no narration between tool calls. But never
   shorten a plan, a brief or a review brief: compressed instructions make workers worse.
-- **Effort.** Medium by default. High only to plan work on auth, money, tenancy, migrations or
-  deletes.
+- **Effort.** Medium by default; high only to plan auth, money, tenancy, migrations or deletes.
 
 ## 1. Route first. Most work should not be delegated.
 
@@ -45,8 +44,9 @@ that you would accept the result from tests alone.
 Copy `plan.md` from this folder. A plan is done when a worker with no other context could not make a
 decision you would disagree with. Every behaviour is one sentence that a test can check. Every
 decision already made is stated as made. Anchors (`file:line`) are verified at the commit you name.
-
-Keep the plan out of the repository unless the project's AGENTS.md says plans are committed.
+For a slice of a spec, `scripts/spec.sh ready <slug> S<n>` must pass first, and the behaviour list
+is `scripts/spec.sh examples <slug> S<n>`, one sentence per example. Keep the plan out of the
+repository (`.plans/` is git-ignored) unless the project's AGENTS.md says plans are committed.
 
 ## 3. Write down "done" before anyone builds
 
@@ -56,8 +56,8 @@ Before a worker starts, commit:
 - acceptance tests for every sentence in the plan where a misreading would be expensive: boundaries,
   overflow, ordering, error shapes, tenancy, money. They fail now and pass when the work is right.
 
-Add their paths to `.agents/protected-paths`. A worker's own tests share the worker's reading of the
-plan, so they cannot catch a misreading. Yours can.
+Add their paths to `.agents/protected-paths`. A worker's tests share its reading of the plan, so
+they cannot catch a misreading. Yours can. The worker starts from this commit.
 
 ## 4. Brief
 
@@ -70,8 +70,10 @@ none of your reasoning. Start it with `delegate_task`, `isolation: "worktree"`, 
 In the worker's checkout:
 
 ```bash
-scripts/guard-diff.sh <base> --scope '<the scope regex from the brief>'
+scripts/guard-diff.sh <your step 3 commit> --scope '<the scope regex from the brief>'
 scripts/check.sh
+scripts/red-green.sh <the commit before step 3> --each 'E1 E2' -- <the command that runs the test named {}>
+scripts/spec.sh trace <slug> S<n> test   # each `test` example is named in a test: "<slug> E1: ..."
 ```
 
 Any `BLOCK` or `FAIL` goes straight back to the worker with the output pasted. Do not review code
@@ -88,19 +90,32 @@ commit range. Give it none of your reasoning and no summary of the change.
 - **Send its findings to the author**, not to yourself: "For each finding, reproduce it with a test.
   Fix it if it is real. If it is not, say why." You read only the outcome.
 - **You judge severity and disputes.** Cheap reviewers over-call BLOCKER on ambiguous cases.
-- **A lead-class reviewer in a new task** is for changes to auth, money, tenancy, migrations or
-  deletes, in addition to the first pass.
+- **A lead-class reviewer in a new task**, with `risk-brief.md`, is for auth, money, tenancy, migrations
+  or deletes, in addition to the first pass. When `.agents/team` is `lean`, a worker-pool model does it for every other slice too.
 
-Two rounds at most. After that, take the slice over yourself or bring the owner in.
+Two rounds at most. After that, take the slice over yourself or bring the owner in. Then, if the
+slice has `verify` examples or changes what a user can see or call, start a verifier: one more new
+`delegate_task`, with `../verify/verify-brief.md`. It has seen neither your reasoning nor the diff.
+A slice with neither needs no verifier.
 
 ## 7. Integrate, one writer
 
 Merge worker branches one at a time. Run `scripts/check.sh` after each merge. Only you resolve
-conflicts. Open the pull request from the template and fill every section: intent, behaviour that
-changed, evidence, not verified, how to turn it off. Run `scripts/merge-lane.sh <base>` and paste
-its output. `lane: auto` may merge on green. `lane: owner` waits for the owner's label.
+conflicts.
+
+Then, on the same branch, log each real review finding and each thing the verifier broke
+(`scripts/corrections.sh add`), and commit; one that is due goes to `improve`.
+
+The repository is public. A finding about security, access or cost, its steps, its effect and where
+it is in the code go only to the maintainer, never into a file, a commit, an issue or a pull
+request. Do not log such a finding. Into the pull request go only the findings that may be public,
+with their outcome.
+
+Only now, on that last commit, run the final `scripts/check.sh` and `scripts/merge-lane.sh <main>`.
+Then open the pull request from the template and fill every section; Evidence gets the last line of
+each script above and the VERIFY and TRACE lines of the verifier's handoff. Paste the lane's output:
+`auto` may merge on green, `owner` waits for the owner's label (always, with new protected tests).
 
 ## 8. Close
 
-Update the tracker. If a worker or reviewer made a mistake you have seen before, encode it where it
-will be enforced, in this order of preference: lint rule, test, a line in AGENTS.md "Traps".
+Update the tracker.

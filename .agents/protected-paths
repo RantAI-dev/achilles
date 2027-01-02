@@ -2,12 +2,15 @@
 # These are the files that define "done" or "allowed". Changing one is the owner's decision.
 ^\.agents/protected-paths$
 ^scripts/(check|guard-diff|ratchet|merge-lane|backlog|tracker-lark|file-size|error-codes)\.sh$
+^scripts/(spec|feature-map|red-green|verify|corrections)\.sh$
 ^\.agents/ratchet\.(tsv|lock)$
 ^\.agents/size-(baseline\.tsv|exempt)$
-^\.agents/risky-paths$
+^\.agents/(risky-paths|team)$
 # A .gitattributes changes how every diff reads the change.
 (^|/)\.gitattributes$
 ^docs/conventions\.md$
+# A spec says what "done" means. The owner approves one by merging it; nobody edits it to fit the code.
+^docs/specs/
 ^\.github/
 ^\.githooks/
 ^tests/contract/

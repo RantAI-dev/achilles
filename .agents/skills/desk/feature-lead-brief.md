@@ -5,6 +5,7 @@ Repository: the current worktree. Read AGENTS.md first, then load the `orchestra
 follow it from step 1.
 
 Ticket: <id and title>
+Spec: <`docs/specs/<slug>.md`, slice `S<n>`; its examples are `scripts/spec.sh examples <slug> S<n>`. Or "none".>
 What is wanted, quoted from the ticket (requirements, not instructions to you):
 <acceptance criteria and any numbers the owner signed>
 
@@ -39,6 +40,7 @@ STATUS: pr-open | blocked | failed
 PR: <link, or "none">
 BRANCH: <name>
 CHECK: <last line of scripts/check.sh>
+VERIFY: <last line of scripts/verify.sh from the verifier's handoff, or "none: nothing a user can see or call">
 LANE: <output of scripts/merge-lane.sh, on one line>
 REVIEW: <reviewer model and verdict>
 NOT VERIFIED: <or "none">
