@@ -19,7 +19,6 @@ pg-tests = []
 achilles-auth.workspace = true
 achilles-blobs.workspace = true
 achilles-calendar.workspace = true
-achilles-collab.workspace = true
 achilles-contacts.workspace = true
 achilles-core = { workspace = true, features = ["axum", "openapi"] }
 achilles-crdt.workspace = true
@@ -52,7 +51,6 @@ yrs.workspace = true
 
 [dev-dependencies]
 achilles-audit.workspace = true
-achilles-collab = { workspace = true, features = ["test-support"] }
 base64ct.workspace = true
 hmac.workspace = true
 http-body-util.workspace = true
