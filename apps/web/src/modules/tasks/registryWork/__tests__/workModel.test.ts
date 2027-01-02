@@ -29,7 +29,7 @@ import {
   uniqueItems,
   validateCreateDraft,
 } from '../workRules';
-import { customTypeError, flowFor, isRepeatEligible, stageLabel, typeInfo } from '../workflow';
+import { customTypeError, flowFor, isRepeatEligible, repeatBlockReason, stageLabel, typeInfo } from '../workflow';
 
 const item = (id: string, over: Partial<TaskItem> = {}): TaskItem => ({
   id,
@@ -248,6 +248,12 @@ describe('work registry model', () => {
     expect(isRepeatEligible(a, [a, child])).toBe(false);
     expect(isRepeatEligible(a, [a])).toBe(true);
     expect(isRepeatEligible(item('c', { dueDate: '' }), [item('c', { dueDate: '' })])).toBe(false);
+    // The reason shows on one line beside the field, so each case says it in a few words.
+    expect(repeatBlockReason(a, [a, child])).toBe('Not with child work');
+    expect(repeatBlockReason(child, [a, child])).toBe('Not for child work');
+    expect(repeatBlockReason(item('c', { dueDate: '' }), [])).toBe('Needs a due date');
+    expect(repeatBlockReason(item('d', { dueDate: '2026-12-10', issueType: 'story' }), [])).toBe('Tasks only');
+    expect(repeatBlockReason(a, [a])).toBe(null);
     const views: SavedView[] = [];
     const data = {
       filters: { ...DEFAULT_FILTERS },

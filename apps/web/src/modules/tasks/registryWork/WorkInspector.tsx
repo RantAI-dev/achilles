@@ -24,7 +24,7 @@ import { WorkTypeIcon } from './Visuals';
 import {
   childTypeName,
   directMoveBlocked,
-  isRepeatEligible,
+  repeatBlockReason,
   kindOf,
   stageIndex,
   stageLabel,
@@ -226,7 +226,8 @@ export const WorkInspector: React.FC<WorkInspectorProps> = (props) => {
     item.completed || currentStage >= 3 ? null : workChangeError(allItems, item, { status: statusForStage(currentStage + 1) });
   const reporter = item.reporterId ? app.getUserById(item.reporterId) : undefined;
   const isChild = !!workParent(item);
-  const repeatEligible = isRepeatEligible(item, allItems);
+  const repeatBlocked = repeatBlockReason(item, allItems);
+  const repeatEligible = repeatBlocked === null;
   const parent = parentOf(item, allItems);
 
   return (
@@ -318,7 +319,7 @@ export const WorkInspector: React.FC<WorkInspectorProps> = (props) => {
             />
           }
           repeat={
-            <span title={repeatEligible ? undefined : 'Repeat applies to standalone tasks with a due date.'} className="min-w-0">
+            <span className="flex min-w-0 flex-col">
               <PropertyPicker
                 label="Repeat after completion"
                 value={item.repeat ?? '__none__'}
@@ -326,6 +327,7 @@ export const WorkInspector: React.FC<WorkInspectorProps> = (props) => {
                 onChange={(next) => patch({ repeat: (next === '__none__' ? undefined : next) as TaskItem['repeat'] })}
                 options={REPEAT_OPTIONS}
               />
+              {repeatBlocked && <span className="truncate px-1.5 pt-0.5 text-xs text-fg-3">{repeatBlocked}</span>}
             </span>
           }
           reporter={reporter}

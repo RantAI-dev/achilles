@@ -108,11 +108,16 @@ export function directMoveBlocked(item: Pick<TaskItem, 'issueType' | 'workType'>
   return null;
 }
 
+/** Why work cannot repeat, short enough for one line beside the field; null when it can. */
+export function repeatBlockReason(item: TaskItem, items: TaskItem[]): string | null {
+  if (!isPlainTask(item)) return 'Tasks only';
+  if (workParent(item)) return 'Not for child work';
+  if (items.some((row) => workParent(row) === item.id)) return 'Not with child work';
+  return item.dueDate ? null : 'Needs a due date';
+}
+
 export function isRepeatEligible(item: TaskItem, items: TaskItem[]): boolean {
-  if (!isPlainTask(item)) return false;
-  if (workParent(item)) return false;
-  if (items.some((row) => workParent(row) === item.id)) return false;
-  return !!item.dueDate;
+  return repeatBlockReason(item, items) === null;
 }
 
 export function customTypeError(name: string, stages: string[], customTypes: CustomWorkType[]): string | null {

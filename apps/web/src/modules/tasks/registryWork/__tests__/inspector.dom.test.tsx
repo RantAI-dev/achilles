@@ -513,6 +513,25 @@ describe('Work inspector', () => {
     expect(propertyValue(document, 'Owning team')).toBe('Team not available');
     expect(await propertyOptions(document, 'Owning team')).not.toContain(hiddenTeam.name);
   }, 20000);
+  it('says in words why Repeat is off for work without a due date', async () => {
+    const { app, control } = mountInspector();
+    await ready(app);
+    let id = '';
+    act(() => {
+      id = app().addTask({ title: 'No due date item', projectId: undefined, assigneeId: app().currentUser.id });
+    });
+    await waitFor(() => expect(app().tasks.some((task) => task.id === id)).toBe(true));
+    act(() => app().updateTask(id, { dueDate: undefined }));
+    await waitFor(() => expect(app().tasks.find((task) => task.id === id)?.dueDate).toBeUndefined());
+    act(() => control.select?.(id));
+    const repeat = await screen.findByRole('combobox', { name: propertyName('Repeat after completion') });
+    expect((repeat as HTMLButtonElement).disabled).toBe(true);
+    expect(repeat.parentElement?.textContent).toContain('Needs a due date');
+    act(() => app().updateTask(id, { dueDate: '2026-12-10' }));
+    await waitFor(() => expect((screen.getByRole('combobox', { name: propertyName('Repeat after completion') }) as HTMLButtonElement).disabled).toBe(false));
+    expectAbsent(screen.queryByText('Needs a due date'));
+  }, 20000);
+
   it('shows status once with its next step and reopens finished work', async () => {
     const { app, control } = mountInspector();
     await ready(app);
