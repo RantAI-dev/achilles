@@ -83,7 +83,8 @@ describe('RecordingConsentDialog button identity across recording changes', () =
     expect(document.activeElement).toBe(stayNamed);
   });
 
-  it('ignores Space held down across a recording change while keeping focus on the same button', () => {
+  it('ignores Space held down across a recording change and accepts the next single click on B', async () => {
+    const user = userEvent.setup();
     const onStay = mock(() => {});
     const onLeave = mock(() => {});
     const { rerender } = render(
@@ -92,7 +93,7 @@ describe('RecordingConsentDialog button identity across recording changes', () =
 
     const stayA = screen.getByRole('button', { name: 'Stay' });
     stayA.focus();
-    fireEvent.keyDown(stayA, { key: ' ' });
+    await user.keyboard('{ >}');
 
     rerender(<RecordingConsentDialog prompt={promptFor('rec-B')} onStay={onStay} onLeave={onLeave} />);
 
@@ -100,13 +101,38 @@ describe('RecordingConsentDialog button identity across recording changes', () =
     expect(stayB).not.toBe(stayA);
     expect(document.activeElement).toBe(stayB);
 
-    // Keyup of Space on the newly focused B button and any synthesized click are ignored.
-    fireEvent.keyUp(stayB, { key: ' ' });
-    fireEvent.click(stayB);
+    await user.keyboard('{/ }');
     expect(onStay).not.toHaveBeenCalled();
 
-    // A fresh click on B answers B normally.
-    fireEvent.click(stayB);
+    // One real click on B must not be swallowed.
+    await user.click(stayB);
+    expect(onStay).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores repeated Enter held down across a recording change and accepts the next single click on B', async () => {
+    const user = userEvent.setup();
+    const onStay = mock(() => {});
+    const onLeave = mock(() => {});
+    const { rerender } = render(
+      <RecordingConsentDialog prompt={promptFor('rec-A')} onStay={onStay} onLeave={onLeave} />
+    );
+
+    const stayA = screen.getByRole('button', { name: 'Stay' });
+    stayA.focus();
+    rerender(<RecordingConsentDialog prompt={promptFor('rec-B')} onStay={onStay} onLeave={onLeave} />);
+
+    const stayB = screen.getByRole('button', { name: 'Stay' });
+    expect(stayB).not.toBe(stayA);
+    expect(document.activeElement).toBe(stayB);
+
+    // Repeat Enter while held down over the change is prevented.
+    const repeatEv = new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true });
+    stayB.dispatchEvent(repeatEv);
+    expect(repeatEv.defaultPrevented).toBe(true);
+    expect(onStay).not.toHaveBeenCalled();
+
+    // One real click on B answers B once.
+    await user.click(stayB);
     expect(onStay).toHaveBeenCalledTimes(1);
   });
 });
