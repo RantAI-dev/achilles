@@ -1,13 +1,15 @@
 import React from 'react';
+import { Minimize2 } from 'lucide-react';
 import type { MediaSession, MediaSessionSnapshot } from '../../../api/media/mediaSession';
 import type { UserProfile } from '../../../types/achilles';
 import { cn } from '../../../lib/cn';
-import { GalleryLayout, ScreenLayout, SpeakerLayout, galleryShape, type TileRenderer } from './StageLayouts';
+import { galleryShape } from './StageLayouts';
+import { ScreenShareView } from './ScreenShareView';
 import { StageTile, type StageTileVariant } from './StageTile';
 import { computeStageLayout, maxGridTiles, type StageViewState } from './stageLayout';
+import { computeStageSlots, type StageSlotStyle } from './stageSlots';
 import { useActiveSpeaker } from './useActiveSpeaker';
 import { useElementSize } from './useElementSize';
-import { phoneSelfBox } from './phoneSelfBox';
 
 export interface StageViewProps {
   snapshot: MediaSessionSnapshot;
@@ -26,13 +28,19 @@ export interface StageViewProps {
 /** The stage's padding, in px (Tailwind p-2). The layout math works on the inside. */
 const PAD = 8;
 
+const PRESS =
+  'transition-[transform,background-color,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100';
+
+function slotStyle(style: StageSlotStyle, zIndex?: number): React.CSSProperties {
+  return { position: 'absolute', left: style.left, top: style.top, width: style.width, height: style.height, zIndex };
+}
+
 /**
  * The stage for a call or a meeting: it fills the space it is given and picks a layout from the
  * room (auto, speaker, gallery, or the shared screen). Pure layout choices live in stageLayout.ts;
- * this component renders them.
+ * this component renders them. Every tile renders in one flat keyed list, so a layout change only
+ * moves a tile's slot: the tile (and its <video>) never remounts.
  */
-/** The corner picture of you on a phone: portrait, like the phone's own camera. */
-
 export const StageView: React.FC<StageViewProps> = ({
   snapshot,
   session,
@@ -69,11 +77,17 @@ export const StageView: React.FC<StageViewProps> = ({
       ? (layout.tiles.find((p) => p.isLocal) ?? null)
       : null;
   if (phoneSelf && layout.kind === 'gallery') layout = { kind: 'gallery', tiles: layout.tiles.filter((p) => p !== phoneSelf) };
-  const selfBox = phoneSelf && layout.kind === 'gallery' ? phoneSelfBox(layout.tiles.length, outer, PAD) : null;
 
-  const renderTile: TileRenderer = (participant, variant: StageTileVariant, options) => (
+  const plan = computeStageSlots({ layout, width, height, outer, pad: PAD, compact, phoneSelf });
+
+  const renderTile = (
+    participant: (typeof plan.tiles)[number]['participant'],
+    variant: StageTileVariant,
+    tileWidth?: number,
+    tileHeight?: number,
+    labelReserveRight?: number
+  ) => (
     <StageTile
-      key={participant.identity}
       participant={participant}
       user={userOf(participant.userId)}
       session={session}
@@ -82,9 +96,9 @@ export const StageView: React.FC<StageViewProps> = ({
       variant={variant}
       pinned={view.pinnedIdentity === participant.identity}
       compact={compact}
-      tileHeight={options?.tileHeight}
-      tileWidth={options?.tileWidth}
-      labelReserveRight={options?.labelReserveRight}
+      tileHeight={tileHeight}
+      tileWidth={tileWidth}
+      labelReserveRight={labelReserveRight}
       onTogglePin={
         compact
           ? undefined
@@ -101,7 +115,9 @@ export const StageView: React.FC<StageViewProps> = ({
   );
 
   const showSelfPill =
-    !compact && view.hideSelf && participants.length === 2 && participants.some((p) => p.isLocal);
+    !compact && view.hideSelf && participants.length === 2 && participants.some((p) => p.isLocal) && layout.kind === 'speaker' && layout.floatingSelf === null;
+
+  const exact = plan.exact;
 
   return (
     <div
@@ -113,51 +129,89 @@ export const StageView: React.FC<StageViewProps> = ({
       data-cols={layout.kind === 'gallery' ? galleryShape(layout.tiles.length, width, height).fit.cols : undefined}
       className={cn('relative h-full w-full min-h-0 min-w-0 overflow-hidden bg-zinc-950 p-2 text-white')}
     >
-      {layout.kind === 'gallery' && (
-        <GalleryLayout
-          tiles={layout.tiles}
-          width={width}
-          height={height}
-          renderTile={renderTile}
-          onMore={() => onViewChange({ ...view, mode: 'speaker' })}
-          fill={phoneSelf !== null}
-        />
-      )}
-      {selfBox && phoneSelf && (
-        <div
-          data-phone-self=""
-          className="absolute z-20 overflow-hidden rounded-xl shadow-lg ring-1 ring-white/10"
-          style={selfBox}
-        >
-          {renderTile(phoneSelf, 'self', { tileWidth: selfBox.width, tileHeight: selfBox.height })}
-        </div>
-      )}
-      {layout.kind === 'speaker' && (
-        <SpeakerLayout
-          width={width}
-          height={height}
-          main={layout.main}
-          strip={layout.strip}
-          floatingSelf={layout.floatingSelf}
-          renderTile={renderTile}
-          showSelfPill={showSelfPill && layout.floatingSelf === null}
-          onShowSelf={() => onViewChange({ ...view, hideSelf: false })}
-          onMinimizeSelf={compact ? undefined : () => onViewChange({ ...view, hideSelf: true })}
-          compact={compact}
-        />
-      )}
-      {layout.kind === 'screen' && (
-        <ScreenLayout
-          width={width}
-          height={height}
-          screen={layout.screen}
-          sharerName={userOf(layout.screen.userId).name}
-          strip={layout.strip}
-          session={session}
-          renderTile={renderTile}
-          compact={compact}
-        />
-      )}
+      <div
+        className={exact ? 'absolute' : 'grid h-full w-full gap-2'}
+        style={
+          exact
+            ? { top: PAD, left: PAD, right: PAD, bottom: PAD }
+            : { top: PAD, left: PAD, right: PAD, bottom: PAD, gridTemplateColumns: `repeat(${plan.fallbackCols}, minmax(0, 1fr))` }
+        }
+      >
+        {plan.tiles.map((slot) => (
+          <div
+            key={slot.participant.identity}
+            data-phone-self={slot.phoneSelf ? '' : undefined}
+            className={cn(
+              'min-h-0 min-w-0',
+              slot.variant === 'self' && 'group/self relative overflow-hidden rounded-xl shadow-lg ring-1 ring-white/10'
+            )}
+            style={exact ? slotStyle(slot.style, slot.zIndex) : undefined}
+          >
+            {renderTile(slot.participant, slot.variant, slot.tileWidth, slot.tileHeight, slot.labelReserveRight)}
+            {slot.showMinimizeSelf && (
+              <button
+                type="button"
+                aria-label="Minimize my view"
+                onClick={() => onViewChange({ ...view, hideSelf: true })}
+                className={cn(
+                  'absolute top-1 right-1 z-30 inline-flex h-6 w-6 items-center justify-center rounded-md bg-black/60 text-white outline-none backdrop-blur-sm hover:bg-black/80 focus-visible:ring-2 focus-visible:ring-ring',
+                  'opacity-100 sm:opacity-0 sm:group-hover/self:opacity-100 sm:focus-visible:opacity-100',
+                  PRESS
+                )}
+              >
+                <Minimize2 aria-hidden="true" className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+        ))}
+        {plan.screen && (
+          <div key={`screen:${plan.screen.participant.identity}`} className="min-h-0 min-w-0" style={exact ? slotStyle(plan.screen.style) : undefined}>
+            <ScreenShareView
+              screen={plan.screen.participant}
+              sharerName={userOf(plan.screen.participant.userId).name}
+              session={session}
+              width={plan.screen.style.width}
+              height={plan.screen.style.height}
+            />
+          </div>
+        )}
+        {plan.galleryOverflow && (
+          <div key="gallery-overflow" className="min-h-0 min-w-0" style={exact ? slotStyle(plan.galleryOverflow.style) : undefined}>
+            <button
+              type="button"
+              aria-label={`${plan.galleryOverflow.count} more people`}
+              onClick={() => onViewChange({ ...view, mode: 'speaker' })}
+              className={cn(
+                'flex h-full w-full items-center justify-center rounded-xl bg-zinc-800 text-lg font-semibold text-white outline-none hover:bg-zinc-700 focus-visible:ring-2 focus-visible:ring-ring',
+                PRESS
+              )}
+            >
+              +{plan.galleryOverflow.count}
+            </button>
+          </div>
+        )}
+        {plan.stripOverflow && (
+          <div
+            key="strip-overflow"
+            className="flex shrink-0 items-center justify-center rounded-xl bg-zinc-800 text-sm font-semibold text-white"
+            style={exact ? slotStyle(plan.stripOverflow.style) : { width: plan.stripOverflow.style.width, height: plan.stripOverflow.style.height }}
+          >
+            +{plan.stripOverflow.count}
+          </div>
+        )}
+        {showSelfPill && (
+          <button
+            type="button"
+            onClick={() => onViewChange({ ...view, hideSelf: false })}
+            className={cn(
+              'absolute right-2 bottom-2 z-20 rounded-full bg-zinc-800/95 px-3 py-1.5 text-xs font-medium text-white shadow-lg outline-none hover:bg-zinc-700 focus-visible:ring-2 focus-visible:ring-ring',
+              PRESS
+            )}
+          >
+            Show my view
+          </button>
+        )}
+      </div>
     </div>
   );
 };

@@ -30,6 +30,8 @@ export interface DeviceToggleButtonProps {
   onError?: (message: string) => void;
   /** The icon button's name, for example "Turn off microphone". */
   ariaLabel: string;
+  /** True shows the Mute/Stop video words at any width, false hides them; omitted keeps the container rule. */
+  labelVisible?: boolean;
   className?: string;
 }
 
@@ -44,6 +46,7 @@ export const DeviceToggleButton: React.FC<DeviceToggleButtonProps> = ({
   session,
   onError,
   ariaLabel,
+  labelVisible,
   className,
 }) => {
   const { showToast } = useAchilles();
@@ -91,6 +94,7 @@ export const DeviceToggleButton: React.FC<DeviceToggleButtonProps> = ({
       <ControlButton
         icon={Icon}
         label={label}
+        labelVisible={labelVisible}
         aria-label={ariaLabel}
         danger={!on}
         joined={canChoose ? 'start' : null}

@@ -1,6 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import NumberFlow from '@number-flow/react';
-import { barFits, contentWidth } from './controlBarFit';
+import { contentWidth, controlBarTier, type ControlBarTier } from './controlBarFit';
 import { ChevronUp, CircleDot, Film, Hand, LogIn, Maximize2, MessageSquare, Minimize2, MonitorUp, NotebookText, PhoneOff, Square, Users } from 'lucide-react';
 import type { MeetingDetail } from '../../api/clients/meetings';
 import type { MeetingReaction } from '../../api/media/mediaSession';
@@ -66,8 +66,8 @@ const DEVICE_ERROR_MS = 4000;
 /**
  * The meeting control bar on the dark stage, in three zones (Google Meet): title and clock on the
  * left; mic, camera, share, react, raise hand, layout, fullscreen and Leave in the centre; the
- * participants, notes and host menu on the right. Below 640 px the centre keeps mic, camera and
- * Leave, and the rest moves into More.
+ * participants, notes and host menu on the right. The tier (controlBarFit) keeps one row at any
+ * width the compact centre fits: words beside icons first, then icons only, then More.
  */
 export const MeetingControlBar: React.FC<MeetingControlBarProps> = ({
   meeting,
@@ -97,20 +97,13 @@ export const MeetingControlBar: React.FC<MeetingControlBarProps> = ({
   const { phase, session, snapshot, join, leave } = sessionState;
   const { showToast } = useAchilles();
   const wideViewport = useMediaQuery('(min-width: 640px)');
-  // The bar's own width decides, because the stage shares the row with the side panel. Below
-  // 960 px (a laptop with a panel open) share, record, react, hand, layout and fullscreen move
-  // into More, so nothing is cut off.
+  // The bar's own width decides, because the stage shares the row with the side panel. Its tier
+  // (controlBarFit) is computed below, once which centre buttons render is known.
   const bar = useElementSize<HTMLDivElement>();
-  const wide = bar.size.width > 0 ? bar.size.width >= 960 : wideViewport;
-  // The right zone (participants, host menu) takes a second row whenever one row cannot hold it.
   const center = useRef<HTMLDivElement>(null);
   const right = useRef<HTMLDivElement>(null);
-  const [zones, setZones] = useState({ center: 0, side: 0 });
-  useLayoutEffect(() => {
-    const next = { center: contentWidth(center.current), side: contentWidth(right.current) };
-    setZones((prev) => (prev.center === next.center && prev.side === next.side ? prev : next));
-  });
-  const narrow = bar.size.width > 0 && (bar.size.width < 480 || !barFits(bar.size.width, zones.center, zones.side));
+  const titleRef = useRef<HTMLDivElement>(null);
+  const [measured, setMeasured] = useState({ sig: '', left: 0, labeled: 0, icon: 0, more: 0, side: 0 });
   const { deviceChoice } = sessionState;
   const { micOn: preMicOn, cameraOn: preCamOn } = useDeviceChoice(deviceChoice);
   const [deviceError, setDeviceError] = useState<string | null>(null);
@@ -210,6 +203,58 @@ export const MeetingControlBar: React.FC<MeetingControlBarProps> = ({
   const showStopRecording = recordingGate && recordingActive && Boolean(onStopRecording);
   const stopDisabled = recordingStopping || recordingStatus === 'stopping';
 
+  // Which centre buttons render decides which measured widths still describe this centre: a
+  // recording starting or ending swaps Record for the longer Stop recording, so it re-measures.
+  const centerSig = [
+    isConnected ? 'live' : 'idle',
+    showMedia ? 'media' : '',
+    isConnected && !screenSharing ? 'share' : '',
+    showStopRecording ? 'stop' : showSavingRecording ? 'saving' : showStartRecording ? 'start' : '',
+    recordingStarting ? 'starting' : '',
+    stopDisabled ? 'stopping' : '',
+    handRaised ? 'lower' : 'raise',
+    micOn ? 'mic' : 'muted',
+    cameraOn ? 'cam' : 'nocam',
+    view && onViewChange ? 'layout' : '',
+    fullscreen?.supported ? 'full' : '',
+    hostMenu ? 'host' : '',
+    !isConnected && phase !== 'waiting' && presentation.canJoin ? 'join' : '',
+  ].join('|');
+  const widths =
+    measured.sig === centerSig ? measured : { left: measured.left, labeled: 0, icon: 0, more: 0, side: measured.side };
+  const tier: ControlBarTier =
+    bar.size.width > 0 ? controlBarTier(bar.size.width, widths) : wideViewport ? 'labeled' : 'more';
+  const wide = tier === 'labeled' || tier === 'icon';
+  const showLabels = tier === 'labeled';
+  const narrow = tier === 'narrow';
+  // Remember each tier's centre width as it renders: the labelled width cannot be measured while
+  // icon-only, and the tier choice must not change what it measures next. The equal-state guard
+  // keeps a settled bar from re-rendering.
+  useLayoutEffect(() => {
+    const centerW = contentWidth(center.current);
+    // The title's gaps are 12 px (gap-3); contentWidth counts the bar's 8 px, so add the difference.
+    const leftW = titleRef.current ? contentWidth(titleRef.current) + 8 : 0;
+    setMeasured((prev) => {
+      const sameSig = prev.sig === centerSig;
+      const next = {
+        sig: centerSig,
+        left: Math.max(prev.left, leftW),
+        labeled: tier === 'labeled' ? centerW : sameSig ? prev.labeled : 0,
+        icon: tier === 'icon' ? centerW : sameSig ? prev.icon : 0,
+        more: tier === 'more' || tier === 'narrow' ? centerW : sameSig ? prev.more : 0,
+        side: contentWidth(right.current),
+      };
+      return next.sig === prev.sig &&
+        next.left === prev.left &&
+        next.labeled === prev.labeled &&
+        next.icon === prev.icon &&
+        next.more === prev.more &&
+        next.side === prev.side
+        ? prev
+        : next;
+    });
+  });
+
   // While you present, the stage card holds "Stop sharing"; a second one here would be a duplicate.
   const shareAction = isConnected && !screenSharing ? () => void handleToggleScreen() : undefined;
   const leaveGroup = (
@@ -217,9 +262,10 @@ export const MeetingControlBar: React.FC<MeetingControlBarProps> = ({
       <ControlButton
         icon={PhoneOff}
         label="Leave"
+        labelVisible={showLabels}
         aria-label="Leave meeting"
         danger
-        className="min-w-14"
+        className={showLabels ? 'min-w-14' : undefined}
         joined={hostMenu ? 'start' : null}
         onClick={() => void leave()}
       />
@@ -259,7 +305,7 @@ export const MeetingControlBar: React.FC<MeetingControlBarProps> = ({
       )}
 
       <div className={cn('min-w-0 flex-1 basis-0 justify-start', narrow ? 'hidden' : 'flex')}>
-        <MeetingBarTitle count={participantCount} />
+        <MeetingBarTitle count={participantCount} titleRef={titleRef} />
       </div>
 
       <div ref={center} className="flex shrink-0 items-center justify-center gap-2">
@@ -270,6 +316,7 @@ export const MeetingControlBar: React.FC<MeetingControlBarProps> = ({
             onToggle={() => void handleToggleMic()}
             session={isConnected ? session : null}
             onError={setDeviceError}
+            labelVisible={showLabels}
             ariaLabel={micOn ? 'Turn off microphone' : 'Turn on microphone'}
           />
         )}
@@ -280,6 +327,7 @@ export const MeetingControlBar: React.FC<MeetingControlBarProps> = ({
             onToggle={() => void handleToggleCam()}
             session={isConnected ? session : null}
             onError={setDeviceError}
+            labelVisible={showLabels}
             ariaLabel={cameraOn ? 'Turn off camera' : 'Turn on camera'}
           />
         )}
@@ -287,40 +335,43 @@ export const MeetingControlBar: React.FC<MeetingControlBarProps> = ({
         {isConnected && wide && (
           <>
             {shareAction && (
-              <ControlButton icon={MonitorUp} label="Share screen" aria-label="Share screen" onClick={shareAction} />
+              <ControlButton icon={MonitorUp} label="Share screen" labelVisible={showLabels} aria-label="Share screen" onClick={shareAction} />
             )}
             {showStartRecording && (
               <ControlButton
                 icon={CircleDot}
                 label={recordingStarting ? 'Starting...' : 'Record'}
+                labelVisible={showLabels}
                 aria-label="Start recording"
                 disabled={recordingStarting}
                 onClick={onStartRecording}
               />
             )}
             {showSavingRecording && (
-              <ControlButton icon={CircleDot} label="Saving recording…" aria-label="Saving recording…" disabled />
+              <ControlButton icon={CircleDot} label="Saving recording…" labelVisible={showLabels} aria-label="Saving recording…" disabled />
             )}
             {showStopRecording && (
               <ControlButton
                 icon={Square}
                 label={stopDisabled ? 'Stopping...' : 'Stop recording'}
+                labelVisible={showLabels}
                 aria-label={stopDisabled ? 'Stopping recording' : 'Stop recording'}
                 danger
                 disabled={stopDisabled}
                 onClick={onStopRecording}
               />
             )}
-            <ReactionPicker onReact={(reaction) => void handleReact(reaction)} />
+            <ReactionPicker onReact={(reaction) => void handleReact(reaction)} labelVisible={showLabels} />
             <ControlButton
               icon={Hand}
               label={handRaised ? 'Lower hand' : 'Raise hand'}
+              labelVisible={showLabels}
               aria-label={handRaised ? 'Lower hand' : 'Raise hand'}
               active={handRaised}
               onClick={() => void handleToggleHand()}
             />
             {view && onViewChange && (
-              <LayoutMenu view={view} onViewChange={onViewChange} onPictureInPicture={onPictureInPicture} />
+              <LayoutMenu view={view} onViewChange={onViewChange} onPictureInPicture={onPictureInPicture} labelVisible={showLabels} />
             )}
             {fullscreen?.supported && (
               <ControlButton
