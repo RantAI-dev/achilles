@@ -188,7 +188,7 @@ async fn trash_and_restore_over_http() {
         &cookie,
         "POST",
         "/v1/workspace/assets",
-        Some(r#"{"kind":"doc","title":"Disposable"}"#),
+        Some(r#"{"kind":"base","title":"Disposable"}"#),
     );
     assert_eq!(created.status, 201, "{}", created.body);
     let asset = created.body["id"].as_str().expect("asset id").to_owned();

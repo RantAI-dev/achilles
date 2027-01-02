@@ -1,7 +1,7 @@
 #![cfg(feature = "pg-tests")]
 #![allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
 #![allow(clippy::panic, clippy::indexing_slicing, reason = "tests")]
-//! W4-2c slice A through HTTP (Behaviour 9 and 11 of the plan): a new Drive doc in an organization at
+//! W4-2c slice A through HTTP (Behaviour 9 and 11 of the plan): a new Drive base in an organization at
 //! its Workspace storage limit answers `409` with `error.code = "workspace_storage_limit_reached"` and
 //! the standard error envelope. The test starts the real server binary, because the quota guard is
 //! wired at boot in `serve.rs` and the router has no other way to receive it. Needs
@@ -199,17 +199,17 @@ async fn set_active_bytes(pool: &PgPool, org: Uuid, bytes: i64) {
 }
 
 #[tokio::test]
-async fn a_new_doc_in_an_org_at_its_storage_limit_answers_409_with_the_standard_error() {
+async fn a_new_base_in_an_org_at_its_storage_limit_answers_409_with_the_standard_error() {
     let db = pg::TestDb::new().await;
     let (org, cookie) = owner_session(&db.pool).await;
     set_active_bytes(&db.pool, org, LIMIT_BYTES - 1).await;
     let server = start_server(db.db_name());
 
-    // One byte under the limit a doc still fits (Decision 11: refused at used >= limit).
+    // One byte under the limit a base still fits (Decision 11: refused at used >= limit).
     let below = create_asset(
         server.port,
         &cookie,
-        r#"{"kind":"doc","title":"Under the limit"}"#,
+        r#"{"kind":"base","title":"Under the limit"}"#,
     );
     assert_eq!(below.status, 201, "{}", below.body);
 
@@ -217,7 +217,7 @@ async fn a_new_doc_in_an_org_at_its_storage_limit_answers_409_with_the_standard_
     let at = create_asset(
         server.port,
         &cookie,
-        r#"{"kind":"doc","title":"At the limit"}"#,
+        r#"{"kind":"base","title":"At the limit"}"#,
     );
 
     assert_eq!(at.status, 409, "{}", at.body);
@@ -296,15 +296,15 @@ async fn reservation_count(pool: &PgPool, org: Uuid) -> i64 {
 }
 
 /// The bytes an expired reservation holds in these tests: slack under the limit that only the
-/// prune frees, wide enough for any contributor bytes a created doc carries.
+/// prune frees, wide enough for any contributor bytes a created base carries.
 const EXPIRED_BYTES: i64 = 100_000;
 
 #[tokio::test]
-async fn a_new_doc_succeeds_after_pruning_an_expired_reservation_at_the_limit() {
+async fn a_new_base_succeeds_after_pruning_an_expired_reservation_at_the_limit() {
     let db = pg::TestDb::new().await;
     let (org, cookie) = owner_session(&db.pool).await;
     // At the limit only because of the expired reservation: the first attempt is refused, the
-    // prune frees 100_000 bytes, and the retry creates the doc (Behaviour 9).
+    // prune frees 100_000 bytes, and the retry creates the base (Behaviour 9).
     set_active_bytes(&db.pool, org, LIMIT_BYTES - EXPIRED_BYTES).await;
     seed_expired_reservation(&db.pool, org, EXPIRED_BYTES).await;
     let server = start_server(db.db_name());
@@ -312,7 +312,7 @@ async fn a_new_doc_succeeds_after_pruning_an_expired_reservation_at_the_limit() 
     let created = create_asset(
         server.port,
         &cookie,
-        r#"{"kind":"doc","title":"After the prune"}"#,
+        r#"{"kind":"base","title":"After the prune"}"#,
     );
     assert_eq!(created.status, 201, "{}", created.body);
     assert_eq!(
