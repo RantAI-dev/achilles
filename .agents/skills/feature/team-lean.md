@@ -35,6 +35,8 @@ Whether it is the right feature stays with people.
 - **Auth, money, tenancy, deletes and migrations wait for a person.** They are the owner lane: the owner reads the
   evidence before the merge (`.agents/risky-paths`).
 - **Not there yet:** the nightly agent and our own server. Until they are, a release says so under "Not verified".
+- **A feature that was in the product before its spec** has the slice `Already in the product`. It gets a
+  `Polish: …` slice only when a new row is checked by `person`.
 - **A new flow is designed before it is built.** Changing the path after the build is a rebuild, and
   polish cannot repair it. For an existing pattern the maker starts at once.
 - **The plain screen has no styling of its own.** Only the UI kit's parts. If one is missing, the designer

@@ -13,8 +13,16 @@ each is checked by a test, by a flow in the running product, or by a person.
   flow has its approved images in `<slug>/` beside the spec. Who approves what: `.agents/team`.
 - **Changing one.** In its own pull request. Add examples with new ids; an id is never reused,
   because tests name it.
+- **Not built yet.** Rules that are agreed and not in the product yet stand in their own table with
+  ids P1, P2, and nothing there is checked. When a slice will build one, it moves to "Examples of
+  done" with the next unused E id, in the spec's own pull request. A P id is never used again. In a
+  spec for a feature that existed before its spec, "Examples of done" states what it does today,
+  apart from rows that a slice other than `Already in the product` is still building.
+- **What stays out.** The repository is public, so no spec describes a finding about security,
+  access or cost. A neutral target under "Not built yet" is allowed.
 - **Reading their state.** `scripts/spec.sh list`. Where each example is checked:
   `scripts/spec.sh trace <slug>`.
 
 The template is `.agents/skills/spec/spec.md`. `scripts/spec.sh check` runs in the gate and fails
-on a spec with an open question, with no example at an edge, or with an example no slice claims.
+on a spec with an open question, without a positive and a negative example, or with an example no
+slice claims.

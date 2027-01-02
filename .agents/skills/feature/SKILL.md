@@ -38,7 +38,7 @@ scripts/backlog.sh ready         # when the project keeps a backlog
 | `check` fails, or there are open questions | Step 1 is not finished. Ask the person; do not answer for them. |
 | "not on main yet" | Wait. Tell the owner which pull request holds the spec. |
 | "has no slices" | Step 2. |
-| `ready` passes, and a slice whose dependencies are merged has examples MISSING | Step 3 for that slice. |
+| `ready` passes, and a slice whose dependencies are merged has examples MISSING | Step 3 for that slice. Never for `Already in the product`: it is built. |
 | Nothing missing for a slice, and no evidence for its commit | Step 4 for that slice. |
 | Every slice merged | Step 5. Tell the owner: "Released" is theirs to say, after they have used it. |
 
@@ -47,8 +47,8 @@ scripts/backlog.sh ready         # when the project keeps a backlog
 - **A new thread for each step and for each slice.** Carry files, not conversation: the spec, the
   slice id, the handoff. A builder that saw the interview builds what was said, not what was
   written down.
-- **No step is skipped.** Nothing is built without `ready`. Nothing merges without
-  `scripts/verify.sh` passing: CI requires it.
+- **No step is skipped.** Nothing is built without `ready`. Once `scripts/verify.sh` is
+  configured and runs in CI, nothing merges without it passing.
 - **The builder does not verify, and the verifier does not fix.** The author's context never
   judges the author's work.
 - **Going back is normal.** A builder meets a case the spec does not answer: it stops, and the
@@ -56,6 +56,7 @@ scripts/backlog.sh ready         # when the project keeps a backlog
   nobody foresaw: the same. Nobody fills the gap with a guess. A plain defect is not a gap: a
   crash, a stack trace shown to a user or lost data is fixed where it is found, with a test.
 - **Every correction is logged** (`scripts/corrections.sh add`), in whichever step it happens.
+  A finding about security, access or cost is not: the `improve` skill says where it goes.
 - **The lanes decide who says yes.** A spec, any other protected path and anything in
   `.agents/risky-paths` wait for the owner. The rest merges on green.
 

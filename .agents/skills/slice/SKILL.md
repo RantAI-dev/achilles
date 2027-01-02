@@ -16,6 +16,18 @@ scripts/spec.sh check <slug>       # stop here if it fails: the spec is not fini
 scripts/spec.sh examples <slug>
 ```
 
+Then read "## Not built yet" in the spec; `examples` does not print those rows. A row that this
+work will build moves to "Examples of done" first, in the spec's own pull request, so that a slice
+claims it and a test covers it like any other row:
+
+1. The P row becomes an E row with the next unused E id. The P id is not used again.
+2. A new slice claims the new E row.
+3. If the Slices table was empty, its first slice is `Already in the product`, and it claims every
+   E row that is true today.
+
+`Already in the product` is a record, not work: it gets no ticket, no backlog row and no worker.
+A row that stays under "Not built yet" is built by nobody.
+
 Do not read the codebase to find where the feature goes. Send a scout
 (`../orchestrate/scout-brief.md`): "Which modules does <feature> pass through, from the screen or
 the endpoint down to storage, and which of them do other features share?"
@@ -62,7 +74,8 @@ and two at the same moment are edges too, not a slice each. A
 `person` example goes to the slice where the thing first becomes visible. There is no "tests"
 slice, no "hardening" slice and no "clean-up" slice. One exception, when `.agents/team` says `lean`
 and the feature has a screen: the last slice is `Polish: <what the user notices>`. The designer builds
-it, and it claims the `person` examples. No rule and no edge waits for it.
+it, and it claims the `person` examples. No rule and no edge waits for it. A table with
+`Already in the product` needs a Polish slice only when a new row is checked by `person`.
 
 ## 5. Write them down
 
@@ -78,7 +91,7 @@ Then `scripts/spec.sh check <slug>`. It fails when an example has no slice, when
 example, or when a slice depends on one that does not exist.
 
 If the project keeps a `BACKLOG.md` (`scripts/backlog.sh file`), add one row per slice with the
-status Todo, in the columns the file already has: a new id in the project's scheme, the slice's
+status Todo (none for `Already in the product`), in the columns the file already has: a new id in the project's scheme, the slice's
 sentence as the title, and `spec: <slug> S1` in the row, so the desk and the lead can find the
 examples with `scripts/spec.sh examples <slug> S1`. With no backlog file, the table is the list.
 
@@ -86,8 +99,8 @@ examples with `scripts/spec.sh examples <slug> S1`. With no backlog file, the ta
 
 Open a pull request with the spec's Slices table and the backlog rows. It is in the owner lane,
 because the spec is protected: the owner approves the cut as they approved the spec. After the
-merge `scripts/spec.sh ready <slug>` passes, and each slice is built in a fresh thread with the
-`orchestrate` skill, in the order of the table.
+merge `scripts/spec.sh ready <slug>` passes, and each slice except `Already in the product` is
+built in a fresh thread with the `orchestrate` skill, in the order of the table.
 
 ## Never
 
