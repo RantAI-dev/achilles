@@ -335,7 +335,6 @@ dependencies = [
  "achilles-meetings",
  "achilles-message",
  "achilles-notify",
- "achilles-office",
  "achilles-perm",
  "achilles-realtime",
  "achilles-tasks",
@@ -359,8 +358,6 @@ dependencies = [
  "tracing-subscriber",
  "utoipa",
  "uuid",
- "yrs",
- "zip",
 ]
 
 [[package]]
