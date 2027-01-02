@@ -35,7 +35,9 @@ use achilles_realtime::gateway::{
     Gateway, GatewaySettings, PresenceVisibility, SessionCheck, SessionCheckError, VisibilityError,
 };
 use achilles_realtime::ticket::{TicketSettings, TicketStore};
-use achilles_server::storage_boot::{quota_contributors, workspace_hooks};
+use achilles_server::storage_boot::{
+    quota_contributors, workspace_hooks_for_test as workspace_hooks,
+};
 use achilles_server::{
     AppState, AuthState, CAPABILITIES, ChatState, NotificationsState, OrgState, ProbeError,
     ReadinessProbe, WsState, build_app_for_env,
