@@ -14,6 +14,8 @@ TODO(fill): one sentence. What a user sees happen.
 
 ## Must be true
 
+<!-- What must be true, never a list of known bugs. Ordinary bugs go into issues. -->
+
 - TODO(fill): what is checked each time this feature is verified. Name the example it comes from (E1).
 
 ## Must be fast

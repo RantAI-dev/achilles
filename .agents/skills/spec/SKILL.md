@@ -24,6 +24,9 @@ adds examples with new ids; it does not get a second spec. For a feature that ex
 send a scout (`../orchestrate/scout-brief.md`) to report what the code does today, draft the spec
 from that, and have the person correct it. They correct faster than they dictate.
 
+For a feature that exists, "Examples of done" states what it does today. A target that is not true
+yet goes under "Not built yet", in neutral words (step 4).
+
 ## 2. Interview in rounds
 
 - Ask every question you can ask now without guessing at an answer you have not heard: five at
@@ -66,6 +69,8 @@ not lost" leaves the builder to guess when, and what happens on send. Write the 
 | negative | Only spaces → the draft is deleted |
 
 - One row checks one thing. A number has its unit and says which side of it is included.
+- At least one row is positive and at least one is negative. Write a negative row for each thing
+  that must be refused or must not happen. A boundary row does not stand in for it.
 - After the person's own cases, go down the edges of step 2 and propose the rows that are missing.
   Mark each as your proposal. The person accepts or strikes it: they decide what "done" means.
 - Choose who checks each row, the strongest that can. `test`: a test can decide it. `verify`: it
@@ -74,6 +79,27 @@ not lost" leaves the builder to guess when, and what happens on send. Write the 
 - Fill in "Risks": for each, the example that settles it, or why it cannot happen.
 - If the product itself calls a model, each example is a case with the answer it must give or the
   rule the answer must meet. Read `../verify/ai-features.md`.
+
+**Not built yet.** A rule that is agreed and not in the product yet goes under
+`## Not built yet`, after Limits and before Open questions. Leave the section out when there is no
+such rule. It is a table, `| ID | Kind | Example | Will be checked by |`, with ids P1, P2, ...
+
+- Nothing in it is checked. Risks and Slices name E ids only, and a test never names a P id.
+- A P id is never used again after its row moved or was dropped.
+  `git log -p docs/specs/<slug>.md` shows which ids were used.
+- When a slice will build a row, the row moves to "Examples of done" with the next unused E id, in
+  the spec's own pull request. In the same pull request a new slice claims that E id. If the
+  Slices table was empty, its first slice is then `Already in the product`, and it claims every E
+  row that is true today.
+
+In a spec for a feature that existed before its spec, every E row is true today while there is no
+Slices table. With a table, the E rows of `Already in the product` are true today. An E row in any
+other slice is being built and may not be true yet.
+
+**What a spec never holds.** The repository is public. A finding about security, access or cost, its
+steps, its effect and where it is in the code go only to the maintainer, never into a file, a
+commit, an issue or a pull request. Where today's behaviour is such a finding, do not describe it.
+A neutral target under "Not built yet" is allowed: what must be true, not what is wrong today.
 
 ## 5. Start the feature's entry on the map
 
@@ -91,6 +117,7 @@ scripts/spec.sh check <slug> && scripts/feature-map.sh check
 When `.agents/team` is not `full`, no tester has read this. Start one new agent with
 `challenge-brief.md`, on another model than yours if there is one. Take each gap to the person: they
 accept it as an example, or strike it. Paste the verdict and what was struck in the pull request.
+A gap marked `PRIVATE` goes to the maintainer and is not pasted.
 
 Open a pull request with these two files, the images, and nothing else. `scripts/merge-lane.sh` puts it in the
 owner lane, because specs are protected: approving this pull request is approving the spec. Tell
@@ -102,4 +129,4 @@ every decision they did not state themselves. Next is the `slice` skill, in a ne
 - Build, or start a worker, from this thread.
 - Write down a case the person did not give or accept. A plausible guess in a spec becomes a test.
 - Leave a gap for the builder. Ask it, or list it as an open question.
-- Change an example's id, or reuse one. Tests name them.
+- Change an example's id, or reuse one. Tests name them. A P id is not reused either.

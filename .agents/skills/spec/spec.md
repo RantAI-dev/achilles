@@ -30,7 +30,8 @@ The reason, not the solution: a builder who knows why does not have to guess at 
 ## Examples of done
 
 One row is one situation and what must then be true. The id is never reused: tests name it.
-Kind is positive, boundary or negative. Checked by is `test` (the gate runs it), `verify` (a flow
+Kind is positive, boundary or negative: at least one row is positive and at least one negative.
+Checked by is `test` (the gate runs it), `verify` (a flow
 drives the running product and keeps what it saw) or `person` (the owner looks; for taste only).
 
 | ID | Kind | Example | Checked by |
@@ -54,6 +55,15 @@ What each risk means for this feature: the examples that settle it, or `none:` a
 ## Limits
 
 - TODO(fill): numbers that must hold, each with its unit: time, size, count. Write None if none.
+
+## Not built yet
+
+Rules that are agreed and not in the product yet, in neutral words. Nothing here is checked, and
+Risks and Slices name no P id. A row that a slice will build moves to "Examples of done" with the
+next unused E id. Delete this section when there is nothing.
+
+| ID | Kind | Example | Will be checked by |
+|---|---|---|---|
 
 ## Open questions
 
