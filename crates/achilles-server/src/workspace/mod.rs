@@ -8,7 +8,6 @@ mod assets;
 mod downloads;
 mod file_versions;
 mod files;
-mod images;
 mod multipart_uploads;
 mod settings;
 mod share_links;
@@ -51,7 +50,6 @@ pub(crate) fn router() -> Router<OrgState> {
         .merge(file_versions::router())
         .merge(version_history::router())
         .merge(downloads::router())
-        .merge(images::router())
         .layer(axum::extract::DefaultBodyLimit::max(MAX_BODY_BYTES))
 }
 
@@ -69,7 +67,6 @@ pub(crate) fn openapi() -> utoipa::openapi::OpenApi {
     doc.merge(file_versions::FileVersionsDoc::openapi());
     doc.merge(version_history::VersionHistoryDoc::openapi());
     doc.merge(downloads::DownloadsDoc::openapi());
-    doc.merge(images::ImagesDoc::openapi());
     doc
 }
 
