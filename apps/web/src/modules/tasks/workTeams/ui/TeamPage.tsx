@@ -1,6 +1,6 @@
 import { TeamIntake } from '../../../approvals/TeamIntake';
 import { useAccess } from '../../../../api/AccessProvider';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { CalendarDays, Layers, MoreHorizontal, PanelRight, Pin, Plus, UsersRound } from 'lucide-react';
 import { useAchilles } from '../../../../store/AchillesContext';
 import { canManageTeam } from '../../../../lib/permissions';
@@ -19,6 +19,7 @@ import { AvatarStack, contextName, openPeopleTeamsDirectory } from './WorkTeamBi
 import { TeamDetailsPanel } from './TeamDetailsPanel';
 import { TeamTile } from '../TeamIcon';
 import { useWorkPrefs } from '../../registryWork/useWorkPrefs';
+import { isOpen } from '../../connectedWork/itemRules';
 
 interface TeamPageProps {
   workTeams: WorkTeams;
@@ -64,6 +65,7 @@ export const TeamPage: React.FC<TeamPageProps> = ({ workTeams, onCreateWork, onO
   // Members and projects moved from tabs into the details panel; old links to those tabs open it.
   const linkedToDetails = page?.tab === 'members' || page?.tab === 'contexts';
   const [detailsOpen, setDetailsOpen] = useState(linkedToDetails);
+  const detailsButton = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     setManageOpen(false);
@@ -114,7 +116,7 @@ export const TeamPage: React.FC<TeamPageProps> = ({ workTeams, onCreateWork, onO
   const work = workTeams.work(team.id, workTeams.focus, page.openOnly);
   const focusContext = workTeams.focus ? workTeams.contexts.find((c) => c.key === workTeams.focus) : null;
   const pinned = workTeams.pinnedIds.includes(team.id);
-  const openCount = work.filter((task) => !task.completed && task.status !== 'done').length;
+  const openCount = work.filter(isOpen).length;
   const lead = users.find((u) => u.id === team.leadId);
   const canManage = canManageTeam(currentUser, team);
   const projectDefault = focusContext?.key.startsWith('project:') ? focusContext.key.slice(8) : undefined;
@@ -124,15 +126,21 @@ export const TeamPage: React.FC<TeamPageProps> = ({ workTeams, onCreateWork, onO
     setDetailsOpen((open) => !open);
     setSelectedTaskId(null);
   };
+  // Closing from the panel (its line, Esc, Back) gives the focus back to the team's name.
+  const closeDetails = () => {
+    setDetailsOpen(false);
+    requestAnimationFrame(() => detailsButton.current?.focus({ preventScroll: true }));
+  };
   const openPeople = () => openPeopleTeamsDirectory(setActiveModule, setContactsTab);
 
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
+    <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
     <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
       <div className="shrink-0 px-6 pt-4 max-md:px-4">
         <div className="flex items-center gap-2">
           <div className="flex min-w-0 flex-1 items-center gap-1.5">
             <button
+              ref={detailsButton}
               type="button"
               onClick={toggleDetails}
               aria-expanded={detailsOpen}
@@ -274,13 +282,14 @@ export const TeamPage: React.FC<TeamPageProps> = ({ workTeams, onCreateWork, onO
           team={team}
           workTeams={workTeams}
           members={members}
+          users={users}
           currentUserId={currentUser.id}
           canManage={canManage}
           canLink={eligibleContexts.length > 0}
           onManage={() => setManageOpen(true)}
           onLink={() => setLinkOpen(true)}
           onOpenPeople={openPeople}
-          onClose={() => setDetailsOpen(false)}
+          onClose={closeDetails}
         />
       )}
       <ManageTeamDialog team={team} open={manageOpen} onOpenChange={setManageOpen} />
