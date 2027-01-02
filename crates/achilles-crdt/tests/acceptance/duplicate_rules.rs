@@ -24,15 +24,13 @@ async fn doc_asset() -> (TestDb, Uuid, Uuid) {
     (db, org, asset)
 }
 
-/// Inserts the head row of `asset` with SQL.
+/// Inserts a head of `asset` with SQL: no snapshot yet, so its `updates` updates are all pending.
 async fn insert_head(
     pool: &PgPool,
     org: Uuid,
     asset: Uuid,
     generation: i64,
-    last_seq: i64,
-    compacted_seq: i64,
-    pending_count: i64,
+    updates: i32,
     pending_bytes: i64,
 ) {
     sqlx::query(
@@ -40,15 +38,13 @@ async fn insert_head(
          current_snapshot_id, pending_count, pending_bytes, pending_since, dirty_since, \
          last_update_at, last_checkpoint_at, pins_incomplete, compaction_failures, \
          next_compaction_at, last_compacted_at) \
-         VALUES ($1, $2, $3, $4, $5, $6, NULL, $7, $8, now(), now(), now(), NULL, false, 0, NULL, NULL)",
+         VALUES ($1, $2, $3, $4, $5, 0, NULL, $5, $6, now(), now(), now(), NULL, false, 0, NULL, NULL)",
     )
     .bind(Uuid::now_v7())
     .bind(org)
     .bind(asset)
     .bind(generation)
-    .bind(last_seq)
-    .bind(compacted_seq)
-    .bind(pending_count as i32)
+    .bind(updates)
     .bind(pending_bytes)
     .execute(pool)
     .await
@@ -180,7 +176,7 @@ async fn updates_of_an_older_generation_are_not_copied() {
     // Generation 3 with two pending updates, seeded behind the API.
     let pending: [&[u8]; 2] = [b"first", b"later"];
     let pending_bytes: i64 = pending.iter().map(|p| p.len() as i64).sum();
-    insert_head(&db.pool, org, source, 3, 2, 0, 2, pending_bytes).await;
+    insert_head(&db.pool, org, source, 3, 2, pending_bytes).await;
     insert_update(&db.pool, org, source, 3, 1, pending[0]).await;
     insert_update(&db.pool, org, source, 3, 2, pending[1]).await;
     // One stale row, written behind the API: generation 1, seq 2 lies inside the copied range
@@ -210,7 +206,7 @@ async fn updates_of_an_older_generation_are_not_copied() {
 #[tokio::test]
 async fn a_lock_timeout_while_the_source_head_is_held_is_retryable() {
     let (db, org, source) = doc_asset().await;
-    insert_head(&db.pool, org, source, 1, 1, 0, 1, 4).await;
+    insert_head(&db.pool, org, source, 1, 1, 4).await;
     insert_update(&db.pool, org, source, 1, 1, b"one!").await;
 
     // A second transaction holds the source head row lock the duplicate reads under FOR KEY SHARE.
@@ -241,7 +237,7 @@ async fn a_lock_timeout_while_the_source_head_is_held_is_retryable() {
 #[tokio::test]
 async fn an_append_to_the_source_is_not_blocked_by_an_open_duplicate() {
     let (db, org, source) = doc_asset().await;
-    insert_head(&db.pool, org, source, 1, 1, 0, 1, 4).await;
+    insert_head(&db.pool, org, source, 1, 1, 4).await;
     insert_update(&db.pool, org, source, 1, 1, b"one!").await;
 
     let (mut tx, copy, kind) = open_duplicate(&db.pool, org, source).await;

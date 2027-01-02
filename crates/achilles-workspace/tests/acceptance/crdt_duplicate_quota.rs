@@ -5,7 +5,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use achilles_auth::OrgRole;
+use achilles_crdt::CrdtDuplicateHook;
 use achilles_workspace::WorkspaceHooks;
 use achilles_workspace::files::DriveDuplicateHook;
 use achilles_workspace::storage::{

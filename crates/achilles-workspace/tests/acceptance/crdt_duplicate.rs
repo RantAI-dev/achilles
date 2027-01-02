@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use achilles_auth::OrgRole;
 use achilles_core::asset_kind::AssetKind;
+use achilles_crdt::CrdtDuplicateHook;
 use achilles_workspace::assets::{AssetView, CreateAssetInput};
 use achilles_workspace::files::DriveDuplicateHook;
 use achilles_workspace::spaces::{CreateSpace, DefaultAccess, SpaceVisibility};
