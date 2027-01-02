@@ -17,5 +17,6 @@ mod duplicate;
 mod duplicate_errors;
 mod purge;
 mod quota;
+mod service;
 mod support;
 mod support_rows;
