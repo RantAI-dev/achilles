@@ -50,7 +50,6 @@ achilles-audit.workspace = true
 base64ct.workspace = true
 hmac.workspace = true
 http-body-util.workspace = true
-pulldown-cmark.workspace = true
 tower.workspace = true
 
 [[test]]
