@@ -6,10 +6,10 @@ import { QueryClient } from '@tanstack/react-query';
 import userEvent from '@testing-library/user-event';
 import type { AssetResponse, ShareLinkPageResponse } from '../../../../api/clients/workspace';
 import { demoRuntime } from '../../../../api/demoRuntime';
-import { createDocFromChat } from '../../../../api/clients/docCreate';
 import { ApiError } from '../../../../api/errors';
 import {
   ALEX_ID,
+  demoDriveStore,
   JORDAN_ID,
   MAYA_ID,
   TAYLOR_ID,
@@ -35,7 +35,10 @@ const ROADMAP = 'Product Roadmap';
 const LAUNCH_PLAN_PATH = `/v1/workspace/assets/${LAUNCH_PLAN_ID}`;
 const LINK = { role: 'viewer', audience: 'members', expiresAt: null };
 
-/** A Doc made from a new chat of Alex's, on the demo door itself, before mounting. */
+/**
+ * A Doc carrying a chat's grant, as a row written before creating a document from a chat
+ * closed: the chat is made on the demo door, the document and its grant behind the API.
+ */
 async function docFromChat(chat: Record<string, unknown>, title: string): Promise<void> {
   demoRuntime!.fetch.setActingUser(ALEX_ID);
   const post = async (path: string, body: unknown) => {
@@ -48,12 +51,27 @@ async function docFromChat(chat: Record<string, unknown>, title: string): Promis
     expect(res.status).toBeLessThan(300);
     return res.json();
   };
-  const { id } = (await post('/v1/conversations', chat)) as { id: string };
-  await createDocFromChat(
-    { request: <T,>(req: { path: string; body?: unknown }) => post(req.path, req.body) as Promise<T> },
-    id,
-    { title }
-  );
+  const { id: conversationId } = (await post('/v1/conversations', chat)) as { id: string };
+  const headers = { 'content-type': 'application/json' };
+  const created = await demoRuntime!.fetch('/v1/workspace/assets', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ kind: 'base', title }),
+  });
+  const { id: assetId } = (await created.json()) as { id: string };
+  const record = demoDriveStore.workspace.assets.get(assetId)!;
+  record.kind = 'doc';
+  demoDriveStore.workspace.grants.push({
+    id: crypto.randomUUID(),
+    orgId: record.orgId,
+    assetId,
+    subjectType: 'conversation',
+    subjectId: conversationId,
+    role: 'editor',
+    grantedBy: ALEX_ID,
+    createdAt: new Date().toISOString(),
+    seq: demoDriveStore.nextSeq(),
+  });
 }
 
 const refuse = () => {

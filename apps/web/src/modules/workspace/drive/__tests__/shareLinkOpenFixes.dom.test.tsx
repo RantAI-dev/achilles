@@ -155,7 +155,7 @@ describe('opening a share link: the review fixes', () => {
   });
 
   it('2: a trashed file opened through a link shows its trashed state, taking nothing from the link', async () => {
-    const { assetId, token } = await createLinkedDoc('editor');
+    const { assetId, token } = await createLinkedDoc('editor', 'members', { kind: 'base' });
     await grantJordan(assetId, 'viewer');
     const rewrite: DemoRewrite = (req, body) => {
       if (req.method !== 'GET' || req.path !== `/v1/workspace/assets/${assetId}`) return body;
