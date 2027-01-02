@@ -78,6 +78,18 @@ describe('createAppRuntime', () => {
     expect(() => createAppRuntime(HYBRID, null, { fetch: noFetch })).toThrow();
   });
 
+  it('carries no document socket or document sessions', () => {
+    const runtime = createAppRuntime(DEMO, createDemoRuntime(), { fetch: noFetch }) as unknown as Record<
+      string,
+      unknown
+    >;
+    expect(runtime.createDocSocket).toBeUndefined();
+    expect(runtime.loadDocSessions).toBeUndefined();
+    expect(runtime.loadedDocSessions).toBeUndefined();
+    const demo = createDemoRuntime() as unknown as Record<string, unknown>;
+    expect(demo.DocWebSocket).toBeUndefined();
+  });
+
   it('routes by the latest capabilities', () => {
     const runtime = createAppRuntime(API, null, { fetch: noFetch, migrated: ['chat'] });
     expect(runtime.route('chat')).toBe('hidden');

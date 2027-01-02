@@ -1,7 +1,6 @@
 // The document sync client of the runtime, and what the Drive tells it from outside the screen.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AssetResponse } from '../../../api/clients/workspace';
-import type { AppRuntime } from '../../../api/runtime';
 import { useWorkspaceQueryClient } from '../../../api/queries/workspaceKeys';
 import { useRuntime, useSessionEpoch, type RuntimeHandle } from '../../../api/RuntimeProvider';
 import type { DocSessions } from '../../../lib/docSync/sessions';
@@ -10,7 +9,7 @@ import { useAchilles } from '../../../store/AchillesContext';
 import { invalidateAssetRead } from '../drive/useAssetRecheck';
 
 // The app hands its whole runtime to the provider; the handle's type names less of it.
-type DocRuntime = RuntimeHandle & Partial<Pick<AppRuntime, 'loadDocSessions'>>;
+type DocRuntime = RuntimeHandle & { loadDocSessions?: () => Promise<DocSessions> };
 
 export function useLoadDocSessions(): () => Promise<DocSessions> {
   const runtime = useRuntime() as DocRuntime;

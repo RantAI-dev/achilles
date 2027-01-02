@@ -1,6 +1,5 @@
 import type { WorkspaceDataSource } from '../data/dataSource';
 import type { WorkspaceAssetContent } from '../types/workspaceAssetContent';
-import type { DocSocketClass } from './docSocket';
 import type { MediaSessionAdapter } from './media/mediaSession';
 import type { components } from './schema.gen';
 import type { WsTransport } from './ws';
@@ -48,8 +47,6 @@ export interface DemoRuntime {
   fetch: DemoFetch;
   initialMe: MeResponse;
   ws: WsTransport;
-  /** The class that answers `/v1/crdt/{assetId}/ws` in process. */
-  DocWebSocket?: DocSocketClass;
   notify?: (draft: DemoNotifyDraft) => void;
   mediaAdapter?: MediaSessionAdapter;
   /** Door 1's app only: adds the example files that carry a version history. */
