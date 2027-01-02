@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import React from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { Toaster, toast } from 'sonner';
 import { useMyWorkViews } from '../myWorkViews';
 import { ViewTabs } from '../ViewTabs';
 
@@ -28,13 +29,22 @@ function mountTabs() {
         onRename={(id, name) => views.update(id, { name })}
         onDuplicate={views.duplicate}
         onDelete={(id) => {
-          control.undo = views.remove(id);
+          const undo = views.remove(id);
+          control.undo = undo;
+          // As the page does: a toast with Undo, which asks for the focus back on the open tab.
+          toast('Deleted', { action: { label: 'Undo', onClick: () => { undo(); setFocusRequest((n) => n + 1); } } });
         }}
         focusRequest={focusRequest}
       />
     );
   };
-  render(<Host />);
+  render(
+    <>
+      <Host />
+      <input aria-label="Search" />
+      <Toaster />
+    </>
+  );
   return control;
 }
 
@@ -73,11 +83,42 @@ describe('ViewTabs', () => {
     await choose('Delete view');
     await waitFor(() => expect(focused()).toBe('tab:Mine'));
 
-    act(() => {
-      control.undo!();
-      control.bump!();
-    });
+    // Through the toast from the keyboard: the toast hands the focus back as it goes, and the open tab must end with it.
+    const undoButton = await screen.findByRole('button', { name: 'Undo' });
+    act(() => undoButton.focus());
+    // The toast sends the focus back to where it came from the moment it leaves the toast. A browser runs that
+    // after a focus that pulls it straight out to a tab, so the toast has to let go before the tab takes it.
+    const straightOut: string[] = [];
+    const watch = (e: FocusEvent) => {
+      const to = e.relatedTarget as HTMLElement | null;
+      if ((e.target as HTMLElement).closest('[data-sonner-toaster]') && to?.getAttribute('role') === 'tab') straightOut.push(to.textContent ?? '');
+    };
+    document.addEventListener('focusout', watch, true);
+    await userEvent.keyboard('{Enter}');
     await waitFor(() => expect(focused()).toBe('tab:Mine copy'));
+    document.removeEventListener('focusout', watch, true);
+    expect(straightOut).toEqual([]);
+  });
+
+  it('leaves the focus where the person clicks after a rename', async () => {
+    mountTabs();
+    await choose('Rename');
+    await screen.findByRole('textbox', { name: 'View name' });
+    await waitFor(() => expect(focused()).toBe('input:View name'));
+    await userEvent.click(screen.getByRole('textbox', { name: 'Search' }));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(focused()).toBe('input:Search');
+    await userEvent.keyboard('abc');
+    expect((screen.getByRole('textbox', { name: 'Search' }) as HTMLInputElement).value).toBe('abc');
+  });
+
+  it('leaves the focus on another tab clicked during a rename', async () => {
+    mountTabs();
+    await choose('Rename');
+    await waitFor(() => expect(focused()).toBe('input:View name'));
+    await userEvent.click(screen.getByRole('tab', { name: 'Board' }));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(focused()).toBe('tab:Board');
   });
 
   it('renames a view that was just added', async () => {
