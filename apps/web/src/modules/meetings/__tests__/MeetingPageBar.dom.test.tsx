@@ -322,3 +322,189 @@ describe('pre-join count in a live meeting', () => {
     expectAbsent(screen.queryByText('3 people'));
   });
 });
+
+describe('control bar tiers at desktop widths', () => {
+  // happy-dom has no layout, so the bar's width and every button's width are stubbed from the
+  // real CSS sizes (icon 40 px, labelled buttons by their words, chevrons 28 px). Selector
+  // widths then decide the tier exactly as the browser measures them.
+  const BUTTON_WIDTHS: Record<string, [number, number]> = {
+    'Turn off microphone': [82, 40],
+    'Turn on microphone': [82, 40],
+    'Turn off camera': [124, 40],
+    'Turn on camera': [124, 40],
+    'Share screen': [138, 40],
+    'Stop recording': [152, 40],
+    'Start recording': [96, 40],
+    React: [89, 40],
+    'Raise hand': [124, 40],
+    'Lower hand': [124, 40],
+    Layout: [96, 40],
+    'Leave meeting': [89, 40],
+    Participants: [64, 64],
+    Chat: [40, 40],
+    Notes: [40, 40],
+    Recordings: [40, 40],
+    'Host controls': [40, 40],
+  };
+
+  function buttonWidth(btn: HTMLElement): number {
+    const aria = btn.getAttribute('aria-label') ?? '';
+    if (aria === 'Choose microphone' || aria === 'Choose camera' || aria === 'Leave options') return 28;
+    if (aria.startsWith('More')) return 40;
+    const key = aria.startsWith('Chat') ? 'Chat' : aria;
+    const span = Array.from(btn.querySelectorAll('span')).find((s) => s.textContent?.trim());
+    const labeled = !span || !span.classList.contains('sr-only');
+    const widths = BUTTON_WIDTHS[key];
+    if (widths) return labeled ? widths[0] : widths[1];
+    return labeled ? 90 : 40;
+  }
+
+  function stubBarLayout(barWidth: number): () => void {
+    const originalRect = HTMLElement.prototype.getBoundingClientRect;
+    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+      return this.hasAttribute('data-controls')
+        ? ({ width: barWidth, height: 64, x: 0, y: 0, top: 0, left: 0, right: barWidth, bottom: 64, toJSON: () => ({}) } as DOMRect)
+        : originalRect.call(this);
+    };
+    const descriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetWidth');
+    Object.defineProperty(HTMLElement.prototype, 'offsetWidth', {
+      configurable: true,
+      get(this: HTMLElement) {
+        if (this.tagName === 'BUTTON') return buttonWidth(this);
+        const buttons = Array.from(this.querySelectorAll('button'));
+        if (buttons.length > 0) {
+          return buttons.reduce((sum, b) => sum + buttonWidth(b), 0) + 2 * Math.max(0, buttons.length - 1);
+        }
+        const text = this.textContent?.trim() ?? '';
+        if (/^\d{2}:\d{2}$/.test(text)) return 34;
+        if (this.tagName === 'SPAN' && this.hasAttribute('aria-hidden')) return 1;
+        if (this.tagName === 'SPAN') return text.length * 7;
+        return 0;
+      },
+    });
+    return () => {
+      HTMLElement.prototype.getBoundingClientRect = originalRect;
+      if (descriptor) Object.defineProperty(HTMLElement.prototype, 'offsetWidth', descriptor);
+      else Reflect.deleteProperty(HTMLElement.prototype, 'offsetWidth');
+    };
+  }
+
+  const tierSnapshot: MediaSessionSnapshot = {
+    connection: 'connected',
+    participants: [
+      { identity: 'id-local', userId: ALEX_ID, isLocal: true, micOn: true, cameraOn: true, screenSharing: false, isSpeaking: false, handRaised: false },
+      { identity: 'id-remote', userId: JORDAN_ID, isLocal: false, micOn: true, cameraOn: true, screenSharing: false, isSpeaking: false, handRaised: false },
+    ],
+    reactions: [],
+    mutedByHost: false,
+    disconnectReason: null,
+  };
+
+  function renderTierBar(barWidth: number, opts: { isHost: boolean; recording: boolean; panelOpen: boolean }) {
+    const session = {
+      getSnapshot: () => tierSnapshot,
+      subscribe: () => () => {},
+      attach: () => () => {},
+      leave: () => Promise.resolve(),
+      setMicrophone: () => Promise.resolve(),
+      setCamera: () => Promise.resolve(),
+      setScreenShare: () => Promise.resolve(),
+      setHandRaised: () => Promise.resolve(),
+      sendReaction: () => Promise.resolve(),
+      listDevices: () => Promise.resolve([]),
+      getActiveDevice: () => undefined,
+      switchDevice: () => Promise.resolve(),
+    } as unknown as MediaSession;
+    const meeting = { status: 'live', kind: 'instant', title: 'Tiers', participants: [{ admissionState: 'admitted' }] } as unknown as MeetingDetail;
+    const sessionState: MeetingSessionState = {
+      phase: 'connected',
+      session,
+      snapshot: tierSnapshot,
+      errorMessage: null,
+      join: () => Promise.resolve(),
+      leave: () => Promise.resolve(),
+      resetPhase: () => {},
+    };
+    const host = { isBusy: false, onToggleLock: () => {}, onToggleLobby: () => {}, onToggleChat: () => {}, onMuteAll: () => {}, onEndForAll: () => {} };
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <TooltipProvider>
+          <AchillesProvider dataSource={dataSourceForUser(ALEX_ID)}>
+            <Toaster />
+            <MeetingControlBar
+              meeting={meeting}
+              sessionState={sessionState}
+              isHost={opts.isHost}
+              host={opts.isHost ? host : undefined}
+              canRecord
+              recordingActive={opts.recording}
+              onStartRecording={() => {}}
+              onStopRecording={() => {}}
+              panel={opts.panelOpen ? 'participants' : null}
+              onPanelChange={() => {}}
+              notesAvailable
+              view={{ mode: 'auto', pinnedIdentity: null, hideSelf: false }}
+              onViewChange={() => {}}
+            />
+          </AchillesProvider>
+        </TooltipProvider>
+      </QueryClientProvider>
+    );
+    expect(barWidth).toBeGreaterThan(0);
+  }
+
+  /** One row means: no wrap, the title zone visible, and the clock + people count showing. */
+  function expectOneRow() {
+    const el = bar();
+    expect(el.className).not.toContain('flex-wrap');
+    const title = within(el).getByText('2 people').parentElement as HTMLElement;
+    expect(title.parentElement?.className).not.toContain('hidden');
+    expect(title.textContent).toMatch(/\d{2}:\d{2}/);
+  }
+
+  function labelSpanVisible(button: HTMLElement): boolean {
+    const span = Array.from(button.querySelectorAll('span')).find((s) => s.textContent?.trim());
+    return span !== undefined && !span.classList.contains('sr-only');
+  }
+
+  // Bar widths leave room for the page chrome (closed: viewport - 40; panel open: - 440).
+  const cases: Array<{ name: string; viewport: number; panelOpen: boolean; isHost: boolean; recording: boolean; tier: 'labeled' | 'icon' | 'more' }> = [
+    { name: '1920 closed, host recording', viewport: 1920, panelOpen: false, isHost: true, recording: true, tier: 'labeled' },
+    { name: '1920 open, host recording', viewport: 1920, panelOpen: true, isHost: true, recording: true, tier: 'labeled' },
+    { name: '1920 open, guest', viewport: 1920, panelOpen: true, isHost: false, recording: false, tier: 'labeled' },
+    { name: '1760 closed, host recording', viewport: 1760, panelOpen: false, isHost: true, recording: true, tier: 'labeled' },
+    { name: '1760 open, host recording', viewport: 1760, panelOpen: true, isHost: true, recording: true, tier: 'icon' },
+    { name: '1440 closed, host recording', viewport: 1440, panelOpen: false, isHost: true, recording: true, tier: 'icon' },
+    { name: '1440 open, host recording', viewport: 1440, panelOpen: true, isHost: true, recording: true, tier: 'icon' },
+    { name: '1280 closed, host recording', viewport: 1280, panelOpen: false, isHost: true, recording: true, tier: 'icon' },
+    { name: '1280 open, guest', viewport: 1280, panelOpen: true, isHost: false, recording: false, tier: 'icon' },
+    { name: '1280 open, host recording', viewport: 1280, panelOpen: true, isHost: true, recording: true, tier: 'more' },
+  ];
+
+  for (const c of cases) {
+    it(`stays one row at ${c.name}: ${c.tier} tier`, () => {
+      const restore = stubBarLayout(c.panelOpen ? c.viewport - 440 : c.viewport - 40);
+      try {
+        renderTierBar(c.panelOpen ? c.viewport - 440 : c.viewport - 40, c);
+        expectOneRow();
+        if (c.tier === 'more') {
+          expect(within(bar()).getByRole('button', { name: 'More' })).toBeTruthy();
+          expectAbsent(within(bar()).queryByRole('button', { name: 'Share screen' }));
+          expectAbsent(within(bar()).queryByRole('button', { name: 'Stop recording' }));
+        } else {
+          expectAbsent(within(bar()).queryByRole('button', { name: 'More' }));
+          const share = within(bar()).getByRole('button', { name: 'Share screen' });
+          expect(labelSpanVisible(share)).toBe(c.tier === 'labeled');
+          if (c.recording) {
+            const stop = within(bar()).getByRole('button', { name: 'Stop recording' });
+            expect(labelSpanVisible(stop)).toBe(c.tier === 'labeled');
+          }
+        }
+        expectEveryButtonNamed(bar());
+      } finally {
+        restore();
+      }
+    });
+  }
+});
