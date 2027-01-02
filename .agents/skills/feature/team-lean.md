@@ -3,7 +3,7 @@
 The five steps are the ones in `SKILL.md`. This page says who holds each. Three roles: the **maker**
 (product and engineering in one person), the **designer** (design and front end in one person), and the
 **checker**, who holds the quality of the checking. Scripts and agents that did not do the work test every
-slice in the running product. There is no QA phase at the end and there are no written test cases to
+slice that has something to see or call in the running product. There is no QA phase at the end and there are no written test cases to
 repeat by hand: the examples of the spec are the cases, and tests and flows run them on every pull request.
 Whether it is the right feature stays with people.
 
@@ -14,7 +14,7 @@ Whether it is the right feature stays with people.
 | 1, for a new flow | Designer | Prototypes first, from the real UI kit. The chosen one's captures go in `docs/specs/<slug>/` | Designer | The images are in the same pull request |
 | 2. Slice | Maker | `slice`. The last slice is `Polish: …` and claims the `person` examples | Designer | `scripts/spec.sh ready <slug>` passes |
 | 3. Build | Maker | `orchestrate`. Service, rules, tests, and a plain screen from the UI kit's own parts | The lanes | The gate is green, and both reviews: `review-brief.md` and `risk-brief.md` |
-| 4. Verify, each slice | A new agent | `verify`: the flows, then the attempt to break it | - | `scripts/spec.sh trace <slug> S<n>` has nothing missing |
+| 4. Verify, each slice with `verify` examples or a change a user can see or call | A new agent | `verify`: the flows, then the attempt to break it | - | `scripts/spec.sh trace <slug> S<n>` has nothing missing |
 | 3, the polish slice | Designer | Layout, words, empty, loading and error states, small screens, keyboard | Designer | The rules below |
 | Every week | Checker | Takes three merged pull requests by chance and looks whether the evidence shows what it claims | - | Each miss is logged |
 | Every night | A new agent | Tries to break the newest build, as step 5 of `verify` says, across the whole product | - | What broke is a bug on the board |
