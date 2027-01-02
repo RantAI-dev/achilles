@@ -11,6 +11,9 @@ not build.
 
 ## 1. Start from the spec
 
+A spec written for a feature that already exists, with no slices, is a complete record. Do not
+slice it until a row of "Not built yet" is to be built.
+
 ```bash
 scripts/spec.sh check <slug>       # stop here if it fails: the spec is not finished
 scripts/spec.sh examples <slug>
