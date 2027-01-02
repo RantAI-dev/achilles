@@ -3,7 +3,7 @@
 /// The most entries a Word or Excel archive may carry.
 pub const MAX_ZIP_ENTRIES: usize = 2_000;
 
-/// A slide with notes takes four entries, so the largest deck of docs/slides.md takes 4,510.
+/// A slide with notes takes four entries, so a deck of 1,000 slides with notes fits.
 const MAX_PPTX_ENTRIES: usize = 5_000;
 
 const MIB: u64 = 1_048_576;
