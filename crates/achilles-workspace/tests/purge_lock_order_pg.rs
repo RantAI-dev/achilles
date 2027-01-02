@@ -192,11 +192,15 @@ impl World {
     }
 
     async fn document(&self, title: &str) -> Uuid {
+        self.asset(AssetKind::Doc, title).await
+    }
+
+    async fn asset(&self, kind: AssetKind, title: &str) -> Uuid {
         self.svc
             .create_asset(
                 &self.me,
                 CreateAssetInput {
-                    kind: AssetKind::Doc,
+                    kind,
                     title: title.to_owned(),
                     space_id: None,
                 },
@@ -678,26 +682,28 @@ async fn a_duplicate_waits_for_the_reclaim_of_a_picture_and_leaves_it_out() {
     world.db.finish().await;
 }
 
-/// Without a reclaim, a duplicate copies every picture registration of its source with the
-/// width and height it had there.
+/// Without a reclaim, a duplicate of a Doc or a Slide copies every picture registration of its
+/// source with the width and height it had there.
 #[tokio::test]
 async fn a_duplicate_copies_both_picture_registrations_with_their_sizes() {
     let world = world().await;
-    let first = world.blob().await;
-    let second = world.blob().await;
-    let source = world.document("Pictures").await;
-    world.register(source, first, 10, 20).await;
-    world.register(source, second, 30, 40).await;
+    for kind in [AssetKind::Doc, AssetKind::Slide] {
+        let first = world.blob().await;
+        let second = world.blob().await;
+        let source = world.asset(kind, "Pictures").await;
+        world.register(source, first, 10, 20).await;
+        world.register(source, second, 30, 40).await;
 
-    let copy = world
-        .svc
-        .duplicate_asset(&world.me, source, None)
-        .await
-        .expect("the duplicate copies");
+        let copy = world
+            .svc
+            .duplicate_asset(&world.me, source, None)
+            .await
+            .expect("the duplicate copies");
 
-    let mut expected = vec![(first, 10, 20), (second, 30, 40)];
-    expected.sort();
-    assert_eq!(world.registrations(copy.id).await, expected);
-    assert_eq!(world.registrations(source).await, expected);
+        let mut expected = vec![(first, 10, 20), (second, 30, 40)];
+        expected.sort();
+        assert_eq!(world.registrations(copy.id).await, expected, "{kind:?}");
+        assert_eq!(world.registrations(source).await, expected, "{kind:?}");
+    }
     world.db.finish().await;
 }
