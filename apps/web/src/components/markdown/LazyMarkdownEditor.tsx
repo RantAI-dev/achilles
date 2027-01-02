@@ -1,8 +1,10 @@
 import React, { Suspense } from 'react';
 import { cn } from '../../lib/cn';
+import { lazyWithRetry } from '../../lib/lazyLoad';
+import { LazyLoadBoundary } from '../lazy/LazyLoadBoundary';
 import type { MarkdownEditorProps } from './types';
 
-const LoadedMarkdownEditor = React.lazy(() =>
+const LoadedMarkdownEditor = lazyWithRetry(() =>
   import('./MarkdownEditor').then((mod) => ({ default: mod.MarkdownEditor })),
 );
 
@@ -14,6 +16,7 @@ const LoadedMarkdownEditor = React.lazy(() =>
 export const MarkdownEditor: React.FC<MarkdownEditorProps> = (props) => {
   const minHeightRem = Math.max(2, props.minRows ?? 4) * 1.5;
   return (
+    <LazyLoadBoundary compact label="the editor">
     <Suspense
       fallback={
         <div
@@ -37,5 +40,6 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = (props) => {
     >
       <LoadedMarkdownEditor {...props} />
     </Suspense>
+    </LazyLoadBoundary>
   );
 };

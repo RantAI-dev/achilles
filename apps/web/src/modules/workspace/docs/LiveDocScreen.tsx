@@ -1,11 +1,12 @@
 // Loads the document screen with its editor only when it is shown. Nothing here may import yjs or
 // Tiptap: the Drive loads this file.
-import React, { Component, lazy, Suspense, useState } from 'react';
+import React, { Suspense } from 'react';
 import { Button } from '../../../components/ui/button';
+import { LazyLoadBoundary } from '../../../components/lazy/LazyLoadBoundary';
+import { lazyWithRetry } from '../../../lib/lazyLoad';
 import type { DocScreenProps } from './DocScreen';
 
-const load = () => lazy(() => import('./DocScreen'));
-let Screen = load();
+const Screen = lazyWithRetry(() => import('./DocScreen'));
 
 /** `useOld`: left out, there is no older screen to go back to from here. */
 export const EditorLoadFailed: React.FC<{ onRetry: () => void; useOld?: () => void }> = ({ onRetry, useOld }) => (
@@ -24,36 +25,16 @@ export const EditorLoadFailed: React.FC<{ onRetry: () => void; useOld?: () => vo
   </div>
 );
 
-class LoadBoundary extends Component<{ onRetry: () => void; children: React.ReactNode }, { failed: boolean }> {
-  state = { failed: false };
-
-  static getDerivedStateFromError() {
-    return { failed: true };
-  }
-
-  render() {
-    return this.state.failed ? <EditorLoadFailed onRetry={this.props.onRetry} /> : this.props.children;
-  }
-}
-
-export const LiveDocScreen: React.FC<DocScreenProps> = (props) => {
-  const [attempt, setAttempt] = useState(0);
-  const retry = () => {
-    // A lazy component keeps its failed import for good.
-    Screen = load();
-    setAttempt((n) => n + 1);
-  };
-  return (
-    <LoadBoundary key={attempt} onRetry={retry}>
-      <Suspense
-        fallback={
-          <p role="status" className="flex-1 p-8 text-center text-sm text-muted-foreground">
-            Loading document…
-          </p>
-        }
-      >
-        <Screen {...props} />
-      </Suspense>
-    </LoadBoundary>
-  );
-};
+export const LiveDocScreen: React.FC<DocScreenProps> = (props) => (
+  <LazyLoadBoundary label="the editor">
+    <Suspense
+      fallback={
+        <p role="status" className="flex-1 p-8 text-center text-sm text-muted-foreground">
+          Loading document…
+        </p>
+      }
+    >
+      <Screen {...props} />
+    </Suspense>
+  </LazyLoadBoundary>
+);

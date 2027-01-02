@@ -1,13 +1,16 @@
-import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { useAccess } from '../../api/AccessProvider';
 import { useSessionEpoch } from '../../api/RuntimeProvider';
 import { useIsPhone } from '../../lib/phone';
 import { useAchilles } from '../../store/AchillesContext';
 import { MeetingPlacementContext, type MeetingPlacement } from './state/meetingPlacement';
 import { setActiveMeetingId } from './state/meetingsNav';
+import { setHasActiveMeeting } from './state/activeMeetingStore';
+import { lazyWithRetry } from '../../lib/lazyLoad';
+import { LazyLoadBoundary } from '../../components/lazy/LazyLoadBoundary';
 import type { MeetingSessionPhase } from './state/useMeetingSession';
 
-const MeetingsModule = lazy(() =>
+const MeetingsModule = lazyWithRetry(() =>
   import('./MeetingsModule').then((m) => ({ default: m.MeetingsModule }))
 );
 
@@ -81,6 +84,12 @@ export function MeetingLayer({ slot, active, allowed, phoneDetailOpen }: Meeting
 
   const away = Boolean(held) && (!active || (isPhone && !phoneDetailOpen));
 
+  // A held meeting is live media: a failed load elsewhere must not offer a page reload.
+  useEffect(() => {
+    setHasActiveMeeting(Boolean(held));
+    return () => setHasActiveMeeting(false);
+  }, [held]);
+
   // While away, a notice portals here: above the floating windows and every overlay. When
   // another element owns the screen (fullscreen), the notice goes inside that element instead.
   const [noticeContainer, setNoticeContainer] = useState<HTMLElement | null>(null);
@@ -121,13 +130,19 @@ export function MeetingLayer({ slot, active, allowed, phoneDetailOpen }: Meeting
         data-call-overlay=""
         className="pointer-events-auto fixed left-0 top-0 z-[70] h-0 w-0"
       />
-      {(active || held) && (
-        <Suspense fallback={null}>
-          <MeetingPlacementContext.Provider value={placement}>
-            <MeetingsModule />
-          </MeetingPlacementContext.Provider>
-        </Suspense>
-      )}
+      <LazyLoadBoundary
+        resetKey={active ? 'meetings' : 'away'}
+        portalTarget={active ? slot : null}
+        label="meetings"
+      >
+        {(active || held) && (
+          <Suspense fallback={null}>
+            <MeetingPlacementContext.Provider value={placement}>
+              <MeetingsModule />
+            </MeetingPlacementContext.Provider>
+          </Suspense>
+        )}
+      </LazyLoadBoundary>
     </>
   );
 }
