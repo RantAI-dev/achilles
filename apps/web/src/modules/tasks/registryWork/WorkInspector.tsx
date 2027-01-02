@@ -237,8 +237,8 @@ export const WorkInspector: React.FC<WorkInspectorProps> = (props) => {
   const add = useAddRow(item.id, {
     criteria: !!item.acceptance,
     attachment: attachmentCount > 0,
-    // The parent already shows above the title, so only child work keeps this section open.
-    child: childrenOf(item, allItems).length > 0,
+    // A parent is changed or removed in this section, so a parent keeps it open as child work does.
+    child: !!parent || childrenOf(item, allItems).length > 0,
     blocker: !!item.blockedByKey || consumersOf(item, allItems).length > 0,
     product: productLinks.length > 0,
   });

@@ -125,7 +125,9 @@ describe('Work history entries', () => {
     const parentUrl = `/tasks?item=${PARENT.id}`;
     await mount('/', parentUrl);
     const aside = await screen.findByRole('complementary', { name: `${PARENT.key} details` });
-    fireEvent.click(within(aside).getByRole('button', { name: 'Add child work' }));
+    // Work with a parent shows Parent & children already; otherwise the add row opens it.
+    const reveal = within(aside).queryByRole('button', { name: 'Add child work' });
+    if (reveal) fireEvent.click(reveal);
     fireEvent.click(within(aside).getByRole('button', { name: 'Add child' }));
     const dialog = await screen.findByRole('dialog', { name: 'New work' });
     await browser.settle();

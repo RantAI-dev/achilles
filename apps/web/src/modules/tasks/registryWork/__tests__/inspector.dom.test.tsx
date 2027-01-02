@@ -537,6 +537,44 @@ describe('Work inspector', () => {
     expectAbsent(screen.queryByText('Needs a due date'));
   }, 20000);
 
+  it('keeps Parent in view for child work and focuses what the add buttons name', async () => {
+    const { app, control } = mountInspector();
+    await ready(app);
+    let rootId = '';
+    let childId = '';
+    act(() => {
+      rootId = app().addTask({ title: 'Parent root', projectId: undefined, assigneeId: app().currentUser.id });
+    });
+    await waitFor(() => expect(app().tasks.some((task) => task.id === rootId)).toBe(true));
+    act(() => {
+      childId = app().addTask({ title: 'Lone child', projectId: undefined, parentId: rootId, assigneeId: app().currentUser.id });
+    });
+    await waitFor(() => expect(app().tasks.some((task) => task.id === childId)).toBe(true));
+
+    // A parent and no children: Parent shows at once, and the add row offers neither.
+    act(() => control.select?.(childId));
+    await screen.findByRole('combobox', { name: propertyName('Parent') });
+    expectAbsent(screen.queryByRole('button', { name: 'Add parent' }));
+    expectAbsent(screen.queryByRole('button', { name: 'Add child work' }));
+
+    // No parent: "+ Parent" opens the section on the Parent field, "+ Child work" on Add child.
+    let loneId = '';
+    act(() => {
+      loneId = app().addTask({ title: 'No family', projectId: undefined, assigneeId: app().currentUser.id });
+    });
+    await waitFor(() => expect(app().tasks.some((task) => task.id === loneId)).toBe(true));
+    act(() => control.select?.(loneId));
+    await waitFor(() => expectAbsent(screen.queryByRole('combobox', { name: propertyName('Parent') })));
+    fireEvent.click(screen.getByRole('button', { name: 'Add parent' }));
+    await waitFor(() => expect(document.activeElement?.getAttribute('aria-label')).toMatch(propertyName('Parent')));
+    expectAbsent(screen.queryByRole('button', { name: 'Add child work' }));
+
+    act(() => control.select?.(rootId));
+    act(() => control.select?.(loneId));
+    fireEvent.click(await screen.findByRole('button', { name: 'Add child work' }));
+    await waitFor(() => expect(document.activeElement?.textContent?.trim()).toBe('Add child'));
+  }, 20000);
+
   it('shows status once with its next step and reopens finished work', async () => {
     const { app, control } = mountInspector();
     await ready(app);
