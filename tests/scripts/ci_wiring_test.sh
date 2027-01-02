@@ -61,7 +61,7 @@ done
 # The job deploy-wasm-repo reads its parts from the plan, so a planned part that its loop does not
 # name would be skipped while the job ends green. The verdict cannot see that.
 loop="$(grep -E '^ +for part in .*; do$' "$yml")"
-for part in deploy wasm vendor repo; do
+for part in deploy vendor repo; do
   expect_has "deploy-wasm-repo runs the $part part" "$loop" " $part"
 done
 # shellcheck disable=SC2016 # the text of the workflow, not an expansion

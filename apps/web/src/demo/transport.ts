@@ -148,7 +148,7 @@ import { handleWsTicket } from './handlers/wsTicket';
 import { errorResponse, parseUuid, rejectBody, resolveRequestId } from './http';
 import { createRecordingContractHook } from './recordingContractHook';
 import { checkDemoOrigin } from './originGuard';
-import { createDemoSocketClass } from './docSocket';
+import { createContractSocketClass } from './socket';
 import type { ContractFixturesApi } from './contractFixturesApi';
 import { DemoStore } from './store';
 export type { DemoFetch, DemoFetchOptions };
@@ -391,7 +391,6 @@ export function createDemoFetchWithStore(store: DemoStore, options: DemoFetchOpt
     browserSessionEnabled,
     browserSessionEnabled ? { userId: DEFAULT_DEMO_USER.id, orgId: orgFixture.id } : null,
   );
-  if (browserSessionEnabled) store.docVersions.sockets.browserSession = browserSession;
 
   const env = { store, browserSession, capabilities };
   // Browser sessions fire reminders on the wall clock; the contract store is moved by its fixtures instead.
@@ -459,7 +458,6 @@ export function createDemoFetchWithStore(store: DemoStore, options: DemoFetchOpt
         requestId,
         params: matched.params,
       });
-      if (method !== 'GET') store.docVersions.sockets.recheck(store);
       return res;
     }
 
@@ -503,7 +501,6 @@ export function createDemoFetchWithStore(store: DemoStore, options: DemoFetchOpt
       requestId,
       params: matched.params,
     });
-    if (method !== 'GET') store.docVersions.sockets.recheck(store);
     return res;
   };
 
@@ -518,7 +515,6 @@ export function createDemoFetchWithStore(store: DemoStore, options: DemoFetchOpt
     if (!browserSession.enabled) return;
     const membership = store.findActingMembership(userId);
     actAs(browserSession, membership ? { userId: membership.userId, orgId: membership.orgId } : null);
-    store.docVersions.sockets.recheck(store);
   };
 
   return demoFetch;
@@ -553,6 +549,7 @@ export const contractFetch: DemoFetch = createDemoFetchWithStore(contractStore, 
     'contacts',
     'contacts.departments',
     'contacts.groups',
+    // The server lists the document keys as long as it has their routes; no screen reads them.
     'docs.comments',
     'docs.versions',
     'drive.versions',
@@ -571,7 +568,7 @@ export const contractFetch: DemoFetch = createDemoFetchWithStore(contractStore, 
   browserSession: false,
 });
 
-export const contractSocket = createDemoSocketClass(contractStore);
+export const contractSocket = createContractSocketClass(contractStore);
 
 /**
  * The contract harness's fixtures for the demo target (tests/contract/harness.ts `ContractFixtures`),
@@ -582,5 +579,3 @@ export const contractFixtures: ContractFixturesApi = contractStore.contractFixtu
 export const contractRecordings = createRecordingContractHook(contractStore);
 export const contractWorkspace = createWorkspaceContractHook(contractStore);
 export const contractWork = (orgId: string) => contractStore.work.get(orgId);
-/** `write(assetId, state)` stands for an edit: the demo has no document socket. */
-export const contractDocuments = contractStore.docVersions;

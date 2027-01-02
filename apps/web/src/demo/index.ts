@@ -6,7 +6,6 @@ import { resolveChannelWorkspaceIntersection } from './channelWorkspaceIntersect
 import orgFixture from './fixtures/org.json';
 import { createStoreRosterSource } from './media/rosterSource';
 import { createSimulatedAdapter } from './media/simulatedSession';
-import { createDemoDocSocketClass } from './docSocket';
 import { demoNotify, setDemoNotifyStore } from './notifyBridge';
 import { seedWorkspaceDataSource } from './seedDataSource';
 import { createContractSocketClass } from './socket';
@@ -34,7 +33,6 @@ export function createDemoRuntime(store: DemoStore = new DemoStore()): DemoRunti
     },
     initialMe: buildDemoMe(DEFAULT_DEMO_USER),
     ws: createDemoWs({ fetch, WebSocketImpl }),
-    DocWebSocket: createDemoDocSocketClass(store),
     notify: (draft) => demoNotify(draft, { store }),
     resolveChannelWorkspaceIntersection: (channelId, callerId, candidateAssetIds) =>
       resolveChannelWorkspaceIntersection(store, channelId, callerId, candidateAssetIds),

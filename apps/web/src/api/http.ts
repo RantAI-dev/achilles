@@ -10,13 +10,6 @@ export interface TransportRequest {
   rawBody?: { body: Blob; contentType: string };
   /** Extra request headers, such as `Idempotency-Key`; `Accept` and `Content-Type` stay the transport's. */
   headers?: Record<string, string>;
-  /**
-   * `bytes` answers with the body as a `Uint8Array` and `text` as a string, instead of parsed JSON; errors stay the envelope.
-   * `bytesWithHeaders` answers `{ bytes, headers }`.
-   */
-  responseType?: 'bytes' | 'text' | 'bytesWithHeaders';
-  /** A 401 rejects with the `ApiError` and leaves the page: `onUnauthorized` is not called, nor its one call used up. */
-  keepPageOnUnauthorized?: true;
   signal?: AbortSignal;
 }
 
@@ -77,11 +70,7 @@ export function createFetchTransport(options: FetchTransportOptions): Transport 
   return {
     async request<T>(req: TransportRequest): Promise<T> {
       const headers = new Headers(req.headers);
-      const bytesWithHeaders = req.responseType === 'bytesWithHeaders';
-      const bytes = req.responseType === 'bytes' || bytesWithHeaders;
-      const text = req.responseType === 'text';
-      const accept = bytes ? 'application/octet-stream, ' : text ? 'text/*, ' : '';
-      headers.set('Accept', `${accept}application/json`);
+      headers.set('Accept', 'application/json');
       const init: RequestInit = {
         method: req.method,
         credentials: 'include',
@@ -114,11 +103,6 @@ export function createFetchTransport(options: FetchTransportOptions): Transport 
         if (res.status === 204) {
           return undefined as T;
         }
-        if (bytesWithHeaders) {
-          return { bytes: new Uint8Array(await res.arrayBuffer()), headers: new Headers(res.headers) } as T;
-        }
-        if (bytes) return new Uint8Array(await res.arrayBuffer()) as T;
-        if (text) return (await res.text()) as T;
         return (await res.json()) as T;
       }
 
@@ -149,7 +133,6 @@ export function createFetchTransport(options: FetchTransportOptions): Transport 
 
       const pathname = withLeadingSlash(req.path).split(/[?#]/)[0];
       if (
-        !req.keepPageOnUnauthorized &&
         apiError.status === 401 &&
         apiError.code === 'unauthenticated' &&
         !UNAUTHORIZED_EXEMPT_PATHS.has(pathname) &&

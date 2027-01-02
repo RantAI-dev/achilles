@@ -7,9 +7,9 @@ import '../modules/workspace/uploads/resumeRecords';
 import { runBeforeSignOut } from '../store/beforeSignOut';
 import { resetAllStores } from '../store/resetRegistry';
 import { logout } from './authApi';
+import { LegacyEditorTextCleared } from './clearLegacyEditorText';
 import { ME_QUERY_KEY } from './queryClient';
 import { SessionContext, type MeResponse, type Session } from './SessionContext';
-import { OwnDocumentTextOnly, useSignOutQuestion } from './unsentDocumentText';
 
 export function SessionProvider({
   me,
@@ -23,7 +23,6 @@ export function SessionProvider({
   children: ReactNode;
 }) {
   const queryClient = useQueryClient();
-  const { ask, question } = useSignOutQuestion(me.user.id, runtime);
 
   /** The sign-out under way: a press while it runs ends with it and sends no second logout. */
   const running = useRef<Promise<void> | null>(null);
@@ -49,23 +48,19 @@ export function SessionProvider({
 
   const signOut = useCallback(async () => {
     if (!running.current) {
-      const answer = ask();
-      // Only a sign-out with text to lose waits. Any other goes on within the click.
-      if (answer && !(await answer)) return;
       // Dropped however it ends, so that a later press starts anew.
       running.current = leave().finally(() => (running.current = null));
     }
     return running.current;
-  }, [ask, leave]);
+  }, [leave]);
 
   const value = useMemo<Session>(() => ({ me, signOut }), [me, signOut]);
 
   return (
     <SessionContext.Provider value={value}>
-      <OwnDocumentTextOnly userId={me.user.id} runtime={runtime}>
+      <LegacyEditorTextCleared userId={me.user.id} demo={runtime.config?.mode === 'demo'}>
         {children}
-      </OwnDocumentTextOnly>
-      {question}
+      </LegacyEditorTextCleared>
     </SessionContext.Provider>
   );
 }

@@ -2,7 +2,6 @@ import { describe, expect, it, mock } from 'bun:test';
 import type { NotificationView } from '../../../components/notifications/types';
 import { chatNav } from '../../../modules/chat/state/chatNav';
 import { getMeetingsNavSnapshot, setActiveMeetingId } from '../../../modules/meetings/state/meetingsNav';
-import { takeCommentRequest } from '../../../modules/workspace/docs/comments/openPlace';
 import {
   clearPendingWorkItem,
   snapshotPendingWorkItem,
@@ -186,42 +185,45 @@ describe('openNotificationTarget for a meeting invite', () => {
     setActiveMeetingId(null);
   });
 
-  it('opens the document of a comment and of a body mention in the workspace', () => {
+  it('opens the file of a comment and of a body mention in the workspace, for every docs kind', () => {
     const navigate = mock(() => {});
-    const comment = makeNotification({
-      kind: 'docs_comment_reply',
-      source: 'docs',
-      target: { type: 'doc_comment', id: 'comment-1', parentId: 'doc-1' },
-    });
-    const mention = makeNotification({
-      kind: 'docs_mention',
-      source: 'docs',
-      target: { type: 'asset', id: 'doc-2', parentId: null },
-    });
+    const commentKinds = [
+      makeNotification({
+        kind: 'docs_comment_mention',
+        source: 'docs',
+        target: { type: 'doc_comment', id: 'comment-1', parentId: 'doc-1' },
+      }),
+      makeNotification({
+        kind: 'docs_comment_reply',
+        source: 'docs',
+        target: { type: 'doc_comment', id: 'comment-2', parentId: 'doc-1' },
+      }),
+      makeNotification({
+        kind: 'docs_mention',
+        source: 'docs',
+        target: { type: 'asset', id: 'doc-2', parentId: null },
+      }),
+    ];
 
-    expect(openNotificationTarget(comment, navigate)).toBe(true);
-    expect(navigate).toHaveBeenLastCalledWith('workspace', 'doc-1');
-    expect(openNotificationTarget(mention, navigate)).toBe(true);
-    expect(navigate).toHaveBeenLastCalledWith('workspace', 'doc-2');
-
+    for (const notification of commentKinds) {
+      expect(openNotificationTarget(notification, navigate)).toBe(true);
+    }
+    expect(navigate.mock.calls).toEqual([
+      ['workspace', 'doc-1'],
+      ['workspace', 'doc-1'],
+      ['workspace', 'doc-2'],
+    ]);
     navigate.mockClear();
-    const orphan = { ...comment, target: { type: 'doc_comment', id: 'comment-1', parentId: null } };
+    const orphan = {
+      ...commentKinds[0],
+      target: { type: 'doc_comment', id: 'comment-1', parentId: null },
+    };
     expect(openNotificationTarget(orphan, navigate)).toBe(false);
     expect(navigate).not.toHaveBeenCalled();
-  });
-});
 
-describe('a comment on a document', () => {
-  it('asks the editor to open the thread of that comment, and opens the document', () => {
-    const navigate = mock(() => {});
-    const target = { type: 'doc_comment', id: 'comment-4', parentId: 'doc-2' };
-
-    expect(openNotificationTarget(makeNotification({ kind: 'docs_comment_reply', target }), navigate)).toBe(true);
-    expect(navigate).toHaveBeenCalledWith('workspace', 'doc-2');
-    expect(takeCommentRequest('doc-other')).toBeNull();
-    expect(takeCommentRequest('doc-2')).toBe('comment-4');
-    // Once opened, it does not open again.
-    expect(takeCommentRequest('doc-2')).toBeNull();
+    const restricted = { ...commentKinds[0], isRestricted: true };
+    expect(openNotificationTarget(restricted, navigate)).toBe(false);
+    expect(navigate).not.toHaveBeenCalled();
   });
 });
 

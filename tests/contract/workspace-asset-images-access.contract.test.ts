@@ -3,14 +3,17 @@
 // make them pass.
 import { expect, setDefaultTimeout, test } from "bun:test";
 
-import { createAsset, deleteGrant, grant, grantWithId } from "./crdt-fixtures.ts";
-import { joinedAs } from "./doc-comments-fixtures.ts";
 import { type ContractTarget, describeContract, expectErrorEnvelope } from "./harness.ts";
 import { api, json, type Person, person } from "./org-fixtures.ts";
 import { oldAsset, trashAsset } from "./workspace-fixtures.ts";
 import {
+  createAsset,
+  deleteGrant,
   docImage,
+  grant,
+  grantWithId,
   downloadedBytes,
+  joinedAs,
   downloadImage,
   ownerWithDoc,
   plainImage,

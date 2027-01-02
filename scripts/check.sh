@@ -120,22 +120,6 @@ contract_late() { scripts/contract.sh --phase suite; }
 # whose lock makes cargo run one at a time anyway, so this costs little wall clock.
 contract_after=rust
 
-# The wasm/ workspace wraps shared crates (first achilles-doc-codec) for the browser; its output is
-# committed under apps/web/src/generated/ and scripts/gen-wasm.sh --check fails when it is stale.
-# The root Cargo.toml is in the list because the wrapped crates take their dependency versions and
-# features from it.
-wasm_paths='^wasm/|^Cargo\.toml$|^crates/achilles-doc-codec/|^crates/achilles-sheet-calc/|^crates/achilles-sheet-codec/|^apps/web/src/generated/|^scripts/gen-wasm\.sh$|^rust-toolchain\.toml$'
-# The wasm workspace builds into its own directory, the one scripts/gen-wasm.sh also uses, so its
-# artifacts never mix with the root workspace's.
-wasm_target() { if [ -n "${CARGO_TARGET_DIR:-}" ]; then echo "$CARGO_TARGET_DIR/wasm"; else echo "$PWD/wasm/target"; fi; }
-wasm_full() {
-  CARGO_TARGET_DIR="$(wasm_target)" cargo fmt --manifest-path wasm/Cargo.toml --all --check && \
-    CARGO_TARGET_DIR="$(wasm_target)" cargo clippy --quiet --locked --manifest-path wasm/Cargo.toml --target wasm32-unknown-unknown --all-targets -- -D warnings && \
-    CARGO_TARGET_DIR="$(wasm_target)" cargo test --quiet --locked --manifest-path wasm/Cargo.toml && \
-    scripts/gen-wasm.sh --check
-}
-wasm_fast() { cargo fmt --manifest-path wasm/Cargo.toml --all --check; }
-
 # The tests of the copied crates in vendor/, each in its own workspace. That a copy is upstream plus
 # our patches is checked for every change, by scripts/vendor-copy.sh in the repository checks.
 vendor_paths='^vendor/|^crates/achilles-media-codecs/|^scripts/(vendor-test|media-vectors)'
@@ -178,7 +162,7 @@ deploy_full() {
 }
 deploy_fast() { echo "check: deploy skipped (staged mode)"; }
 
-PARTS=(web rust contract deploy wasm vendor)
+PARTS=(web rust contract deploy vendor)
 
 # A changed file here can affect every part, so --changed runs all of them.
 ALL_PATHS='^scripts/|^\.github/|^\.agents/|^\.githooks/|^\.env\.example$|(^|/)Dockerfile|^compose|^migrations/'
@@ -273,7 +257,7 @@ trap 'kill $(jobs -p) 2>/dev/null; exit 130' INT TERM
 # checkout rebuilds the crates that read CARGO_MANIFEST_DIR (scripts/lib/target-dir.sh). Two gates
 # in one target directory overwrite each other's achilles-server binary while tests run it.
 gate_lock=""
-if [ "$mode" != staged ] && [ -f Cargo.toml ] && [[ " ${selected[*]} " =~ \ (rust|contract|wasm|vendor)\  ]]; then
+if [ "$mode" != staged ] && [ -f Cargo.toml ] && [[ " ${selected[*]} " =~ \ (rust|contract|vendor)\  ]]; then
   # shellcheck source=scripts/lib/target-dir.sh
   . scripts/lib/target-dir.sh
   target_dir="${CARGO_TARGET_DIR:-$PWD/target}"

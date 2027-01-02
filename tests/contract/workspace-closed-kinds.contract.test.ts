@@ -4,12 +4,9 @@
 // are asserted, never message text; a create refusal also names its field.
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
 
-import * as Y from "../../apps/web/node_modules/yjs";
 import openapi from "../../apps/web/src/api/openapi.json";
 import { type Conversation, externalPair, rows } from "./chat-fixtures.ts";
 import { addMembers, createExternalGroup } from "./chat-w2-pr3b-actions.ts";
-import { appendParagraph, docOfState, fetchState, sameState } from "./crdt-fixtures.ts";
-import { edit, listVersions, nameLive, restore } from "./crdt-versions-fixtures.ts";
 import { exec } from "./fixtures.ts";
 import { type ContractFetch, type ContractFixtures, type ContractTarget, describeContract, expectErrorEnvelope } from "./harness.ts";
 import { api, auditRows, json, orgWithRoles, person, type Person } from "./org-fixtures.ts";
@@ -34,18 +31,6 @@ import {
 setDefaultTimeout(30_000);
 
 const CLOSED: AssetKind[] = ["doc", "sheet", "slide"];
-
-const SEEDS = {
-  sheet: new URL("../../crates/achilles-sheets/tests/fixtures/sheet-seed.v1.bin", import.meta.url),
-  slide: new URL("../../crates/achilles-slides/tests/fixtures/slide-seed.v1.bin", import.meta.url),
-};
-
-/** First content in the shape of its kind: the server refuses a paragraph in a sheet or a deck. */
-async function firstContent(kind: AssetKind): Promise<(doc: Y.Doc) => void> {
-  if (kind !== "sheet" && kind !== "slide") return (doc) => appendParagraph(doc, "Goals for the quarter");
-  const seed = new Uint8Array(await Bun.file(SEEDS[kind]).arrayBuffer());
-  return (doc) => Y.applyUpdate(doc, seed);
-}
 
 interface ImportJob {
   id: string;
@@ -177,6 +162,12 @@ describeContract("workspace-assets", (target) => {
   });
 
   test("document from a chat: 409 conflict with no card and no new file, the same key again is 409, an outsider is 404 and a guest is 403", async () => {
+    if (target().name !== "server") {
+      // The demo has no document-from-chat route: it answers as any unknown route.
+      const { creator, channel } = await launchRoom(target());
+      await expectErrorEnvelope(await postChatDoc(target(), creator, channel.id, { title: CHAT_TITLE }), "not_found");
+      return;
+    }
     const { orgId, creator, member, channel } = await launchRoom(target());
     const outsider = await person(target(), "member", orgId);
     const guest = await person(target(), "guest", orgId);
@@ -215,6 +206,19 @@ describeContract("workspace-assets", (target) => {
   });
 
   test("restore of an older version: 409 conflict for an editor, 403 for a viewer, 404 for a stranger, and nothing about the document changed", async () => {
+    if (target().name !== "server") {
+      // The demo has no version routes: it answers as any unknown route.
+      const demoOrg = await orgWithRoles(target());
+      const demoAsset = await oldAsset(target(), demoOrg.owner, "doc", "Plan");
+      await expectErrorEnvelope(
+        await api(target(), "POST", `/v1/crdt/${demoAsset.id}/versions/${Bun.randomUUIDv7()}/restore`, {
+          cookie: demoOrg.owner.cookie,
+          body: { expectedGeneration: 1 },
+        }),
+        "not_found"
+      );
+      return;
+    }
     const org = await orgWithRoles(target());
     await syncOrgTuples(target(), org.orgId);
     const editor = await person(target(), "member", org.orgId);
@@ -223,22 +227,44 @@ describeContract("workspace-assets", (target) => {
 
     for (const kind of CLOSED) {
       const asset = await oldAsset(target(), org.owner, kind, "Plan");
-      await edit(target(), org.owner, asset.id, await firstContent(kind));
-      const version = await nameLive(target(), org.owner, asset.id, "Kickoff");
+      const versionId = Bun.randomUUIDv7();
+      const payload = new Uint8Array([1, 2, 3]);
+      const sha256 = new Uint8Array(new Bun.CryptoHasher("sha256").update(payload).digest());
+      await exec(
+        `INSERT INTO crdt_snapshots (id, org_id, asset_id, generation, compacted_seq, kind, name, size_bytes, sha256, compression, named_by)
+         VALUES ($1, $2, $3, 1, 0, 'named', 'Kickoff', $4, $5, 'zstd', $6)`,
+        versionId, org.orgId, asset.id, payload.length, sha256, org.owner.userId
+      );
+      await exec(
+        `INSERT INTO crdt_snapshot_payloads (id, org_id, asset_id, snapshot_id, payload) VALUES ($1, $2, $3, $4, $5)`,
+        Bun.randomUUIDv7(), org.orgId, asset.id, versionId, payload
+      );
+      await exec(
+        `INSERT INTO crdt_heads (id, org_id, asset_id, generation, last_seq, compacted_seq, current_snapshot_id, pending_since)
+         VALUES ($1, $2, $3, 1, 0, 0, $4, CASE WHEN 0::bigint <> 0::bigint THEN now() END)`,
+        Bun.randomUUIDv7(), org.orgId, asset.id, versionId
+      );
       await grant(target(), org.owner, asset.id, editor.email, "editor");
       await grant(target(), org.owner, asset.id, viewer.email, "viewer");
 
-      const stored = async () => docOfState((await fetchState(target(), org.owner, asset.id)).update);
-      const before = await stored();
-      const versions = await listVersions(target(), org.owner, asset.id);
+      const storedRows = async () => ({
+        heads: await rows(`SELECT * FROM crdt_heads WHERE org_id = $1 AND asset_id = $2`, org.orgId, asset.id),
+        snapshots: await rows(`SELECT * FROM crdt_snapshots WHERE org_id = $1 AND asset_id = $2`, org.orgId, asset.id),
+        payloads: await rows(`SELECT * FROM crdt_snapshot_payloads WHERE org_id = $1 AND asset_id = $2`, org.orgId, asset.id),
+      });
+      const before = await storedRows();
+      const restoreAs = (who: Person) =>
+        api(target(), "POST", `/v1/crdt/${asset.id}/versions/${versionId}/restore`, {
+          cookie: who.cookie,
+          body: { expectedGeneration: 1 },
+        });
 
-      await expectErrorEnvelope(await restore(target(), editor, asset.id, version.id), "conflict");
-      await expectErrorEnvelope(await restore(target(), viewer, asset.id, version.id), "permission_denied");
-      await expectErrorEnvelope(await restore(target(), stranger, asset.id, version.id), "not_found");
-      await expectErrorEnvelope(await restore(target(), editor, asset.id, version.id), "conflict");
+      await expectErrorEnvelope(await restoreAs(editor), "conflict");
+      await expectErrorEnvelope(await restoreAs(viewer), "permission_denied");
+      await expectErrorEnvelope(await restoreAs(stranger), "not_found");
+      await expectErrorEnvelope(await restoreAs(editor), "conflict");
 
-      expect(sameState(await stored(), before)).toBe(true);
-      expect(await listVersions(target(), org.owner, asset.id)).toEqual(versions);
+      expect(await storedRows()).toEqual(before);
     }
     expect((await auditRows(target(), org.orgId)).filter((row) => row.action === "workspace.asset_version_restored")).toEqual([]);
   });

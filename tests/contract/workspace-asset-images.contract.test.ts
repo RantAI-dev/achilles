@@ -2,8 +2,6 @@
 // the quota says. Both doors. Written before the build; do not edit to make them pass.
 import { expect, setDefaultTimeout, test } from "bun:test";
 
-import { createAsset } from "./crdt-fixtures.ts";
-import { joinedAs } from "./doc-comments-fixtures.ts";
 import { describeContract, expectErrorEnvelope } from "./harness.ts";
 import { api, json, type Person, person } from "./org-fixtures.ts";
 import {
@@ -19,9 +17,11 @@ import {
 } from "./workspace-files-fixtures.ts";
 import { trashAsset } from "./workspace-fixtures.ts";
 import {
+  createAsset,
   docImage,
   downloadedBytes,
   FOUR_TYPES,
+  joinedAs,
   imagesPath,
   lateFrameJpeg,
   ownerWithDoc,

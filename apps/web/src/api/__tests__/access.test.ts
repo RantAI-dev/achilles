@@ -31,6 +31,11 @@ describe('routeFeature', () => {
     expect(routeFeature('search', ctx({ hybrid: true }))).toBe('demo');
   });
 
+  it('a capability with no key here breaks nothing', () => {
+    expect(routeFeature('chat', ctx({ capabilities: ['chat', 'docs.versions'], migrated: ['chat'] }))).toBe('api');
+    expect(routeFeature('chat', ctx({ capabilities: ['docs.versions'] }))).toBe('hidden');
+  });
+
   it('matches whole keys, not prefixes', () => {
     expect(routeFeature('admin.teams', ctx({ capabilities: ['admin'], migrated: ['admin'] }))).toBe('hidden');
     expect(routeFeature('admin', ctx({ capabilities: ['admin.teams'], migrated: ['admin.teams'] }))).toBe('hidden');

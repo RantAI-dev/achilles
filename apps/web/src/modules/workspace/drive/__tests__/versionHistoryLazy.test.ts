@@ -1,4 +1,4 @@
-// The header and the history panel load neither yjs nor the sheet code before a preview is asked for.
+// The history panel of an uploaded file loads no yjs.
 import { describe, expect, test } from 'bun:test';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
@@ -41,21 +41,13 @@ function walk(entry: string) {
   return { files: [...seen].map((file) => relative(SRC, file)), packages: [...packages] };
 }
 
-const SHEET_CODE = /^modules\/workspace\/sheets\/(model|screen|grid|calc)\//;
 const YJS = /^(yjs|lib0)(\/|$)/;
 
-describe('what the history button and panel load', () => {
-  const loaded = walk('modules/workspace/drive/useDocVersionHistory.tsx');
+describe('what the file history panel loads', () => {
+  const loaded = walk('components/version-history/file/FileVersionHistoryPanel.tsx');
 
-  test('holds neither yjs nor the sheet code', () => {
-    expect(loaded.files).toContain('components/version-history/VersionHistoryBody.tsx');
-    expect(loaded.files.filter((file) => SHEET_CODE.test(file))).toEqual([]);
+  test('holds no yjs', () => {
+    expect(loaded.files).toContain('components/version-history/file/FileVersionHistoryPanel.tsx');
     expect(loaded.packages.filter((name) => YJS.test(name))).toEqual([]);
-  });
-
-  test('the sheet preview is something the walk would catch', () => {
-    const preview = walk('modules/workspace/sheets/live/SheetVersionPreview.tsx');
-    expect(preview.files.some((file) => SHEET_CODE.test(file))).toBe(true);
-    expect(preview.packages.some((name) => YJS.test(name))).toBe(true);
   });
 });

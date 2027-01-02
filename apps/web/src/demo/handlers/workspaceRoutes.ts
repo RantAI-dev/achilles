@@ -1,7 +1,4 @@
 import type { RequestContext } from './auth';
-import { handleCreateChatDoc } from './chatDocs';
-import { DOC_COMMENT_ROUTE_SPECS } from './docCommentsRoutes';
-import { DOC_VERSION_ROUTE_SPECS } from './docVersionsRoutes';
 import { FILE_VERSION_ROUTE_SPECS } from './workspaceFileVersions';
 import {
   handleCreateAsset,
@@ -80,8 +77,6 @@ export const WORKSPACE_ROUTE_SPECS: [string, boolean, Record<string, RouteHandle
     true,
     { POST: handleRemoveAllRemainingDirectGrants },
   ],
-  // Under the chat routes' path, registered here because the Workspace owns what it creates.
-  ['/v1/conversations/:conversationId/docs', true, { POST: handleCreateChatDoc }],
   ['/v1/workspace/settings', true, { GET: handleGetWorkspaceSettings, PATCH: handlePatchWorkspaceSettings }],
   ['/v1/workspace/assets', true, { GET: handleListAssets, POST: handleCreateAsset }],
   ['/v1/workspace/assets/:assetId', true, { GET: handleGetAsset, PATCH: handleRenameAsset, DELETE: handlePurgeAsset }],
@@ -114,7 +109,4 @@ export const WORKSPACE_ROUTE_SPECS: [string, boolean, Record<string, RouteHandle
   ['/v1/workspace/assets/:assetId/images', true, { POST: handleRegisterAssetImage }],
   ['/v1/workspace/assets/:assetId/images/:blobId/download', true, { GET: handleDownloadAssetImage }],
   ...FILE_VERSION_ROUTE_SPECS,
-  // A document is a workspace asset: its comment and mention routes live beside the asset ones.
-  ...DOC_COMMENT_ROUTE_SPECS,
-  ...DOC_VERSION_ROUTE_SPECS,
 ];

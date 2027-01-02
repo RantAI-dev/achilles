@@ -6,8 +6,6 @@ export type AttachFileRequest = components['schemas']['AttachFileRequest'];
 export type FileDownloadResponse = components['schemas']['FileDownloadResponse'];
 export type AssetResponse = components['schemas']['AssetResponse'];
 export type CreateBlobResponse = components['schemas']['CreateBlobResponse'];
-export type RegisterImageRequest = components['schemas']['RegisterImageRequest'];
-export type AssetImageResponse = components['schemas']['AssetImageResponse'];
 export type DownloadVariant = 'file' | 'thumbnail';
 export type DownloadDisposition = 'attachment' | 'inline';
 export type ShareLinkDownloadRequest = components['schemas']['ShareLinkDownloadRequest'];
@@ -63,36 +61,6 @@ export function getAssetDownload(
   return t.request<FileDownloadResponse>({
     method: 'GET',
     path: `/v1/workspace/assets/${encodeURIComponent(assetId)}/download${query ? `?${query}` : ''}`,
-    signal,
-  });
-}
-
-/** Lets a Doc or Slide hold one image, so that the server hands out its bytes to who may view it. */
-export function registerAssetImage(
-  t: Transport,
-  assetId: string,
-  body: RegisterImageRequest,
-  signal?: AbortSignal
-): Promise<AssetImageResponse> {
-  return t.request<AssetImageResponse>({
-    method: 'POST',
-    path: `/v1/workspace/assets/${encodeURIComponent(assetId)}/images`,
-    body,
-    signal,
-  });
-}
-
-/** Asks for the presigned inline URL of one image a Doc or Slide holds. */
-export function getAssetImageDownload(
-  t: Transport,
-  assetId: string,
-  blobId: string,
-  signal?: AbortSignal
-): Promise<FileDownloadResponse> {
-  const asset = `/v1/workspace/assets/${encodeURIComponent(assetId)}`;
-  return t.request<FileDownloadResponse>({
-    method: 'GET',
-    path: `${asset}/images/${encodeURIComponent(blobId)}/download`,
     signal,
   });
 }
