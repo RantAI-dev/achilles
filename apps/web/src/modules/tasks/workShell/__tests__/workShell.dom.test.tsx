@@ -187,7 +187,8 @@ describe('Work item inspector, routes and phone', () => {
     const task = SEED_TASKS.find((row) => row.id === visibleTaskId)!;
     const aside = await screen.findByRole('complementary', { name: `${task.key} details` });
     expect(within(aside).getByRole('region', { name: 'Linked resources' })).toBeTruthy();
-    expect(within(aside).getAllByText('Product context').length).toBeGreaterThan(0);
+    fireEvent.click(within(aside).getByRole('button', { name: 'Add product' }));
+    expect((await within(aside).findAllByText('Product context')).length).toBeGreaterThan(0);
     expect(within(aside).getByLabelText('Title')).toBeTruthy();
 
     fireEvent.keyDown(window, { key: 'Escape' });
@@ -271,7 +272,8 @@ describe('Work item inspector, routes and phone', () => {
       return dialog!;
     });
     expect(within(page).getByLabelText('Title')).toBeTruthy();
-    expect(within(page).getAllByText('Product context').length).toBeGreaterThan(0);
+    fireEvent.click(within(page).getByRole('button', { name: 'Add product' }));
+    expect((await within(page).findAllByText('Product context')).length).toBeGreaterThan(0);
     fireEvent.click(within(page).getByRole('button', { name: 'Back to Work' }));
     await act(() => new Promise((resolve) => setTimeout(resolve, 400)));
     expectAbsent(document.querySelector('[role="dialog"][aria-label$="details"]'));

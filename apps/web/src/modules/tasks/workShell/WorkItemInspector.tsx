@@ -31,10 +31,9 @@ const ConnectedInspectorContent: React.FC<ItemSurfaceProps & { onClose: () => vo
       onClose={onClose}
       attachments={<ItemAttachmentsSection state={resources} />}
       attachmentCount={resources.attachmentCount}
-      onOpenAttachments={resources.scrollToAttachments}
+      product={<ItemProductLinks {...itemProps} />}
     >
       <ItemLinkedResourcesSection state={resources} />
-      <ItemProductLinks {...itemProps} />
     </WorkInspector>
   );
 };

@@ -33,6 +33,9 @@ export interface InspectorStructureProps {
   onAddStep: (title: string) => void;
   onPromoteStep: (id: string) => void;
   promoteError: string;
+  /** Parent & children and Dependencies hide while empty, behind the Add row. */
+  showFamily?: boolean;
+  showDependencies?: boolean;
 }
 
 export const InspectorStructure: React.FC<InspectorStructureProps> = ({
@@ -47,6 +50,8 @@ export const InspectorStructure: React.FC<InspectorStructureProps> = ({
   onAddStep,
   onPromoteStep,
   promoteError,
+  showFamily = true,
+  showDependencies = true,
 }) => {
   const [stepTitle, setStepTitle] = useState('');
   useEffect(() => setStepTitle(''), [item.id]);
@@ -69,9 +74,11 @@ export const InspectorStructure: React.FC<InspectorStructureProps> = ({
 
   return (
     <>
+      {showFamily && <div data-add-target="child">
       <Section title="Parent & children">
         <dl className="grid grid-cols-[72px_minmax(0,1fr)] gap-x-3 gap-y-0.5">
           <Prop label="Parent">
+            <span data-add-focus="parent" className="contents">
             <PropertyPicker
               label="Parent"
               value={parent?.id ?? '__none__'}
@@ -86,6 +93,7 @@ export const InspectorStructure: React.FC<InspectorStructureProps> = ({
                 })),
               ]}
             />
+            </span>
           </Prop>
         </dl>
         {isEpic(item) && <p className="mt-1 text-xs text-fg-3">An epic stays at the top level. Progress follows child work.</p>}
@@ -112,6 +120,7 @@ export const InspectorStructure: React.FC<InspectorStructureProps> = ({
             size="sm"
             disabled={readOnly || !childAllowed}
             onClick={onAddChild}
+            data-add-focus="child"
             title={!childAllowed ? (locked ?? 'Reopen the parent or use a shallower item first.') : undefined}
             className="max-md:h-11"
           >
@@ -156,6 +165,9 @@ export const InspectorStructure: React.FC<InspectorStructureProps> = ({
         )}
       </Section>
 
+      </div>}
+
+      {showDependencies && <div data-add-target="blocker">
       <Section title="Dependencies">
         <dl className="grid grid-cols-[72px_minmax(0,1fr)] gap-x-3 gap-y-0.5">
           <Prop label="Blocker">
@@ -213,6 +225,8 @@ export const InspectorStructure: React.FC<InspectorStructureProps> = ({
           </div>
         )}
       </Section>
+
+      </div>}
 
       <Section title="Checklist" aside={steps.length ? `${doneSteps} of ${steps.length}` : undefined}>
         {promoteError && <p role="alert" className="cal-tone-red mb-1.5 text-xs text-[var(--ce-text)]">{promoteError}</p>}

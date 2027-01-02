@@ -126,7 +126,10 @@ describe('browser Back closes only the open overlay', () => {
       { opener: 'Edit links', title: 'Work links' },
       { opener: 'Add child', title: 'New work' },
     ];
+    // Empty sections wait behind the Add row; showing one is what gives its opener.
+    const reveal: Record<string, string> = { Attach: 'Add attachment', 'Edit links': 'Add product', 'Add child': 'Add child work' };
     for (const { opener, title, choice } of cases) {
+      if (!within(aside).queryByRole('button', { name: opener })) fireEvent.click(within(aside).getByRole('button', { name: reveal[opener] }));
       fireEvent.click(within(aside).getByRole('button', { name: opener }));
       if (choice) fireEvent.click(await screen.findByRole('menuitem', { name: choice }));
       await screen.findByRole('dialog', { name: title });

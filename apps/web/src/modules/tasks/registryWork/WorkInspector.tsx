@@ -1,12 +1,8 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { leaveOverlay, usePhoneBack } from '../../../lib/usePhoneBack';
-import { workChangeError, workParent } from '../../../lib/workHierarchy';
+import { workChangeError } from '../../../lib/workHierarchy';
 import { useAchilles } from '../../../store/AchillesContext';
 import type { TaskItem, TaskStatus } from '../../../types/achilles';
-import {
-  AttachmentsShortcutButton,
-  scrollAndFocusSection,
-} from '../attachments/AttachmentsShortcutButton';
 import type { ItemSurfaceProps } from '../workSurface';
 import { GrowingText } from '../taskDetailParts';
 import { detailGridClass, detailRestClass } from '../workDetail/detailStyles';
@@ -15,6 +11,7 @@ import { WorkDrawer } from '../workDetail/WorkDrawer';
 import { CreateWorkDialog } from './CreateWorkDialog';
 import { useDemoWorkNotifier } from './demoWorkNotify';
 import { InspectorActivity } from './InspectorActivity';
+import { InspectorAddRow, useAddRow } from './InspectorAddRow';
 import { InspectorFields } from './InspectorFields';
 import { InspectorStatus } from './InspectorStatus';
 import { InspectorWatchers } from './InspectorWatchers';
@@ -31,7 +28,15 @@ import {
   statusForStage,
 } from './workflow';
 import { canAddChildTo } from '../connectedWork/itemRules';
-import { canEditTask, ensureItemIncluded, isTaskArchived, parentCycleError, parentOf } from './workRules';
+import {
+  canEditTask,
+  childrenOf,
+  consumersOf,
+  ensureItemIncluded,
+  isTaskArchived,
+  parentCycleError,
+  parentOf,
+} from './workRules';
 import { useWorkPrefs } from './useWorkPrefs';
 
 const REPEAT_OPTIONS = [
@@ -43,8 +48,9 @@ const REPEAT_OPTIONS = [
 export type WorkInspectorProps = ItemSurfaceProps & {
   /** Shown directly under Description, above Acceptance criteria. */
   attachments?: React.ReactNode;
+  /** The product links block; the inspector's own list when left out. */
+  product?: React.ReactNode;
   attachmentCount?: number;
-  onOpenAttachments?: () => void;
   children?: React.ReactNode;
   onClose: () => void;
 };
@@ -60,10 +66,9 @@ export const WorkInspector: React.FC<WorkInspectorProps> = (props) => {
     onClose,
     attachments,
     attachmentCount = 0,
-    onOpenAttachments,
+    product,
     children,
   } = props;
-  const fallbackAttachmentsRef = useRef<HTMLElement>(null);
   const app = useAchilles();
   const notifier = useDemoWorkNotifier();
   const { state: prefs } = useWorkPrefs();
@@ -225,11 +230,18 @@ export const WorkInspector: React.FC<WorkInspectorProps> = (props) => {
   const nextGuard =
     item.completed || currentStage >= 3 ? null : workChangeError(allItems, item, { status: statusForStage(currentStage + 1) });
   const reporter = item.reporterId ? app.getUserById(item.reporterId) : undefined;
-  const isChild = !!workParent(item);
   const repeatBlocked = repeatBlockReason(item, allItems);
   const repeatEligible = repeatBlocked === null;
-  const parent = parentOf(item, allItems);
 
+  const parent = parentOf(item, allItems);
+  const add = useAddRow(item.id, {
+    criteria: !!item.acceptance,
+    attachment: attachmentCount > 0,
+    // A parent is changed or removed in this section, so a parent keeps it open as child work does.
+    child: !!parent || childrenOf(item, allItems).length > 0,
+    blocker: !!item.blockedByKey || consumersOf(item, allItems).length > 0,
+    product: productLinks.length > 0,
+  });
   return (
     <WorkDrawer
       label={`${item.key ?? 'Work'} details`}
@@ -242,20 +254,6 @@ export const WorkInspector: React.FC<WorkInspectorProps> = (props) => {
           {readOnlyReason}
         </p>
       )}
-      <div className="mt-3 flex flex-wrap items-center gap-2">
-        <WorkTypeIcon kind={kindOf(item)} className="h-4 w-4" />
-        <span className="text-xs font-medium text-fg-2">
-          {kindOf(item)}
-          {isChild ? ' · Child' : ''}
-        </span>
-        <AttachmentsShortcutButton
-          count={attachmentCount}
-          onClick={() => {
-            if (onOpenAttachments) onOpenAttachments();
-            else scrollAndFocusSection(fallbackAttachmentsRef.current);
-          }}
-        />
-      </div>
       {parent && (
         <button
           type="button"
@@ -332,10 +330,11 @@ export const WorkInspector: React.FC<WorkInspectorProps> = (props) => {
           }
           reporter={reporter}
           currentUserId={app.currentUser.id}
+          shown={add.shown}
+          product={product}
           attachments={
             attachments ?? (
               <section
-                ref={fallbackAttachmentsRef}
                 tabIndex={-1}
                 aria-label="Attachments"
                 className="mt-7 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
@@ -377,7 +376,10 @@ export const WorkInspector: React.FC<WorkInspectorProps> = (props) => {
               }
             }}
             promoteError={promoteError}
+            showFamily={add.shown('child')}
+            showDependencies={add.shown('blocker')}
           />
+          {!readOnly && <InspectorAddRow keys={add.hidden} onAdd={add.reveal} />}
 
           <InspectorActivity
             item={item}
