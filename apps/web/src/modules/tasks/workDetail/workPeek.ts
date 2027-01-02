@@ -17,8 +17,13 @@ const read = (): PeekMode => {
 };
 
 let mode: PeekMode = read();
+let switchedAt = -Infinity;
+
+/** When the viewer last changed the mode; the open item's panel mounts again then and carries its drafts over. */
+export const peekSwitchedAt = () => switchedAt;
 
 export const setPeekMode = (next: PeekMode) => {
+  if (next !== mode) switchedAt = Date.now();
   mode = next;
   try {
     localStorage.setItem(KEY, next);

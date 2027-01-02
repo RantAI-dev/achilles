@@ -32,6 +32,7 @@ import {
 } from './customFields';
 import { WorkCustomFields } from './WorkCustomFields';
 import { useUnknownName } from '../unknownName';
+import { useCarriedState } from '../../workDetail/carriedState';
 
 export interface Draft {
   title: string;
@@ -125,12 +126,13 @@ export const WorkFieldsForm: React.FC<WorkFieldsFormProps> = ({
   const isGuest = isGuestUser(app.currentUser.orgRole);
   const unknownName = useUnknownName();
   const baseline = useMemo(() => draftFrom(detail), [detail]);
-  const [draft, setDraft] = useState<Draft>(baseline);
+  // Carried so switching the peek between side and center keeps unsaved edits; see useCarriedState.
+  const [draft, setDraft] = useCarriedState<Draft>(`${detail.id}:fields`, () => baseline);
   const baselineRef = useRef<Draft>(baseline);
   const itemRef = useRef(detail.id);
   const draftRef = useRef<Draft>(draft);
   draftRef.current = draft;
-  const [editingDescription, setEditingDescription] = useState(false);
+  const [editingDescription, setEditingDescription] = useCarriedState(`${detail.id}:description-editing`, () => false);
   const [descriptionUploading, setDescriptionUploading] = useState(false);
   const uploadingRef = useRef(false);
   uploadingRef.current = descriptionUploading;
