@@ -3,8 +3,6 @@
 pub mod ai_exclusion;
 pub mod create;
 pub mod duplicate;
-mod export;
-mod for_chat;
 pub mod grants;
 pub mod moving;
 pub mod principals;
@@ -24,7 +22,6 @@ use uuid::Uuid;
 use crate::error::WorkspaceError;
 
 pub use create::{create_asset, create_asset_with_id};
-pub use export::ExportImage;
 pub use grants::{AssetRole, GrantSubject, set_principal_role};
 pub use moving::set_location;
 pub use principals::Principals;

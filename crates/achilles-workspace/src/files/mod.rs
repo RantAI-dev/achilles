@@ -10,7 +10,6 @@ pub mod attach;
 pub mod download;
 pub mod duplicate;
 pub mod images;
-pub mod import_target;
 pub mod thumbnail;
 pub mod upload_target;
 pub mod versions;
