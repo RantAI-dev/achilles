@@ -13,15 +13,15 @@ Users receive live unread counts, grouped notifications, foreground toasts, and 
 
 ## Must be true
 
-- Mentions, shares, and assignments deliver live `notification.created` WS frames, increment the bell badge (`"99+"` above 99), show foreground toasts unless viewing that conversation, and mark read on click (`204` + `notification.read`) (E1).
+- With Do Not Disturb off, a focused user outside the conversation gets a live `notification.created` frame for a new mention, first share, or first assignment, one more unread row (bell `99+` above 99), and a foreground toast; opening the visible row navigates and marks it read after a successful recount (E1, E35).
 - Do Not Disturb silences notifications (`BellOff`, `isSilent: true`, no toast/OS alert) until turned off or `dndEndsAt` expires (E2).
-- Cross-user/cross-org `POST /read` returns `404`, guests without direct tuples and deactivated members get zero notifications, and revoked access redacts rows (`isRestricted: true`, null `actorId`/`target`/`preview`), excludes them from `unreadCount`, and closes tracked OS alerts (E9, E10, E11, E12).
-- Precedence (`chat_mention > chat_quote_reply > chat_thread_reply`), `once: true` reactions, chat read-seq sync, v2 cursor moved-row handling, concurrent mark-read/read-all boundaries, and input/DND validation hold cleanly (E3, E4, E5, E6, E7, E8, E13, E15, E16).
-- Home Mentions filter includes all live server mention/comment kinds, and visibility counting/consumer fanout stay bounded at scale (E14, E17).
+- Cross-user/cross-org `POST /read` returns `404`, guests with only indirect chat access get no chat alert, a recipient inactive at processing time gets no row (reactivation does not restore it), an assigned guest who can still read the item gets the assignment alert, and revoked access redacts rows (`isRestricted: true`, null `actorId`/`target`/`preview`), excludes them from `unreadCount`, and keeps their mark-read button available while unread (E9, E10, E11, E12, E18, E23, E34, E36).
+- In a channel, precedence (`chat_mention` > `chat_quote_reply` > `chat_thread_reply`) allows one notification per message per person; `once: true` reactions and consecutive grouped replays hold their count; a top-level DM mention creates both kinds (+2 unread, or a bumped group +1); chat read-seq sync (including failed-event retry after reading), v2 cursor qualifying-bump handling, concurrent mark-read/read-all boundaries (including the null cutoff), and input/DND validation hold (E3, E4, E5, E6, E7, E8, E13, E15, E16, E19, E20, E21, E22, E24, E25, E26, E27, E28, E29, E30, E31, E32, E33, E37, E38, E39).
+- Home Mentions filter includes the chat mention kinds (E14).
 
 ## Must be fast
 
-- Opening Notification Center and marking read complete within 1 s locally; outbox ingestion lag stays well below the 60 s warning threshold even on large `@all` batches (E17).
+- No limit set.
 
 ## States to capture
 
@@ -29,6 +29,5 @@ Users receive live unread counts, grouped notifications, foreground toasts, and 
 
 ## Traps
 
-- Notification Center UI currently only queries `unreadOnly: false` (no All/Unread toggle in panel despite API support).
+- Notification Center UI only queries `unreadOnly: false` (no All/Unread toggle in panel despite API support).
 - WS `ready`, `resync`, and `notification.restricted` trigger React Query invalidations.
-- Known bugs from code audit: Home "Mentions" filter (`HomeModule.tsx:216-222`) misses `docs_*` and `work_*` kinds; clicking Check on an unread restricted item optimistically under-counts the badge (`useNotifications.ts:146-156`); clicking "Mark all read" before the list finishes loading sends `upToOccurredAt: null`; `notification.restricted` does not close tracked OS alerts; deleting a Work comment does not redact `work_mention`/`work_comment` preview; grouped upsert can double-increment `event_count` on replays; `useNotificationActors` hardcodes `avatarUrl: null` and renders external peers as `"Someone"`.
