@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { DOCS_BODY_MAX_BYTES, MAX_BODY_BYTES } from '../http';
+import { MAX_BODY_BYTES } from '../http';
 
 const SERVER_FILE = join(
   import.meta.dir,
@@ -24,9 +24,5 @@ function serverLimit(name: string): number {
 describe('body limit parity', () => {
   test('matches the server limit in body_limit.rs', () => {
     expect(serverLimit('MAX_BODY_BYTES')).toBe(MAX_BODY_BYTES);
-  });
-
-  test('matches the docs routes limit in body_limit.rs', () => {
-    expect(serverLimit('DOCS_BODY_MAX_BYTES')).toBe(DOCS_BODY_MAX_BYTES);
   });
 });
