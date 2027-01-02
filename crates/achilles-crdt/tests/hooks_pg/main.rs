@@ -13,6 +13,9 @@
 #[path = "../../../achilles-perm/tests/support/pg.rs"]
 mod pg;
 
+mod duplicate;
+mod duplicate_errors;
 mod purge;
 mod quota;
 mod support;
+mod support_rows;
