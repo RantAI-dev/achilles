@@ -4,7 +4,7 @@ import { useIsPhone } from '../../../lib/phone';
 import { pushAddress } from '../../../lib/usePhoneBack';
 import { useAchilles } from '../../../store/AchillesContext';
 import { WorkHub } from '../connectedWork';
-import { PortfolioSurface, ProjectSurface } from '../deliveryWork';
+import { PortfolioSurface, ProjectSurface, WorkloadSurface } from '../deliveryWork';
 import { ProductSurface } from '../productWork';
 import { useEnsureAllProducts } from '../productWork/ui/hooks';
 import { AllWork } from '../registryWork';
@@ -461,7 +461,7 @@ export const WorkShell: React.FC<WorkShellProps> = ({ renderTeamPage }) => {
       case 'all':
         return <AllWork {...surface} />;
       case 'portfolio':
-        return <PortfolioSurface {...surface} tab={view.tab} />;
+        return view.tab === 'workload' ? <WorkloadSurface {...surface} /> : <PortfolioSurface {...surface} tab={view.tab} />;
       case 'product': {
         if (view.tab && HUB_TABS.has(view.tab)) {
           return renderWithFocusHint(

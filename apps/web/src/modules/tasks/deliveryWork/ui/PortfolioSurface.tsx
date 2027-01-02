@@ -1,33 +1,21 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Archive,
-  ChevronDown,
   ChevronRight,
   Clock3,
   LayoutDashboard,
   Plus,
   Target,
-  Users,
 } from 'lucide-react';
 import { useAchilles } from '../../../../store/AchillesContext';
 import { canViewProject } from '../../../../lib/permissions';
 import { UserAvatar } from '../../../../components/ui/UserAvatar';
-import type { UserProfile } from '../../../../types/achilles';
-import {
-  AvatarName,
-  Badge,
-  HealthBadge,
-  ProgressBar,
-  SurfaceSection,
-  EmptyState,
-  PrimaryButton,
-  GhostButton,
-} from './shared';
+import { HealthBadge, ProgressBar, EmptyState, PrimaryButton, GhostButton } from './shared';
 import type { DeliverySurfaceProps } from '../../workSurface';
-import { formatDate, formatDateLong, todayOr } from '../dates';
+import { formatDate, todayOr } from '../dates';
 import { defaultDelivery } from '../defaults';
 import { computeProjectHealth, type ProjectHealth } from '../health';
-import { computeObjectives, computeWorkload, type WorkloadGroup } from '../workload';
+import { computeObjectives } from '../workload';
 import { getProjectAccess, linkedProductKeys } from '../permissions';
 import { personaKeyFor, useDeliveryStore } from '../store';
 import { useDeliveryRunner } from '../runner';
@@ -37,7 +25,6 @@ import { NewProjectDialog } from './NewProjectDialog';
 function normalizeTab(tab?: string): PortfolioTab {
   const lower = (tab ?? '').toLowerCase();
   if (lower === 'objectives') return 'objectives';
-  if (lower === 'workload') return 'workload';
   return 'projects';
 }
 
@@ -50,7 +37,6 @@ export const PortfolioSurface: React.FC<DeliverySurfaceProps> = (props) => {
   const [tab, setTab] = useState<PortfolioTab>(() => normalizeTab(props.tab));
   const [showArchived, setShowArchived] = useState(false);
   const [newOpen, setNewOpen] = useState(false);
-  const [expanded, setExpanded] = useState<string | null>(null);
 
   useEffect(() => {
     if (props.tab) setTab(normalizeTab(props.tab));
@@ -124,21 +110,6 @@ export const PortfolioSurface: React.FC<DeliverySurfaceProps> = (props) => {
     props.items,
     fallbackDelivery
   );
-  const archivedIds = new Set(
-    visibleProjects
-      .filter(
-        (project) => project.status === 'archived' || deliveries.get(project.id)?.status === 'archived'
-      )
-      .map((project) => project.id)
-  );
-  const workload = computeWorkload(
-    props.items,
-    users,
-    archivedIds,
-    fallbackDelivery,
-    today
-  );
-
   const isGuest = currentUser.orgRole === 'guest';
 
   return (
@@ -164,7 +135,6 @@ export const PortfolioSurface: React.FC<DeliverySurfaceProps> = (props) => {
         {([
           ['projects', 'Projects', LayoutDashboard],
           ['objectives', 'Objectives', Target],
-          ['workload', 'Workload', Users],
         ] as const).map(([key, label, Icon]) => (
           <button
             key={key}
@@ -293,169 +263,9 @@ export const PortfolioSurface: React.FC<DeliverySurfaceProps> = (props) => {
             )}
           </div>
         )}
-
-        {tab === 'workload' && (
-          <WorkloadView
-            workload={workload}
-            expanded={expanded}
-            onToggle={(key) => setExpanded((current) => (current === key ? null : key))}
-            userById={userById}
-            openItem={(id) => props.open({ kind: 'item', id })}
-          />
-        )}
       </div>
 
       <NewProjectDialog open={newOpen} onOpenChange={setNewOpen} surface={props} />
-    </div>
-  );
-};
-
-const WorkloadRow: React.FC<{
-  group: WorkloadGroup;
-  rowKey: string;
-  expanded: boolean;
-  maxCount: number;
-  onToggle: () => void;
-  openItem: (id: string) => void;
-}> = ({ group, rowKey, expanded, maxCount, onToggle, openItem }) => (
-  <div className="border-b border-border last:border-b-0">
-    <button
-      type="button"
-      onClick={onToggle}
-      aria-expanded={expanded}
-      className="flex w-full flex-wrap items-center gap-x-4 gap-y-2 py-3 text-left hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
-    >
-      {expanded ? <ChevronDown className="h-4 w-4 text-fg-3" aria-hidden="true" /> : <ChevronRight className="h-4 w-4 text-fg-3" aria-hidden="true" />}
-      <span className="min-w-[160px] flex-1 text-sm font-medium text-foreground">{group.name}</span>
-      <span className="hidden h-1.5 w-24 overflow-hidden rounded-full bg-brand-soft-2 sm:block" aria-hidden="true">
-        <span
-          className="block h-full rounded-full bg-foreground/60"
-          style={{ width: `${Math.min(100, (group.items.length / Math.max(1, maxCount)) * 100)}%` }}
-        />
-      </span>
-      <span className="text-xs tabular-nums text-fg-2">{group.items.length} item{group.items.length === 1 ? '' : 's'}</span>
-      {group.overdue.length > 0 && <Badge tone="red">{group.overdue.length} overdue</Badge>}
-      {group.estimatedCount > 0 && (
-        <span className="text-xs tabular-nums text-fg-2">
-          {group.hours}h · {group.unestimatedCount} without estimate
-        </span>
-      )}
-    </button>
-    {expanded && (
-      <div className="pb-3 pl-7">
-        {group.items.map((item) => (
-          <button
-            key={`${rowKey}-${item.id}`}
-            type="button"
-            onClick={() => openItem(item.id)}
-            className="flex w-full flex-wrap items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
-          >
-            <span className="tabular-nums text-xs text-fg-3">{item.key ?? item.id}</span>
-            <span className="min-w-0 flex-1 truncate text-foreground">{item.title}</span>
-            <span className={item.dueDate && item.dueDate < todayOr() ? 'text-xs text-[var(--ce-text)] cal-tone-red' : 'text-xs tabular-nums text-fg-3'}>
-              {item.dueDate ? `Due ${formatDate(item.dueDate)}` : 'No due date'}
-            </span>
-          </button>
-        ))}
-      </div>
-    )}
-  </div>
-);
-
-const WorkloadView: React.FC<{
-  workload: ReturnType<typeof computeWorkload>;
-  expanded: string | null;
-  onToggle: (key: string) => void;
-  userById: Map<string, UserProfile>;
-  openItem: (id: string) => void;
-}> = ({ workload, expanded, onToggle, userById, openItem }) => {
-  const undatedGroup: WorkloadGroup = {
-    userId: null,
-    name: 'Without a due date',
-    items: [...workload.undated, ...workload.unassignedUndated],
-    overdue: [],
-    hours: 0,
-    estimatedCount: 0,
-    unestimatedCount: workload.undated.length + workload.unassignedUndated.length,
-  };
-  const totalDated = workload.groups.reduce((sum, group) => sum + group.items.length, 0) + workload.unassigned.items.length;
-  const maxCount = Math.max(
-    1,
-    ...workload.groups.map((group) => group.items.length),
-    workload.unassigned.items.length
-  );
-  return (
-    <div className="min-w-0">
-      <SurfaceSection>
-        <p className="text-sm font-medium text-foreground">Due in the next seven days</p>
-        <p className="text-xs text-fg-3">
-          Open leaf items due through {formatDateLong(workload.horizonEnd)}, including overdue work. Counts do not estimate availability, and story points are never converted to hours.
-        </p>
-        {totalDated === 0 && workload.groups.length === 0 ? (
-          <EmptyState>No dated work is due in this window.</EmptyState>
-        ) : (
-          <div className="border-y border-border">
-            {workload.groups.map((group) => (
-              <WorkloadRow
-                key={group.userId ?? group.name}
-                group={group}
-                rowKey={`u-${group.userId ?? 'none'}`}
-                expanded={expanded === `u-${group.userId ?? 'none'}`}
-                maxCount={maxCount}
-                onToggle={() => onToggle(`u-${group.userId ?? 'none'}`)}
-                openItem={openItem}
-              />
-            ))}
-            {workload.unassigned.items.length > 0 && (
-              <WorkloadRow
-                group={workload.unassigned}
-                rowKey="unassigned"
-                expanded={expanded === 'unassigned'}
-                maxCount={maxCount}
-                onToggle={() => onToggle('unassigned')}
-                openItem={openItem}
-              />
-            )}
-          </div>
-        )}
-      </SurfaceSection>
-      <SurfaceSection>
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <p className="text-sm font-medium text-foreground">Undated and unassigned work</p>
-            <p className="text-xs text-fg-3">
-              {undatedGroup.items.length} open leaf item{undatedGroup.items.length === 1 ? '' : 's'} without a due date
-              {workload.unassignedUndated.length > 0 ? ` · ${workload.unassignedUndated.length} also without a PIC` : ''}
-            </p>
-          </div>
-          <GhostButton
-            onClick={() => onToggle('undated')}
-            aria-expanded={expanded === 'undated'}
-          >
-            {expanded === 'undated' ? 'Hide items' : 'Show items'}
-          </GhostButton>
-        </div>
-        {expanded === 'undated' && (
-          <div className="border-t border-border pt-2">
-            {undatedGroup.items.length === 0 ? (
-              <p className="py-2 text-xs text-fg-3">Every open leaf item has a due date.</p>
-            ) : (
-              undatedGroup.items.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => openItem(item.id)}
-                  className="flex w-full flex-wrap items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
-                >
-                  <span className="tabular-nums text-xs text-fg-3">{item.key ?? item.id}</span>
-                  <span className="min-w-0 flex-1 truncate text-foreground">{item.title}</span>
-                  <AvatarName user={item.assigneeId ? userById.get(item.assigneeId) : undefined} fallback="Unassigned" size="xs" />
-                </button>
-              ))
-            )}
-          </div>
-        )}
-      </SurfaceSection>
     </div>
   );
 };
