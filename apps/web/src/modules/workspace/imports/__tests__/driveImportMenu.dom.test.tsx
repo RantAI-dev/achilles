@@ -42,6 +42,19 @@ async function openNew() {
 }
 
 describe('the import items of the New menu', () => {
+  it('offers no import as shipped, whatever is chosen, and keeps Upload files', async () => {
+    withdraw();
+    setSheetEditorOn(true);
+    mountDrive(driveRuntime([]), {
+      access: { capabilities: [...SERVER.capabilities, 'docs.versions'], migrated: ['workspace', 'docs.versions'] },
+    });
+    await screen.findByText('Q4 Product Launch Plan');
+    await openNew();
+    expect(screen.queryByRole('menuitem', { name: WORD_ITEM }) === null).toBe(true);
+    expect(screen.queryByRole('menuitem', { name: CSV_ITEM }) === null).toBe(true);
+    expect(screen.getByRole('menuitem', { name: /Upload files/ })).toBeTruthy();
+  });
+
   it('the demo shows the item disabled and says it needs a server', async () => {
     mountDrive(driveRuntime([]));
     await screen.findByText('Q4 Product Launch Plan');

@@ -21,6 +21,7 @@ import {
   ENGINEERING_SPACE_ID,
   Q4_LAUNCH_PROJECT_ID,
   PersonaSwitcher,
+  driveRuntime,
   mountDrive,
   resetDemo,
   setProjectScope,
@@ -207,6 +208,29 @@ describe('the New menus on a server door without hybrid', () => {
     const home = await homeLabels(SERVER_CAPABILITIES);
     expect(home).not.toContain('New Form');
     expect(home).not.toContain('New Base');
+  }, 30000);
+
+  it('offers no document, spreadsheet or presentation on a hybrid door, whatever is chosen', async () => {
+    turnAllOn();
+    openDrive({ hybrid: true });
+    await ready();
+    const drive = await driveLabels();
+    expect(driveKinds(drive)).toEqual([]);
+    expect(drive).toContain('Form');
+    expect(drive).toContain('Base');
+    expect(await quickKinds()).toEqual([]);
+    const home = await homeLabels(SERVER_CAPABILITIES, true);
+    expect(homeKinds(home)).toEqual([]);
+    expect(home).toContain('New Form');
+  }, 30000);
+
+  it('offers no document, spreadsheet or presentation on the demo door', async () => {
+    mountDrive(driveRuntime([]));
+    await ready();
+    const drive = await driveLabels();
+    expect(driveKinds(drive)).toEqual([]);
+    expect(drive).toContain('Form');
+    expect(drive).toContain('Base');
   }, 30000);
 
   it('keeps offering all of them on a hybrid door with no screen chosen', async () => {
