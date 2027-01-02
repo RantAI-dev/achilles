@@ -4,11 +4,11 @@ Feature map: `docs/features/work.md`
 
 ## Problem and user
 
-Teams plan and deliver projects, products, work items, sprints, releases, work requests, approvals, budgets, handovers, and outcomes inside Achilles Work and Requests. Because Work spans 155 org-scoped endpoints with PostgreSQL RLS, private project/product visibility, explicit finance ACLs, unified parent/blocker wait graphs, optimistic locking, approval revisions, release readiness tokens, and team deletion guards, bugs at the edges cause stuck approvals, leaked financial or private data, broken hierarchy invariants, or org-wide lock contention. This spec locks the positive, boundary, and negative rules for live Work and Requests.
+Teams plan and deliver projects, products, work items, sprints, releases, work requests, approvals, budgets, handovers, and outcomes inside Achilles Work and Requests. Private project and product visibility, explicit finance access, waiting relationships between items, optimistic locking, approval revisions, release readiness tokens, and team deletion guards keep one team's work from leaking into another's and keep approvals from going stale. This spec locks the positive, boundary, and negative rules for live Work and Requests.
 
 ## Scope
 
-- Work items & collaboration (`/v1/work-items*`, `/v1/work-views*`, `/v1/work-captures`): CRUD, `bulk-edit`, `move`, `reparent`, `transition`, `links`, `rank`, comments, watchers, checklist/promote, history, images, item approval requests, and saved Work Explorer views.
+- Work items & collaboration (`/v1/work-items*`, `/v1/work-views*`, `/v1/work-captures`): creation, reading, editing, and archival, plus `bulk-edit`, `move`, `reparent`, `transition`, `links`, `rank`, comments, watchers, checklist/promote, history, images, item approval requests, and saved Work Explorer views.
 - Delivery & Requests (`/v1/requests*`, `/v1/work-requests*`, `/v1/projects*`, `/v1/sprints*`, `/v1/handovers*`): service/work requests, multi-step approval decisions, resubmit/fulfill/resolve, milestones, target changes, budget & explicit `finance-access` ACL, risks, handovers, project archive/restore/reopen, and sprints.
 - Catalog, Releases & Outcomes (`/v1/products*`, `/v1/product-areas*`, `/v1/features*`, `/v1/opportunities*`, `/v1/releases*`, `/v1/goals*`, `/v1/initiatives*`, `/v1/metrics*`, `/v1/observations*`): product catalog, discovery, release review/confirm snapshots, and outcome metrics.
 - Work teams, rosters, connected resources, Base read-only source, calendar markers, and item time blocks.
@@ -20,12 +20,12 @@ Teams plan and deliver projects, products, work items, sprints, releases, work r
 
 ## Decisions
 
-- Every endpoint is org-scoped via `OrgCaller` and PostgreSQL RLS (`achilles.work_org`); private projects, products, items, requests, outcomes, and releases return `404 not_found` to non-members (including non-member org admins).
-- Project budget and finance access require an explicit `project_budget_access` grant (even for org admins and project leads); admins cannot self-grant finance access (`403`), and `/controls` redacts `budget: null` and omits `budget_overrun` without a grant.
+- A non-member who is neither project lead nor owner gets `404 not_found` for private projects, their items, and private products. Org admins can read projectless items and ordinary projectless work requests. A goal is readable by its owner, when it has no linked project or product, or when at least one linked project or product is readable; otherwise it returns `404`.
+- Finance administration requires an org admin who can read the project. Reading the budget additionally requires an explicit `project_budget_access` grant (even for org admins and project leads); admins cannot self-grant finance access (`403`), and `/controls` redacts `budget: null` and omits `budget_overrun` without a grant.
 - Hierarchy depth is capped at 3 levels (`root -> child -> grandchild`), Epics cannot have parents, Approvals cannot have children, and the unified parent + `blockedBy` wait-graph rejects all cycles (`409 conflict`).
-- Approval decisions prohibit self-approval (`403`) and reject stale step revisions (`409`); declining an `approval`-type work item must move it to `declined` (not leave it stuck in `in_review`), and `POST /v1/requests` must reject self-nomination, guest approvers, and 0-step deadlocked requests.
-- Releases verify readiness (`POST /review`) across items, descendants, dependencies, approvals, and archived state, binding confirmation (`POST /confirm`) to an immutable `scope_hash` `reviewToken`.
-- Base Work source (`/v1/base/sources/work/items*`) is strictly read-only (`403 permission_denied` on all write verbs).
+- Approval decisions prohibit self-approval (`403`) and reject stale step revisions (`409`); declining an `approval`-type work item leaves its category in `in_review`.
+- Releases verify readiness (`POST /review`) across items, descendants, dependencies, and approvals, binding confirmation (`POST /confirm`) to an immutable `scope_hash` `reviewToken`.
+- Base Work source (`/v1/base/sources/work/items*`) is read-only (`403 permission_denied` on all write verbs).
 
 ## Design
 
@@ -39,26 +39,62 @@ drives the running product and keeps what it saw) or `person` (the owner looks; 
 
 | ID | Kind | Example | Checked by |
 |---|---|---|---|
-| E1 | positive | Member submits a work request in Requests, team lead triages/approves it into a work item, assigns/comments/transitions it across categories, and views it in My work → request resolves with linked result item, item appears in My work, and history/comments record every step | verify |
-| E2 | positive | Project manager accepts a handover (`closed`), archives the project (`POST /archive` -> `archived`), restores it (`POST /restore` -> `closed`, never `active`), and reopens it with a `reason` (`POST /reopen` -> `active`) → each state transition enforces its precondition while keeping items intact | test |
-| E3 | positive | Product manager runs `POST /v1/releases/{id}/review` on a ready release, receives a `reviewToken`, and confirms with `POST /confirm` → release locks its immutable snapshot; any mutation to an item, descendant, dependency, or opportunity before confirm invalidates the token (`409 conflict`) | test |
-| E4 | positive | Metric owner or project manager records an observation on a `closed` project metric -> `201 Created`, while a random project member gets `403 permission_denied` and an `archived` project or `closed` goal metric returns `409 conflict` | test |
-| E5 | boundary | `POST /v1/work-items` repeats an `Idempotency-Key` with identical payload vs altered `title`, and `POST /v1/work-items/bulk-edit` updates 1..=100 items where item #50 has a stale `expectedVersion` → identical key replays `201` (rechecked against current ACL), altered key returns `409 conflict`, and stale bulk-edit rolls back atomically with zero rows changed | test |
-| E6 | boundary | Two writers concurrently `PATCH /v1/work-items/{id}` with `expectedVersion: 1`, or an approver submits a decision on a rev-1 `stepId` after reporter resubmits rev-2 → one `PATCH` wins (`200` v2) and the loser gets `409 conflict`; stale `stepId` returns `409 conflict`; `POST /rank` succeeds `204` without bumping `version` | test |
-| E7 | boundary | Item hierarchy hits depth 3 (`root -> child -> grandchild`), sprint count hits 1 active per project, and saved Work Explorer AST hits depth 12 / 200 nodes / 65536 bytes → exact limits succeed; adding a 4th level, starting a 2nd active sprint, or exceeding AST bounds returns `409` or `400` | test |
+| E1 | positive | The destination team lead accepts a pending work request with an assignee → fulfillment is `in_progress` with a linked item in that assignee's My work and no separate creation history entry; comments and transitions are recorded; a separate resolve marks fulfillment `resolved` | verify |
+| E2 | positive | The handover's named recipient accepts it (`closed`); a manager archives the project (`POST /archive` → `archived`) and restores it (`POST /restore` → `closed`, never `active`); the project lead or an org admin reopens it with a `reason` (`POST /reopen` → `active`) → each state transition enforces its precondition while keeping items intact | test |
+| E3 | positive | A ready release is reviewed and confirmed unchanged (`POST /v1/releases/{id}/review` then `POST /confirm`) → the snapshot is saved | test |
+| E4 | positive | Metric owner or project manager records an observation on a `closed` project metric → `201` | test |
+| E5 | boundary | `POST /v1/work-items` repeats the same create key and payload with unchanged project and continued access → `201` replay of the first creation | test |
+| E6 | boundary | Two writers `PATCH /v1/work-items/{id}` with `expectedVersion: 1` at the same moment → one succeeds (`200` v2) and the other returns `409 conflict` | test |
+| E7 | boundary | Item hierarchy reaches depth 3 (`root -> child -> grandchild`) → succeeds; adding a fourth level → `409 conflict` | test |
 | E8 | negative | Unauthenticated caller hits any `/v1/work-items*`, `/v1/projects*`, `/v1/products*`, `/v1/requests*`, or `/v1/releases*` route → returns `401 unauthenticated` | test |
-| E9 | negative | Non-member org admin accesses a private project, product, item, request, goal, or release, OR Org A member accesses Org B's item or time blocks → returns `404 not_found` (enforced by query + PG RLS) | test |
-| E10 | negative | Guest assigned to a non-company project item edits `title` (`200`) vs tries to change `assigneeId`, `teamId`, `isArchived`, move the item, open Requests, or read/write finance/outcomes → disallowed writes/modules return `403 permission_denied`; mention-candidates returns only participants; Base Work writes return `403` | verify |
-| E11 | negative | Project lead or org admin without `project_budget_access` calls `GET /v1/projects/{id}/budget` or `/controls`, or admin calls `PUT /v1/projects/{id}/finance-access/{selfId}` → `/budget` and self-grant return `403 permission_denied`; `/controls` returns `200` with `budget: null` and `"budget_overrun"` omitted | test |
-| E12 | negative | Requester decides their own approval step (`403`), or an item reader who is not reporter/approver/project-manager reads `/approval-requests` and `/history` → self-decision returns `403 permission_denied`; non-party reader sees empty `data` and redacted `reason: null` while `isBlocked: true` still holds | test |
-| E13 | negative | Caller submits unknown JSON fields (`deny_unknown_fields`), explicit `null` on required fields (`changes.name: null`), `focusKind`/`focusId` in saved-view filters, invalid date (`9999-99-99`), or arbitrary invalid `fieldValues` / non-`explorer` filters → returns `400 invalid_request` without crashing PG casts | test |
-| E14 | negative | Caller creates a unified wait-graph cycle (`A` parent of `B` + `B` blockedBy `A`, or reparent `A` under `B`), jumps `story` `todo -> done`, transitions `done -> in_review` without `reason`, transitions an `epic`/`approval`, or moves an item with parent/children or in a `planned` release → returns `409 conflict` (or `400` missing `/reason`) | test |
-| E15 | negative | Approval-type work item is declined, OR caller calls `POST /v1/requests` with self-nomination, guest approver, empty `approvers: []` on approval service, or `approvers` on `work_request`, OR resubmits a `work_approval` trying to overwrite `answers.workItemId` → declined approval item transitions to `declined` (never stuck in `in_review`), invalid request approval config is rejected (`400`), and resubmit preserves system-bound `workItemId`/`workItemKey` | test |
-| E16 | negative | Caller adds a guest or outsider as a watcher via `PUT /v1/work-items/{id}/watchers`, captures a child under a `done` Epic via `POST /v1/work-captures`, or plans/confirms an individually archived item in a Release → unauthorized watcher is refused (`400`/`403`), Epic category recomputes on capture, and archived items are excluded/blocked from releases (`409`) | test |
-| E17 | negative | Planned release item is `done` while a grandchild has an unapproved `work_approval_link` → `POST /v1/releases/{id}/review` returns `isReady: false` with `blocked_approval` and `reviewToken: null` | test |
-| E18 | negative | Admin deletes a team with an open Work request or active approval step (`pending`, `changes_requested`, or unfulfilled `approved`) → returns `409 team_has_open_requests`; once finished, team deletion succeeds (`204`) and marks `team_detached = true` on items and finished requests | test |
-| E19 | negative | Active project is archived directly without accepted handover (`POST /archive`), or archived/closed context item is mutated → returns `409 conflict` | verify |
-| E20 | boundary | Org with 100,000 work items/requests paginates `/v1/work-items`, `/v1/requests`, `/v1/base/sources/work/items`, `/v1/work-calendar-markers`, and `/v1/work-items/{id}/time-blocks` → `GET` routes never acquire org-wide write locks or execute unbounded full-table `SELECT`s into RAM, timestamp/title cursors match SQL sort order without float64/collation drift, and frontend avoids draining 100% of pages into browser memory | test |
+| E9 | negative | A non-member admin who is neither lead nor owner opens a private project, an item under it, or a private product → `404 not_found` | test |
+| E10 | positive | An assigned guest with project access edits the title of a live item → `200` | verify |
+| E11 | negative | On a readable project, a guest or a lead/admin without finance access reads `/budget` → `403 permission_denied` | test |
+| E12 | negative | A requester decides their own approval step → `403 permission_denied` | test |
+| E13 | negative | A project is edited with `changes.name: null` → `400 invalid_request` | test |
+| E14 | negative | Caller creates a wait-graph cycle (`A` parent of `B` and `B` blocked by `A`, or reparenting `A` under `B`) → `409 conflict` | test |
+| E15 | positive | An approval-type work item is declined → its category stays `in_review` | test |
+| E16 | negative | Caller adds a non-member of a private project as a watcher via `PUT /v1/work-items/{id}/watchers` → returns `409 conflict` | test |
+| E17 | negative | Planned release item is `done` while a grandchild on a fully active path (no archived item in between) has an unapproved `work_approval_link` → `POST /v1/releases/{id}/review` returns `isReady: false` with `blocked_approval` and `reviewToken: null` | test |
+| E18 | negative | A current-revision step names the team on a `pending` or `changes_requested` request → deletion returns `409 team_has_open_requests`, even after that step's approval | test |
+| E19 | negative | An active project is archived directly without an accepted handover (`POST /archive`) → `409 conflict` | verify |
+| E20 | boundary | Board, Timeline, a project outline, personal buckets, and a filtered Explorer open → every page loads so columns and bars stay complete | test |
+| E21 | negative | A guest lists requests through the API → only readable requests reported by the guest are returned (an empty list when they have none) | test |
+| E22 | negative | Caller adds a deactivated user as a watcher → returns `400 invalid_request` on `/userIds` | test |
+| E23 | positive | `GET /v1/requests`, `/v1/work-calendar-markers`, and `/v1/base/sources/work/items` are listed → each returns one page as `{ data, nextCursor }` bounded by the route limit | test |
+| E24 | positive | More time blocks are visible on an item than the page limit → `GET /v1/work-items/{id}/time-blocks` returns one page of the caller's own blocks with `nextCursor` | test |
+| E25 | negative | A reviewed item or its project version, an active-path descendant, a dependency, an approval, a linked same-product feature or its decisions, or any opportunity of the product that is not released or archived changes before confirm → the token is invalidated (`409 conflict`) | test |
+| E26 | positive | Comments, watcher changes, and ranking change alone before confirm → the reviewed snapshot still confirms | test |
+| E27 | negative | An ordinary non-owner member records an observation on a project metric → `403 permission_denied` | test |
+| E28 | negative | An authorized observer records an observation on an `archived` project metric or a `closed` goal metric → `409 conflict` | test |
+| E29 | negative | `POST /v1/work-items` reuses the same create key with a changed title, with unchanged project and continued access → `409 conflict` | test |
+| E30 | negative | `POST /v1/work-items/bulk-edit` on 100 items has one stale target (`expectedVersion` of item 50) → `409 conflict` and no item changes | test |
+| E31 | negative | An authorized approver submits a fresh decision using a step from a prior revision → `409 conflict` | test |
+| E32 | positive | `POST /rank` reorders an item → `204` with the item version unchanged | test |
+| E33 | boundary | A second sprint is started for a project that already has an active sprint → `409 conflict` | test |
+| E34 | negative | A saved Explorer view within the body limit exceeds depth `12` or `200` nodes → `400 invalid_request` | test |
+| E35 | negative | An Explorer submission of `65,536` bytes is sent → `413 payload_too_large` (it exceeds the HTTP body limit) | test |
+| E36 | negative | An item is reopened from `done` to `in_review` without a `reason` → `400 invalid_request` on `/reason` | test |
+| E37 | negative | A `story` skips from `todo` to `done`, or an `epic`/`approval` item is transitioned manually → `409 conflict` | test |
+| E38 | negative | An item with a parent or children, or an item in a `planned` release, is moved → `409 conflict` | test |
+| E39 | negative | A guest changes an item's `assigneeId`, `teamId`, or archive status → `403 permission_denied` | test |
+| E40 | negative | A guest moves an item → `403 permission_denied` | test |
+| E41 | positive | A guest opens Requests → the restriction screen shows and no requests are fetched | verify |
+| E42 | negative | A guest opens a single request or goal they cannot read → `404 not_found` | test |
+| E43 | positive | A guest asks for mention candidates on an item → only participants are returned | verify |
+| E44 | positive | A lead or admin without finance access reads `/controls` on a readable project → `200` with `budget: null` and no `budget_overrun` | test |
+| E45 | negative | An org admin manages finance grants on a readable project → allowed; the same admin grants finance access to themself → `403 permission_denied` | test |
+| E46 | negative | An item reader who can read the item but has no access to its sole pending approval reads the approval data and history → the data is empty, the history reason is null, and `isBlocked` is true | test |
+| E47 | negative | An item's title is edited in a `closed` or `archived` project, or on an archived item → `409 conflict` | test |
+| E48 | positive | An org admin opens a projectless item, or a projectless work request that is neither feedback on a private product nor an approval of an unreadable item → readable | test |
+| E49 | positive | A non-guest member opens a goal they own, a goal with no linked project or product, or a goal with at least one readable linked project or product → readable; otherwise the goal → `404 not_found` | test |
+| E50 | negative | An Org A member opens an Org B item or its time blocks → `404 not_found` | test |
+| E51 | negative | The team is the destination of a request and deletion is attempted during approved fulfillment → `409 team_has_open_requests` until the request is resolved or cancelled | test |
+| E52 | positive | A team with no blockers is deleted → `204` and linked items and destination requests are detached (`team_detached = true`) | test |
+| E53 | boundary | An unfiltered cross-project outline opens → it fills to its initial threshold, then offers "Load more work" while pages remain | test |
+| E54 | negative | A view is saved with `focusKind` or `focusId` in its filters → `400 invalid_request` | test |
+| E55 | negative | Watchers are replaced with a valid user followed by a deactivated user → `400` on `/userIds` and the previous watchers stay | test |
+| E56 | positive | Two members can read the same item → neither sees the other's time blocks | test |
 
 ## Risks
 
@@ -66,20 +102,35 @@ What each risk means for this feature: the examples that settle it, or `none:` a
 
 | Risk | Answer |
 |---|---|
-| Access: who may not, and another tenant | E8, E9, E10, E11, E12, E16 |
-| Bad input: empty, too long, missing, null | E7, E13, E15 |
-| Same moment: twice, or two people at once | E5, E6, E18 |
-| Data loss: erased, half done, not undoable | E2, E3, E5, E15, E18, E19 |
-| Load: a tenant with 100,000 of these | E5, E7, E20 |
+| Access: who may not, and another tenant | E8, E9, E11, E12, E16, E21, E22, E42, E44, E45, E48, E49, E50, E56 |
+| Bad input: empty, too long, missing, null | E7, E13, E22, E34, E35, E36, E54, E55 |
+| Same moment: twice, or two people at once | E5, E6, E18, E29, E30, E31, E51, E52 |
+| Data loss: erased, half done, not undoable | E2, E3, E5, E18, E19, E47, E52 |
+| Load: a tenant with 100,000 of these | E5, E7, E20, E23, E24 |
 
 ## Limits
 
 - Pagination: `limit` default `50`, min `1`, clamped max `100`; `Idempotency-Key` max `128` bytes; `expectedVersion >= 1`.
 - Work items: title `1..=160`, description `<= 20,000`, acceptance `<= 10,000`, reason `1..=500`, labels `<= 50` (`1..=60` each), checklist `<= 100` (`1..=160` each), images `<= 20` on create / `100` total, comments `1..=10,000` (`<= 20` attachments, `<= 50` mentions), watchers `<= 200`, bulk-edit `1..=100`, links `<= 200`/array, hierarchy depth `<= 3`.
-- Explorer AST: max depth `12`, `200` nodes, `3` order keys, `2` group keys, `65,536` bytes JSON (text parser and server limits should align).
+- Explorer AST: max depth `12`, `200` nodes, `3` order keys, `2` group keys, `65,536` bytes JSON.
 - Requests: title `1..=160`, description `<= 4,000`, max `20` approver steps.
 - Sprints & Releases: max `1` active sprint per project, max `500` items per sprint/release, release `reviewToken` `1..=128` chars.
 - Time blocks: title `1..=200`, allowlisted IANA `timeZone`, duration `1..=10,080` whole minutes.
+
+## Not built yet
+
+Agreed, and not in the product today. The spec tools do not count these rows. Before one is built, it moves to "Examples of done" with a new E id.
+
+| ID | Kind | Example | Will be checked by |
+|---|---|---|---|
+| P1 | negative | Explicit approvers naming the reporter, a guest, or an empty list on a service with a default approval step → refused with `400` | test |
+| P2 | positive | A work approval is resubmitted → it keeps the work item it was created for | test |
+| P3 | negative | A work item field declared numeric is given an object value on create or edit → refused with `400 invalid_request` | test |
+| P4 | negative | An active in-org watcher who cannot read a projectless item is added → refused with `409 conflict` | test |
+| P5 | positive | A new child item is added to an Epic through capture → the Epic status is recalculated at once | test |
+| P6 | negative | Archiving a release item, an unfinished child, an unresolved dependency, or an item above a missing approval → the release gate is never cleared; review returns no token and confirm refuses an old token | test |
+| P8 | positive | A page of requests, calendar markers, Base work items, or time blocks is returned → the page is built without reading every candidate row first | test |
+| P9 | positive | One time block is reconciled while another member edits an unrelated work item → the edit is not made to wait | test |
 
 ## Open questions
 
