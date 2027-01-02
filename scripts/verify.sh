@@ -60,10 +60,16 @@ tracked="$(GIT_LITERAL_PATHSPECS=0 git ls-files -- ":(icase)$EVIDENCE_DIR")" || 
 gone="$(GIT_LITERAL_PATHSPECS=0 git diff --cached --no-renames --name-only --diff-filter=D -- ":(icase)$EVIDENCE_DIR")" \
   || refuse "could not be checked against the last commit"
 [ -z "$gone" ] || refuse "holds files of the last commit"
-# Every run leaves a MANIFEST.txt. A folder with other content and none was not made by this script.
-if [ -d "$EVIDENCE_DIR" ] && [ ! -f "$EVIDENCE_DIR/MANIFEST.txt" ]; then
+# Every run leaves a MANIFEST.txt that starts with one of these two lines. A folder with other content
+# and no such file was not made by this script.
+if [ -d "$EVIDENCE_DIR" ]; then
   inside="$(ls -A "$EVIDENCE_DIR")" || refuse "cannot be read"
-  [ -z "$inside" ] || refuse "is not empty and holds no MANIFEST.txt"
+  made="$EVIDENCE_DIR/MANIFEST.txt"
+  if [ -n "$inside" ]; then
+    [ -f "$made" ] && [ ! -L "$made" ] \
+      && head -n 1 "$made" | grep -qE '^(commit: ([0-9a-f]{4,64}|none)(\+uncommitted)?|result: not finished)$' \
+      || refuse "is not empty and holds no MANIFEST.txt of this script"
+  fi
 fi
 
 # What the verifier broke and no example decides: one "- " line each. It is not a flow, because nobody

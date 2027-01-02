@@ -55,6 +55,12 @@ rows() {  # file, heading, id letter -> that section's table rows, cells trimmed
     /^[[:space:]]*\|/ { id = $2; gsub(/[`*[:space:]]/, "", id)
       if (id ~ p) { out = id; for (i = 3; i < NF; i++) { c = $i; gsub(/^[[:space:]]+|[[:space:]]+$/, "", c); out = out "\t" c }; print out } }'
 }
+misnamed() {  # file, heading, id letter -> the ids of the table rows that rows() would not read
+  section "$1" "$2" | awk -F'|' -v p="^$3[0-9]+\$" '
+    !/^[[:space:]]*\|/ || /^[[:space:]|:-]*$/ { next }   # not a row, or the line under a header
+    { id = $2; gsub(/[`*[:space:]]/, "", id); if (tolower(id) != "id" && id !~ p) print (id == "" ? "(no id)" : id) }' \
+    | sort -u | paste -sd' ' -
+}
 open_questions() {  # file -> how many. One question is a list item or a paragraph, over as many lines as it needs
   section "$1" "Open questions" | awk '
     /^[[:space:]]*(<!--.*-->)?[[:space:]]*$/ || tolower($0) ~ /^[[:space:]]*none\.?[[:space:]]*$/ { inside = 0; next }
@@ -107,6 +113,8 @@ check_one() {  # slug -> prints each problem, returns 1 if there is one
   [ "$n" -ge 2 ] || no "it has $n example(s) of done. Write at least two: one that works and one that must be refused."
   local dup; dup="$(printf '%s\n' "$ex" | cut -f1 | sort | uniq -d | tr '\n' ' ')"
   [ -z "${dup// /}" ] || no "example id(s) used twice: $dup. An id is never reused, because tests name it."
+  local stray; stray="$(misnamed "$f" "Examples of done" E)"
+  [ -z "$stray" ] || no "row(s) under Examples of done without an E id: $stray. Give each one E1, E2, ...: a row with another id is read by nothing."
   local id kind text by works=0 refused=0
   while IFS=$'\t' read -r id kind text by _; do
     [ -n "$id" ] || continue
@@ -118,7 +126,7 @@ check_one() {  # slug -> prints each problem, returns 1 if there is one
   [ "$n" -lt 2 ] || [ "$refused" -eq 1 ] || no "it has no negative example. Add at least one: what must be refused or must not happen → what then stays true."
 
   # Rules that are agreed and not in the product yet. Nothing checks them, so nothing may lean on one.
-  local later planned stray
+  local later planned
   later="$(rows "$f" "Not built yet" P)"
   dup="$(printf '%s\n' "$later" | cut -f1 | sort | uniq -d | tr '\n' ' ')"
   [ -z "${dup// /}" ] || no "id(s) used twice under Not built yet: $dup. A P id is never reused."
@@ -126,10 +134,8 @@ check_one() {  # slug -> prints each problem, returns 1 if there is one
     [ -n "$id" ] || continue
     grep -Eq '.+(→|->|=>).+' <<<"$text" || no "$id is not a situation and an outcome. Write it as: what happens → what must then be true."
   done <<<"$later"
-  stray="$(section "$f" "Not built yet" | awk -F'|' '
-    !/^[[:space:]]*\|/ || /^[[:space:]|:-]*$/ { next }   # not a row, or the line under a header
-    { id = $2; gsub(/[`*[:space:]]/, "", id); if (tolower(id) != "id" && id !~ /^P[0-9]+$/) print (id == "" ? "(no id)" : id) }' | sort -u | tr '\n' ' ')"
-  [ -z "${stray// /}" ] || no "row(s) under Not built yet without a P id: $stray. Give each one P1, P2, ...: a row with another id is read by nothing."
+  stray="$(misnamed "$f" "Not built yet" P)"
+  [ -z "$stray" ] || no "row(s) under Not built yet without a P id: $stray. Give each one P1, P2, ...: a row with another id is read by nothing."
   planned="$(printf '%s\n' "$later" | cut -f1 | grep . | paste -sd'|' -)"
   stray="$({ [ -z "$planned" ] || { section "$f" "Risks"; section "$f" "Slices"; } | grep '^[[:space:]]*|' | grep -owE "$planned"
              rows "$f" "Slices" S | cut -f3 | grep -owE 'P[0-9]+'

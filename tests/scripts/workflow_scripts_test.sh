@@ -124,6 +124,11 @@ repo; spec; not_built '| E3 | negative | later → it is refused | test |'; run 
 check "a row under Not built yet without a P id is refused" 1 "$rc"
 repo; spec; not_built '| | negative | later → it is refused | test |'; run scripts/spec.sh check
 check "a row under Not built yet with no id is refused" 1 "$rc"
+for id in P1 S9 ''; do
+  repo; spec; edit "/^| E2 | negative/a | $id | positive | they undo it → it is undone | test |"; run scripts/spec.sh check
+  check "a row under Examples of done with the id '$id' is refused" 1 "$rc"
+  check "the refusal of the id '$id' names the section" 1 "$(has "$out" "under Examples of done without an E id: ${id:-(no id)}.")"
+done
 repo; spec; edit 's/^| Access: who may not | E2 |/| Access: who may not | E2 P8 |/'; run scripts/spec.sh check
 check "a P id beside examples in Risks is refused without a P row" 1 "$rc"
 repo; spec; edit 's/| E1 E2 | - |/| E1 | S2 |/'; echo '| S2 | Undo it | E2 | S1 |' >>docs/specs/good.md; run scripts/spec.sh check
@@ -297,6 +302,12 @@ check "verify: and its manifest says fail" 1 "$(has "$(cat .evidence/MANIFEST.tx
 verifiable; mkdir drafts; echo mine >drafts/a.md; run env EVIDENCE_DIR=drafts scripts/verify.sh
 check "verify: a folder it did not make is refused" 2 "$rc"
 check "verify: the draft is still there" 1 "$(there drafts/a.md)"
+verifiable; mkdir kept; echo mine >kept/keep.txt; echo 'Files in this delivery' >kept/MANIFEST.txt; run env EVIDENCE_DIR=kept scripts/verify.sh
+check "verify: a folder with somebody else's manifest is refused" 2 "$rc"
+check "verify: the file beside that manifest is still there" 1 "$(there kept/keep.txt)"
+verifiable; mkdir kept; echo mine >kept/keep.txt; echo 'result: not finished' >own.txt; ln -s ../own.txt kept/MANIFEST.txt; run env EVIDENCE_DIR=kept scripts/verify.sh
+check "verify: a folder whose manifest is a link is refused" 2 "$rc"
+check "verify: the file beside the linked manifest is still there" 1 "$(there kept/keep.txt)"
 verifiable; mkdir empty; run env EVIDENCE_DIR=empty scripts/verify.sh
 check "verify: an empty folder is used" 0 "$rc"
 run env EVIDENCE_DIR=empty scripts/verify.sh
@@ -305,7 +316,7 @@ verifiable; cp scripts/verify.sh verify.keep
 sed -i 's|^verify_run()   .*|verify_run()   { echo half >"$EVIDENCE_DIR/a.txt"; kill -9 $$; }|' scripts/verify.sh
 run scripts/verify.sh; cp verify.keep scripts/verify.sh; run scripts/verify.sh
 check "verify: a folder left by a run that was cut off is used again" 0 "$rc"
-verifiable; echo 'result: pass' >docs/MANIFEST.txt; git rm -q --cached docs/tracked.md; run env EVIDENCE_DIR=docs scripts/verify.sh
+verifiable; echo 'result: not finished' >docs/MANIFEST.txt; git rm -q --cached docs/tracked.md; run env EVIDENCE_DIR=docs scripts/verify.sh
 check "verify: a folder with committed files that left the index is refused" 2 "$rc"
 check "verify: the committed file is still there" 1 "$(there docs/tracked.md)"
 
