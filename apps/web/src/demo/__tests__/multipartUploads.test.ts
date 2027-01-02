@@ -17,6 +17,7 @@ import externalFixture from '../fixtures/external.json';
 import orgFixture from '../fixtures/org.json';
 import usersFixture from '../fixtures/users.json';
 import { MAX_SIZE_BYTES } from '../handlers/blobs';
+import { imageDimensions } from '../handlers/workspaceImageDims';
 import { MAX_MULTIPART_BYTES, PART_SIZE_BYTES } from '../multipartStore';
 import { DemoStore } from '../store';
 import { createDemoFetchWithStore } from '../transport';
@@ -207,7 +208,7 @@ describe('the whole path', () => {
     expect(Buffer.from(received).equals(Buffer.from(content))).toBe(true);
   }, SLOW);
 
-  test('an image sent in parts registers on a document with its dimensions', async () => {
+  test('an image sent in parts is a ready upload that keeps its dimensions', async () => {
     const demo = await setup();
     const png = [
       0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52,
@@ -217,15 +218,10 @@ describe('the whole path', () => {
     const upload = await start(demo, content.byteLength, 'shot.png', 'image/png');
     await completeMultipartUpload(demo.t, upload.blobId, await sendAll(demo, upload, new Blob([content])));
     await demo.check();
-    const doc = (await (await demo.send('POST', '/v1/workspace/assets', { kind: 'base', title: 'Notes' })).json()) as {
-      id: string;
-    };
-    demo.store.workspace.assets.get(doc.id)!.kind = 'doc';
-
-    const registered = await demo.send('POST', `/v1/workspace/assets/${doc.id}/images`, { blobId: upload.blobId });
-
-    expect(registered.status).toBe(201);
-    expect(await registered.json()).toMatchObject({ width: 40, height: 30, contentType: 'image/png' });
+    const blob = demo.store.chat.blobs.get(upload.blobId);
+    expect(await stateOf(demo, upload.blobId)).toBe('ready');
+    expect(blob?.detectedType).toBe('image/png');
+    expect(imageDimensions(blob?.headBytes ?? new Uint8Array(0))).toEqual({ width: 40, height: 30 });
   });
 
   test('a ready upload answers the single-upload routes, and cancels with DELETE', async () => {

@@ -1,18 +1,12 @@
-//! Fixtures for the acceptance modules. Plain SQL writes the rows a test starts from, and the
-//! helpers build real Yjs v1 updates and check SQLSTATEs. Written by slice TA before the build; do
-//! not edit to make a test pass.
+//! Fixtures for the schema tests. Plain SQL writes the rows a test starts from, and the
+//! helpers check SQLSTATEs.
 
 use std::fmt::Debug;
 
-use sha2::{Digest, Sha256};
 use sqlx::{AssertSqlSafe, PgPool};
 use uuid::Uuid;
-use yrs::{Doc, Map, Transact};
 
 pub use crate::pg::TestDb;
-
-/// The Yjs map every acceptance update writes to.
-const MAP: &str = "body";
 
 /// An organization with a fresh id.
 pub async fn org(pool: &PgPool) -> Uuid {
@@ -62,19 +56,6 @@ pub async fn asset(pool: &PgPool, org: Uuid, owner: Uuid, kind: &str) -> Uuid {
     .await
     .unwrap();
     id
-}
-
-/// Moves `asset` to the trash, as the trash action does.
-pub async fn trash(pool: &PgPool, org: Uuid, asset: Uuid) {
-    sqlx::query(
-        "UPDATE workspace_assets SET trashed_at = now(), purge_at = now() + interval '30 days' \
-         WHERE org_id = $1 AND id = $2",
-    )
-    .bind(org)
-    .bind(asset)
-    .execute(pool)
-    .await
-    .unwrap();
 }
 
 /// A ready blob of `size` bytes.
@@ -308,21 +289,6 @@ pub async fn rows(pool: &PgPool, table: &str, org: Uuid) -> i64 {
     .await
     .unwrap();
     n
-}
-
-/// One Yjs v1 update that sets `key` to `value` in a fresh document. Each call is independent, so
-/// a batch of them applies in any order.
-pub fn key_update(key: &str, value: &str) -> Vec<u8> {
-    let doc = Doc::new();
-    let map = doc.get_or_insert_map(MAP);
-    let mut txn = doc.transact_mut();
-    map.insert(&mut txn, key, value);
-    txn.encode_update_v1()
-}
-
-/// SHA-256 of `bytes`.
-pub fn sha256(bytes: &[u8]) -> [u8; 32] {
-    Sha256::digest(bytes).into()
 }
 
 /// The SQLSTATE of a database error, or `None` for any other error.

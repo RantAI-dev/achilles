@@ -44,7 +44,6 @@ import {
   handleDownloadShareLinkFile,
 } from './workspaceFiles';
 import { handleSetAssetThumbnail } from './workspaceThumbnail';
-import { handleDownloadAssetImage, handleRegisterAssetImage } from './workspaceImages';
 import {
   handleEmptyTrash,
   handleGetWorkspaceStorage,
@@ -106,7 +105,5 @@ export const WORKSPACE_ROUTE_SPECS: [string, boolean, Record<string, RouteHandle
   ['/v1/workspace/files', true, { POST: handleAttachWorkspaceFile }],
   ['/v1/workspace/assets/:assetId/thumbnail', true, { PUT: handleSetAssetThumbnail }],
   ['/v1/workspace/assets/:assetId/download', true, { GET: handleDownloadAssetFile }],
-  ['/v1/workspace/assets/:assetId/images', true, { POST: handleRegisterAssetImage }],
-  ['/v1/workspace/assets/:assetId/images/:blobId/download', true, { GET: handleDownloadAssetImage }],
   ...FILE_VERSION_ROUTE_SPECS,
 ];

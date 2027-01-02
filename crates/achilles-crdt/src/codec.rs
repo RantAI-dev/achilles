@@ -1,5 +1,5 @@
-//! The byte-level helpers of snapshots: the SHA-256 check of stored bytes and the bounded zstd
-//! decompression. Pure functions, so the unit tests need no database.
+//! The byte-level helpers of snapshots: the SHA-256 check of stored bytes. Pure functions, so
+//! the unit tests need no database.
 
 use sha2::{Digest, Sha256};
 
@@ -25,39 +25,10 @@ pub(crate) fn check_stored(
     }
 }
 
-/// Decompresses one zstd frame of at most `max_bytes`. Output longer than that, and bytes that are
-/// not zstd, are `SnapshotCorrupt`.
-pub(crate) fn decompress(stored: &[u8], max_bytes: usize) -> Result<Vec<u8>, CrdtError> {
-    zstd::bulk::decompress(stored, max_bytes).map_err(|_| CrdtError::SnapshotCorrupt)
-}
-
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used, reason = "tests")]
 mod tests {
     use super::*;
-
-    #[test]
-    fn zstd_round_trip_returns_the_original_bytes() {
-        let raw = b"a Yjs snapshot, a few bytes long".repeat(64);
-        let packed = zstd::bulk::compress(&raw, 3).expect("zstd compresses");
-        let back = decompress(&packed, raw.len()).expect("the bound fits the output");
-        assert_eq!(back, raw);
-    }
-
-    #[test]
-    fn decompression_refuses_output_longer_than_the_bound() {
-        let raw = vec![7_u8; 4096];
-        let packed = zstd::bulk::compress(&raw, 3).expect("zstd compresses");
-        let err = decompress(&packed, 4095).expect_err("one byte over the bound");
-        assert!(matches!(err, CrdtError::SnapshotCorrupt), "got {err:?}");
-        assert_eq!(decompress(&packed, 4096).expect("exactly the bound"), raw);
-    }
-
-    #[test]
-    fn decompression_refuses_bytes_that_are_not_zstd() {
-        let err = decompress(b"plain text, not a frame", 1024).expect_err("not zstd");
-        assert!(matches!(err, CrdtError::SnapshotCorrupt), "got {err:?}");
-    }
 
     #[test]
     fn digest_is_sha256_of_the_bytes() {

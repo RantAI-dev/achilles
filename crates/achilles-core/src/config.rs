@@ -36,10 +36,6 @@ pub struct Config {
     pub recording_backend: RecordingBackend,
     /// `ACHILLES_WORKSPACE_ORG_QUOTA_BYTES`: the org's Workspace storage quota.
     pub workspace: WorkspaceConfig,
-    /// `ACHILLES_CRDT_MAX_FRAME_BYTES`: the document socket frame cap.
-    pub crdt: CrdtSettings,
-    /// `ACHILLES_OFFICE_MAX_CONCURRENT_JOBS`: parallel Office import/export jobs.
-    pub office: OfficeConfig,
 }
 
 /// PostgreSQL connection pool configuration with redacted URL debug output.
@@ -110,12 +106,9 @@ pub struct WsConfig {
     pub allowed_origins: Vec<String>,
 }
 
-pub use crate::crdt_config::CrdtSettings;
-
 /// Re-exported so `config` names the whole config surface in one place.
 pub use crate::ip_cidr::IpCidr;
 pub use crate::media_config::{LiveKitKeys, MediaConfig, MediaPlaneMode};
-pub use crate::office_config::OfficeConfig;
 pub use crate::recording_config::{RecordingBackend, RecordingConfig, RecordingLogKeyText};
 pub use crate::s3_config::{LargeFileConfig, S3Config};
 pub use crate::workspace_config::WorkspaceConfig;
@@ -333,8 +326,6 @@ impl Config {
             recording_log_key.as_ref(),
         )?;
         let workspace = crate::workspace_config::parse(&non_empty)?;
-        let crdt = crate::crdt_config::parse(&non_empty)?;
-        let office = crate::office_config::parse(&non_empty)?;
 
         Ok(Self {
             host,
@@ -368,8 +359,6 @@ impl Config {
             recording_log_key,
             recording_backend,
             workspace,
-            crdt,
-            office,
         })
     }
 }

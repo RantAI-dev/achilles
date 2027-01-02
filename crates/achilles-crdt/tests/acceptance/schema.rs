@@ -61,10 +61,10 @@ async fn seed_every_object(pool: &PgPool) -> Seeded {
         },
     )
     .await;
-    support::try_insert_update(pool, org, asset, 1, 1, &support::key_update("a", "1"))
+    support::try_insert_update(pool, org, asset, 1, 1, b"update-a1")
         .await
         .unwrap();
-    support::try_insert_update(pool, org, asset, 1, 2, &support::key_update("b", "2"))
+    support::try_insert_update(pool, org, asset, 1, 2, b"update-b2")
         .await
         .unwrap();
     support::insert_pin(pool, org, asset, checkpoint, blob).await;
@@ -348,7 +348,7 @@ async fn payload_and_update_rows_refuse_every_update_with_23514() {
         },
     )
     .await;
-    support::try_insert_update(pool, org, asset, 1, 1, &support::key_update("a", "1"))
+    support::try_insert_update(pool, org, asset, 1, 1, b"update-a1")
         .await
         .unwrap();
 
@@ -361,7 +361,7 @@ async fn payload_and_update_rows_refuse_every_update_with_23514() {
     support::expect_sqlstate(payload, "23514");
     let update = sqlx::query("UPDATE crdt_updates SET payload = $2 WHERE asset_id = $1")
         .bind(asset)
-        .bind(support::key_update("a", "2"))
+        .bind(b"update-a2".as_slice())
         .execute(pool)
         .await;
     support::expect_sqlstate(update, "23514");

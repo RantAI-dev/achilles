@@ -762,13 +762,12 @@ The built-in card type. Clients may create it.
 
 ### `docs.document`
 
-Posted by the server when a member creates a document from the chat (doc-comments.md "Documents
-created from a chat"). Clients may not create it through route 26.
+No route makes one any more. Clients may not create it through route 26. Messages written earlier keep it, and it reads as it always did:
 - `input`: `{ assetId, title, creatorName }`.
 - The view's title is the document title, cut to 199 characters and "…" when it is longer than 200.
   The text says who created it and that members of the chat in the same organization can edit it.
-- One action `{ id: "open", value: { assetId } }`. The client opens the document; the action changes
-  nothing. A person without access gets `404` there.
+- One stored action `{ id: "open", value: { assetId } }`. Using it changes nothing and leaves the card
+  as it is.
 
 ### `system` messages (producers)
 

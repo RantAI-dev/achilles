@@ -22,7 +22,7 @@ exec "$@""#;
 /// The exit code of the shell when a limit cannot be set. The program then never starts.
 const NO_LIMIT: u8 = 71;
 
-/// The stack the sheet calculation reserves (achilles-sheet-calc), which counts as address space.
+/// The stack a child may reserve for its work, which counts as address space.
 const STACK_BYTES: u64 = 256 << 20;
 
 /// The address space of the program itself, its libraries and the stacks of its own threads.

@@ -10,9 +10,10 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use achilles_docs::comments::events::{
-    EVENT_COMMENT_CREATED, EVENT_COMMENT_DELETED, EVENT_COMMENT_MENTIONED, EVENT_DOC_MENTIONED,
-};
+const EVENT_COMMENT_CREATED: &str = "doc.comment_created";
+const EVENT_COMMENT_MENTIONED: &str = "doc.comment_mentioned";
+const EVENT_COMMENT_DELETED: &str = "doc.comment_deleted";
+const EVENT_DOC_MENTIONED: &str = "doc.mentioned";
 use achilles_notify::{
     BoxFuture, Draft, NotificationSource, Recipient, SourceAction, SourceError, SourceEvent,
     TargetRef, Viewer, trim_preview,
@@ -364,6 +365,14 @@ mod tests {
                 other => panic!("expected Notify, got {other:?}"),
             })
             .collect()
+    }
+
+    #[test]
+    fn the_event_names_are_the_stored_outbox_names() {
+        assert_eq!(EVENT_COMMENT_CREATED, "doc.comment_created");
+        assert_eq!(EVENT_COMMENT_MENTIONED, "doc.comment_mentioned");
+        assert_eq!(EVENT_COMMENT_DELETED, "doc.comment_deleted");
+        assert_eq!(EVENT_DOC_MENTIONED, "doc.mentioned");
     }
 
     #[test]

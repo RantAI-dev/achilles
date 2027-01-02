@@ -10,12 +10,12 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 use super::downloads::{FileDownloadResponse, issue_download, parse_disposition, parse_variant};
 use super::file_versions::{FileVersionResponse, FileVersionResultResponse};
 use super::files::unavailable;
 use super::{AssetResponse, parse_uuid, query_value, read_json_exact, workspace_caller};
-use crate::crdt::handlers::parse_version_ids;
 use crate::middleware::ErrorEnvelope;
 use crate::org::{OrgCaller, OrgState};
 
@@ -38,6 +38,24 @@ use crate::org::{OrgCaller, OrgState};
     ))
 )]
 pub(super) struct VersionHistoryDoc;
+
+/// Parses both ids of a version path. Both are judged, so one answer names every bad one.
+pub(crate) fn parse_version_ids(
+    raw_asset_id: &str,
+    raw_version_id: &str,
+) -> Result<(Uuid, Uuid), ApiError> {
+    let asset_id = parse_uuid("/assetId", raw_asset_id);
+    let version_id = parse_uuid("/versionId", raw_version_id);
+    match (asset_id, version_id) {
+        (Ok(asset_id), Ok(version_id)) => Ok((asset_id, version_id)),
+        (asset_id, version_id) => {
+            let errors = [asset_id.err(), version_id.err()].into_iter().flatten();
+            Err(ApiError::invalid(
+                errors.flat_map(|err| err.field_errors().to_vec()).collect(),
+            ))
+        }
+    }
+}
 
 pub(super) fn router() -> Router<OrgState> {
     Router::new()

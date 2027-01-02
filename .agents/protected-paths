@@ -154,57 +154,14 @@
 ^apps/web/src/lib/__tests__/mediaSniff\.test\.ts$
 ^crates/achilles-blobs/tests/sniff_fixture\.rs$
 
-# Document codec schema, acceptance tests and the fixtures both languages read, written by the lead
-# before the build.
-^crates/achilles-doc-codec/doc-schema\.v1\.json$
-^crates/achilles-doc-codec/tests/acceptance\.rs$
-^apps/web/src/lib/__tests__/fixtures/doc-(extract|markdown|validate|y)-cases\.json$
-
-# W4-7 acceptance tests of the shared office package module, written before the build.
-^crates/achilles-office/tests/ooxml/
-
-# W4-6 acceptance tests of the sheet codec, written before the build.
-^crates/achilles-sheet-codec/tests/(formula|resolve)\.rs$
-
-# W4-7 acceptance tests of the slide codec, written before the build.
-^crates/achilles-slide-codec/tests/(documented|values|positions|keys|hostile|adapters)\.rs$
-^crates/achilles-slide-codec/tests/support/
-
-# W4-7 the shared slide cases, which the web reader runs too, and the tests that pin the reading.
-^apps/web/src/lib/__tests__/fixtures/slide-(doc|color|number|position)-cases\.json$
-^crates/achilles-slide-codec/tests/(colors|numbering|position_table|reading|inheritance|merges|hostile_reading)\.rs$
-^crates/achilles-slide-codec/tests/shared/
-
-# W4-6 acceptance tests of the sheet handler, their builders and the first content of a sheet.
-^crates/achilles-sheets/tests/(grammar|structure)\.rs$
-^crates/achilles-sheets/tests/limits\.rs$
-^crates/achilles-sheets/tests/(support|fixtures)/
-^crates/achilles-sheets/tests/(fixtures|projection)\.rs$
-^apps/web/src/lib/__tests__/fixtures/sheet-doc-cases\.json$
-^crates/achilles-server/tests/sheet_document_pg\.rs$
-# Acceptance tests of the sheet calculation and the cases both languages read, written before the build.
-^crates/achilles-sheet-calc/tests/
-^apps/web/src/lib/__tests__/fixtures/sheet-calc-cases\.json$
-
 # W4-12 acceptance test for the two-stage MIME allowlist, written by the lead before the build.
 ^crates/achilles-blobs/tests/mime_policy\.rs$
-# W4-3 acceptance tests: the place of every item and the handler contract.
-^crates/achilles-crdt/tests/(handler|places)\.rs$
 
 # W4-2a acceptance tests, written by the lead before the build (contract tests are under tests/contract/).
 ^crates/achilles-workspace/tests/acceptance/
 
-# W4-3 room acceptance tests: what a live document room must do.
-^crates/achilles-collab/tests/
-
 # W4-3a acceptance tests, written before the build.
 ^crates/achilles-crdt/tests/acceptance/
-^crates/achilles-crdt/tests/policy\.rs$
-
-# W4-3 acceptance tests: what a document update may hold.
-^crates/achilles-crdt/tests/wire\.rs$
-^crates/achilles-crdt/tests/support/encoder\.rs$
-^crates/achilles-crdt/tests/fixtures/(skip_gen\.ts|skip-[^/]*\.bin)$
 
 # W4-24 acceptance tests and fixtures, written before the build (contract tests are under tests/contract/).
 ^crates/achilles-blobs/tests/(voice_sniff\.rs|fixtures/voice/)
@@ -236,63 +193,21 @@
 # in the scripts row above, and the lane workflow is under .github/.
 ^tests/scripts/merge_lane_test\.sh$
 
-# W4-3 Docs acceptance tests: what a Docs document may hold.
-^crates/achilles-docs/tests/(acceptance|blobs_pg|honest|hostile)\.rs$
-^crates/achilles-docs/tests/fixtures/
-
-# Acceptance tests of the bound on the work of one document update, written before the build.
-^crates/achilles-docs/tests/(update_cost|honest_session)\.rs$
-^crates/achilles-docs/tests/cost_support/
-^crates/achilles-collab/tests/too_costly\.rs$
-
 # W4-4 Docs comments: the two migrations and the acceptance tests, written before the build.
 ^migrations/2027012409(0000_doc_comments|0100_notifications_doc_comment_index)\.sql$
-^crates/achilles-server/tests/doc_comments_pg(\.rs$|/)
 
 # W4-4 Docs images: the migration and the acceptance tests, written before the build.
 ^migrations/20270125090000_workspace_asset_images\.sql$
-^tests/contract/workspace-asset-images(-[a-z]+)?(\.contract\.test)?\.ts$
-^crates/achilles-server/tests/asset_images_pg(\.rs$|/)
 
 # W4-4 Doc from a chat: the migration and the acceptance tests, written before the build.
 ^migrations/20270128090000_chat_doc_grants\.sql$
-^tests/contract/doc-from-chat(-[a-z]+)?(\.contract\.test)?\.ts$
-^crates/achilles-server/tests/doc_from_chat_pg(\.rs$|/)
-
-# W4-4 Markdown export: the acceptance tests, written before the build.
-^crates/achilles-server/tests/doc_markdown_export_pg\.rs$
 
 # File version history acceptance tests, written before the build (contract tests are under tests/contract/).
 ^crates/achilles-workspace/tests/file_version_ledger_pg\.rs$
 ^crates/achilles-server/tests/file_versions_pg(\.rs$|/)
 
-# W4-7 acceptance tests of the slides grammar and their builders.
-^crates/achilles-slides/tests/(structure|values|deletes|text|edges|honest_sessions|hostile)\.rs$
-^crates/achilles-slides/tests/keys\.rs$
-^crates/achilles-slides/tests/support/
-
-# Sheets on the demo's document socket: what a sheet may hold and what its socket does.
-
-# W4-7 the tests of the live slides limits, the cost of an update, the first content, the pictures
-# and the reading of a live deck.
-^crates/achilles-slides/tests/(limits|cost|first_content|projection|images_pg)\.rs$
-^crates/achilles-slides/tests/fixtures/slide-seed\.v1\.bin$
-^crates/achilles-collab/tests/asset_blob_check\.rs$
-
-# W4-7 acceptance tests of a deck on the document socket and through the store boot wires.
-^crates/achilles-server/tests/slide_document_pg\.rs$
-
-# W4-7 the tests that pin what a written PowerPoint file holds, with their fixtures.
-^crates/achilles-slide-files/tests/
-
 # W4-7 comments on a slide or an object: the migrations, their test and the contract tests.
 ^migrations/20270210090[01]00_comment_object_anchors(_validate)?\.sql$
-^crates/achilles-docs/tests/comment_anchors_pg\.rs$
-^crates/achilles-server/tests/slide_comments_pg\.rs$
-
-# W4-7 the tests of reading a PowerPoint file as a deck, and their packages.
-^crates/achilles-slide-files/tests/read_(deck|safety|live)\.rs$
-^crates/achilles-slide-files/tests/read_support/
 
 # Work daily essentials (no assignee, manual order, mentions, images, notifications): the acceptance
 # tests, written before the build (the migration is under migrations/).

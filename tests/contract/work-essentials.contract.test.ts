@@ -4,8 +4,7 @@ import { describe, expect, setDefaultTimeout, test } from 'bun:test';
 import { describeContract, expectErrorEnvelope, type ContractTarget } from './harness.ts';
 import { type Notification, settle, waitForNotifications } from './notify-fixtures.ts';
 import { json, orgWithRoles, person, type Person } from './org-fixtures.ts';
-import { plainImage } from './workspace-asset-images-fixtures.ts';
-import { bytesOf, readyPlainBlob } from './workspace-files-fixtures.ts';
+import { bytesOf, plainImage, readyPlainBlob } from './workspace-files-fixtures.ts';
 import { newItem, newProject, workApi } from './work-v7-fixtures.ts';
 
 setDefaultTimeout(60_000);

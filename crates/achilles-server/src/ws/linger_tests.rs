@@ -28,7 +28,6 @@ use tokio::sync::mpsc;
 use tokio::time::Instant;
 use uuid::Uuid;
 
-use crate::crdt::linger_tests::{frame, upgraded};
 use crate::ws::handlers::MAX_WS_BYTES;
 use crate::ws::linger::{LINGER_MAX_BYTES, LINGER_MIN_CHARGE, LINGER_TIMEOUT};
 use crate::ws::transport::AxumTransport;
@@ -181,6 +180,31 @@ impl Server {
         client.write_all(&auth("no such ticket")).await.unwrap();
         client
     }
+}
+
+/// One client frame. Its mask is all zeros, so the payload goes out as it is.
+fn frame(opcode: u8, payload: &[u8]) -> Vec<u8> {
+    let mut bytes = vec![opcode, 0x80 | 127];
+    bytes.extend_from_slice(&(payload.len() as u64).to_be_bytes());
+    bytes.extend_from_slice(&[0; 4]);
+    bytes.extend_from_slice(payload);
+    bytes
+}
+
+/// A client whose upgrade on `/` the server accepted.
+async fn upgraded(addr: SocketAddr) -> TcpStream {
+    let mut stream = TcpStream::connect(addr).await.unwrap();
+    let request = format!(
+        "GET / HTTP/1.1\r\nHost: {addr}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\
+         Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
+    );
+    stream.write_all(request.as_bytes()).await.unwrap();
+    let mut head = Vec::new();
+    while !head.ends_with(b"\r\n\r\n") {
+        head.push(stream.read_u8().await.unwrap());
+    }
+    assert!(head.starts_with(b"HTTP/1.1 101 "));
+    stream
 }
 
 fn auth(ticket: &str) -> Vec<u8> {

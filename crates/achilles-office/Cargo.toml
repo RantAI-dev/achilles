@@ -15,7 +15,6 @@ pg-tests = []
 achilles-blobs.workspace = true
 achilles-core.workspace = true
 achilles-db.workspace = true
-achilles-doc-codec.workspace = true
 quick-xml.workspace = true
 serde.workspace = true
 serde_json.workspace = true

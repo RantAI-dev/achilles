@@ -5,7 +5,7 @@
 | **Product** | **Achilles** (All-in-One AI-Native Workspace Suite) |
 | **Document Status** | Draft v1.8 (Aligned with `REQUIREMENTS.md` v1.8, W4/W5 ditukar — Chat Engine, Decoupled Email Track & 8-Wave + 2-Track Roadmap) |
 | **Architecture Style** | **Rust Modular Monolith** (Single-Binary Ready → Microservice Splittable) + **Modular React SPA** |
-| **Core Tech Stack** | **Frontend:** Vite, React, TypeScript, WASM (`IronCalc`) · **Backend:** Rust (`Axum`, `Tokio`, `SQLx`, `yrs`, `Tantivy`, `Rig`) · **Data:** PostgreSQL (`pgvector`), S3-Compatible Storage |
+| **Core Tech Stack** | **Frontend:** Vite, React, TypeScript · **Backend:** Rust (`Axum`, `Tokio`, `SQLx`, `Tantivy`, `Rig`) · **Data:** PostgreSQL (`pgvector`), S3-Compatible Storage |
 | **Deployment Target** | *Cloud-First, Self-Host Ready* (1-Node Minimal hingga Multi-Node Enterprise Cluster) |
 
 ---
@@ -40,10 +40,10 @@ flowchart TB
 
     subgraph RustCore["Achilles Rust Core (Modular Monolith Binary)"]
         API["HTTP REST / SSE API (Axum)"]
-        WS["Unified WebSocket Gateway (Chat, Presence, Notifications, CRDT)"]
+        WS["Unified WebSocket Gateway (Chat, Presence, Notifications)"]
         AuthPerm["Identity (Opaque Session / Invite-Only -> SSO) + ReBAC Permission Engine"]
         Domain["Domain Crates: Contacts · Message · Calendar · Drive/Docs · Base/Flow · Tasks"]
-        CRDT["CRDT Sync Engine (yrs)"]
+        CRDT["Storage Hooks (achilles-crdt)"]
         Search["Search Engine Trait (PG FTS -> Tantivy)"]
         AI["AI Copilot Orchestrator & RAG (Rig)"]
         Jobs["Background Workers & Flow Runner"]
@@ -67,15 +67,14 @@ flowchart TB
     API --> AuthPerm
     WS --> AuthPerm
     AuthPerm --> Domain
-    WS <--> CRDT
     Domain <--> EventBus
     EventBus --> Search
     EventBus --> Jobs
     EventBus --> AI
 
     Domain <--> PG
+    Domain --> CRDT
     CRDT <--> PG
-    CRDT -.->|"tiering async snapshot dingin/besar (nanti)"| S3
     Domain <--> S3
     Search -.->|"Mode B / indeks file unggahan"| S3
     AI <--> PG
@@ -140,10 +139,7 @@ achilles/
 │   ├── achilles-home/              # Home Overview read composition [W5]
 │   ├── achilles-search/            # SearchBackend trait (PG FTS W5 -> Tantivy + pgvector W7), ACL-aware via perm [W5 -> W7]
 │   ├── achilles-workspace/         # Drive, Flat Spaces, My Drive privacy, Sharing, Guest Links [W4]
-│   ├── achilles-crdt/              # Y-Rust (yrs) real-time collaboration & snapshot compaction [W4]
-│   ├── achilles-collab/            # Per-document WebSocket rooms, limits (max_rooms, max_rooms_per_org), revocation & checkpointing [W4]
-│   ├── achilles-docs/              # Docs helpers, relative-position comments & mentions [W4]
-│   ├── achilles-doc-codec/         # Pure Rust doc schema, validation, Markdown codec [W4]
+│   ├── achilles-crdt/              # Storage hooks of CRDT assets: quota contributor, purge hook, duplicate hook [W4]
 │   ├── achilles-base/              # Unified Engine for Multi-Table Relational Base, Forms, Schema, Rollups & aggregate API [W6]
 │   ├── achilles-flow/              # Unified Workflow Engine: Automation Runner + Approvals State Machine [W6]
 │   ├── achilles-ai/                # Rig LLM Orchestrator, Permission-Aware RAG, Agents, AI Fields, AI Minutes [W7]
@@ -151,7 +147,7 @@ achilles/
 │   ├── achilles-policy/            # Enterprise DLP PolicyGate implementation & Dynamic Watermark [W8]
 │   ├── achilles-mail/              # [Track E — Decoupled] MailTransport AWS SES (Jakarta/SG), mail-parser, BYOC/Stalwart
 │   ├── achilles-meetings/          # Room Signaling, MediaPlane (LiveKit/str0m), Calls, Recording -> blobs [W3]
-│   └── achilles-office/            # [W4] IronCalc Sheets backend, Slides, .docx/.xlsx/.pptx I/O (living embeds: Track O)
+│   └── achilles-office/            # Bounded job semaphore, streaming ZIP/XML safety guard, async import job runner [W4]
 │
 └── infra/
     ├── docker/                     # Minimal single-node Compose & Multi-node production Compose
@@ -258,20 +254,16 @@ Achilles membangun **Chat Engine native di Rust** menggunakan pendekatan **Clean
   - `user:{user_id}` → fan-out event chat (`message.new`, `message.updated`, `read.cursor`), `notify` fail-closed (W2), dan sinyal `resync`.
   - `screen:presence` → langganan *screen-scoped* untuk typing & status online.
   - `base:{table_id}` → delta update baris/view Base secara real-time (W6+).
-- **Socket Biner Terpisah untuk CRDT (W4+):**
-  - `GET /v1/crdt/{assetId}/ws` → socket biner terpisah pada `SocketRegistry` yang sama untuk frame Yjs/`yrs` Docs, Sheets, dan Slides, dengan state awal lewat HTTP GET.
-
 ---
 
-### 4.4 Real-Time CRDT Collaboration (`achilles-crdt`, `achilles-collab`)
-- Menggunakan **`yrs`** (implementasi Rust resmi dari protokol Yjs) di server dan **`Yjs`** di React.
-- **Manajemen Room & Batas Kapasitas (`achilles-collab`):** Mengelola room WebSocket per dokumen dengan batas kapasitas terkendali (`max_rooms` 1.000 global, `max_rooms_per_org` default 500 per organisasi; sementara batas socket dokumen per pengguna `max_document_sockets_per_user` 32 ditegakkan di `achilles-realtime` `GatewaySettings`) serta revokasi akses langsung dari outbox (`4403`) saat izin berubah.
-- **Alur Penyimpanan (PostgreSQL untuk jalur panas, siap tiering asinkron ke S3):**
-  1. Setiap perubahan dikirim sebagai *binary delta update* ke `achilles-crdt`, di-broadcast ke kolaborator lain (`< 50ms`), dan di-append ke tabel `crdt_updates` (append-only di PostgreSQL, dengan `seq` tanpa celah per aset dan `generation` yang diambil di bawah kunci baris kepala aset, dan autovacuum yang disetel).
-  2. *Background worker* menjalankan **Compaction** dengan ambang yang peka ukuran (idle 30 detik untuk dokumen kecil; ambang jumlah atau byte delta relatif terhadap ukuran snapshot untuk Sheet besar, ditambah saat batas checkpoint atau editor terakhir keluar) agar amplifikasi tulis TOAST dan WAL tetap terkendali. Penggabungan delta berjalan di luar transaksi, lalu commit dalam **1 transaksi PostgreSQL** dengan mengunci baris kepala aset (`FOR UPDATE`): memastikan `generation`, `compacted_seq`, dan `current_snapshot_id` masih sama dengan saat penggabungan dimulai (jika berubah, hasil gabungan dibuang lalu dicoba lagi), menyisipkan baris snapshot zstd baru (`kind = 'working'` atau `'checkpoint'`), memindahkan `current_snapshot_id` ke baris itu, menghapus baris kepala lama hanya jika `kind = 'working'`, memajukan `compacted_seq` **tanpa** menaikkan `generation` atau mengirim `4409` (kolaborator aktif dan klien offline tetap merge bebas konflik), menghapus delta hingga `compacted_seq`, memperbarui pin blob snapshot, dan menulis `asset.content_updated` ke `outbox_events` untuk **Search** dan **AI RAG**. *Checkpoint* permanen (`kind = 'checkpoint'`) hanya dibuat dengan jeda lebih kasar (sekitar 10 sampai 15 menit pengeditan, saat editor terakhir keluar bila masih ada delta atau kepala masih `working`, dan sebelum restore) untuk membatasi kapasitas tersimpan, kuota, dan ukuran backup. Gambar dan file yang disisipkan tetap di S3 lewat `achilles-blobs`.
-  3. *Version History* menampilkan *named snapshots* (`kind = 'named'`, selalu disimpan) dan *automatic checkpoints* (`kind = 'checkpoint'`, baris `working` tidak pernah tampil) yang dijarangkan sesuai kebijakan retensi per organisasi (default: semua checkpoint 24 jam, harian 30 hari, mingguan hingga jendela 90 hari, dengan hook lewati untuk *legal hold* W8-3). Baris kepala aset mengikat `current_snapshot_id` dengan foreign key `ON DELETE NO ACTION` yang tidak deferrable (penghapusan organisasi tetap cascade), sehingga penjarangan tidak pernah menghapus state aktif dokumen yang lama tidak diedit. Server menjalankan penjarangan 10 menit setelah boot lalu tiap jam, dan menghitung usia sejak sebuah versi berhenti menjadi state aktif (setelan per organisasi ada di `crdt_version_retention`, tanpa baris berlaku default). Yang dihapus hanya checkpoint yang sudah lewat 24 jam dan bukan yang terbaru pada hari UTC-nya (sampai 30 hari) atau minggu ISO-nya (sampai 90 hari), serta semua checkpoint yang lebih tua dari itu. Versi bernama, snapshot yang ditunjuk kepala, baris `working`, dan aset di bawah *legal hold* tidak pernah dihapus. **Restore** menggabungkan delta yang tertunda di luar transaksi lebih dulu, lalu berjalan dalam satu transaksi yang mengunci baris kepala (`FOR UPDATE`), memastikan `generation`, `current_snapshot_id`, `compacted_seq`, dan `last_seq` belum berubah (jika berubah, gabungkan ulang, paling banyak tiga kali; percobaan keempat menggabungkan di bawah kunci itu supaya orang yang terus mengetik tidak menahan restore, dengan kerja di bawah kunci paling lama 2 detik lalu menyerah dengan `503`), mengecek target snapshot masih ada (`404 not_found` jika sudah dijarangkan atau tidak ada), menyimpan state aktif pra-restore sebagai `checkpoint` (merge bila masih ada delta, atau promosi baris `working`), menghapus `crdt_updates` lama, memindahkan `current_snapshot_id` ke target, menaikkan `generation` dan mereset `last_seq` serta `compacted_seq` ke 0 untuk generation baru, dan menulis `asset.content_updated`; setelah commit, server membuang state room dari generation lama saja dan mengirim close `4409` agar klien aktif dan offline memuat ulang. Hanya restore yang menaikkan `generation`.
-  4. Metadata `crdt_snapshots` (`org_id`, `kind`, `size_bytes`, `sha256`, `compression`, `storage_backend` `pg` atau `s3`, `storage_key`) dipisah dari isi `crdt_snapshot_payloads` (kolom `STORAGE EXTERNAL`), dan isi serta identitas konten (`sha256`, `size_bytes`, `compacted_seq`, `generation`) tidak pernah berubah setelah ditulis; hanya metadata yang bergerak (`kind` maju `working` ke `checkpoint` ke `named`, `name`, dan `storage_backend`/`storage_key` saat tiering). Isi snapshot dibaca lewat trait internal `SnapshotStore`, dan *trigger* `AFTER DELETE` pada `crdt_snapshots` mencatat `storage_key` yatim, supaya *worker* tiering asinkron nanti bisa memindahkan snapshot `checkpoint` atau `named` yang dingin maupun Sheet besar (> 1 MiB) ke S3 tanpa mengubah transaksi compaction maupun API. Byte snapshot dihitung ke kuota penyimpanan organisasi tanpa pernah memblokir compaction atau restore.
-  5. Alasan memulai di PostgreSQL: jalur tulis panas dalam satu transaksi tanpa pembersihan objek yatim di jalur kritis, membuka dokumen tanpa round-trip WAN ke R2, dan self-host single-node yang sederhana. Tiering ke S3 diaktifkan saat volume snapshot membuat `pg_dump`, WAL, atau waktu PITR dan restore melewati anggaran operasional, dan setelah backup bucket (W4-11) berjalan.
+### 4.4 Storage Hooks of CRDT Assets (`achilles-crdt`)
+`achilles-crdt` menyimpan hook penyimpanan dari tabel `crdt_*` yang ditulis migrasi. Server memasangnya saat boot:
+
+- **`CrdtQuotaContributor`:** menjumlahkan byte snapshot `crdt_snapshots` dan `size` blob terpin yang belum dihitung oleh referensi file atau reservasi unggahan, sekali per `blob_id` per organisasi.
+- **`CrdtPurgeHook`:** saat aset dihapus permanen, menghapus baris head, snapshot, payload, update, dan pin miliknya dalam transaksi yang sama, lalu mengantrekan reclaim untuk setiap blob yang pinnya ikut terhapus. Kunci objek yatim dicatat oleh trigger database `trg_crdt_snapshots_orphan_key_on_delete`.
+- **`CrdtDuplicateHook`:** saat aset digandakan, menyalin snapshot aktif (byte dan SHA-256 diperiksa terhadap metadata sumbernya) dan update yang tertunda dari generasi sumber ke aset baru, dengan head baru pada generasi awal. Update itu disalin baris demi baris, bukan hasil merge.
+
+Kunci barisnya adalah urutan kanonik: organisasi (`FOR KEY SHARE`), lalu head aset (`FOR UPDATE` untuk purge, `FOR KEY SHARE` untuk duplicate), mengikuti urutan yang dipakai penghapusan organisasi. Payload snapshot disimpan di PostgreSQL (`crdt_snapshot_payloads`); baris bermedia objek (`storage_backend = 's3'`) ditolak oleh hook duplicate.
 
 ---
 
@@ -298,21 +290,12 @@ Sesuai keputusan PRD (**Pisah di UI, Satu di Engine**) dengan batas crate tanpa 
 
 ---
 
-### 4.6 Office Engines (`achilles-docs` [W4] & `achilles-office` [W4])
-1. **Docs (`achilles-docs` — W4):**
-   - **Frontend:** Custom Block Editor di atas **Tiptap Core / ProseMirror (MIT)** + `Yjs`. Node kustom untuk *Slash Menu*, *Callout*, *Mermaid*, *Checklist (sync ke My Tasks via `TaskSource`)*, dan *Live Embed* (Sheets Chart & Base View lewat Track O setelah W6).
-   - **Backend (Rust):** `yrs` sync, komentar terikat *relative position* Yjs (tidak bergeser saat teks diedit), serta validasi skema dan konversi Markdown lewat `achilles-doc-codec` (crate Rust murni yang sama dikompilasi ke WebAssembly untuk browser); PDF lewat print stylesheet browser; impor/ekspor `.docx` di `achilles-office` (W4).
-2. **Sheets (`achilles-office` — W4, `IronCalc` Pure Rust + WASM):**
-   - **Frontend:** Custom **HTML5 Canvas Grid** (virtualized untuk ratusan ribu sel tanpa lag DOM) berkomunikasi dengan **`IronCalc` yang dikompilasi ke WebAssembly (WASM)** di dalam **Web Worker** — sehingga recalculation formula berjalan lokal secepat native tanpa memblokir UI thread.
-   - **Backend (Rust):** Menjalankan crate **`IronCalc`** yang sama untuk validasi server-side, kolaborasi *cell delta sync*, *import/export `.xlsx`*, dan pembacaan data oleh **AI Copilot** (sehingga hasil formula di frontend & backend 100% identik!).
-3. **Slides (`achilles-office` — W4):**
-   - **Frontend:** Scene-graph slide berbasis JSON + `Yjs` dirender di Canvas/SVG (mendukung snap/alignment, master slide, presenter mode, dan *live widget* chart dari Sheets/Base).
-   - **Backend (Rust):** Penyimpanan aset media, impor (subset terdokumentasi) dan ekspor `.pptx` lewat crate OOXML Rust; PDF lewat print stylesheet browser.
-4. **Penyimpanan Media, Impor, dan Ekspor Office (`achilles-blobs` & `achilles-office`):**
-   - **Gambar Tertanam:** Gambar raster pada Docs dan Slides diunggah lewat upload-init Workspace / `achilles-blobs` (reservasi kuota Workspace ditahan sampai dipin snapshot `achilles-crdt` dan dilepas via `UploadReservationReleaser::release_pinned`; bila tanpa reservasi, penautan mengecek ulang kuota penuh di bawah `workspace_org_storage FOR UPDATE` dan menulis reservasi 1 jam dalam transaksi yang sama; batas `ACHILLES_BLOB_MAX_SIZE_BYTES` default 25 MiB, pemeriksaan dimensi header `<= 16384x16384 px`, raster terverifikasi sniff, tidak pernah SVG), dihitung satu kali per `blob_id` unik via `EXISTS` pada kontributor kuota CRDT, dan dilayani lewat URL inline 300 detik dengan penyegaran malas di klien.
-   - **Impor Aman & Terbatas:** Klien mengunggah file sumber lewat upload-init Workspace / `achilles-blobs` lalu mengirim `blobId` (`ready` dan milik pemanggil, dicek `FOR SHARE`; cek ulang kuota bila tanpa reservasi). Server memvalidasi kepemilikan, magic bytes (`sniff::detect_file`), batas ukuran (`.csv` 10 MiB; `.docx` 25 MiB terkompresi / 100 MiB dekompresi aktual; `.xlsx` dan `.pptx` 50 MiB / 200 MiB dekompresi aktual), serta pengaman zip dan XML (penghitung byte dekompresi streaming lintas seluruh entri tanpa mempercayai ukuran di header ZIP, maks 2.000 entri, rasio ekspansi maks 100:1 setelah 1 MiB, DTD dan ekspansi entitas XML dimatikan dengan uji regresi Billion Laughs dan XXE). Proses parse dijalankan di belakang semafor terbatas di `crates/achilles-office` (infrastruktur bersama dari `W4-6a`; `ACHILLES_OFFICE_MAX_CONCURRENT_JOBS` rentang `1..=16`, default 2 untuk VM 8 GB; batas tunggu antrean 10 detik dengan `503 unavailable` dan `Retry-After: 10`; job asinkron `202` mengikuti `docs/conventions.md` dengan status `queued | running | succeeded | failed | cancelled` dan kode kesalahan `400`/`413`/`415`). Gambar raster hasil ekstraksi (`<= 10 MiB` per gambar, `<= 16384x16384 px`, maks 200 gambar dan total 100 MiB per impor, tidak pernah SVG) memesan kuota secara atomik lewat `BlobService::create_ready_with_quota` (memakai `sniff::detect_file` agar GIF didukung, rollback dan hapus objek S3 saat `409`), dipin snapshot pertama (melepas reservasi via `release_pinned`), dan saat gagal/batal melepas reservasi serta menjadwalkan `blob.reclaim`; sumber impor langsung melepas reservasi via `BlobQuotaGuard::release` dan dijadwalkan ke `blob.reclaim` dalam transaksi yang sama saat selesai, gagal, atau dibatalkan.
-   - **Route Impor:** `POST /v1/office/imports` `{blobId, format, title?, spaceId?}` menjawab `202` dengan job; permintaan yang sama dari orang yang sama menjawab `200` dengan job itu, nilai lain untuk `blobId` yang sama `409`. `GET /v1/office/imports/{importId}` dan `POST .../cancel` hanya untuk pemulai job (orang lain `404`, job selesai tidak bisa dibatalkan: `409`). Format tanpa importer terdaftar di server `400` pada `/format`; capability `office.import` hanya diumumkan bila proses anak lulus uji saat boot. Dokumen, sheet, dan slide adalah jenis tertutup, jadi server tidak menawarkan format apa pun, start menjawab `400` pada `/format`, dan capability `office.import` tidak diumumkan. Per orang paling banyak satu job berjalan dan sepuluh menunggu (`429`). Saat settlement server memeriksa ulang hak orang itu atas Space tujuan, lalu membuat aset dan snapshot pertamanya dalam satu transaksi. Lease 3 menit: job yang servernya hilang antre ulang sekali, job yang proses anaknya dibunuh dari luar antre ulang dua kali. Sumber yang sedang diimpor tidak bisa ditambahkan ke Drive dan reservasinya tidak dipangkas.
-   - **Ekspor Efemeral & Tanpa Sidecar Berat:** Ekspor `.docx`, `.xlsx`, `.csv`, dan `.pptx` berjalan di belakang semafor yang sama (batas 100 MiB OOXML, 50 MiB `.csv`), ditulis melalui API efemeral khusus-S3 `exports/{org_id}/{export_id}` di `achilles-blobs` (`Content-Type: application/octet-stream` dan `Content-Disposition: attachment`, TTL 24 jam lewat `blob.gc_exports`, dibatasi laju, tidak masuk kuota organisasi), mengembalikan URL `attachment` 300 detik, dan mencatat audit `workspace.export_created`. Ekspor Markdown tetap di `achilles-doc-codec` dan ekspor PDF memakai print stylesheet browser; tidak ada LibreOffice, ImageMagick, Ghostscript, maupun Chromium headless di server.
+### 4.6 Office Job Infrastructure (`achilles-office`)
+`achilles-office` adalah infrastruktur pustaka untuk job impor asinkron, tanpa rute HTTP di server:
+
+- **Semafor job terbatas:** konkurensi maksimum yang dikonfigurasi, tunggu antrean 10 detik lalu `503 unavailable` dengan `Retry-After: 10`.
+- **Pengaman ZIP/XML streaming:** penghitung byte dekompresi lintas seluruh entri tanpa mempercayai ukuran di header ZIP, batas entri dan rasio ekspansi, serta DTD dan ekspansi entitas XML yang dimatikan.
+- **Runner job `202`:** klaim, lease, penyelesaian dalam satu transaksi bersama callback `commit` milik format, yang wajib memeriksa ulang hak pemanggil atas Space tujuan, dan pembatalan; status `queued | running | succeeded | failed | cancelled`.
 
 ---
 

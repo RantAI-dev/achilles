@@ -1,8 +1,8 @@
 //! The bounded concurrency semaphore every Office job runs behind.
 //!
-//! At most `ACHILLES_OFFICE_MAX_CONCURRENT_JOBS` parses run at once (default 2, for the 8 GB
-//! VM). A caller that cannot get a permit within [`QUEUE_WAIT_TIMEOUT`] is refused with
-//! [`OfficeError::Overloaded`], which maps to `503 unavailable` with `Retry-After: 10`.
+//! At most as many parses run at once as the semaphore was made with. A caller that cannot get a
+//! permit within [`QUEUE_WAIT_TIMEOUT`] is refused with [`OfficeError::Overloaded`], which maps to
+//! `503 unavailable` with `Retry-After: 10`.
 //!
 //! Each wait records tracing fields and the in-process counters below (acquired total, timeout
 //! total, active permits, total wait millis). This repo has no metrics crate, so the counters

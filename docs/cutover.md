@@ -70,7 +70,6 @@ Subcommands log to stderr.
 | `ACHILLES_TRUSTED_PROXIES` | server | Comma-separated proxy IPs or CIDRs whose `X-Forwarded-For` may be trusted. Default empty: never trust the header. |
 | `ACHILLES_CORS_ALLOWED_ORIGINS` | server | Origins allowed to call `/v1` with credentials. |
 | `ACHILLES_WS_ALLOWED_ORIGINS` | server | Origins allowed to open the WebSocket at `/v1/ws`. |
-| `ACHILLES_CRDT_MAX_FRAME_BYTES` | server | Largest binary frame of a document socket at `/v1/crdt/{assetId}/ws`, in bytes. Default 1048576. Range 65536 to 16777216. |
 | `ACHILLES_COOKIE_SECURE` | server | Sets the `Secure` flag on the session cookie. Defaults to true. Set it to `false` for the local trial over plain `http://localhost`, or the browser drops the cookie. |
 | `ACHILLES_S3_ENDPOINT` | server | S3 origin the server calls. Set this with bucket and keys to enable blob storage. |
 | `ACHILLES_S3_PUBLIC_ENDPOINT` | server | S3 origin that presigned URLs use in the browser. Defaults to `ACHILLES_S3_ENDPOINT`. It must be its own origin, never `ACHILLES_WEB_ORIGIN` or any `ACHILLES_CORS_ALLOWED_ORIGINS` entry, because uploaded HTML must not run on the app's origin. |
@@ -121,6 +120,56 @@ SELECT count(*) FROM meeting_recording_purges;
 An older server also calls every finished recording an MP4 file, in its answers and in the name of a
 download. For a WebM file made by a `rust` recorder that is wrong, while the stored file keeps its own
 type. Right after going back, play one such recording and download it.
+
+## Before the release without the document routes
+
+This release has no worker for imports, document updates or the pins of pictures in documents. The
+release before it has them. So let that release finish the work first. While it still runs, each of
+these counts has to be 0. Otherwise do not upgrade.
+
+Imports that wait or run. One whose lease has expired counts as running:
+
+```sql
+SELECT count(*) FROM office_import_jobs WHERE status IN ('queued', 'running');
+```
+
+Documents with updates that are not in a snapshot yet:
+
+```sql
+SELECT count(*) FROM crdt_heads WHERE pending_since IS NOT NULL;
+```
+
+Documents and older versions that still wait for a pin on a picture:
+
+```sql
+SELECT (SELECT count(*) FROM crdt_heads WHERE pins_incomplete)
+     + (SELECT count(*) FROM crdt_snapshots WHERE repin_at IS NOT NULL);
+```
+
+Documents, spreadsheets and presentations of the old editors, the Trash included. Nothing opens them
+after the upgrade:
+
+```sql
+SELECT count(*) FROM workspace_assets WHERE kind IN ('doc', 'sheet', 'slide');
+```
+
+Keys of stored snapshots whose rows are gone. No release empties this table, and no code so far
+stores such a key:
+
+```sql
+SELECT count(*) FROM crdt_snapshot_orphan_keys;
+```
+
+If a count is above 0, stop and settle what is left:
+
+- Imports: wait for the server. If the count stays, the cause is in its log. Do not delete the rows,
+  they hold the storage of the upload.
+- Updates, pins and documents: save a copy of what has to stay, then delete the document for good
+  from the Trash. That also clears its rows from the counts of updates and pins.
+- Keys: delete the object with that key from the object store first, then its row. The row is the only
+  record of the object.
+
+Close every open document before you count, and count again right before the upgrade.
 
 ## Changing the recorder or the key of the recording logs
 

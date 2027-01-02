@@ -16,13 +16,10 @@ achilles-audit = { path = "crates/achilles-audit" }
 achilles-auth = { path = "crates/achilles-auth" }
 achilles-blobs = { path = "crates/achilles-blobs" }
 achilles-calendar = { path = "crates/achilles-calendar" }
-achilles-collab = { path = "crates/achilles-collab" }
 achilles-contacts = { path = "crates/achilles-contacts" }
 achilles-core = { path = "crates/achilles-core" }
 achilles-crdt = { path = "crates/achilles-crdt" }
 achilles-db = { path = "crates/achilles-db" }
-achilles-doc-codec = { path = "crates/achilles-doc-codec" }
-achilles-docs = { path = "crates/achilles-docs" }
 achilles-media-token = { path = "crates/achilles-media-token" }
 achilles-meetings = { path = "crates/achilles-meetings" }
 achilles-message = { path = "crates/achilles-message" }
@@ -30,13 +27,6 @@ achilles-notify = { path = "crates/achilles-notify" }
 achilles-office = { path = "crates/achilles-office" }
 achilles-perm = { path = "crates/achilles-perm" }
 achilles-realtime = { path = "crates/achilles-realtime" }
-achilles-sheet-calc = { path = "crates/achilles-sheet-calc" }
-achilles-sheet-codec = { path = "crates/achilles-sheet-codec" }
-achilles-sheet-files = { path = "crates/achilles-sheet-files" }
-achilles-sheets = { path = "crates/achilles-sheets" }
-achilles-slide-codec = { path = "crates/achilles-slide-codec" }
-achilles-slide-files = { path = "crates/achilles-slide-files" }
-achilles-slides = { path = "crates/achilles-slides" }
 achilles-tasks = { path = "crates/achilles-tasks" }
 achilles-workspace = { path = "crates/achilles-workspace" }
 # Media engine (achilles-media): the copies in vendor/, each a workspace of its own.
@@ -50,18 +40,12 @@ axum = { version = "0.8.9", default-features = false, features = ["http1", "json
 axum-core = "0.5.6"
 base64ct = { version = "1.8.3", features = ["std"] }
 bytes = "1.12.2"
-# CSV export (achilles-sheet-files).
-csv = { version = "1.4", default-features = false }
 # Media server only (achilles-media): the join request of the clients is compressed with gzip.
 flate2 = { version = "1.1.11", default-features = false, features = ["rust_backend"] }
 hex = "0.4.3"
 hmac = "0.13.0"
 http = "1.6.0"
 http-body-util = "0.1.5"
-# Sheet calculation (achilles-sheet-calc): formula lexer and evaluator. It has no default features.
-ironcalc_base = { version = "=0.9.1", default-features = false }
-# Server only (achilles-sheet-files): the XLSX reader, fed only the entries the ZIP guard checked.
-ironcalc = { version = "=0.9.1", default-features = false }
 # Time zones only, from the bundled tzdb: the runtime image ships no /usr/share/zoneinfo.
 jiff = { version = "0.2.46", default-features = false, features = ["tzdb-bundle-always"] }
 hyper = { version = "1.13.0", default-features = false, features = ["client", "http1"] }
@@ -70,7 +54,6 @@ hyper-util = { version = "0.1.21", default-features = false, features = ["client
 # Copied code (vendor/README.md), only for achilles-media-codecs: Opus for the tracks and the sound of a recording.
 opus-pure = { path = "vendor/opus-pure", default-features = false }
 percent-encoding = "2.3.2"
-pulldown-cmark = { version = "0.13.6", default-features = false }
 ring = { version = "0.17.14", default-features = false }
 rustls = { version = "0.23.47", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1.0.229", features = ["derive"] }
@@ -91,10 +74,6 @@ webpki-roots = "1.0.12"
 # Copied code (vendor/README.md), only for achilles-media-codecs: VP8 for the tracks and the picture of a recording.
 vp8-decoder = { path = "vendor/vp8/crates/vp8-decoder", default-features = false }
 vp8-encoder = { path = "vendor/vp8/crates/vp8-encoder", default-features = false }
-# Server only (achilles-crdt): the Yjs v1 update codec. The sync and weak features are not used.
-yrs = { version = "0.28.2", default-features = false }
-# Server only (achilles-crdt): zstd snapshots. The bulk API needs no feature beyond the defaults off.
-zstd = { version = "0.14.5", default-features = false }
 # Server only (achilles-office): streaming ZIP entry reads for the import safety guard; the default bzip2/lzma/zstd backends are not used.
 zip = { version = "2", default-features = false, features = ["deflate"] }
 # Server only (achilles-office): XML event scan for the import safety guard; the default encoding/serialize features are not used.
@@ -109,11 +88,6 @@ opt-level = 3
 
 [profile.dev.package.blake2]
 opt-level = 3
-
-# IronCalc asserts that a formula it took for a scalar gives no array. `=FINDB({1,2},"1")` does,
-# and without the assertion the cell shows #VALUE!, as in a release build.
-[profile.dev.package.ironcalc_base]
-debug-assertions = false
 
 # A codec without optimisation takes minutes for tests that take seconds with it.
 [profile.dev.package.opus-pure]

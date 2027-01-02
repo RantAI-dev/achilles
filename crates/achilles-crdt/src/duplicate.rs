@@ -13,11 +13,11 @@ use achilles_core::asset_kind::AssetKind;
 use achilles_core::workspace_hooks::{
     AssetDuplicate, AssetDuplicateHook, BoxFuture, StorageHookError,
 };
+use achilles_db::outbox::{DeliveryMode, NewOutboxEvent, OutboxError, insert_outbox_event};
+use serde_json::json;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use crate::INITIAL_GENERATION;
-use crate::compact::steps::{ContentUpdated, insert_content_updated, insert_snapshot};
 use crate::error::CrdtError;
 use crate::hooks::hook_error;
 use crate::lock_order::lock_organization;
@@ -59,16 +59,11 @@ pub struct CrdtDuplicateHook {
     snapshots: Arc<dyn SnapshotStore>,
 }
 
-impl CrdtDuplicateHook {
-    /// A hook that reads and writes snapshot bytes through `snapshots`.
-    pub fn new(snapshots: Arc<dyn SnapshotStore>) -> Self {
-        Self { snapshots }
-    }
-}
-
 impl Default for CrdtDuplicateHook {
     fn default() -> Self {
-        Self::new(Arc::new(PgSnapshotStore))
+        Self {
+            snapshots: Arc::new(PgSnapshotStore),
+        }
     }
 }
 
@@ -261,4 +256,86 @@ async fn copy_pending(
         .execute(conn)
         .await?;
     Ok(())
+}
+
+/// The generation of a new head.
+const INITIAL_GENERATION: i64 = 1;
+
+const INSERT_SNAPSHOT_SQL: &str = "INSERT INTO crdt_snapshots \
+     (id, org_id, asset_id, generation, compacted_seq, kind, name, size_bytes, sha256, compression, \
+      storage_backend, storage_key) \
+     VALUES ($1, $2, $3, $4, $5, $6, NULL, $7, $8, 'zstd', 'pg', NULL)";
+
+/// Inserts the metadata row of a new `pg` snapshot, then its payload through `store`.
+async fn insert_snapshot(
+    conn: &mut PgConnection,
+    store: &dyn SnapshotStore,
+    meta: &SnapshotMeta,
+    kind: &str,
+    generation: i64,
+    compacted_seq: i64,
+    stored: &[u8],
+) -> Result<(), CrdtError> {
+    sqlx::query(INSERT_SNAPSHOT_SQL)
+        .bind(meta.id)
+        .bind(meta.org_id)
+        .bind(meta.asset_id)
+        .bind(generation)
+        .bind(compacted_seq)
+        .bind(kind)
+        .bind(meta.size_bytes)
+        .bind(meta.sha256.as_slice())
+        .execute(&mut *conn)
+        .await?;
+    store.put(&mut *conn, meta, stored).await
+}
+
+/// The `asset.content_updated` row of a copy: its ids and why it was written.
+struct ContentUpdated {
+    org_id: Uuid,
+    asset_id: Uuid,
+    asset_kind: AssetKind,
+    generation: i64,
+    snapshot_id: Uuid,
+    compacted_seq: i64,
+    reason: &'static str,
+}
+
+/// Writes the `asset.content_updated` row in the caller's transaction. Consumers only, so no
+/// handler runs for it.
+async fn insert_content_updated(
+    conn: &mut PgConnection,
+    event: &ContentUpdated,
+) -> Result<(), CrdtError> {
+    let payload = json!({
+        "assetId": event.asset_id.to_string(),
+        "assetKind": event.asset_kind.as_str(),
+        "generation": event.generation,
+        "snapshotId": event.snapshot_id.to_string(),
+        "compactedSeq": event.compacted_seq,
+        "reason": event.reason,
+    });
+    insert_outbox_event(
+        conn,
+        &NewOutboxEvent {
+            id: Uuid::now_v7(),
+            org_id: Some(event.org_id),
+            event_type: "asset.content_updated".to_owned(),
+            aggregate_type: "asset".to_owned(),
+            aggregate_id: event.asset_id,
+            delivery_mode: DeliveryMode::ConsumerOnly,
+            target: None,
+            payload,
+        },
+    )
+    .await
+    .map_err(outbox_failure)
+}
+
+/// Maps an outbox error to the crate's error. A consumer-only row can fail only in the database.
+fn outbox_failure(err: OutboxError) -> CrdtError {
+    match err {
+        OutboxError::Db(err) => CrdtError::Db(err),
+        other => CrdtError::Db(sqlx::Error::Protocol(other.to_string())),
+    }
 }
