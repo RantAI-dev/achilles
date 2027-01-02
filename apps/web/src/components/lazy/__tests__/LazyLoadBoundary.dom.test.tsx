@@ -7,6 +7,7 @@ import { CallsContext, idleCallsValue, type CallsValue } from '../../../modules/
 import { initialCallState } from '../../../modules/calls/state/callRing';
 import { setHasActiveMeeting } from '../../../modules/meetings/state/activeMeetingStore';
 import { LazyLoadBoundary } from '../LazyLoadBoundary';
+import { expectAbsent } from '../../../test/expectAbsent';
 
 afterEach(() => {
   cleanup();
@@ -98,8 +99,8 @@ describe('LazyLoadBoundary', () => {
     );
 
     expect(await screen.findByText('Outer boundary caught it')).toBeTruthy();
-    expect(screen.queryByRole('alert')).toBeNull();
-    expect(screen.queryByText(/Couldn't load/)).toBeNull();
+    expectAbsent(screen.queryByRole('alert'));
+    expectAbsent(screen.queryByText(/Couldn't load/));
   });
 
   it('offers Reload page after a second failure when nothing live is running', async () => {
@@ -124,7 +125,7 @@ describe('LazyLoadBoundary', () => {
     expect(
       await screen.findByText('A newer version may be available. Finish your call or meeting before reloading.'),
     ).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Reload page' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Reload page' }));
     expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
   });
 
@@ -151,7 +152,7 @@ describe('LazyLoadBoundary', () => {
     expect(
       await screen.findByText('A newer version may be available. Finish your call or meeting before reloading.'),
     ).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Reload page' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Reload page' }));
   });
 
   it('clears the failure when resetKey changes, so the next module shows at once', async () => {
@@ -178,7 +179,7 @@ describe('LazyLoadBoundary', () => {
     expect(await screen.findByRole('alert')).toBeTruthy();
     await user.click(screen.getByRole('button', { name: 'Go to b' }));
     expect(await screen.findByText('Module B')).toBeTruthy();
-    expect(screen.queryByRole('alert')).toBeNull();
+    expectAbsent(screen.queryByRole('alert'));
   });
 
   it('keeps unsaved form text while a compact editor fails and recovers', async () => {
