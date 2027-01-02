@@ -762,8 +762,7 @@ The built-in card type. Clients may create it.
 
 ### `docs.document`
 
-Posted by the server when a member creates a document from the chat (doc-comments.md "Documents
-created from a chat"). Clients may not create it through route 26.
+Posted by the server when a member creates a document from the chat. Clients may not create it through route 26.
 - `input`: `{ assetId, title, creatorName }`.
 - The view's title is the document title, cut to 199 characters and "…" when it is longer than 200.
   The text says who created it and that members of the chat in the same organization can edit it.

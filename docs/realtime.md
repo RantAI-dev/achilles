@@ -71,9 +71,6 @@ socket above. It speaks binary frames: `[u8 tag][payload]`, every integer a Yjs 
 only the auth frame. The largest frame is `ACHILLES_CRDT_MAX_FRAME_BYTES` (default 1048576, range
 65536 to 16777216); a longer message closes the socket with `1009`.
 
-A Sheet and a Slides deck use this socket too; their document rules are in [sheets.md](sheets.md)
-and [slides.md](slides.md).
-
 Opening one:
 
 1. `POST /v1/crdt/{assetId}/ws-ticket` with the session cookie and the app's `Origin`, like
@@ -115,7 +112,7 @@ again. The role is only for the screen: the server judges every UPDATE by the ro
 
 COMMENTS goes only to members whose role is commenter or editor, as the room holds it after its
 last recheck, so a commenter just lowered to viewer may still get one. It holds no comment text:
-fetch the thread over HTTP ([doc-comments.md](doc-comments.md)), which refuses anyone without the
+fetch the thread over HTTP, which refuses anyone without the
 role. It is a hint: the server drops it when the document has no open room or the member's queue is
 full, and another server process never hears of it. Refetch when you rejoin and on focus.
 
