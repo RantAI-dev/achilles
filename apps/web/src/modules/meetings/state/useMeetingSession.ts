@@ -471,6 +471,7 @@ export function useMeetingSession(
       return;
     }
     if (sessionRef.current) {
+      consentRef.current.isLeaving = true;
       // The devices may still be on their way off since a live notice opened, whatever the snapshot says.
       const isLive = prompt.reason === 'live_start';
       await disableLocalSessionTracks(sessionRef.current, { every: isLive, isWaitingForAll: isLive });
@@ -552,7 +553,7 @@ export function useMeetingSession(
 
   useEffect(() => deviceChoice.recheck(), [meeting, recordingStateVersion, deviceChoice]);
 
-  const { roomCheck } = consentRef.current;
+  const { roomCheck, runTracker } = consentRef.current;
   useEffect(() => {
     if (phase !== 'connected' || !meeting || meeting.kind === 'call') return;
     const { nextLivekitToken, nextPrompt } = evaluateConnectedRecording({
@@ -571,7 +572,7 @@ export function useMeetingSession(
       session: activeSession, consent: consentRef.current, next: nextPrompt, setPrompt,
       isSessionActive: () => mountedRef.current && activeSession !== null && sessionRef.current === activeSession,
     });
-  }, [phase, meeting, snapshot?.isRecording, sessionEpoch, recordingStateVersion, roomCheck, roomCheck.isHolding, setPrompt, getDetailFetched]);
+  }, [phase, meeting, snapshot?.isRecording, runTracker.outdatedSeq, sessionEpoch, recordingStateVersion, roomCheck, roomCheck.isHolding, setPrompt, getDetailFetched]);
 
   const consentControls = useRecordingConsentSend({
     transport, meeting, epoch: sessionEpoch, snapshot, session, sessionRef, prompt: consentPrompt, detailFetched: getDetailFetched,

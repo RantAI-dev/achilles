@@ -562,7 +562,7 @@ describe('recording consent state machine', () => {
     }
   });
 
-  it('late joiner Stay publishes in recording room, WS starting gates post_join & connect(), and connect_race re-evaluates r1->r2 on Stay', async () => {
+  it('late joiner Stay publishes in recording room, WS starting gates post_join & connect(), and connect_race follows r1->r2, so that one Stay is for r2', async () => {
     const user = userEvent.setup();
     const h1 = createHarness({ meeting: makeMeeting({ activeRecording: makeActiveRec('r1') }), initialMediaRecording: true });
     await h1.openSocket();
@@ -604,7 +604,6 @@ describe('recording consent state machine', () => {
     await h3.receiveWs({ type: 'event', event: { id: 'e3', type: 'meeting.recording_changed', occurredAt: T2, tenantId: 'o', data: { meetingId: MEETING_ID, recordingId: 'r1', sessionNumber: 1, status: 'recording', startedBy: HOST_ID, startedAt: T2, endedAt: null, endReason: null, updatedAt: T2 } } });
     await h3.receiveWs({ type: 'event', event: { id: 'e4', type: 'meeting.recording_changed', occurredAt: '2026-12-14T10:02:00.000Z', tenantId: 'o', data: { meetingId: MEETING_ID, recordingId: 'r1', sessionNumber: 1, status: 'processing', startedBy: HOST_ID, startedAt: T2, endedAt: '2026-12-14T10:02:00.000Z', endReason: 'host_stopped', updatedAt: '2026-12-14T10:02:00.000Z' } } });
     await h3.receiveWs({ type: 'event', event: { id: 'e5', type: 'meeting.recording_changed', occurredAt: '2026-12-14T10:03:00.000Z', tenantId: 'o', data: { meetingId: MEETING_ID, recordingId: 'r2', sessionNumber: 2, status: 'recording', startedBy: HOST_ID, startedAt: '2026-12-14T10:03:00.000Z', endedAt: null, endReason: null, updatedAt: '2026-12-14T10:03:00.000Z' } } });
-    await user.click(screen.getByRole('button', { name: 'Stay' }));
     expect(screen.getByTestId('prompt-id').textContent).toBe('r2');
     expect(h3.getLastSession()!.micCalls).toEqual([]);
     await user.click(screen.getByRole('button', { name: 'Stay' }));

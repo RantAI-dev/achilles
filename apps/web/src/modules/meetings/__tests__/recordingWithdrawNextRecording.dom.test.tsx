@@ -350,8 +350,9 @@ describe('the line that a device stays off because the server could not be asked
     await page.pass(1_000);
     expect([page.live(), page.line()]).toEqual(['nothing', COULD_NOT_ASK]);
 
+    // The room records anew, so the page asks, as it does when it draws between the two.
     await page.flag(false, true);
-    expect([page.live(), page.line()]).toEqual(['nothing', SHARE_STOPPED]);
+    expect([page.live(), page.line(), page.notice()]).toEqual(['nothing', '', 'unnamed']);
     page.stop();
   });
 

@@ -22,7 +22,7 @@ import {
   clearDevicesBack, endHold, followHeldDevices, forgetDevicesThatAreOn, noteDevicesBack, noteDevicesNotBack, noteShareStopped, notifyRoomCheck, startRoomCheck, waitsForAnswer, type RoomAnswers, type RoomCheck,
 } from './recordingRoomCheck';
 import { hasOpenWithdrawal, openWithdrawals } from './recordingConsentSend';
-import { namedAt, noteJoin, noteNamed } from './recordingNaming';
+import { namedAt, noteJoin, noteNamed, noteNotOptIn } from './recordingNaming';
 import { holdsAfterReconnect, noteReconnectHold } from './recordingReconnectHold';
 import {
   getDetailFetchedStamp, getEffectiveActiveRecording, getTerminalRecordingSeq,
@@ -91,11 +91,13 @@ function storeAnswer(
   const queryKey = meetingKeys.detail(epoch, meetingId);
   const stamped = getDetailFetchedStamp(epoch, meetingId);
   const cached = queryClient.getQueryData<MeetingDetail>(queryKey);
+  const active = getActiveRecording(fresh);
+  if (active?.isOptIn === false) noteNotOptIn(epoch, meetingId, active.id);
   // A poll that was asked later has already answered.
   if (cached && stamped?.fromFetchStart && stamped.seq > asked.seq) return { meeting: cached, stamp: stamped };
   queryClient.setQueryData(queryKey, fresh);
   noteReconnectHold(epoch, meetingId, fresh);
-  markDetailFetchSucceeded(epoch, meetingId, asked, getActiveRecording(fresh));
+  markDetailFetchSucceeded(epoch, meetingId, asked, active);
   return { meeting: fresh, stamp: { ...asked, fromFetchStart: true } };
 }
 
@@ -271,6 +273,7 @@ function askThePerson(params: RoomSnapshotParams, recordingId: string | null): v
         screenShareStopped: base.screenSharing,
         openedAtTerminalSeq: consent.prompt?.openedAtTerminalSeq ?? getTerminalRecordingSeq(epoch, meeting.id),
         isOffUntilStay: true,
+        isJoining: consent.prompt?.isJoining,
       })
     );
   }
@@ -397,6 +400,7 @@ export function createRoomAnswers(params: {
   const isAllowed = (roomIsRecording: boolean, afterReconnect: boolean): boolean => {
     const now = known();
     if (now.meeting?.kind === 'call') return true;
+    if (consent.isLeaving) return false;
     // Whatever the page knows at that moment is from before the cut.
     if (afterReconnect) {
       check.isHolding ||= holdsAfterReconnect(now.epoch, meetingId) || check.knewRecording || knowsRecording(consent, { ...now, roomIsRecording });
@@ -534,6 +538,7 @@ export function handleConnectedSnapshotConsent(params: RoomSnapshotParams): void
     hasOpenPrompt: consent.prompt !== null,
     openPromptReason: consent.prompt?.reason ?? null,
     isOffUntilStay: consent.prompt?.isOffUntilStay,
+    isJoining: consent.prompt?.isJoining,
     isLeftOut: consent.prompt?.leftOutUntilStay,
     isWaiting: waitsForAnswer(check),
     prevMedia: consent.preReconnectMedia,

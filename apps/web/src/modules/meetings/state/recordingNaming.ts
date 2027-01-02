@@ -2,6 +2,8 @@
 const namedSeqs = new Map<string, number>();
 // When a word of the server itself last said `isOptIn` true. A word without the value says nothing about it.
 const optInSeqs = new Map<string, number>();
+// Recordings of which the server has said `isOptIn` false. That holds for the rest of them, however old the word was.
+const notOptIn = new Set<string>();
 const joins = new Map<string, { seq: number; namesNone: boolean }>();
 
 const meetingKey = (epoch: number, meetingId: string): string => `${epoch}:${meetingId}`;
@@ -34,6 +36,14 @@ export function noteNamed(epoch: number, meetingId: string, said: { id: string; 
   if (said.isOptIn === true) optInSeqs.set(key, Math.max(seq, optInSeqs.get(key) ?? 0));
 }
 
+/** The server has said `isOptIn` false of this recording. True when that is new. */
+export function noteNotOptIn(epoch: number, meetingId: string, recordingId: string): boolean {
+  const key = recordingKey(epoch, meetingId, recordingId);
+  if (notOptIn.has(key)) return false;
+  notOptIn.add(key);
+  return true;
+}
+
 /** When the server last named this recording, or 0. */
 export function namedAt(epoch: number, meetingId: string, recordingId: string): number {
   return namedSeqs.get(recordingKey(epoch, meetingId, recordingId)) ?? 0;
@@ -51,14 +61,16 @@ export function isOverSinceJoin(epoch: number, meetingId: string, recordingId: s
   return named !== undefined && named < join.seq;
 }
 
-/** The server has said so since the join and since `outdatedSeq`, when the room stopped before it recorded again. */
+/** The server has said so since the join and since `outdatedSeq`, when the room stopped before it recorded again, and never the opposite. */
 export function isSaidOptInSince(epoch: number, meetingId: string, recordingId: string, outdatedSeq: number | null): boolean {
-  const said = optInSeqs.get(recordingKey(epoch, meetingId, recordingId)) ?? 0;
-  return said >= Math.max(joins.get(meetingKey(epoch, meetingId))?.seq ?? 0, outdatedSeq ?? 0);
+  const key = recordingKey(epoch, meetingId, recordingId);
+  const said = optInSeqs.get(key) ?? 0;
+  return !notOptIn.has(key) && said >= Math.max(joins.get(meetingKey(epoch, meetingId))?.seq ?? 0, outdatedSeq ?? 0);
 }
 
 export function clearNaming(): void {
   namedSeqs.clear();
   optInSeqs.clear();
+  notOptIn.clear();
   joins.clear();
 }
