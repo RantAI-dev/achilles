@@ -329,18 +329,23 @@ describe('StageView filmstrip scrolling', () => {
     expect(parseFloat(lastBefore.style.left) + parseFloat(lastBefore.style.width)).toBeGreaterThan(contentWidth);
     const lastVideo = slot('strip')[4].querySelector('video');
     expect(lastVideo).not.toBeNull();
-    expectAbsent(screen.queryByRole('button', { name: 'Previous participants' }));
-    expect(screen.getByRole('button', { name: 'Next participants' })).toBeTruthy();
+    const prevBtn = screen.getByRole('button', { name: 'Previous participants' });
+    const nextBtn = screen.getByRole('button', { name: 'Next participants' });
+    expect(prevBtn.getAttribute('aria-disabled')).toBe('true');
+    expect(nextBtn.getAttribute('aria-disabled')).toBe('false');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Next participants' }));
+    nextBtn.focus();
+    fireEvent.click(nextBtn);
 
     const last = stripWrappers().at(-1)!;
     expect(parseFloat(last.style.left)).toBeGreaterThanOrEqual(0);
     expect(parseFloat(last.style.left) + parseFloat(last.style.width)).toBeLessThanOrEqual(contentWidth + 0.001);
     // Scrolling only offsets slots: the tile (and its <video>) is the same DOM node.
     expect(slot('strip')[4].querySelector('video')).toBe(lastVideo);
-    expect(screen.getByRole('button', { name: 'Previous participants' })).toBeTruthy();
-    expectAbsent(screen.queryByRole('button', { name: 'Next participants' }));
+    expect(prevBtn.getAttribute('aria-disabled')).toBe('false');
+    expect(nextBtn.getAttribute('aria-disabled')).toBe('true');
+    // Reaching the end marks Next aria-disabled rather than unmounting it, so focus stays put.
+    expect(document.activeElement).toBe(nextBtn);
   });
 
   it('desktop 1000x700 with twelve strip tiles: Next brings the last tile into the visible height', () => {
