@@ -2,7 +2,6 @@ import type { NotificationView } from '../../components/notifications/types';
 import { useCalendarUiStore } from '../../store/calendarUiStore';
 import { chatNav } from '../../modules/chat/state/chatNav';
 import { setActiveMeetingId } from '../../modules/meetings/state/meetingsNav';
-import { askForComment } from '../../modules/workspace/docs/comments/openPlace';
 import { requestOpenWorkItem } from '../../modules/tasks/workShell/workNavStore';
 import type { ModuleId } from '../../types/achilles';
 
@@ -76,10 +75,9 @@ export function openNotificationTarget(
     navigateToEntity('workspace', n.target.id);
     return true;
   }
-  // A comment's target is the document, its parent; the editor takes up the thread once it is open.
+  // A comment's target is the document, its parent: the file itself opens, as for any asset.
   if (n.target.type === 'doc_comment') {
     if (!n.target.parentId) return false;
-    askForComment(n.target.parentId, n.target.id);
     navigateToEntity('workspace', n.target.parentId);
     return true;
   }
