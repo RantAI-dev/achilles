@@ -8,8 +8,10 @@
 )]
 //! The lock order of a permanent purge of document A against a `blob.reclaim` of a blob A uses.
 //! PostgreSQL must never end one of them with `40P01`. The scripted round stops the reclaim
-//! while it holds the blob row, queues the purge behind it, and lets it go on. The snapshot
-//! rows are written with SQL. Needs `--features pg-tests` and `TEST_DATABASE_URL`.
+//! while it holds the blob row, queues the purge behind it, and lets it go on. A duplicate of a
+//! document with pictures waits behind the same reclaim at its picture rows and copies only
+//! those still there. The snapshot rows are written with SQL. Needs `--features pg-tests` and
+//! `TEST_DATABASE_URL`.
 
 #[path = "../../achilles-perm/tests/support/pg.rs"]
 mod pg;
@@ -27,7 +29,7 @@ use achilles_blobs::{
 };
 use achilles_core::asset_kind::AssetKind;
 use achilles_core::workspace_hooks::StorageQuotaContributor;
-use achilles_crdt::CrdtPurgeHook;
+use achilles_crdt::{CrdtDuplicateHook, CrdtPurgeHook};
 use achilles_db::jobs::{
     DueJob, JobContext, JobRegistry, ScheduledJobHandler, run_due_jobs_for_org,
 };
@@ -142,6 +144,7 @@ async fn world() -> World {
     let hooks = WorkspaceHooks::builder()
         .with_reservation_releaser(Arc::new(PgUploadReservationReleaser))
         .with_purge_hook(Arc::new(CrdtPurgeHook))
+        .with_duplicate_hook(Arc::new(CrdtDuplicateHook::default()))
         .build()
         .unwrap();
     let perm: Arc<dyn PermissionService> = Arc::new(PgPermissionService::new(pool.clone()));
@@ -287,6 +290,24 @@ impl World {
         asset
     }
 
+    /// One picture registration on `asset`, with the size a paste on a document leaves.
+    async fn register(&self, asset: Uuid, blob: Uuid, width: i32, height: i32) {
+        sqlx::query(
+            "INSERT INTO workspace_asset_images \
+             (org_id, asset_id, blob_id, width, height, added_by) \
+             VALUES ($1, $2, $3, $4, $5, $6)",
+        )
+        .bind(self.org_id)
+        .bind(asset)
+        .bind(blob)
+        .bind(width)
+        .bind(height)
+        .bind(self.me.user_id)
+        .execute(&self.pool)
+        .await
+        .unwrap();
+    }
+
     /// The due `blob.reclaim` of `blob`, scheduled as the product schedules it.
     async fn due_reclaim(&self, blob: Uuid) -> DueJob {
         let mut tx = self.pool.begin().await.unwrap();
@@ -368,6 +389,19 @@ impl World {
         }
     }
 
+    /// The picture registrations of `asset` as `(blob, width, height)`, in blob id order.
+    async fn registrations(&self, asset: Uuid) -> Vec<(Uuid, i32, i32)> {
+        sqlx::query_as(
+            "SELECT blob_id, width, height FROM workspace_asset_images \
+             WHERE org_id = $1 AND asset_id = $2 ORDER BY blob_id",
+        )
+        .bind(self.org_id)
+        .bind(asset)
+        .fetch_all(&self.pool)
+        .await
+        .unwrap()
+    }
+
     async fn blob_exists(&self, blob: Uuid) -> bool {
         self.count("SELECT count(*) FROM blobs WHERE id = $1", blob)
             .await
@@ -440,6 +474,30 @@ async fn finished<T>(task: JoinHandle<T>) -> T {
         .await
         .expect("a side of the race hangs")
         .unwrap()
+}
+
+/// Polls until a backend of this database waits on a lock another backend holds, so the
+/// contender is provably queued before the holder releases. Fails after 15 s.
+async fn wait_until_blocked(pool: &PgPool) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(15);
+    loop {
+        let blocked: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_stat_activity a \
+             WHERE datname = current_database() AND pid <> pg_backend_pid() \
+               AND wait_event_type = 'Lock' AND cardinality(pg_blocking_pids(a.pid)) > 0",
+        )
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        if blocked >= 1 {
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "no backend waited on a held lock; saw {blocked}"
+        );
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
 }
 
 /// The two-way circle. A has a picture that it also pins. The reclaim has removed the picture's
@@ -572,5 +630,74 @@ async fn unscripted_purges_and_reclaims_never_deadlock() {
         (Vec::new(), 0),
         "(failed sides, deadlocks) after {rounds} rounds: no side may be ended with 40P01"
     );
+    world.db.finish().await;
+}
+
+/// A duplicate started while a reclaim holds a picture blob row and has dropped its
+/// registrations waits at the picture rows. When the reclaim commits, the copy leaves that
+/// picture out and keeps the other registration with its width and height.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_duplicate_waits_for_the_reclaim_of_a_picture_and_leaves_it_out() {
+    let world = world().await;
+    let reclaimed = world.blob().await;
+    let kept = world.blob().await;
+    let source = world.document("Pictures").await;
+    world.register(source, reclaimed, 11, 22).await;
+    world.register(source, kept, 33, 44).await;
+    let job = world.due_reclaim(reclaimed).await;
+
+    let gate = Arc::new(Gate::default());
+    let reclaiming = world.reclaim(
+        job,
+        Arc::new(PausingGuard {
+            inner: quota_guard(),
+            gate: Arc::clone(&gate),
+        }),
+    );
+    tokio::time::timeout(STEP_LIMIT, gate.reached.notified())
+        .await
+        .expect("the reclaim reaches the gate");
+
+    let duplicating = tokio::spawn({
+        let (svc, me) = (world.svc.clone(), world.me.clone());
+        async move { svc.duplicate_asset(&me, source, None).await }
+    });
+    wait_until_blocked(&world.pool).await;
+    gate.open.notify_one();
+
+    let copy = finished(duplicating).await.expect("the duplicate copies");
+    finished(reclaiming).await.unwrap();
+
+    assert_eq!(world.registrations(copy.id).await, vec![(kept, 33, 44)]);
+    assert_eq!(world.registrations(source).await, vec![(kept, 33, 44)]);
+    assert!(
+        !world.blob_exists(reclaimed).await,
+        "the reclaimed blob is gone"
+    );
+    assert!(world.blob_exists(kept).await, "the kept blob stays");
+    world.db.finish().await;
+}
+
+/// Without a reclaim, a duplicate copies every picture registration of its source with the
+/// width and height it had there.
+#[tokio::test]
+async fn a_duplicate_copies_both_picture_registrations_with_their_sizes() {
+    let world = world().await;
+    let first = world.blob().await;
+    let second = world.blob().await;
+    let source = world.document("Pictures").await;
+    world.register(source, first, 10, 20).await;
+    world.register(source, second, 30, 40).await;
+
+    let copy = world
+        .svc
+        .duplicate_asset(&world.me, source, None)
+        .await
+        .expect("the duplicate copies");
+
+    let mut expected = vec![(first, 10, 20), (second, 30, 40)];
+    expected.sort();
+    assert_eq!(world.registrations(copy.id).await, expected);
+    assert_eq!(world.registrations(source).await, expected);
     world.db.finish().await;
 }
