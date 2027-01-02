@@ -75,6 +75,17 @@ async function download(answer: () => Promise<unknown>, recorded: RecordedReques
 }
 
 describe('Download as Word', () => {
+  it('offers no Word entry for a document, on a server or the demo door', async () => {
+    mountDrive(driveRuntime([]), { access: SERVER });
+    await menuOf(DOC);
+    expect(entry() === null).toBe(true);
+    cleanup();
+
+    mountDrive(driveRuntime([]));
+    await menuOf(DOC);
+    expect(entry() === null).toBe(true);
+  });
+
   it('the demo shows the entry disabled and says it needs a server', async () => {
     const recorded: RecordedRequest[] = [];
     mountDrive(driveRuntime(recorded));

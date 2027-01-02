@@ -87,7 +87,7 @@ export const AssetMoreMenu: React.FC<AssetMoreMenuProps> = ({
                 <span>Download</span>
               </Menu.Item>
             )}
-            {a.kind === 'doc' && wordExport.offered && (
+            {a.kind === 'doc' && !isClosedKind(a.kind) && wordExport.offered && (
               <Menu.Item
                 onClick={() => wordExport.start(a)}
                 disabled={wordExport.offered === 'needsServer'}

@@ -84,6 +84,14 @@ async function openPanel(): Promise<void> {
 }
 
 describe('the Version history button', () => {
+  it('is not there for a document, and no panel opens', async () => {
+    open();
+    await header();
+    await title();
+    expect(button() === null).toBe(true);
+    expect(panel() === null).toBe(true);
+  });
+
   it('is there for an editor and opens the history, with the prototype note above the saved text', async () => {
     open();
     await header();

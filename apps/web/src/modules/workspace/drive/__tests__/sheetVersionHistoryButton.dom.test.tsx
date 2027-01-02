@@ -53,6 +53,13 @@ const title = () => screen.findAllByRole('heading', { level: 1, name: BUDGET_TIT
 const button = () => screen.queryByRole('button', { name: 'Version history' });
 
 describe('the Version history button of a sheet', () => {
+  it('is not there for a sheet on the new sheet screen', async () => {
+    open();
+    await title();
+    await screen.findByRole('button', { name: 'Editor options' }, { timeout: 8000 });
+    expect(button() === null).toBe(true);
+  });
+
   it('is there where the new sheet screen shows, and opens the versions of the sheet', async () => {
     open();
     await userEvent.click(await screen.findByRole('button', { name: 'Version history' }, { timeout: 8000 }));
