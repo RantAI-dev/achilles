@@ -103,7 +103,17 @@ export const MeetingControlBar: React.FC<MeetingControlBarProps> = ({
   const center = useRef<HTMLDivElement>(null);
   const right = useRef<HTMLDivElement>(null);
   const titleRef = useRef<HTMLDivElement>(null);
-  const [measured, setMeasured] = useState({ sig: '', left: 0, labeled: 0, icon: 0, more: 0, side: 0 });
+  const [measured, setMeasured] = useState({
+    sig: '',
+    labelSig: '',
+    wideCount: 0,
+    tier: '' as ControlBarTier | '',
+    left: 0,
+    labeled: 0,
+    icon: 0,
+    more: 0,
+    side: 0,
+  });
   const { deviceChoice } = sessionState;
   const { micOn: preMicOn, cameraOn: preCamOn } = useDeviceChoice(deviceChoice);
   const [deviceError, setDeviceError] = useState<string | null>(null);
@@ -205,28 +215,44 @@ export const MeetingControlBar: React.FC<MeetingControlBarProps> = ({
 
   // Which centre buttons render decides which measured widths still describe this centre: a
   // recording starting or ending swaps Record for the longer Stop recording, so it re-measures.
+  // Label-only changes (hand, recording starting/stopping) and mic/camera toggles change no
+  // centre width in the icon/more tiers, so they stay out of the button-set signature: resetting
+  // the widths for them would unmount MeetingBarMore and drop focus while its menu is open.
   const centerSig = [
     isConnected ? 'live' : 'idle',
     showMedia ? 'media' : '',
     isConnected && !screenSharing ? 'share' : '',
     showStopRecording ? 'stop' : showSavingRecording ? 'saving' : showStartRecording ? 'start' : '',
-    recordingStarting ? 'starting' : '',
-    stopDisabled ? 'stopping' : '',
-    handRaised ? 'lower' : 'raise',
-    micOn ? 'mic' : 'muted',
-    cameraOn ? 'cam' : 'nocam',
     view && onViewChange ? 'layout' : '',
     fullscreen?.supported ? 'full' : '',
     hostMenu ? 'host' : '',
     !isConnected && phase !== 'waiting' && presentation.canJoin ? 'join' : '',
   ].join('|');
+  const labelSig = [handRaised ? 'lower' : 'raise', recordingStarting ? 'starting' : '', stopDisabled ? 'stopping' : ''].join('|');
+  // Buttons in the wide centre fragment (react + hand always while connected). While already in
+  // a compact tier, the remembered widths are kept unless this count drops, when a wider tier
+  // might fit again; keeping them keeps MeetingBarMore mounted and focus where it is.
+  const wideButtonCount = isConnected
+    ? 2 +
+      (isConnected && !screenSharing ? 1 : 0) +
+      (showStopRecording || showSavingRecording || showStartRecording ? 1 : 0) +
+      (view && onViewChange ? 1 : 0) +
+      (fullscreen?.supported ? 1 : 0)
+    : 0;
+  const wasCompactTier = measured.tier === 'more' || measured.tier === 'more-compact' || measured.tier === 'narrow';
+  const keepRemembered = measured.sig === centerSig || (wasCompactTier && wideButtonCount >= measured.wideCount);
   const widths =
-    measured.sig === centerSig ? measured : { left: measured.left, labeled: 0, icon: 0, more: 0, side: measured.side };
+    measured.sig === centerSig || keepRemembered
+      ? measured
+      : wasCompactTier && wideButtonCount < measured.wideCount
+        ? { left: measured.left, labeled: 0, icon: 0, more: measured.more, side: measured.side }
+        : { left: measured.left, labeled: 0, icon: 0, more: 0, side: measured.side };
   const tier: ControlBarTier =
     bar.size.width > 0 ? controlBarTier(bar.size.width, widths) : wideViewport ? 'labeled' : 'more';
   const wide = tier === 'labeled' || tier === 'icon';
   const showLabels = tier === 'labeled';
   const narrow = tier === 'narrow';
+  const hideTitle = narrow || tier === 'more-compact';
   // Remember each tier's centre width as it renders: the labelled width cannot be measured while
   // icon-only, and the tier choice must not change what it measures next. The equal-state guard
   // keeps a settled bar from re-rendering.
@@ -235,16 +261,23 @@ export const MeetingControlBar: React.FC<MeetingControlBarProps> = ({
     // The title's gaps are 12 px (gap-3); contentWidth counts the bar's 8 px, so add the difference.
     const leftW = titleRef.current ? contentWidth(titleRef.current) + 8 : 0;
     setMeasured((prev) => {
-      const sameSig = prev.sig === centerSig;
+      const compactBefore = prev.tier === 'more' || prev.tier === 'more-compact' || prev.tier === 'narrow';
+      const keepWidths = prev.sig === centerSig || (compactBefore && wideButtonCount >= prev.wideCount);
       const next = {
         sig: centerSig,
+        labelSig,
+        wideCount: wideButtonCount,
+        tier,
         left: Math.max(prev.left, leftW),
-        labeled: tier === 'labeled' ? centerW : sameSig ? prev.labeled : 0,
-        icon: tier === 'icon' ? centerW : sameSig ? prev.icon : 0,
-        more: tier === 'more' || tier === 'narrow' ? centerW : sameSig ? prev.more : 0,
+        labeled: tier === 'labeled' ? centerW : keepWidths ? prev.labeled : 0,
+        icon: tier === 'icon' ? centerW : keepWidths ? prev.icon : 0,
+        more: tier === 'more' || tier === 'more-compact' || tier === 'narrow' ? centerW : keepWidths ? prev.more : 0,
         side: contentWidth(right.current),
       };
       return next.sig === prev.sig &&
+        next.labelSig === prev.labelSig &&
+        next.wideCount === prev.wideCount &&
+        next.tier === prev.tier &&
         next.left === prev.left &&
         next.labeled === prev.labeled &&
         next.icon === prev.icon &&
@@ -304,7 +337,7 @@ export const MeetingControlBar: React.FC<MeetingControlBarProps> = ({
         </p>
       )}
 
-      <div className={cn('min-w-0 flex-1 basis-0 justify-start', narrow ? 'hidden' : 'flex')}>
+      <div className={cn('min-w-0 flex-1 basis-0 justify-start', hideTitle ? 'hidden' : 'flex')}>
         <MeetingBarTitle count={participantCount} titleRef={titleRef} />
       </div>
 

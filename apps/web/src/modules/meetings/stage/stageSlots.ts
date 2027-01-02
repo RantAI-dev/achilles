@@ -32,6 +32,23 @@ export interface StageOverflowSlot {
 }
 
 /**
+ * Where the filmstrip sits and how far its tiles run past the visible strip. StageView offsets
+ * strip tiles by its scroll amount; the outer stage's overflow-hidden clips the strip ends, and
+ * scrolling along the strip axis never overlaps the main area (see stripSlots).
+ */
+export interface StripViewport {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+  axis: 'x' | 'y';
+  /** Total length of the strip tiles plus gaps along `axis`. */
+  contentLength: number;
+  /** Visible length along `axis`. Max scroll is contentLength - viewportLength (min 0). */
+  viewportLength: number;
+}
+
+/**
  * Where every visible tile sits, as pure data. StageView renders all of them in one flat keyed
  * list, so a tile keeps its React fiber (and its <video> element) when the layout kind changes:
  * joining, leaving, sharing a screen, or resizing only changes these numbers.
@@ -45,6 +62,8 @@ export interface StageSlotsPlan {
   screen: { participant: MediaParticipantState; style: StageSlotStyle } | null;
   galleryOverflow: StageOverflowSlot | null;
   stripOverflow: StageOverflowSlot | null;
+  /** The filmstrip's viewport, or null when no strip is shown. */
+  stripViewport: StripViewport | null;
 }
 
 const ASPECT = 16 / 9;
@@ -52,6 +71,7 @@ const ASPECT = 16 / 9;
 interface StripGeometry {
   slots: StageSlotStyle[];
   overflow: StageOverflowSlot | null;
+  viewport: StripViewport | null;
 }
 
 /**
@@ -71,21 +91,26 @@ function stripSlots(
   const slotCount = stripSlotCount(count);
   const { tileWidth, tileHeight } = stage.tile;
   const rects: StageSlotStyle[] = [];
+  let viewport: StripViewport | null = null;
   if (stage.placement === 'right') {
     const groupHeight = slotCount * tileHeight + GAP * (slotCount - 1);
     const startY = Math.max(0, (height - groupHeight) / 2);
     for (let i = 0; i < slotCount; i += 1) {
       rects.push({ left: mainWidth + GAP, top: startY + i * (tileHeight + GAP), width: tileWidth, height: tileHeight });
     }
+    // Full stage height beside the main area: scrolling top never overlaps main.
+    viewport = count > 0 ? { left: mainWidth + GAP, top: 0, width: tileWidth, height, axis: 'y', contentLength: groupHeight, viewportLength: height } : null;
   } else {
     const groupWidth = slotCount * tileWidth + GAP * (slotCount - 1);
     const startX = Math.max(0, (width - groupWidth) / 2);
     for (let i = 0; i < slotCount; i += 1) {
       rects.push({ left: startX + i * (tileWidth + GAP), top: mainHeight + GAP, width: tileWidth, height: tileHeight });
     }
+    // Full stage width below the main area: scrolling left never overlaps main.
+    viewport = count > 0 ? { left: 0, top: mainHeight + GAP, width, height: tileHeight, axis: 'x', contentLength: groupWidth, viewportLength: width } : null;
   }
   const overflow = count > shownCount ? { count: count - shownCount, style: rects[shownCount] } : null;
-  return { slots: rects, overflow };
+  return { slots: rects, overflow, viewport };
 }
 
 function stripTileSlots(
@@ -115,7 +140,7 @@ export interface StageSlotsInput {
 }
 
 export function computeStageSlots({ layout, width, height, outer, pad, compact, phoneSelf }: StageSlotsInput): StageSlotsPlan {
-  const empty: StageSlotsPlan = { exact: true, fallbackCols: 1, tiles: [], screen: null, galleryOverflow: null, stripOverflow: null };
+  const empty: StageSlotsPlan = { exact: true, fallbackCols: 1, tiles: [], screen: null, galleryOverflow: null, stripOverflow: null, stripViewport: null };
   if (layout.kind === 'empty') return empty;
 
   if (layout.kind === 'gallery') {
@@ -155,14 +180,14 @@ export function computeStageSlots({ layout, width, height, outer, pad, compact, 
       tiles.push({
         participant: phoneSelf,
         variant: 'self',
-        style: { left: width - box.right - box.width, top: box.top - pad, width: box.width, height: box.height },
+        style: { left: width + pad - box.right - box.width, top: box.top - pad, width: box.width, height: box.height },
         tileWidth: box.width,
         tileHeight: box.height,
         zIndex: 20,
         phoneSelf: true,
       });
     }
-    return { exact, fallbackCols: Math.max(1, fit.cols), tiles, screen: null, galleryOverflow, stripOverflow: null };
+    return { exact, fallbackCols: Math.max(1, fit.cols), tiles, screen: null, galleryOverflow, stripOverflow: null, stripViewport: null };
   }
 
   const measured = width > 0 && height > 0;
@@ -202,7 +227,7 @@ export function computeStageSlots({ layout, width, height, outer, pad, compact, 
         showMinimizeSelf: !compact,
       });
     }
-    return { exact: measured, fallbackCols: 1, tiles, screen: null, galleryOverflow: null, stripOverflow: geometry.overflow };
+    return { exact: measured, fallbackCols: 1, tiles, screen: null, galleryOverflow: null, stripOverflow: geometry.overflow, stripViewport: geometry.viewport };
   }
 
   // layout.kind === 'screen'
@@ -218,5 +243,6 @@ export function computeStageSlots({ layout, width, height, outer, pad, compact, 
     },
     galleryOverflow: null,
     stripOverflow: geometry.overflow,
+    stripViewport: geometry.viewport,
   };
 }

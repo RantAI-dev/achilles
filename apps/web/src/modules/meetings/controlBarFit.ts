@@ -31,10 +31,12 @@ export function rowFits(barWidth: number, leftWidth: number, centerWidth: number
 
 /**
  * The bar's tiers, best first: `labeled` (words beside icons), `icon` (icons only), `more`
- * (everything but mic, camera, More and Leave in the menu), then `narrow` (wrapped second row).
- * Words go first: `more` is reached only when the icon-only centre cannot fit either.
+ * (everything but mic, camera, More and Leave in the menu), `more-compact` (the same centre
+ * with the title zone hidden, so a panel-open desktop bar such as 594 px stays on one row),
+ * then `narrow` (wrapped second row). Words go first: `more` is reached only when the
+ * icon-only centre cannot fit either.
  */
-export type ControlBarTier = 'labeled' | 'icon' | 'more' | 'narrow';
+export type ControlBarTier = 'labeled' | 'icon' | 'more' | 'more-compact' | 'narrow';
 
 export interface ControlBarWidths {
   /** The title zone's width (clock + people), remembered at its widest. */
@@ -59,5 +61,6 @@ export function controlBarTier(barWidth: number, widths: ControlBarWidths): Cont
   if (rowFits(barWidth, widths.left, widths.labeled + LABEL_SLACK, widths.side)) return 'labeled';
   if (rowFits(barWidth, widths.left, widths.icon, widths.side)) return 'icon';
   if (rowFits(barWidth, widths.left, widths.more, widths.side)) return 'more';
+  if (rowFits(barWidth, 0, widths.more, widths.side)) return 'more-compact';
   return 'narrow';
 }
