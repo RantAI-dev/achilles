@@ -351,6 +351,42 @@ async fn purge_locks_organization_then_head_then_storage() {
     db.finish().await;
 }
 
+/// A reclaim that holds the blob looks at its pins next. A purge that had deleted the pin and
+/// then waited for the blob would close a circle with it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn purge_waits_for_a_held_blob_before_it_deletes_the_pin() {
+    let db = TestDb::new().await;
+    let pool = &db.pool;
+    let org = support::org(pool).await;
+    let owner = support::member(pool, org).await;
+    let (asset, blob) = seed_purgeable_doc(pool, org, owner).await;
+    let purge_pool = support::server_pool(&db, "purge-lock-blob", 2).await;
+    let mut holder = pool.begin().await.unwrap();
+    sqlx::query("SELECT id FROM blobs WHERE id = $1 FOR UPDATE")
+        .bind(blob)
+        .fetch_one(&mut *holder)
+        .await
+        .unwrap();
+
+    let task = tokio::spawn({
+        let purge_pool = purge_pool.clone();
+        async move { run_purge_hook(&purge_pool, org, asset, AssetKind::Doc).await }
+    });
+    support::wait_for_app_lock_wait(pool, "purge-lock-blob").await;
+    sqlx::query("SELECT 1 FROM crdt_snapshot_blob_pins WHERE blob_id = $1 FOR UPDATE NOWAIT")
+        .bind(blob)
+        .fetch_one(&mut *holder)
+        .await
+        .expect("the waiting purge has not touched the pin");
+    holder.rollback().await.unwrap();
+
+    let purged = tokio::time::timeout(Duration::from_secs(5), task).await;
+    purged.unwrap().unwrap().expect("the purge succeeds");
+    assert_eq!(support::rows(pool, "crdt_snapshot_blob_pins", org).await, 0);
+    purge_pool.close().await;
+    db.finish().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn organization_delete_and_purge_never_deadlock() {
     let db = TestDb::new().await;
