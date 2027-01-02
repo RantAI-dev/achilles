@@ -15,7 +15,7 @@ export const IntakeDetail: React.FC<{ request: RequestView; onBack?: () => void 
   const project = request.projectId ? projects.find((p) => p.id === request.projectId) : undefined;
 
   return (
-    <article aria-label={request.title} className="mx-auto max-w-3xl px-6 pb-24 pt-4 max-md:px-4">
+    <article aria-label={request.title} tabIndex={-1} className="mx-auto max-w-3xl outline-none px-6 pb-24 pt-4 max-md:px-4">
       <div className="flex h-8 items-center gap-2 text-[13px] text-fg-3">
         {onBack && (
           <Button variant="ghost" size="sm" onClick={onBack} className="-ml-2 lg:hidden" aria-label="Back to list">

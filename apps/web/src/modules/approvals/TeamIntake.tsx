@@ -1,6 +1,8 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, Inbox, Lock } from 'lucide-react';
 import { cn } from '../../lib/cn';
+import { useMediaQuery } from '../../lib/useMediaQuery';
+import { usePhoneBack } from '../../lib/usePhoneBack';
 import { UserAvatar } from '../../components/ui/UserAvatar';
 import type { RequestView } from './requestsTypes';
 import { DECISION_TONE, decisionText, StatusPill } from './requestVisuals';
@@ -27,9 +29,37 @@ export const TeamIntake: React.FC<{ teamId: string; actions?: React.ReactNode }>
   const all = [...waiting, ...resolved];
   const active = all.find((r) => r.id === selectedId) ?? waiting[0] ?? null;
 
+  // Below 1024 px the list and the request take turns, so Back and the focus move between them.
+  const narrow = useMediaQuery('(width < 64rem)');
+  const listRef = useRef<HTMLDivElement>(null);
+  const detailRef = useRef<HTMLDivElement>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const focusRow = (id: string) => listRef.current?.querySelector<HTMLElement>(`[data-request-id="${CSS.escape(id)}"]`)?.focus();
+  const later = (fn: () => void) => requestAnimationFrame(fn);
+
+  const select = (id: string) => {
+    setSelectedId(id);
+    if (narrow) later(() => detailRef.current?.querySelector<HTMLElement>('article')?.focus());
+  };
+  const backToList = () => {
+    const id = selectedId;
+    setSelectedId(null);
+    if (id) later(() => focusRow(id));
+  };
+  usePhoneBack(narrow && Boolean(selectedId && active), backToList);
+
+  // A request that leaves the queue (moved to another team) hands the focus to the next one, or the heading.
+  const shown = useRef<{ id: string | null; index: number }>({ id: null, index: 0 });
   useEffect(() => {
+    const prev = shown.current;
+    const gone = prev.id !== null && !all.some((r) => r.id === prev.id);
     if (selectedId && !all.some((r) => r.id === selectedId)) setSelectedId(null);
-  }, [all, selectedId]);
+    if (gone) {
+      const next = all[Math.min(prev.index, all.length - 1)];
+      later(() => (next ? focusRow(next.id) : headingRef.current?.focus()));
+    }
+    shown.current = { id: active?.id ?? null, index: active ? all.findIndex((r) => r.id === active.id) : 0 };
+  }, [all, selectedId, active?.id]);
 
   if (!team) {
     return (
@@ -47,7 +77,7 @@ export const TeamIntake: React.FC<{ teamId: string; actions?: React.ReactNode }>
         <span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-muted text-fg-2">
           <Inbox className="h-4 w-4" aria-hidden="true" />
         </span>
-        <h1 className="text-lg font-semibold tracking-[-0.02em] text-foreground">Intake</h1>
+        <h1 ref={headingRef} tabIndex={-1} className="text-lg font-semibold tracking-[-0.02em] text-foreground outline-none">Intake</h1>
         <span className="text-[13px] tabular-nums text-fg-3">{waiting.length}</span>
         <span className="flex-1" />
         {actions}
@@ -62,6 +92,7 @@ export const TeamIntake: React.FC<{ teamId: string; actions?: React.ReactNode }>
       ) : (
         <div className="flex min-h-0 flex-1">
           <div
+            ref={listRef}
             role="region"
             aria-label={`${team.name} intake`}
             className={cn('w-full shrink-0 overflow-y-auto border-r border-border p-2 lg:w-[340px]', showDetailOnPhone && 'max-lg:hidden')}
@@ -70,14 +101,14 @@ export const TeamIntake: React.FC<{ teamId: string; actions?: React.ReactNode }>
               <p className="px-3 py-14 text-center text-[13px] text-fg-3">No requests yet. New ones land here.</p>
             ) : (
               <>
-                <IntakeSection title="Waiting" items={waiting} activeId={active?.id ?? null} onSelect={setSelectedId} />
-                <IntakeSection title="Resolved" items={resolved} activeId={active?.id ?? null} onSelect={setSelectedId} defaultOpen={waiting.length === 0} />
+                <IntakeSection title="Waiting" items={waiting} activeId={active?.id ?? null} onSelect={select} />
+                <IntakeSection title="Resolved" items={resolved} activeId={active?.id ?? null} onSelect={select} defaultOpen={waiting.length === 0} />
               </>
             )}
           </div>
-          <div className={cn('min-w-0 flex-1 overflow-y-auto', !showDetailOnPhone && 'max-lg:hidden')}>
+          <div ref={detailRef} className={cn('min-w-0 flex-1 overflow-y-auto', !showDetailOnPhone && 'max-lg:hidden')}>
             {active ? (
-              <IntakeDetail request={active} onBack={() => setSelectedId(null)} />
+              <IntakeDetail request={active} onBack={backToList} />
             ) : (
               <p className="px-6 py-14 text-center text-[13px] text-fg-3">Nothing waiting. Pick a resolved request to see what was decided.</p>
             )}
@@ -122,6 +153,7 @@ const IntakeSection: React.FC<{
               <li key={r.id}>
                 <button
                   type="button"
+                  data-request-id={r.id}
                   onClick={() => onSelect(r.id)}
                   aria-current={activeId === r.id ? 'true' : undefined}
                   className={cn(
