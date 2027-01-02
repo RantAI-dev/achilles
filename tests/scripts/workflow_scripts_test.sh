@@ -126,6 +126,32 @@ check "two slices that depend on each other are refused" 1 "$rc"
 repo; spec; edit 's/| E1 E2 | - |/| E1 | - |/'; echo '| S2 | Undo it | E2 | S1 |' >>docs/specs/good.md; run scripts/spec.sh check
 check "a slice after another one passes" 0 "$rc"
 
+# A spec of a feature that was in the product before it: a rule that is not built yet moves into
+# "Examples of done" with the next unused E id, and a slice of its own claims it.
+existing() { # existing: a lean team, a feature with a screen, one P row and no slice
+  spec; mkdir -p .agents; echo lean >.agents/team
+  edit 's/^- Kind: none/- Kind: existing pattern: the list of projects/'; edit '/^| S1 |/d'
+}
+moved() { # moved <checked by>: the P row is now E3, claimed by a new slice
+  edit "s/^| E2 | negative |.*/&\n| E3 | negative | later → it is refused | $1 |/"
+  printf '| S1 | Already in the product | E1 E2 | - |\n| S2 | Refuse it later | E3 | S1 |\n' >>docs/specs/good.md
+}
+repo; existing; not_built '| P1 | negative | later → it is refused | test |'; run scripts/spec.sh check
+check "a spec of a feature that exists passes with no slice" 0 "$rc"
+repo; existing; moved test; commit; run scripts/spec.sh check
+check "a moved row passes beside Already in the product" 0 "$rc"
+check "Already in the product is not called thin" 0 "$(has "$out" "few examples in S1")"
+run scripts/spec.sh ready good
+check "a spec with a moved row is ready" 0 "$rc"
+run scripts/spec.sh ready good S2
+check "its new slice is ready" 0 "$rc"
+repo; existing; moved person; run scripts/spec.sh check
+check "a new row that a person checks still asks for the Polish slice" 1 "$rc"
+repo; existing; moved test; edit 's/| Already in the product |/| Make it |/'; run scripts/spec.sh check
+check "without Already in the product the Polish slice is still asked for" 1 "$rc"
+repo; existing; moved test; edit 's/| E1 E2 | - |/| E1 | - |/'; run scripts/spec.sh check
+check "an E row that no slice claims is still refused" 1 "$rc"
+
 # trace: only a test that runs, and that names this spec, covers an example.
 traced() { # traced <name> <want exit code> <line of a test file>
   repo; spec; mkdir -p tests; printf '%s\n' 'test("good E2: refused", () => {});' "$3" >tests/a.test.ts

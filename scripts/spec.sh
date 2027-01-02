@@ -144,7 +144,7 @@ check_one() {  # slug -> prints each problem, returns 1 if there is one
   if [ -n "$sl" ]; then
     dup="$(printf '%s\n' "$sl" | cut -f1 | sort | uniq -d | tr '\n' ' ')"
     [ -z "${dup// /}" ] || no "slice id(s) used twice: $dup."
-    printf '%s\n' "$sl" | awk -F'\t' -v s="$slug" '{ n = gsub(/E[0-9]+/, "&", $3); if (n > 15) print "spec: " s ": note: slice " $1 " claims " n " examples. If they are not all edges of one behaviour, consider cutting it."
+    printf '%s\n' "$sl" | awk -F'\t' -v s="$slug" 'tolower($2) == "already in the product" { next } { n = gsub(/E[0-9]+/, "&", $3); if (n > 15) print "spec: " s ": note: slice " $1 " claims " n " examples. If they are not all edges of one behaviour, consider cutting it."
       if (n < 3 && tolower($2) !~ /^polish:/) thin = thin " " $1 }
       END { if (NR > 1 && thin != "") print "spec: " s ": note: few examples in" thin ". Each slice costs a build, a review and a verification: is it a path of its own, or an edge of another slice?" }'
     local all_ex all_sl sid title exs deps d order=""
@@ -160,7 +160,12 @@ check_one() {  # slug -> prints each problem, returns 1 if there is one
     done <<<"$sl"
     printf '%s' "$order" | tsort >/dev/null 2>&1 || no "slices depend on each other in a circle, so none of them can be built first."
     # In the lean team the maker builds a plain screen, and the designer finishes it before the release.
-    if [ "$team" = lean ] && [ "$design" != none ] && [ -n "$design" ]; then
+    # A feature that was in the product before its spec is finished already: the Polish slice is asked for
+    # only when a row outside "Already in the product" gives a person something to look at.
+    local built look
+    built="$(printf '%s\n' "$sl" | awk -F'\t' 'tolower($2) == "already in the product" { print $3 }' | grep -oE 'E[0-9]+' || true)"
+    look="$(printf '%s\n' "$ex" | awk -F'\t' '$4 == "person" { print $1 }' | grep -vxF "$built" || true)"
+    if [ "$team" = lean ] && [ "$design" != none ] && [ -n "$design" ] && { [ -z "$built" ] || [ -n "$look" ]; }; then
       printf '%s\n' "$sl" | tail -1 | cut -f2 | grep -qi '^polish:' || no "the last slice is not 'Polish: ...'. In the lean team the designer finishes every feature that has a screen; give that slice the person examples (.agents/skills/feature/team-lean.md)."
     fi
     for e in $all_ex; do grep -qx "$e" <<<"$(claimed "$f")" || no "no slice claims $e. Every example belongs to a slice, or nobody builds it."; done
