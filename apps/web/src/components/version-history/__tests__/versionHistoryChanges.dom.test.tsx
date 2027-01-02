@@ -207,9 +207,20 @@ describe('a restore that conflicts', () => {
 
 describe('a restore that may have landed', () => {
   it.each([503, 0])('%i after it did: says the document changed', async (status) => {
+    // The restore lands behind the answer: the script says so by the generation and the
+    // current row the list then reads, instead of letting the request reach the demo door.
+    let landed = false;
     mountPanel(LAUNCH_ID, async (req, pass) => {
+      if (is(req, 'POST', RESTORE)) {
+        landed = true;
+        throw failure(status);
+      }
       const done = await pass();
-      if (is(req, 'POST', RESTORE)) throw failure(status);
+      if (landed && is(req, 'GET', LIST)) {
+        const page = done as { data: { name: string | null; isCurrent: boolean }[]; generation: number };
+        page.generation += 1;
+        page.data = page.data.map((row) => ({ ...row, isCurrent: row.name?.startsWith('Dates agreed') ?? false }));
+      }
       return done;
     });
     await rows();
