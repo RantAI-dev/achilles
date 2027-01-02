@@ -51,8 +51,17 @@ export const PropertyPicker: React.FC<PropertyPickerProps> = ({
   const [active, setActive] = useState(0);
   const listId = useId();
   const listRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const isPhone = useIsPhone();
+  // On a phone, browser Back closes the sheet instead of leaving the item under it.
   usePhoneBack(isPhone && open, () => setOpen(false));
+  // However the sheet closes (a pick, Esc, a tap outside, Back), the focus goes back to its field,
+  // as the popover does on a wide screen.
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    if (isPhone && wasOpen.current && !open) requestAnimationFrame(() => triggerRef.current?.focus({ preventScroll: true }));
+    wasOpen.current = open;
+  }, [open, isPhone]);
   const withSearch = searchable ?? options.length > 8;
   const selected = options.find((option) => option.value === value);
   const shown = useMemo(() => {
@@ -113,7 +122,8 @@ export const PropertyPicker: React.FC<PropertyPickerProps> = ({
         <label className="mb-1 flex h-8 items-center gap-2 border-b border-border px-2">
           <Search className="h-3.5 w-3.5 shrink-0 text-fg-3" aria-hidden="true" />
           <input
-            autoFocus
+            // On a phone the sheet opens without the keyboard; search is one tap away.
+            autoFocus={!isPhone}
             role="combobox"
             aria-expanded={open}
             aria-autocomplete="list"
@@ -178,7 +188,7 @@ export const PropertyPicker: React.FC<PropertyPickerProps> = ({
   if (isPhone) {
     return (
       <>
-        <button type="button" {...triggerProps} onClick={() => openChange(true)}>
+        <button ref={triggerRef} type="button" {...triggerProps} onClick={() => openChange(true)}>
           {triggerContent}
         </button>
         <Drawer.Root open={open} onOpenChange={openChange} direction="bottom" repositionInputs={false}>
