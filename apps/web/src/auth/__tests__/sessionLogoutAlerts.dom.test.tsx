@@ -1,7 +1,7 @@
 import '@testing-library/react';
 import { afterEach, describe, expect, it } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { desktopAlerts } from '../../lib/notifications/desktopAlerts';
 import { watchLogout } from '../../lib/notifications/desktopAlerts';
@@ -105,5 +105,46 @@ describe('signOut closes OS alerts', () => {
 
     expect(theirs.closed).toBe(true);
     stop();
+  });
+
+  it('closes this person’s alerts before the logout request, broadcasts once, and navigates after it', async () => {
+    const events: string[] = [];
+    const mine = trackAlert('user-1', 'n-order');
+    mine.onclose = () => events.push('alert closed');
+    const stop = watchLogout('user-1', () => events.push('broadcast'));
+    const runtime = {
+      router: {
+        auth: {
+          request: async <T,>(req: { method: string; path: string }) => {
+            events.push(`request ${req.method} ${req.path}`);
+            return undefined as T;
+          },
+        },
+      },
+    } as unknown as AppRuntime;
+
+    function Probe() {
+      const { signOut } = useSession();
+      return (
+        <button type="button" onClick={() => void signOut()}>
+          sign out
+        </button>
+      );
+    }
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <SessionProvider me={ME} runtime={runtime} navigate={(to) => events.push(`navigate ${to}`)}>
+          <Probe />
+        </SessionProvider>
+      </QueryClientProvider>
+    );
+
+    await userEvent.click(screen.getByRole('button', { name: 'sign out' }));
+    await waitFor(() => expect(events).toContain('navigate /login'));
+    await waitFor(() => expect(events).toContain('broadcast'));
+    stop();
+    expect(events.indexOf('alert closed')).toBeLessThan(events.indexOf('request POST /v1/auth/logout'));
+    expect(events.indexOf('request POST /v1/auth/logout')).toBeLessThan(events.indexOf('navigate /login'));
+    expect(events.filter((event) => event === 'broadcast').length).toBe(1);
   });
 });

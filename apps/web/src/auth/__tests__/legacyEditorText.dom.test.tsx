@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { Suspense, use, useEffect } from 'react';
 import type { ApiConfig } from '../../api/config';
 import { createAppRuntime } from '../../api/runtime';
 import { resetAllStores } from '../../store/resetRegistry';
@@ -190,6 +191,34 @@ describe('the start of a session', () => {
     expect(sessionStorage.getItem(UPLOAD_KEY)).toBe('upload record');
   });
 
+it('deletes nothing for a render React throws away', async () => {
+    seedLegacy();
+    const never = new Promise<never>(() => {});
+    function Suspends(): null {
+      return use(never);
+    }
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <Suspense fallback={<p>waiting</p>}>
+          <SessionProvider
+            me={person('grace')}
+            runtime={createAppRuntime(API, null, {
+              fetch: async () => new Response(null, { status: 204 }),
+            })}
+            navigate={() => {}}
+          >
+            <span>inside</span>
+          </SessionProvider>
+          <Suspends />
+        </Suspense>
+      </QueryClientProvider>
+    );
+    await act(async () => {});
+    expect(screen.getByText('waiting') !== null).toBe(true);
+    expect(legacyKeysLeft().length).toBe(2);
+    expect(localStorage.getItem('achilles.docEditor')).toBe('on');
+  });
+
   it('clears on a page load whose /me answers 401, before going to login, and keeps the upload record', async () => {
     seedLegacy();
     const { runtime } = scriptedRuntime({ 'GET /v1/auth/me': () => envelope(401, 'unauthenticated') });
@@ -281,4 +310,34 @@ describe('signing out', () => {
     expect(legacyKeysLeft()).toEqual([]);
     expect(localStorage.getItem('achilles.docEditor') === null).toBe(true);
   });
+});
+
+it('asks the server for the same things in the same order at the start of a session', async () => {
+  const calls: string[] = [];
+  const runtime = createAppRuntime(API, null, {
+    fetch: async (input, init) => {
+      const path = String(input).split('?')[0];
+      calls.push(`${init?.method ?? 'GET'} ${path}`);
+      const body = path === '/v1/auth/me' ? ME : { data: [], nextCursor: null };
+      return new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } });
+    },
+  });
+  function Inner() {
+    useEffect(() => void runtime.router.auth.request({ method: 'GET', path: '/v1/inner' }), []);
+    return <p>inside</p>;
+  }
+  function Outer() {
+    useEffect(() => void runtime.router.auth.request({ method: 'GET', path: '/v1/outer' }), []);
+    return <Inner />;
+  }
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <SessionGate runtime={runtime} navigate={() => {}} location={{ pathname: '/', search: '' }}>
+        <Outer />
+      </SessionGate>
+    </QueryClientProvider>
+  );
+  await screen.findByText('inside');
+  await act(() => new Promise<void>((resolve) => setTimeout(resolve, 50)));
+  expect(calls).toEqual(['GET /v1/auth/me', 'GET /v1/inner', 'GET /v1/outer']);
 });
