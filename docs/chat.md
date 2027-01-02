@@ -894,8 +894,9 @@ and is not audited, as `/v1/admin/users` is not.
   bypass reads `dissolved_at` under the counter lock and answers `404`, so an org admin's archive that waited
   behind a dissolve is `404`, not a `204` no-op. Writers answer `404` rather than the `409 conversation_archived`
   of W2-10, because a dissolved group no longer exists for them.
-- Idempotent replay is unchanged: a send with an idempotency key that committed before the dissolve still returns
-  its message, because the replay check runs before the writable check, as in W2-10.
+- A send repeated with its idempotency key answers `404` too, also when the first one committed before the dissolve:
+  the membership check runs before the replay check, and a dissolve leaves no members. In an archived group, whose
+  members stay, the repeated send still returns its message, as in W2-10.
 - Notifications stay. A former member's notification row comes back restricted (`isRestricted: true`, `preview`
   and `target` null). Since W2-14 the unread count no longer counts it, and the badge drops live through
   `notification.restricted` ([docs/notifications.md](notifications.md)).
