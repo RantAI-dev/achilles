@@ -69,7 +69,7 @@ describe('a lazy module that fails to load', () => {
     const FlakyStub = () => <p>Flaky module loaded</p>;
     const loadFlaky = () => {
       attempts += 1;
-      return attempts < 2
+      return attempts < 3
         ? Promise.reject(new Error(CHUNK_MESSAGE))
         : Promise.resolve({ default: FlakyStub });
     };
@@ -115,6 +115,6 @@ describe('a lazy module that fails to load', () => {
     await user.click(screen.getByRole('button', { name: 'Try again' }));
     expect(await screen.findByText('Flaky module loaded')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Sibling counter 1' })).toBeTruthy();
-    expect(attempts).toBe(2);
+    expect(attempts).toBe(3);
   });
 });
