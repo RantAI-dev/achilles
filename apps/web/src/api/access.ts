@@ -1,7 +1,6 @@
 import type { AdminTab } from '../store/types';
 import type { ModuleId, WorkspaceAssetType } from '../types/achilles';
 import type { ApiMode } from './config';
-import { SERVER_ONLY_FEATURES } from './migratedModules';
 import type { UploadLimits } from './uploadLimits';
 
 /**
@@ -37,8 +36,9 @@ export type FeatureKey =
   | 'calendar.notifications'
   // The Workspace module: Drive, Spaces, settings, sharing and share links (W4-2w).
   | 'workspace'
-  // One file kind's editor (W4-2w). Not in MIGRATED_MODULES and not a server capability yet, so the
-  // demo door and a hybrid door show them, and a server door without hybrid hides them.
+  // One file kind's screen (W4-2w). Not in MIGRATED_MODULES and not a server capability, so the demo
+  // door and a hybrid door show them, and a server door without hybrid hides them. A closed kind
+  // (lib/closedKinds.ts) shows only on the demo door.
   | 'workspace.doc'
   | 'workspace.sheet'
   | 'workspace.slide'
@@ -76,8 +76,7 @@ export interface RouteContext {
 /** Where one feature's calls go (docs/cutover.md, "Two doors"). */
 export function routeFeature(key: FeatureKey, ctx: RouteContext): FeatureRoute {
   if (ctx.mode === 'demo') return 'demo';
-  const backed = ctx.migrated.includes(key) || SERVER_ONLY_FEATURES.includes(key);
-  if (ctx.capabilities.includes(key) && backed) return 'api';
+  if (ctx.capabilities.includes(key) && ctx.migrated.includes(key)) return 'api';
   return ctx.hybrid ? 'demo' : 'hidden';
 }
 

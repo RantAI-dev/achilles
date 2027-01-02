@@ -59,10 +59,4 @@ export const MIGRATED_MODULES: readonly string[] = [
   'workspace-downloads',
   // The version history of a Drive file on both doors: the panel, restore, pins and a new version.
   'drive.versions',
-  // The sheet on the document socket; no capability, only its contract suite.
-  'crdt-sheet',
 ];
-
-// Features with web code for the server and no demo handlers. Not in the list above on purpose: a
-// contract suite of a listed name is also run against the demo transport.
-export const SERVER_ONLY_FEATURES: readonly string[] = [];

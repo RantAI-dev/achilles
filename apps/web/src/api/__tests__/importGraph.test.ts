@@ -1,4 +1,4 @@
-// The document sync client brings yjs with it, so nothing the shell loads at start may reach it.
+// What the shell loads at start holds no editor library, and the session hook no UI component.
 import { describe, expect, test } from 'bun:test';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
