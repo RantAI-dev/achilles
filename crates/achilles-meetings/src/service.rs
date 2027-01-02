@@ -707,6 +707,11 @@ pub(crate) async fn require_participant(
     caller: &Caller,
     meeting_id: Uuid,
 ) -> Result<(), MeetingError> {
+    // `ObjectRef::new` rejects the nil UUID as an invalid argument, which would surface as 500;
+    // a nil meeting id cannot exist, so answer NotFound like every other unknown meeting.
+    if meeting_id.is_nil() {
+        return Err(MeetingError::NotFound);
+    }
     let meeting_type = ObjectType::new("meeting")?;
     let meeting_obj = ObjectRef::new(meeting_type, meeting_id)?;
     let participant_rel = Relation::new("participant")?;
@@ -729,6 +734,9 @@ pub(crate) async fn require_host(
     caller: &Caller,
     meeting_id: Uuid,
 ) -> Result<(), MeetingError> {
+    if meeting_id.is_nil() {
+        return Err(MeetingError::NotFound);
+    }
     let meeting_type = ObjectType::new("meeting")?;
     let meeting_obj = ObjectRef::new(meeting_type, meeting_id)?;
     let host_rel = Relation::new("host")?;

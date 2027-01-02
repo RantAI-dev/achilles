@@ -891,6 +891,131 @@ async fn recording_routes_enforce_guard_orders_flags_dispositions_and_active_rec
     );
 
     // 4. Start guards: 404 outsider -> 403 member -> 409 call -> 409 ended -> 409 not live (idle).
+    // 3b. All-zero meeting id answers 404 not_found (never 500) across recordings and neighbouring
+    // meeting routes, and writes nothing to meeting_recordings.
+    let nil_id = Uuid::nil();
+    let recordings_before: i64 = sqlx::query_scalar("SELECT count(*) FROM meeting_recordings")
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    let consent_body = r#"{"connectionId":"conn-nil","decision":"stay","revision":1}"#;
+    let invite_body = format!(r#"{{"userIds":["{dummy_rec}"]}}"#);
+    for (method, path, content_type, body) in [
+        (
+            "POST",
+            format!("/v1/meetings/{nil_id}/recordings"),
+            None,
+            None,
+        ),
+        (
+            "GET",
+            format!("/v1/meetings/{nil_id}/recordings"),
+            None,
+            None,
+        ),
+        (
+            "POST",
+            format!("/v1/meetings/{nil_id}/recordings/{dummy_rec}/stop"),
+            None,
+            None,
+        ),
+        (
+            "GET",
+            format!("/v1/meetings/{nil_id}/recordings/{dummy_rec}/download"),
+            None,
+            None,
+        ),
+        (
+            "DELETE",
+            format!("/v1/meetings/{nil_id}/recordings/{dummy_rec}"),
+            None,
+            None,
+        ),
+        (
+            "PUT",
+            format!("/v1/meetings/{nil_id}/recordings/{dummy_rec}/consent"),
+            Some("application/json"),
+            Some(consent_body),
+        ),
+        ("GET", format!("/v1/meetings/{nil_id}"), None, None),
+        (
+            "PATCH",
+            format!("/v1/meetings/{nil_id}"),
+            Some("application/json"),
+            Some(r#"{"isLocked":true}"#),
+        ),
+        ("POST", format!("/v1/meetings/{nil_id}/join"), None, None),
+        ("POST", format!("/v1/meetings/{nil_id}/end"), None, None),
+        (
+            "POST",
+            format!("/v1/meetings/{nil_id}/mute-all"),
+            None,
+            None,
+        ),
+        (
+            "POST",
+            format!("/v1/meetings/{nil_id}/participants"),
+            Some("application/json"),
+            Some(invite_body.as_str()),
+        ),
+        (
+            "POST",
+            format!("/v1/meetings/{nil_id}/participants/{dummy_rec}/admit"),
+            None,
+            None,
+        ),
+        (
+            "POST",
+            format!("/v1/meetings/{nil_id}/participants/{dummy_rec}/deny"),
+            None,
+            None,
+        ),
+        (
+            "POST",
+            format!("/v1/meetings/{nil_id}/participants/{dummy_rec}/mute"),
+            None,
+            None,
+        ),
+        (
+            "POST",
+            format!("/v1/meetings/{nil_id}/participants/{dummy_rec}/remove"),
+            None,
+            None,
+        ),
+        ("GET", format!("/v1/meetings/{nil_id}/messages"), None, None),
+        (
+            "POST",
+            format!("/v1/meetings/{nil_id}/messages"),
+            Some("application/json"),
+            Some(r#"{"body":"hello"}"#),
+        ),
+    ] {
+        let origin = (method != "GET").then_some(WEB_ORIGIN);
+        let (st, _, resp) = req(
+            &app_on,
+            method,
+            &path,
+            Some(&host_cookie),
+            origin,
+            content_type,
+            body,
+        )
+        .await;
+        assert_eq!(st, StatusCode::NOT_FOUND, "{method} {path}: {resp}");
+        assert_eq!(resp["error"]["code"], "not_found", "{method} {path}");
+        assert!(
+            resp["error"]["requestId"]
+                .as_str()
+                .is_some_and(|s| !s.is_empty()),
+            "{method} {path} missing requestId"
+        );
+    }
+    let recordings_after: i64 = sqlx::query_scalar("SELECT count(*) FROM meeting_recordings")
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    assert_eq!(recordings_after, recordings_before);
+
     assert_eq!(
         req(
             &app_on,
