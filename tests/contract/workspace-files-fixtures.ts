@@ -525,3 +525,9 @@ export async function attachedFile(
   if (opts.spaceId !== undefined) body.spaceId = opts.spaceId;
   return expectAttached(await attachRaw(target, caller, body));
 }
+
+/** A ready picture from the plain upload route: nothing is reserved for it. */
+export async function plainImage(target: ContractTarget, caller: Person): Promise<string> {
+  const picture = { filename: "diagram.png", contentType: "image/png", bytes: pngBytes(640, 480) };
+  return (await readyPlainBlob(target, caller, picture)).blobId;
+}
