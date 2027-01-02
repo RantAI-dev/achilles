@@ -9,13 +9,14 @@ import type { WsTransport } from '../../../../api/ws';
 import { AchillesShell } from '../../../../components/layout/AchillesShell';
 import { TooltipProvider } from '../../../../components/ui/tooltip';
 import type { WorkspaceDataSource } from '../../../../data/dataSource';
-import type { DemoStore } from '../../../../demo/store';
+import { isClosedKind } from '../../../../lib/closedKinds';
 import { seedWorkspaceDataSource } from '../../../../demo/seedDataSource';
 import { AchillesProvider } from '../../../../store/AchillesContext';
 import {
   ALEX_ID,
   JORDAN_ID,
   PersonaSwitcher,
+  demoDriveStore,
   driveRuntime,
   type DemoRewrite,
   type RecordedRequest,
@@ -39,14 +40,14 @@ export async function createLinkedDoc(role = 'viewer', audience = 'members', opt
   const headers = { 'content-type': 'application/json' };
   // A closed kind is made behind the API, as a row written before the closure.
   const requested = options.kind ?? 'doc';
-  const closed = requested === 'doc' || requested === 'sheet' || requested === 'slide';
+  const closed = isClosedKind(requested);
   const docRes = await demoRuntime!.fetch('/v1/workspace/assets', {
     method: 'POST',
     headers,
     body: JSON.stringify({ kind: closed ? 'base' : requested, title: options.title ?? LINK_DOC }),
   });
   const doc = (await docRes.json()) as { id: string };
-  if (closed) (demoRuntime!.fetch as unknown as { store: DemoStore }).store.workspace.assets.get(doc.id)!.kind = requested;
+  if (closed) demoDriveStore.workspace.assets.get(doc.id)!.kind = requested;
   const linkRes = await demoRuntime!.fetch(`/v1/workspace/assets/${doc.id}/share-links`, {
     method: 'POST',
     headers,

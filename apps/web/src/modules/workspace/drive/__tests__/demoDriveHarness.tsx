@@ -5,7 +5,7 @@ import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
 import { render, waitFor } from '@testing-library/react';
 import { AccessProvider } from '../../../../api/AccessProvider';
 import type { UploadLimits } from '../../../../api/uploadLimits';
-import { demoRuntime } from '../../../../api/demoRuntime';
+import { demoRuntime, demoStore } from '../../../../api/demoRuntime';
 import { createFetchTransport, type Transport, type TransportRequest } from '../../../../api/http';
 import { RuntimeProvider, type RuntimeHandle } from '../../../../api/RuntimeProvider';
 import { AchillesShell } from '../../../../components/layout/AchillesShell';
@@ -13,6 +13,9 @@ import { TooltipProvider } from '../../../../components/ui/tooltip';
 import { seedWorkspaceDataSource } from '../../../../demo/seedDataSource';
 import usersFixture from '../../../../demo/fixtures/users.json';
 import { AchillesProvider, useAchilles } from '../../../../store/AchillesContext';
+
+/** The demo store behind `demoRuntime`, shared with harnesses that must look behind the API. */
+export const demoDriveStore = demoStore;
 
 const personaId = (email: string) => usersFixture.find((u) => u.email === email)!.id;
 

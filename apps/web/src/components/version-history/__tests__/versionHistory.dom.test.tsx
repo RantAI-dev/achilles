@@ -3,7 +3,6 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { demoRuntime } from '../../../api/demoRuntime';
-import type { DemoStore } from '../../../demo/store';
 import {
   click,
   demoName,
@@ -83,14 +82,8 @@ describe('the list', () => {
   }, 20000);
 
   it('says so when there is no version yet', async () => {
-    const res = await demoRuntime!.fetch('/v1/workspace/assets', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ kind: 'base', title: 'Empty', spaceId: null }),
-    });
-    const { id } = (await res.json()) as { id: string };
-    (demoRuntime!.fetch as unknown as { store: DemoStore }).store.workspace.assets.get(id)!.kind = 'doc';
-    mountPanel(id);
+    // The seeded scratchpad document has no version kept yet.
+    mountPanel('15718811-c6cc-56b4-b98e-0a813df1cda0');
     expect(
       await screen.findByText('No versions yet. They appear as people edit, and you can name the current one.'),
     ).toBeTruthy();

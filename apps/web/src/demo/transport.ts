@@ -514,9 +514,6 @@ export function createDemoFetchWithStore(store: DemoStore, options: DemoFetchOpt
       : null;
   };
 
-  // Test harnesses that must look behind the API (a row written before a kind closed) read the store here.
-  (demoFetch as DemoFetch & { store: DemoStore }).store = store;
-
   demoFetch.setActingUser = (userId: string) => {
     if (!browserSession.enabled) return;
     const membership = store.findActingMembership(userId);
