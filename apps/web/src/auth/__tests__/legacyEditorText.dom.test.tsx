@@ -8,6 +8,7 @@ import userEvent from '@testing-library/user-event';
 import { Suspense, use, useEffect } from 'react';
 import type { ApiConfig } from '../../api/config';
 import { createAppRuntime } from '../../api/runtime';
+import { createDemoRuntime } from '../../demo';
 import { resetAllStores } from '../../store/resetRegistry';
 import { clearLegacyEditorText } from '../clearLegacyEditorText';
 import { SessionGate } from '../SessionGate';
@@ -52,9 +53,10 @@ const person = (userId: string) =>
   >[0]['me'];
 
 /** The legacy keys each render of the inside could still read, named by the session person. */
-function mountSession(userId: string, options: { logoutFails?: boolean; went?: string[] } = {}) {
+function mountSession(userId: string, options: { logoutFails?: boolean; went?: string[]; demo?: boolean } = {}) {
   const seen: [string, string[]][] = [];
-  const runtime = createAppRuntime(API, null, {
+  const config: ApiConfig = options.demo ? { ...API, mode: 'demo' } : API;
+  const runtime = createAppRuntime(config, options.demo ? createDemoRuntime() : null, {
     fetch: async () => {
       if (options.logoutFails) throw new Error('logout unreachable');
       return new Response(null, { status: 204 });
@@ -189,6 +191,15 @@ describe('the start of a session', () => {
     expect(graceRenders.every(([, keys]) => keys.length === 0)).toBe(true);
     expect(legacyKeysLeft()).toEqual([]);
     expect(sessionStorage.getItem(UPLOAD_KEY)).toBe('upload record');
+  });
+
+  it('keeps the open app mounted when the demo changes its person', async () => {
+    const session = mountSession('ada', { demo: true });
+    const before = screen.getByRole('button', { name: 'leave' });
+    seedLegacy();
+    await act(async () => session.rerenderFor('grace'));
+    expect(screen.getByRole('button', { name: 'leave' }) === before).toBe(true);
+    expect(legacyKeysLeft()).toEqual([]);
   });
 
   it('deletes nothing for a render React throws away', async () => {

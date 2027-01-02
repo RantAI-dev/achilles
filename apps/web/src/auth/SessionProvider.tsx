@@ -58,7 +58,9 @@ export function SessionProvider({
 
   return (
     <SessionContext.Provider value={value}>
-      <LegacyEditorTextCleared userId={me.user.id}>{children}</LegacyEditorTextCleared>
+      <LegacyEditorTextCleared userId={me.user.id} demo={runtime.config?.mode === 'demo'}>
+        {children}
+      </LegacyEditorTextCleared>
     </SessionContext.Provider>
   );
 }

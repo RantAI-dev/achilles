@@ -28,11 +28,12 @@ export function clearLegacyEditorText(): void {
 // Sign-out and a 401 of any request reset the stores, whether or not a session is on the screen.
 registerStoreReset(clearLegacyEditorText);
 
-export function LegacyEditorTextCleared({ userId, children }: { userId: string; children: ReactNode }) {
+export function LegacyEditorTextCleared({ userId, demo, children }: { userId: string; demo: boolean; children: ReactNode }) {
   const [clearedFor, setClearedFor] = useState<string | null>(null);
   useLayoutEffect(() => {
     clearLegacyEditorText();
     setClearedFor(userId);
   }, [userId]);
-  return clearedFor === userId ? children : null;
+  // The demo's people take turns in one open app, which stays mounted: a meeting goes on through a turn.
+  return demo || clearedFor === userId ? children : null;
 }
