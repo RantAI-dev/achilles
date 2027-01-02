@@ -1,5 +1,5 @@
 import { expectAbsent } from '../../../test/expectAbsent';
-import { describe, expect, it } from 'bun:test';
+import { afterEach, describe, expect, it } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -13,6 +13,7 @@ import { TooltipProvider } from '../../../components/ui/tooltip';
 import { TasksModule } from '../TasksModule';
 import { TasksSidebarSection } from '../TasksSidebarSection';
 import { useWorkTeams } from '../workTeams/useWorkTeams';
+import { setPeekMode } from '../workDetail/workPeek';
 
 const ENGINEERING = 'abba459e-8f2d-5ac3-900c-5b961a21b6ff';
 const PRODUCT_DESIGN = '43fb3d14-2c6c-594c-8efe-de00350e82e7';
@@ -62,6 +63,9 @@ async function openTeamsRoster(user: ReturnType<typeof userEvent.setup>) {
   expect(screen.getByRole('heading', { level: 1, name: 'Q4 Launch' })).toBeTruthy();
 }
 
+// The peek mode lives in the module as well as in storage, so each test starts from Side peek again.
+afterEach(() => setPeekMode('side'));
+
 describe('WorkTeams tasks integration', () => {
   it('opens team work in the peek mode picked from the team menu, back to the team', async () => {
     const user = userEvent.setup();
@@ -71,10 +75,15 @@ describe('WorkTeams tasks integration', () => {
     await user.click(screen.getByRole('button', { name: 'Team options' }));
     await user.click(await screen.findByRole('menuitemradio', { name: 'Full page' }));
     const table = await screen.findByRole('table', { name: 'Engineering work' });
-    await user.click(within(table).getAllByRole('button')[1]);
-    await user.click(await screen.findByRole('button', { name: 'Engineering' }));
-    expect(screen.getByRole('table', { name: 'Engineering work' })).toBeTruthy();
-    localStorage.removeItem('achilles.work.peek');
+    // A row's title: the only button in a cell without an aria-label of its own.
+    const title = within(table).getAllByRole('button').find((b) => b.closest('td') && !b.hasAttribute('aria-label'))!;
+    await user.click(title);
+    // Full page hides the list (only the class says so here) and puts the team first in the item's path.
+    const item = await screen.findByRole('complementary', { name: /details$/ });
+    await waitFor(() => expect(table.closest('.hidden') !== null).toBe(true));
+    await user.click(within(item).getByRole('button', { name: 'Engineering' }));
+    await waitFor(() => expectAbsent(screen.queryByRole('complementary', { name: /details$/ })));
+    expect(table.closest('.hidden') === null).toBe(true);
   }, 20000);
 
   it('creates work with project and team defaults, assigns via details, and opens the filtered open work', async () => {
