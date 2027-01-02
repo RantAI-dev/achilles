@@ -12,7 +12,7 @@ in memory in demo mode. The specs are `docs/ARCHITECTURE.md` and `docs/REQUIREME
 | Everything, before any handoff | `scripts/check.sh` (budget: 10 minutes) |
 | Only the parts your change can affect, while iterating | `scripts/check.sh --changed` (budget: 2 minutes) |
 | One test | `(cd apps/web && bun test src/lib/__tests__/permissions.test.ts -t "name")` |
-| Does it work when the product runs | `scripts/verify.sh` (drives the flows, keeps evidence in `.evidence/`) |
+| Does it work when the product runs | `scripts/verify.sh` (not configured yet, exits 3; then it drives the flows and keeps evidence in `.evidence/`) |
 | What "done" means for a feature | `scripts/spec.sh list` · `scripts/spec.sh examples <slug>` · `scripts/feature-map.sh list` |
 | Run it locally | `(cd apps/web && bun run dev)` |
 | Sync `docs/` snapshots into the web docs viewer | `(cd apps/web && bun run sync-docs)` |
@@ -76,7 +76,8 @@ an endpoint, an error, a log line, a config variable or a table. The ones broken
    quote its last line. Anything you did not run is `not verified`.
 2. **Never weaken a gate to get green.** No deleted or skipped tests, no suppression without a reason
    on the same line, no edits to anything in `.agents/protected-paths`. If a test is wrong, say so
-   and stop.
+   and stop. One exception: the `spec` and `slice` skills write `docs/specs/`, in a pull request of
+   its own that the owner approves. A worker that builds never does.
 3. **When the plan and the code disagree, do not pick a side silently.** Stop and report, or follow
    the code or contract test and list it under DEVIATIONS in your handoff.
 4. **Stay in scope.** Change only the paths your task names. Everything else you noticed goes in the
@@ -113,7 +114,9 @@ once a lint rule or a test catches it.
 - You were asked to check that a change works in the running product: you are the **verifier**.
   Load the `verify` skill. You do not verify code you wrote.
 - The owner or a reviewer corrected something: log it with `scripts/corrections.sh add`. When it
-  says the correction is due, load the `improve` skill.
+  says the correction is due, load the `improve` skill. A finding about security, access or cost is
+  not logged: the repository is public, so its steps, its effect and where it is in the code go only
+  to the maintainer, never into a file, a commit, an issue or a pull request.
 - You are the long-lived thread connected to the tracker: you are the **desk**. Load the `desk` skill.
 - Another agent gave you a brief: you are the **worker**. Follow the brief and end with its handoff.
 - The desk, or a person, asked you to plan, delegate or review one feature: you are the **lead**.

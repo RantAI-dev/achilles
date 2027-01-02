@@ -18,5 +18,9 @@
 /docs/features/            @Rizkyepk @sulthannauval
 /.agents/team              @sulthannauval
 /scripts/verify.sh         @sulthannauval
+/scripts/spec.sh           @sulthannauval
+/scripts/feature-map.sh    @sulthannauval
+/scripts/red-green.sh      @sulthannauval
+/scripts/corrections.sh    @sulthannauval
 /AGENTS.md                 @sulthannauval
 
