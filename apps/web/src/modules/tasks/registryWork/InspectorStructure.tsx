@@ -3,7 +3,7 @@ import { AlertCircle, Plus } from 'lucide-react';
 import { Button } from '../../../components/ui/button';
 import { Checkbox } from '../../../components/ui/checkbox';
 import { cn } from '../../../lib/cn';
-import type { TaskItem, TaskProject, UserProfile } from '../../../types/achilles';
+import type { TaskItem, TaskProject } from '../../../types/achilles';
 import { Prop, Section } from '../taskDetailParts';
 import { PropertyPicker } from '../workDetail/PropertyPicker';
 import { isTaskArchived } from './workRules';
@@ -18,13 +18,12 @@ import {
   parentOf,
   progressOf,
 } from './workRules';
-import { directMoveBlocked, isEpic, isRepeatEligible } from './workflow';
+import { directMoveBlocked, isEpic } from './workflow';
 
 export interface InspectorStructureProps {
   item: TaskItem;
   allItems: TaskItem[];
   projects: TaskProject[];
-  users: UserProfile[];
   readOnly: boolean;
   patch: (patch: Partial<TaskItem>) => boolean;
   onOpen: (id: string) => void;
@@ -40,7 +39,6 @@ export const InspectorStructure: React.FC<InspectorStructureProps> = ({
   item,
   allItems,
   projects,
-  users,
   readOnly,
   patch,
   onOpen,
@@ -65,7 +63,6 @@ export const InspectorStructure: React.FC<InspectorStructureProps> = ({
   const steps = item.subtasks ?? [];
   const doneSteps = steps.filter((step) => step.done).length;
   const childAllowed = canHaveChildren(item, allItems);
-  const repeatEligible = isRepeatEligible(item, allItems);
   const locked = directMoveBlocked(item);
   const archivedParent = parent ? isTaskArchived(parent, projects) : false;
   const depth = depthOf(item, allItems);
@@ -275,59 +272,6 @@ export const InspectorStructure: React.FC<InspectorStructureProps> = ({
         </form>
       </Section>
 
-      <Section title="Watchers & recurrence">
-        <fieldset>
-          <legend className="text-xs font-medium text-muted-foreground">Watchers</legend>
-          <div className="mt-1.5 grid grid-cols-1 gap-0.5 sm:grid-cols-2">
-            {users.map((user) => {
-              const watching = (item.watcherIds ?? []).includes(user.id);
-              const toggle = () => {
-                const current = item.watcherIds ?? [];
-                const next = watching
-                  ? current.filter((id) => id !== user.id)
-                  : [...new Set([...current, user.id])];
-                patch({ watcherIds: next.length ? next : undefined });
-              };
-              return (
-                <div key={user.id} className="flex min-h-9 items-center gap-1 rounded-md px-1 text-sm text-foreground max-md:min-h-11">
-                  <Checkbox
-                    checked={watching}
-                    disabled={readOnly}
-                    onCheckedChange={toggle}
-                    aria-label={user.name}
-                  />
-                  <button
-                    type="button"
-                    onClick={toggle}
-                    disabled={readOnly}
-                    className="min-w-0 flex-1 truncate py-1 text-left text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-50 cursor-pointer"
-                  >
-                    {user.name}
-                  </button>
-                </div>
-              );
-            })}
-          </div>
-        </fieldset>
-        <dl className="mt-3 grid grid-cols-[72px_minmax(0,1fr)] gap-x-3 gap-y-0.5">
-          <Prop label="Repeat">
-            <PropertyPicker
-              label="Repeat after completion"
-              value={item.repeat ?? '__none__'}
-              disabled={readOnly || (!repeatEligible && !item.repeat)}
-              onChange={(next) => patch({ repeat: (next === '__none__' ? undefined : next) as TaskItem['repeat'] })}
-              options={[
-                { value: '__none__', label: 'Never' },
-                { value: 'weekly', label: 'Weekly' },
-                { value: 'monthly', label: 'Monthly' },
-              ]}
-            />
-          </Prop>
-        </dl>
-        {!repeatEligible && (
-          <p className="mt-1 text-xs text-fg-3">Weekly or monthly repeat applies to standalone tasks with a due date.</p>
-        )}
-      </Section>
     </>
   );
 };

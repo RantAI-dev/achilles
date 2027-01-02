@@ -9,7 +9,7 @@ import { useAchilles } from '../../../store/AchillesContext';
 import type { TaskItem, TaskProject, TaskSprint, Team, UserProfile } from '../../../types/achilles';
 import { useGuestCollaboratorIds } from '../../chat/useGuestCollaboratorIds';
 import { Prop, Section } from '../taskDetailParts';
-import { detailAboutClass, detailSideClass, propListClass } from '../workDetail/detailStyles';
+import { detailAboutClass, propListClass } from '../workDetail/detailStyles';
 import { PropertyPicker, type PickOption } from '../workDetail/PropertyPicker';
 import { MAX_DESCRIPTION_LENGTH, WorkDescriptionField } from '../workDetail/WorkDescriptionField';
 import { useCarriedState } from '../workDetail/carriedState';
@@ -19,15 +19,17 @@ import { InspectorTypeFields } from './InspectorTypeFields';
 import { LabelsInput } from './LabelsInput';
 import { PersonChip } from './Visuals';
 import type { CustomWorkType } from './types';
-import {
-  applyTypePatch,
-  kindOf,
-  typeOptions,
-} from './workflow';
+import { applyTypePatch, kindOf, typeOptions } from './workflow';
 import { projectOptions } from './workRules';
 
 const PRIORITIES: TaskItem['priority'][] = ['low', 'medium', 'high', 'urgent'];
 const POINTS = ['1', '2', '3', '5', '8', '13'];
+
+// Groups keep their own spacing: the shared side column draws a rule between sections, and these read as one panel.
+const sideClass =
+  'min-w-0 @2xl/detail:col-start-2 @2xl/detail:row-span-2 @2xl/detail:row-start-1 @2xl/detail:mt-7 @2xl/detail:border-l @2xl/detail:border-border @2xl/detail:pl-6';
+const groupClass = 'mt-6';
+const groupTitleClass = 'mb-1 text-xs font-medium text-fg-3';
 
 const dayLabel = (iso: string) => formatTaskDueDate(iso);
 
@@ -57,6 +59,8 @@ export interface InspectorFieldsProps {
   attachments?: React.ReactNode;
   /** The status and its next step, above the properties. */
   status?: React.ReactNode;
+  watchers?: React.ReactNode;
+  repeat?: React.ReactNode;
   children?: React.ReactNode;
 }
 
@@ -76,6 +80,8 @@ export const InspectorFields: React.FC<InspectorFieldsProps> = ({
   currentUserId,
   attachments,
   status,
+  watchers,
+  repeat,
   children,
 }) => {
   const { currentUser } = useAchilles();
@@ -225,42 +231,11 @@ export const InspectorFields: React.FC<InspectorFieldsProps> = ({
         </>}
       </div>
 
-      <div className={detailSideClass}>
-        {status && <div className="mt-7">{status}</div>}
-        <Section title="Properties">
+      <div className={sideClass}>
+        {status && <div className="mt-7 @2xl/detail:mt-0">{status}</div>}
+        <section className={groupClass}>
+          <h3 className={groupTitleClass}>Details</h3>
           <dl className={propListClass}>
-            <Prop label="Type">
-              <PropertyPicker
-                label="Type"
-                value={kind}
-                disabled={readOnly}
-                onChange={(next) => patch(applyTypePatch(next, customTypes))}
-                options={[
-                  ...typeChoices.map((option) => ({ value: option.name, label: option.name })),
-                  ...(typeChoices.some((option) => option.name === kind) ? [] : [{ value: kind, label: kind }]),
-                ]}
-              />
-            </Prop>
-            <Prop label="Project">
-              <PropertyPicker
-                label="Project"
-                value={item.projectId ?? '__none__'}
-                disabled={readOnly}
-                onChange={(next) =>
-                  patch({
-                    projectId: next === '__none__' ? undefined : next,
-                    parentId: undefined,
-                    epicId: undefined,
-                    sprintId: undefined,
-                  })
-                }
-                options={projectChoices.map((option) => ({
-                  value: option.value,
-                  label: option.label,
-                  icon: dotFor(projects.find((row) => row.id === option.value)?.color),
-                }))}
-              />
-            </Prop>
             <Prop label="Assignee">
               <div className="w-full space-y-1.5">
                 <PropertyPicker
@@ -287,6 +262,35 @@ export const InspectorFields: React.FC<InspectorFieldsProps> = ({
                 )}
               </div>
             </Prop>
+            <Prop label="Priority">
+              <PropertyPicker
+                label="Priority"
+                value={item.priority}
+                disabled={readOnly}
+                onChange={(next) => patch({ priority: next as TaskItem['priority'] })}
+                options={PRIORITIES.map((priority) => ({ value: priority, label: priority[0].toUpperCase() + priority.slice(1) }))}
+              />
+            </Prop>
+            <Prop label="Project">
+              <PropertyPicker
+                label="Project"
+                value={item.projectId ?? '__none__'}
+                disabled={readOnly}
+                onChange={(next) =>
+                  patch({
+                    projectId: next === '__none__' ? undefined : next,
+                    parentId: undefined,
+                    epicId: undefined,
+                    sprintId: undefined,
+                  })
+                }
+                options={projectChoices.map((option) => ({
+                  value: option.value,
+                  label: option.label,
+                  icon: dotFor(projects.find((row) => row.id === option.value)?.color),
+                }))}
+              />
+            </Prop>
             <Prop label="Owning team">
               <PropertyPicker
                 label="Owning team"
@@ -302,15 +306,31 @@ export const InspectorFields: React.FC<InspectorFieldsProps> = ({
                 ]}
               />
             </Prop>
-            <Prop label="Priority">
-              <PropertyPicker
-                label="Priority"
-                value={item.priority}
-                disabled={readOnly}
-                onChange={(next) => patch({ priority: next as TaskItem['priority'] })}
-                options={PRIORITIES.map((priority) => ({ value: priority, label: priority[0].toUpperCase() + priority.slice(1) }))}
+            <Prop label="Labels">
+              <LabelsInput
+                key={item.id}
+                labels={item.labels}
+                readOnly={readOnly}
+                onCommit={(labels) => patch({ labels })}
               />
             </Prop>
+            <Prop label="Type">
+              <PropertyPicker
+                label="Type"
+                value={kind}
+                disabled={readOnly}
+                onChange={(next) => patch(applyTypePatch(next, customTypes))}
+                options={[
+                  ...typeChoices.map((option) => ({ value: option.name, label: option.name })),
+                  ...(typeChoices.some((option) => option.name === kind) ? [] : [{ value: kind, label: kind }]),
+                ]}
+              />
+            </Prop>
+          </dl>
+        </section>
+        <section className={groupClass}>
+          <h3 className={groupTitleClass}>Dates</h3>
+          <dl className={propListClass}>
             <Prop label="Start date">
               <DatePicker
                 variant="property"
@@ -341,18 +361,6 @@ export const InspectorFields: React.FC<InspectorFieldsProps> = ({
                 className="mx-0 px-1.5 max-md:h-11"
               />
             </Prop>
-            <Prop label="Estimate">
-              <PropertyPicker
-                label="Estimate"
-                value={item.storyPoints !== undefined ? String(item.storyPoints) : '__none__'}
-                disabled={readOnly}
-                onChange={(next) => patch({ storyPoints: next === '__none__' ? undefined : Number.parseInt(next, 10) })}
-                options={[
-                  { value: '__none__', label: 'None' },
-                  ...POINTS.map((point) => ({ value: point, label: `${point} ${point === '1' ? 'point' : 'points'}` })),
-                ]}
-              />
-            </Prop>
             {item.projectId && item.issueType !== 'epic' && (
               <Prop label="Sprint">
                 <PropertyPicker
@@ -370,28 +378,45 @@ export const InspectorFields: React.FC<InspectorFieldsProps> = ({
                 />
               </Prop>
             )}
-            <Prop label="Labels">
-              <LabelsInput
-                key={item.id}
-                labels={item.labels}
-                readOnly={readOnly}
-                onCommit={(labels) => patch({ labels })}
+            <Prop label="Estimate">
+              <PropertyPicker
+                label="Estimate"
+                value={item.storyPoints !== undefined ? String(item.storyPoints) : '__none__'}
+                disabled={readOnly}
+                onChange={(next) => patch({ storyPoints: next === '__none__' ? undefined : Number.parseInt(next, 10) })}
+                options={[
+                  { value: '__none__', label: 'None' },
+                  ...POINTS.map((point) => ({ value: point, label: `${point} ${point === '1' ? 'point' : 'points'}` })),
+                ]}
               />
             </Prop>
-            {item.sourceLabel && (
-              <Prop label="Source">
-                <span className="truncate text-[13px] text-fg-2">{item.sourceLabel}</span>
-              </Prop>
-            )}
+          </dl>
+        </section>
+        <section className={groupClass}>
+          <h3 className={groupTitleClass}>People</h3>
+          <dl className={propListClass}>
             {reporter && (
               <Prop label="Reported by">
                 <PersonChip user={reporter} />
               </Prop>
             )}
+            <Prop label="Watchers">{watchers}</Prop>
           </dl>
-        </Section>
+        </section>
+        <section className={groupClass}>
+          <h3 className={groupTitleClass}>More</h3>
+          <dl className={propListClass}>
+            <Prop label="Repeat">{repeat}</Prop>
+            {item.sourceLabel && (
+              <Prop label="Source">
+                <span className="truncate text-[13px] text-fg-2">{item.sourceLabel}</span>
+              </Prop>
+            )}
+          </dl>
+        </section>
 
         <InspectorTypeFields item={item} customTypes={customTypes} readOnly={readOnly} patch={patch} />
+
       </div>
     </>
   );

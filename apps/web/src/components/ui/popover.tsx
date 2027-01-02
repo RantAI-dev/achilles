@@ -18,6 +18,8 @@ export interface PopoverContentProps {
   /** Where focus goes on close; Base UI's `finalFocus`. */
   finalFocus?: React.ComponentProps<typeof BasePopover.Popup>['finalFocus'];
   'aria-label'?: string;
+  /** What the popup hangs on instead of its trigger, such as a row that stays put while the trigger moves. */
+  anchor?: React.ComponentProps<typeof BasePopover.Positioner>['anchor'];
 }
 
 export const PopoverContent: React.FC<PopoverContentProps> = ({
@@ -28,11 +30,12 @@ export const PopoverContent: React.FC<PopoverContentProps> = ({
   className,
   finalFocus,
   'aria-label': ariaLabel,
+  anchor,
 }) => {
   const container = usePortalContainer();
   return (
     <BasePopover.Portal container={container ?? undefined}>
-      <BasePopover.Positioner side={side} align={align} sideOffset={sideOffset} collisionPadding={8} className="z-[60]">
+      <BasePopover.Positioner side={side} align={align} sideOffset={sideOffset} anchor={anchor} collisionPadding={8} className="z-[60]">
         <BasePopover.Popup
           aria-label={ariaLabel}
           finalFocus={finalFocus}

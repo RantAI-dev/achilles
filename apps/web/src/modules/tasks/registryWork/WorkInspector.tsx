@@ -17,11 +17,14 @@ import { useDemoWorkNotifier } from './demoWorkNotify';
 import { InspectorActivity } from './InspectorActivity';
 import { InspectorFields } from './InspectorFields';
 import { InspectorStatus } from './InspectorStatus';
+import { InspectorWatchers } from './InspectorWatchers';
+import { PropertyPicker } from '../workDetail/PropertyPicker';
 import { InspectorStructure } from './InspectorStructure';
-import { WorkStatusBadge, WorkTypeIcon } from './Visuals';
+import { WorkTypeIcon } from './Visuals';
 import {
   childTypeName,
   directMoveBlocked,
+  repeatBlockReason,
   kindOf,
   stageIndex,
   stageLabel,
@@ -30,6 +33,12 @@ import {
 import { canAddChildTo } from '../connectedWork/itemRules';
 import { canEditTask, ensureItemIncluded, isTaskArchived, parentCycleError, parentOf } from './workRules';
 import { useWorkPrefs } from './useWorkPrefs';
+
+const REPEAT_OPTIONS = [
+  { value: '__none__', label: 'Never' },
+  { value: 'weekly', label: 'Weekly' },
+  { value: 'monthly', label: 'Monthly' },
+];
 
 export type WorkInspectorProps = ItemSurfaceProps & {
   /** Shown directly under Description, above Acceptance criteria. */
@@ -217,6 +226,8 @@ export const WorkInspector: React.FC<WorkInspectorProps> = (props) => {
     item.completed || currentStage >= 3 ? null : workChangeError(allItems, item, { status: statusForStage(currentStage + 1) });
   const reporter = item.reporterId ? app.getUserById(item.reporterId) : undefined;
   const isChild = !!workParent(item);
+  const repeatBlocked = repeatBlockReason(item, allItems);
+  const repeatEligible = repeatBlocked === null;
   const parent = parentOf(item, allItems);
 
   return (
@@ -237,7 +248,6 @@ export const WorkInspector: React.FC<WorkInspectorProps> = (props) => {
           {kindOf(item)}
           {isChild ? ' · Child' : ''}
         </span>
-        <WorkStatusBadge item={item} customTypes={customTypes} />
         <AttachmentsShortcutButton
           count={attachmentCount}
           onClick={() => {
@@ -300,6 +310,26 @@ export const WorkInspector: React.FC<WorkInspectorProps> = (props) => {
           }
           onOpenProduct={(key) => open({ kind: 'product', id: key.slice('product:'.length) })}
           productLinks={productLinks}
+          watchers={
+            <InspectorWatchers
+              watcherIds={item.watcherIds ?? []}
+              users={app.users}
+              readOnly={readOnly}
+              onChange={(ids) => patch({ watcherIds: ids.length ? ids : undefined })}
+            />
+          }
+          repeat={
+            <span className="flex min-w-0 flex-col">
+              <PropertyPicker
+                label="Repeat after completion"
+                value={item.repeat ?? '__none__'}
+                disabled={readOnly || (!repeatEligible && !item.repeat)}
+                onChange={(next) => patch({ repeat: (next === '__none__' ? undefined : next) as TaskItem['repeat'] })}
+                options={REPEAT_OPTIONS}
+              />
+              {repeatBlocked && <span className="truncate px-1.5 pt-0.5 text-xs text-fg-3">{repeatBlocked}</span>}
+            </span>
+          }
           reporter={reporter}
           currentUserId={app.currentUser.id}
           attachments={
@@ -325,7 +355,6 @@ export const WorkInspector: React.FC<WorkInspectorProps> = (props) => {
             item={item}
             allItems={allItems}
             projects={projects}
-            users={app.users}
             readOnly={readOnly}
             patch={patch}
             onOpen={(id) => open({ kind: 'item', id })}
