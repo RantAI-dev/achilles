@@ -12,7 +12,6 @@ use uuid::Uuid;
 
 use super::failure::{hook_failure, invariant};
 use crate::error::WorkspaceError;
-use crate::files::{storage_limit_reached, within_limit};
 
 /// The three byte counters of one org's `workspace_org_storage` row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
