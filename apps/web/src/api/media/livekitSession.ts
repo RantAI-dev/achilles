@@ -278,7 +278,6 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
         [room.localParticipant, ...room.remoteParticipants.values()].forEach(feedLastQuality);
         isRecording = Boolean(room.isRecording);
         resyncRaisedHandsOnReconnect(room.localParticipant, options.identity, handRaisedByIdentity);
-        emit();
         reconnect.decide();
       };
 
