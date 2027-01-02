@@ -122,7 +122,7 @@ check_one() {  # slug -> prints each problem, returns 1 if there is one
   [ -z "${dup// /}" ] || no "id(s) used twice under Not built yet: $dup. A P id is never reused."
   while IFS=$'\t' read -r id kind text _; do
     [ -n "$id" ] || continue
-    printf '%s' "$text" | grep -Eq '.+(→|->|=>).+' || no "$id is not a situation and an outcome. Write it as: what happens → what must then be true."
+    grep -Eq '.+(→|->|=>).+' <<<"$text" || no "$id is not a situation and an outcome. Write it as: what happens → what must then be true."
   done <<<"$later"
   planned="$(printf '%s\n' "$later" | cut -f1 | grep . | paste -sd'|' -)"
   stray="$({ [ -z "$planned" ] || { section "$f" "Risks"; section "$f" "Slices"; } | grep '^[[:space:]]*|' | grep -owE "$planned"
@@ -224,7 +224,7 @@ case "$cmd" in
       if [ "$by" = person ]; then person=$((person + 1)); printf '%s\tperson\tthe owner looks: %s\n' "$id" "$text"; continue; fi
       in="$files"; [ "$by" != verify ] || in="$(printf '%s\n' "$files" | grep -E "$flow_file" || true)"
       # No "-" before the slug: not-save-draft is another spec. A match must survive cutting off a comment.
-      named="$slugpat[-_ .:/#]*e${id#E}([^0-9]|\$)"
+      named="${slugpat}[-_ .:/#]*e${id#E}([^0-9]|\$)"
       hits="$(printf '%s\n' "$in" | grep . | xargs -r -d '\n' grep -HiE -- "(^|[^a-z0-9-])$named" 2>/dev/null \
         | grep -Ev "$comment_line" | grep -Ev "$skip_line" | sed -E 's~([[:space:];{})])(//|/\*).*~\1~; s~[[:space:]]#[[:space:]].*~~' \
         | grep -iE "^[^:]*(:|:.*[^a-z0-9-])$named" | cut -d: -f1 | sort -u | paste -sd' ' -)"
