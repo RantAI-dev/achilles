@@ -96,6 +96,8 @@ export function routeFeature(key: FeatureKey, ctx: RouteContext): FeatureRoute {
 export interface Access {
   route(key: FeatureKey): FeatureRoute;
   canAccess(key: FeatureKey): boolean;
+  /** Whether this is the demo door itself, as opposed to a server door (hybrid included). */
+  demoDoor: boolean;
   /** The upload size limit and storage availability the session's `/me` named. */
   uploadLimits: UploadLimits;
   /** Visible modules, in the order of the rail. */

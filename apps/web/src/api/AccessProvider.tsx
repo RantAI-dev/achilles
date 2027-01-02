@@ -19,6 +19,7 @@ function buildAccess(
   return {
     route,
     canAccess,
+    demoDoor: config.mode === 'demo',
     uploadLimits,
     visibleModules: VALID_MODULES.filter((id) => canAccess(id)),
     canSwitchPersona: config.mode === 'demo',

@@ -182,7 +182,6 @@ describe('the New menus on a server door without hybrid', () => {
     expect(homeKinds(await homeLabels(SERVER_CAPABILITIES))).toEqual([]);
     window.history.replaceState(null, '', '/?sheet-editor=off');
     expect(homeKinds(await homeLabels(SERVER_CAPABILITIES))).toEqual([]);
-    expect(window.location.search).toBe('');
   }, 30000);
 
   it('offers neither Forms nor Bases, whatever is chosen', async () => {

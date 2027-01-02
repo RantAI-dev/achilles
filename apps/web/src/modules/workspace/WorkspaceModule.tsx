@@ -41,7 +41,6 @@ import { FileView } from './drive/FileView';
 import { OpenedAssetStatus } from './drive/OpenedAssetStatus';
 import { TrashView } from './drive/TrashView';
 import { TrashedAssetView } from './drive/TrashedAssetView';
-import { UnsentTextLines } from './drive/UnsentTextLines';
 import { useDriveAiExclusion } from './drive/useDriveAiExclusion';
 import { useDriveLayout } from './drive/useDriveLayout';
 import { useDriveTrash } from './drive/useDriveTrash';
@@ -50,8 +49,7 @@ import { useDriveFilters } from './drive/useDriveFilters';
 import { useDebouncedSearch } from './drive/useDebouncedSearch';
 import { useDriveSort } from './drive/useDriveSort';
 import { useEditorAsset } from './drive/useEditorAsset';
-import { useDocVersionHistory } from './drive/useDocVersionHistory';
-import { useShowsDocScreen, useShowsSheetScreen, useShowsSlideScreen } from './docs/liveEditor';
+import { isClosedKind } from '../../lib/closedKinds';
 import { useAssetProjectLinks } from './drive/projectLinks';
 import { useWorkFocusSetter } from '../tasks/useWorkFocus';
 import { useSessionEpoch } from '../../api/RuntimeProvider';
@@ -85,7 +83,7 @@ const WorkspaceScreens: React.FC<{ driveUploads: DriveUploadsHandle }> = ({ driv
     openBaseTemplateModal,
     showToast,
   } = useAchilles();
-  const { canAccess, route, uploadLimits } = useAccess();
+  const { canAccess, route, uploadLimits, demoDoor } = useAccess();
   const { setProjectScope } = useWorkFocusSetter();
 
   const [layout, setLayout] = useDriveLayout(currentUser.id);
@@ -228,10 +226,6 @@ const WorkspaceScreens: React.FC<{ driveUploads: DriveUploadsHandle }> = ({ driv
     useEditorAsset(activeAssetId);
   const sessionEpoch = useSessionEpoch();
   const shareLinkEnd = useShareLinkEnd(activeAssetId, sessionEpoch, currentUser.id);
-  const versionHistory = useDocVersionHistory(screenKey, openedQuery.data, openedQuery.error);
-  const liveDoc = useShowsDocScreen(openedQuery.data, openedQuery.error);
-  const liveSheet = useShowsSheetScreen(openedQuery.data, openedQuery.error);
-  const liveSlide = useShowsSlideScreen(openedQuery.data, openedQuery.error);
   // Normal access keeping the file open forgets why its link ended: losing that access later
   // shows the plain not-available text, not a stale share-link message.
   useEffect(() => {
@@ -377,26 +371,22 @@ const WorkspaceScreens: React.FC<{ driveUploads: DriveUploadsHandle }> = ({ driv
       : [];
 
     const assetHeader = (
-      <>
-        <AssetHeader
-          asset={activeAsset}
-          place={place}
-          projects={activeAssetProjects}
-          canEdit={rights.canEdit}
-          canMove={rights.canMove}
-          canLinkToProject={rights.canMove && showProjects}
-          canShare={canShareActiveAsset}
-          canTrash={openedQuery.data ? driveTrash.canTrash(openedQuery.data) : false}
-          actions={assetActions}
-          onToggleStar={opened.canStar ? toggleOpenedStar : undefined}
-          onOpenHistory={versionHistory.onOpen}
-        />
-        {versionHistory.panel}
-      </>
+      <AssetHeader
+        asset={activeAsset}
+        place={place}
+        projects={activeAssetProjects}
+        canEdit={rights.canEdit}
+        canMove={rights.canMove}
+        canLinkToProject={rights.canMove && showProjects}
+        canShare={canShareActiveAsset}
+        canTrash={openedQuery.data ? driveTrash.canTrash(openedQuery.data) : false}
+        actions={assetActions}
+        onToggleStar={opened.canStar ? toggleOpenedStar : undefined}
+      />
     );
     const kindRoute = route(workspaceKindKey(activeAsset.type));
     const prototypeNote =
-      !liveDoc && !liveSheet && !liveSlide && route('workspace') === 'api' && kindRoute === 'demo' ? (
+      route('workspace') === 'api' && kindRoute === 'demo' ? (
         <p
           role="note"
           className="border-b border-border bg-muted/30 px-6 py-2 text-xs text-muted-foreground"
@@ -405,7 +395,8 @@ const WorkspaceScreens: React.FC<{ driveUploads: DriveUploadsHandle }> = ({ driv
         </p>
       ) : null;
 
-    if (kindRoute === 'hidden' && !liveDoc && !liveSheet && !liveSlide) {
+    // A closed kind on a server door has no screen here; the demo door keeps its prototype screens.
+    if ((isClosedKind(activeAsset.type) && !demoDoor) || kindRoute === 'hidden') {
       return (
         <div className="h-full flex flex-col bg-background overflow-hidden">
           {assetHeader}
@@ -450,7 +441,7 @@ const WorkspaceScreens: React.FC<{ driveUploads: DriveUploadsHandle }> = ({ driv
         {prototypeNote}
 
         {/* Route to appropriate asset engine */}
-        <AssetEditorRoute key={activeAsset.id} asset={activeAsset} rights={rights} liveDoc={liveDoc} liveSheet={liveSheet} liveSlide={liveSlide} />
+        <AssetEditorRoute key={activeAsset.id} asset={activeAsset} rights={rights} />
 
         <MoveAndLinkDialogs
           movingAsset={movingAsset}
@@ -491,7 +482,6 @@ const WorkspaceScreens: React.FC<{ driveUploads: DriveUploadsHandle }> = ({ driv
           onOpenBaseTemplate={openBaseTemplateModal}
           canUpload={canUpload}
           onUploadFiles={handleUploadFiles}
-          importPlace={{ spaceId: selectedSpaceId, onOpenAsset: setActiveAssetId }}
           showSort={!isRecent && !isTrash}
           inTrash={isTrash}
           inSpace={Boolean(selectedSpaceId)}
@@ -503,7 +493,6 @@ const WorkspaceScreens: React.FC<{ driveUploads: DriveUploadsHandle }> = ({ driv
       {/* File Browser */}
       <div className="flex-1 overflow-y-auto px-6 py-4 pb-24">
         {!uploadLimits.storageConfigured && canUploadAsToday && !isTrash && <DriveStorageUnavailableNote />}
-        <UnsentTextLines userId={currentUser.id} />
         <DriveUploadsFeedback driveUploads={driveUploads} onOpenTrash={driveTrash.openTrash} />
         {spaceUnavailable ? (
           <div className="py-16 text-center space-y-3">

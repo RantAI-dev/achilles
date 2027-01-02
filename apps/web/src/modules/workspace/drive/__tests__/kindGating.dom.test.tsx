@@ -196,15 +196,14 @@ describe('file kinds without an editor', () => {
     expect(screen.getByRole('button', { name: 'Resolve' })).toBeTruthy();
   });
 
-  it('an editor on the prototype while the Drive is on the server carries one quiet note, and the demo door carries none', async () => {
+  it('a document on a hybrid server door shows the card with no prototype note, and the demo door keeps its prototype with none', async () => {
     const hybrid = mountDrive(driveRuntime([]), {
       access: { ...WORKSPACE_ONLY, hybrid: true },
     });
     await userEvent.click(await screen.findByText('Q4 Product Launch Plan'));
-    const note = await screen.findByRole('note');
-    expect(note.textContent?.trim()).toBe(
-      'This editor is a prototype. Changes stay in this browser and are not saved.'
-    );
+    expect(await screen.findByText(CANT_OPEN)).toBeTruthy();
+    expect(screen.queryAllByRole('note')).toHaveLength(0);
+    expect(screen.queryByRole('button', { name: 'AI Writing Assist' }) === null).toBe(true);
     hybrid.unmount();
 
     mountDrive(driveRuntime([]));

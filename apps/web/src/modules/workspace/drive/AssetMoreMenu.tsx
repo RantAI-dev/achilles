@@ -6,7 +6,6 @@ import {
   Download,
   ExternalLink,
   FolderInput,
-  FileDown,
   FolderKanban,
   History,
   MoreHorizontal,
@@ -19,7 +18,6 @@ import {
 import { Tooltip } from '../../../components/ui/tooltip';
 import { isClosedKind } from '../../../lib/closedKinds';
 import type { AssetResponse } from '../../../api/clients/workspace';
-import { useDocWordExport } from '../exports/useDocWordExport';
 import type { DriveAssetActions } from './driveTypes';
 import { useFileVersionEntry } from './fileVersionEntry';
 
@@ -54,7 +52,6 @@ export const AssetMoreMenu: React.FC<AssetMoreMenuProps> = ({
   actions,
 }) => {
   const versions = useFileVersionEntry();
-  const wordExport = useDocWordExport();
   const trigger = useRef<HTMLButtonElement>(null);
   const target = {
     id: a.id,
@@ -85,21 +82,6 @@ export const AssetMoreMenu: React.FC<AssetMoreMenuProps> = ({
               <Menu.Item onClick={() => actions.download({ id: a.id })} className={itemClass}>
                 <Download className="h-4 w-4 text-muted-foreground" />
                 <span>Download</span>
-              </Menu.Item>
-            )}
-            {a.kind === 'doc' && !isClosedKind(a.kind) && wordExport.offered && (
-              <Menu.Item
-                onClick={() => wordExport.start(a)}
-                disabled={wordExport.offered === 'needsServer'}
-                className={itemClass}
-              >
-                <FileDown className="h-4 w-4 shrink-0 text-muted-foreground" />
-                <span className="min-w-0">
-                  <span className="block">Download as Word (.docx)</span>
-                  {wordExport.offered === 'needsServer' && (
-                    <span className="block text-xs font-normal text-muted-foreground">Needs a server</span>
-                  )}
-                </span>
               </Menu.Item>
             )}
             {versions?.offered(a) && (
