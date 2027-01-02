@@ -116,7 +116,7 @@ impl From<WorkspaceError> for ApiError {
                 Self::new(ErrorCode::WorkspaceStorageLimitReached)
             }
             WorkspaceError::KindClosed => Self::new(ErrorCode::Conflict)
-                .with_message("Assets of this kind can no longer be created here."),
+                .with_message("This type of file can no longer be created, copied or restored."),
             WorkspaceError::Perm(err) => Self::from(err),
             WorkspaceError::Contacts(cause) => Self::new(ErrorCode::Internal).with_cause(cause),
             // 5xx responses always show the registry message; the cause is for the server log.
