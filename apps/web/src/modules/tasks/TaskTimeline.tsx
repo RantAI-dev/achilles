@@ -30,6 +30,8 @@ const DAY_MIN = 32;
 const NAME_COL = 280;
 // In a narrow panel (beside an open item) the names give up room to the days, down to this.
 const NAME_COL_MIN = 140;
+// Half the turned diamond's width, so a title beside it starts clear of it.
+const DIAMOND_HALF = 7;
 // Below this a bar keeps only its colour and the title sits beside it.
 const LABEL_INSIDE_MIN = 120;
 
@@ -48,19 +50,25 @@ const Bar: React.FC<{ task: TaskItem; window: TimelineWindow; chartWidth: number
   const m = window.getBarMetrics(task.startDate, task.dueDate);
   if (!m) return null;
   const tone = workTone(task);
+  // A title beside its bar or diamond goes to the side with more room and is cut there, never past the panel.
+  const sideOf = (before: number, after: number) =>
+    after >= before ? { className: 'left-full ml-2', maxWidth: after - 12 } : { className: 'right-full mr-2', maxWidth: before - 12 };
   if (m.isMilestone) {
+    const at = (m.leftPercent / 100) * chartWidth;
+    const side = sideOf(at - DIAMOND_HALF, chartWidth - at - DIAMOND_HALF);
     return (
-      <span className={cn(tone, 'absolute inset-y-0 flex -translate-x-1/2 items-center gap-1.5')} style={{ left: `${m.leftPercent}%` }} title={hint}>
+      <span className={cn(tone, 'absolute inset-y-0 flex -translate-x-1/2 items-center')} style={{ left: `${m.leftPercent}%` }} title={hint}>
         <span className="h-2.5 w-2.5 shrink-0 rotate-45 rounded-[2px] bg-[var(--ce-bar)]" />
-        <span className="whitespace-nowrap text-xs text-fg-2">{label}</span>
+        <span className={cn('absolute truncate whitespace-nowrap text-xs text-fg-2', side.className)} style={{ maxWidth: Math.max(side.maxWidth, 0) }}>
+          {label}
+        </span>
       </span>
     );
   }
   const inside = (m.widthPercent / 100) * chartWidth >= LABEL_INSIDE_MIN;
-  // A title beside its bar goes to the side with more room and is cut there, never past the panel.
   const before = (m.leftPercent / 100) * chartWidth;
   const after = chartWidth - ((m.leftPercent + m.widthPercent) / 100) * chartWidth;
-  const side = after >= before ? { className: 'left-full ml-2', maxWidth: after - 12 } : { className: 'right-full mr-2', maxWidth: before - 12 };
+  const side = sideOf(before, after);
   return (
     <span className="absolute inset-y-0 flex items-center" style={{ left: `${m.leftPercent}%`, width: `${m.widthPercent}%` }} title={hint}>
       <span
