@@ -191,7 +191,7 @@ describe('the start of a session', () => {
     expect(sessionStorage.getItem(UPLOAD_KEY)).toBe('upload record');
   });
 
-it('deletes nothing for a render React throws away', async () => {
+  it('deletes nothing for a render React throws away', async () => {
     seedLegacy();
     const never = new Promise<never>(() => {});
     function Suspends(): null {
@@ -218,7 +218,6 @@ it('deletes nothing for a render React throws away', async () => {
     expect(legacyKeysLeft().length).toBe(2);
     expect(localStorage.getItem('achilles.docEditor')).toBe('on');
   });
-
   it('clears on a page load whose /me answers 401, before going to login, and keeps the upload record', async () => {
     seedLegacy();
     const { runtime } = scriptedRuntime({ 'GET /v1/auth/me': () => envelope(401, 'unauthenticated') });
@@ -312,12 +311,13 @@ describe('signing out', () => {
   });
 });
 
-it('asks the server for the same things in the same order at the start of a session', async () => {
+it('asks the server for the same things in the same order at the start of a session, and clears before the inside asks', async () => {
+  seedLegacy();
   const calls: string[] = [];
   const runtime = createAppRuntime(API, null, {
     fetch: async (input, init) => {
       const path = String(input).split('?')[0];
-      calls.push(`${init?.method ?? 'GET'} ${path}`);
+      calls.push(`${init?.method ?? 'GET'} ${path} legacy=${legacyKeysLeft().length}`);
       const body = path === '/v1/auth/me' ? ME : { data: [], nextCursor: null };
       return new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } });
     },
@@ -339,5 +339,5 @@ it('asks the server for the same things in the same order at the start of a sess
   );
   await screen.findByText('inside');
   await act(() => new Promise<void>((resolve) => setTimeout(resolve, 50)));
-  expect(calls).toEqual(['GET /v1/auth/me', 'GET /v1/inner', 'GET /v1/outer']);
+  expect(calls).toEqual(['GET /v1/auth/me legacy=2', 'GET /v1/inner legacy=0', 'GET /v1/outer legacy=0']);
 });
