@@ -26,7 +26,6 @@ achilles-db.workspace = true
 achilles-meetings.workspace = true
 achilles-message.workspace = true
 achilles-notify.workspace = true
-achilles-office.workspace = true
 achilles-perm.workspace = true
 achilles-realtime.workspace = true
 achilles-tasks.workspace = true
@@ -45,7 +44,6 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 utoipa.workspace = true
 uuid.workspace = true
-yrs.workspace = true
 
 [dev-dependencies]
 achilles-audit.workspace = true
@@ -54,8 +52,6 @@ hmac.workspace = true
 http-body-util.workspace = true
 pulldown-cmark.workspace = true
 tower.workspace = true
-# The Word export tests unpack the written file.
-zip.workspace = true
 
 [[test]]
 name = "postgres"
