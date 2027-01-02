@@ -5,6 +5,12 @@ name: lane
 # not the code. A required check of its own, beside ci-required: a label event reruns only this.
 # No paths filter and no job-level if: a skipped required check counts as passed.
 #
+# The approval counts only in the run that giving the label starts, so it is a yes for the commits
+# that run judges. The cost: any other label event or a reopen after the approval turns an owner-lane
+# check red until owner-approved is taken off and put back. So add that label last, and on its own.
+# `edited` is not listed: the lane compares with the default branch, so neither the description nor
+# the base changes its answer.
+#
 # The scripts, the rules and the diff base come from the repository's default branch, never from
 # the pull request or its base branch: a stacked pull request must not get a green lane for a
 # partial diff that stays on its head after a retarget to the default branch. A pull request that
@@ -12,7 +18,7 @@ name: lane
 # check, and so does a lane that cannot decide, label or not.
 on:
   pull_request:
-    types: [opened, synchronize, reopened, edited, labeled, unlabeled]
+    types: [opened, synchronize, reopened, labeled, unlabeled]
 
 permissions:
   contents: read
@@ -30,20 +36,24 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          # The token can write to pull requests, so it is not left in the git config.
+          persist-credentials: false
           # The pull request's own head, not the test merge: the change is what it adds to its merge base.
           ref: ${{ github.event.pull_request.head.sha }}
-      # A yes is for the commits the person saw. New commits take the label off, and this run counts it
-      # as absent; putting it back starts a new run.
-      - name: New commits need a new approval
+      # Tidying only: it keeps the label list true after new commits. The lane does not depend on it,
+      # so its failure must not decide the check.
+      - name: New commits take the old approval off
         if: github.event.action == 'synchronize' && contains(github.event.pull_request.labels.*.name, 'owner-approved')
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh pr edit "${{ github.event.pull_request.number }}" --repo "${{ github.repository }}" --remove-label owner-approved
+        run: gh api -X DELETE "repos/${{ github.repository }}/issues/${{ github.event.pull_request.number }}/labels/owner-approved"
       - name: Merge lane
         env:
           # The full ref, so a tag named origin/main cannot win over the remote-tracking branch.
           BASE: refs/remotes/origin/${{ github.event.repository.default_branch }}
-          APPROVED: ${{ github.event.action != 'synchronize' && contains(github.event.pull_request.labels.*.name, 'owner-approved') }}
+          # Only the event that gives the approval carries it: see the top of this file.
+          APPROVED: ${{ github.event.action == 'labeled' && github.event.label.name == 'owner-approved' }}
         run: |
           set -uo pipefail
           lane="$RUNNER_TEMP/lane-base"
