@@ -106,7 +106,7 @@ impl AssetPurgeHook<PgConnection> for CrdtPurgeHook {
 const LOCK_HEAD_SQL: &str = "SELECT generation, last_seq, compacted_seq, current_snapshot_id, \
      compaction_failures::bigint, pins_incomplete FROM crdt_heads WHERE org_id = $1 AND asset_id = $2 FOR UPDATE";
 
-/// Locks the head `FOR UPDATE`. `None` when the asset has no head.
+/// Locks the head `FOR UPDATE`, when the asset has one.
 async fn lock_head(conn: &mut PgConnection, org_id: Uuid, asset_id: Uuid) -> Result<(), CrdtError> {
     sqlx::query(LOCK_HEAD_SQL)
         .bind(org_id)
