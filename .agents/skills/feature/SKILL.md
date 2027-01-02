@@ -1,0 +1,76 @@
+---
+name: feature
+description: Take one feature from an idea to a verified change that is merged, end to end - find out from the repository which step it is at, then run that step with its own skill, in order - spec, slice, orchestrate, verify, improve. Use when asked to build, ship or deliver a feature from start to finish, when it is unclear which step comes next, or to pick a feature up again after a break.
+---
+
+# Feature: from a spec to a verified change
+
+Five steps. Each ends in something a script checks, and the next one starts from that output in a
+fresh thread, not from this conversation.
+
+| Step | Skill | Who has to be there | It is done when |
+|---|---|---|---|
+| 1. Align | `spec` | The person who wants the feature | `scripts/spec.sh check <slug>` passes and the owner merged the spec |
+| 2. Slice | `slice` | Someone who knows the code, or a scout | `scripts/spec.sh ready <slug>` passes |
+| 3. Build | `orchestrate` | Nobody | `scripts/check.sh` and `scripts/guard-diff.sh` pass, the review is clean, `scripts/spec.sh trace <slug> S<n> test` has nothing missing |
+| 4. Verify | `verify` | Nobody; a person reads the evidence | `scripts/verify.sh` passes, its evidence is with the pull request, `scripts/spec.sh trace <slug> S<n>` has nothing missing |
+| 5. Improve | `improve` | The owner, for what is in their lane | `scripts/corrections.sh due` shows nothing from this feature |
+
+**Who does each step** depends on `.agents/team`. `full`: read `team-full.md`. `lean`: read `team-lean.md`.
+`none`: the person in the thread. Say at the end of a step whose turn is next.
+
+Steps 3 and 4 repeat for each slice, one pull request each. Steps 1, 2 and 5 happen once.
+
+## Where is this feature?
+
+Ask the scripts. Do not read the spec, the backlog or old threads to find out.
+
+```bash
+scripts/spec.sh list             # every spec and its state
+scripts/spec.sh ready <slug>     # the reason it cannot be built yet, if there is one
+scripts/spec.sh trace <slug>     # which examples a test or a flow already names
+scripts/backlog.sh ready         # when the project keeps a backlog
+```
+
+| You see | Do |
+|---|---|
+| No spec for it | Step 1, with the person in the thread. |
+| `check` fails, or there are open questions | Step 1 is not finished. Ask the person; do not answer for them. |
+| "not on main yet" | Wait. Tell the owner which pull request holds the spec. |
+| "has no slices" | Step 2. |
+| `ready` passes, and a slice whose dependencies are merged has examples MISSING | Step 3 for that slice. |
+| Nothing missing for a slice, and no evidence for its commit | Step 4 for that slice. |
+| Every slice merged | Step 5. Tell the owner: "Released" is theirs to say, after they have used it. |
+
+## Rules that hold across the steps
+
+- **A new thread for each step and for each slice.** Carry files, not conversation: the spec, the
+  slice id, the handoff. A builder that saw the interview builds what was said, not what was
+  written down.
+- **No step is skipped.** Nothing is built without `ready`. Nothing merges without
+  `scripts/verify.sh` passing: CI requires it.
+- **The builder does not verify, and the verifier does not fix.** The author's context never
+  judges the author's work.
+- **Going back is normal.** A builder meets a case the spec does not answer: it stops, and the
+  answer goes into the spec as a new example in its own pull request. A verifier finds behaviour
+  nobody foresaw: the same. Nobody fills the gap with a guess. A plain defect is not a gap: a
+  crash, a stack trace shown to a user or lost data is fixed where it is found, with a test.
+- **Every correction is logged** (`scripts/corrections.sh add`), in whichever step it happens.
+- **The lanes decide who says yes.** A spec, any other protected path and anything in
+  `.agents/risky-paths` wait for the owner. The rest merges on green.
+
+## Smaller than a feature
+
+A spec is for something with more than one example of done. For less, skip steps 1 and 2:
+
+| The work is | Do |
+|---|---|
+| A bug | `orchestrate`, failing test first, `scripts/red-green.sh` for the proof, then `verify` if a user could see it. Log it: `scripts/corrections.sh add`. |
+| A change under about 50 lines with one obvious outcome | `orchestrate`, route one. The outcome is one sentence in the pull request. |
+| A refactor with no change in behaviour | `adopt-guidelines`, steps 7 and 8. |
+
+## What the owner hears
+
+The spec is ready to approve. The cut is ready to approve. An owner-lane pull request is waiting,
+with its evidence. Something broke in verification that the spec did not foresee. Nothing else:
+the rest is in the pull requests.
