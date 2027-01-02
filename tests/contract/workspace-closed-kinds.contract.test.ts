@@ -18,7 +18,6 @@ import {
   driveIds,
   fieldsOf,
   grant,
-  key,
   launchRoom,
   postChatDoc,
   spaceIds,
