@@ -24,6 +24,7 @@ import type { TasksFilter } from '../../store/types';
 import { isTaskArchived } from './registryWork/workRules';
 import { useWorkNavigation } from './workShell/workNavStore';
 import { useWorkSurface } from './workShell/useWorkSurface';
+import { isOpen } from './connectedWork/itemRules';
 
 const itemClass = (active: boolean) =>
   cn(
@@ -228,7 +229,7 @@ const LocalSidebar: React.FC = () => {
               teams={surface.teams.myTeams.filter((t) => teamFilter === 'all' || surface.teams.pinnedIds.includes(t.id))}
               page={surface.teams.page}
               pinnedIds={surface.teams.pinnedIds}
-              openWork={(teamId) => surface.teams.work(teamId, surface.teams.focus, false).filter((task) => !task.completed && task.status !== 'done').length}
+              openWork={(teamId) => surface.teams.work(teamId, surface.teams.focus, false).filter(isOpen).length}
               intakeEnabled={canAccess('approvals')}
               itemClass={itemClass}
               onOpen={openTeam}
