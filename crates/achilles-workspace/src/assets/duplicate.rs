@@ -22,7 +22,8 @@ impl WorkspaceService {
     /// into My Drive (`guest_copy_refused`, before the title check, the quota and the
     /// hook lookup): a Space source needs Space viewer and editor so the copy stays in
     /// the Space, a My Drive source needs ownership — the copy would otherwise stay in
-    /// the organization after the guest's access ends.
+    /// the organization after the guest's access ends. A kind the hooks close refuses right
+    /// after that rule, before the title.
     pub async fn duplicate_asset(
         &self,
         caller: &WorkspaceCaller,
@@ -71,6 +72,9 @@ impl WorkspaceService {
             dest_space.is_some(),
         ) {
             return Err(WorkspaceError::PermissionDenied);
+        }
+        if self.hooks.is_closed(source.kind) {
+            return Err(WorkspaceError::KindClosed);
         }
         let title = match &title {
             Some(raw) => valid_title(raw)?,
