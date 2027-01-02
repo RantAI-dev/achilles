@@ -1,8 +1,10 @@
 import React, { useState } from 'react';
-import { CalendarDays, ChevronDown, CircleDashed, FolderKanban, Plus } from 'lucide-react';
+import { AppWindow, CalendarDays, ChevronDown, CircleDashed, FolderKanban, Maximize, MoreHorizontal, PanelRight, Plus } from 'lucide-react';
 import { Button } from '../../../components/ui/button';
 import { ExpandingSearch } from '../../../components/ui/ExpandingSearch';
-import { MenuContent, MenuRadioGroup, MenuRadioItem, MenuRoot, MenuTrigger } from '../../../components/ui/menu';
+import { MenuContent, MenuGroup, MenuLabel, MenuRadioGroup, MenuRadioItem, MenuRoot, MenuTrigger } from '../../../components/ui/menu';
+import { Tooltip } from '../../../components/ui/tooltip';
+import { PEEK_MODES, setPeekMode, usePeekMode, type PeekMode } from '../workDetail/workPeek';
 import { cn } from '../../../lib/cn';
 import type { TaskProject } from '../../../types/achilles';
 import type { PhoneTaskGrouping } from '../PhoneTaskList';
@@ -111,6 +113,52 @@ const FilterSentence: React.FC<{ view: WorkView; projects: TaskProject[]; onChan
   );
 };
 
+const PEEK: Record<PeekMode, { label: string; icon: React.FC<{ className?: string }> }> = {
+  side: { label: 'Side peek', icon: PanelRight },
+  center: { label: 'Center peek', icon: AppWindow },
+  page: { label: 'Full page', icon: Maximize },
+};
+
+/** ⋯: how a work item opens. */
+const MoreMenu: React.FC = () => {
+  const mode = usePeekMode();
+  const [open, setOpen] = useState(false);
+  return (
+    <MenuRoot open={open} onOpenChange={setOpen}>
+      <Tooltip content="View options" side="bottom">
+        <MenuTrigger
+          aria-label="View options"
+          className="grid h-8 w-8 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors duration-150 hover:bg-hover hover:text-foreground cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+        >
+          <MoreHorizontal className="h-4 w-4" />
+        </MenuTrigger>
+      </Tooltip>
+      <MenuContent side="bottom" align="end" className="min-w-48">
+        <MenuGroup>
+          <MenuLabel>Open work in</MenuLabel>
+          <MenuRadioGroup
+            value={mode}
+            onValueChange={(v: string) => {
+              setPeekMode(v as PeekMode);
+              setOpen(false);
+            }}
+          >
+            {PEEK_MODES.map((m) => {
+              const Icon = PEEK[m].icon;
+              return (
+                <MenuRadioItem key={m} value={m}>
+                  <Icon className="h-4 w-4 text-fg-2" />
+                  {PEEK[m].label}
+                </MenuRadioItem>
+              );
+            })}
+          </MenuRadioGroup>
+        </MenuGroup>
+      </MenuContent>
+    </MenuRoot>
+  );
+};
+
 export interface MyWorkHeaderProps extends ViewTabsProps {
   title: string;
   count: number;
@@ -130,6 +178,7 @@ export const MyWorkHeader: React.FC<MyWorkHeaderProps> = ({ title, count, query,
         <span className="text-[13px] tabular-nums text-fg-3">{count}</span>
       </div>
       <ExpandingSearch value={query} onChange={onQuery} label="Search my work" />
+      <MoreMenu />
       <Button type="button" size="sm" onClick={onCreate} className="h-8">
         <Plus className="h-4 w-4" />
         New work

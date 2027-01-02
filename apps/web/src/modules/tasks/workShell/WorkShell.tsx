@@ -17,7 +17,8 @@ import { ClassicProjectWork } from './ClassicProjectWork';
 import { ContextTabs } from './ContextTabs';
 import { LegacyReported } from './LegacyReported';
 import { LegacyTriage } from './LegacyTriage';
-import { MyWork } from './MyWork';
+import { MyWork, BUCKET_LABEL } from './MyWork';
+import { mainHiddenClass, usePeekMode, WorkPeekContext } from '../workDetail/workPeek';
 import { ReleaseRoute } from './ReleaseRoute';
 import {
   buildWorkUrl,
@@ -377,6 +378,8 @@ export const WorkShell: React.FC<WorkShellProps> = ({ renderTeamPage }) => {
   const selected = visibleSelectedItem(surface, state.itemId);
   const triageView = state.view.kind === 'legacy' && state.view.scope === 'triage';
   const inspectorOpen = !!state.itemId && !triageView;
+  const peekMode = usePeekMode();
+  const peek = { mode: state.view.kind === 'my' && !isPhone && !teams.page ? peekMode : null, back: state.view.kind === 'my' ? BUCKET_LABEL[state.view.bucket] : 'Work' };
   const wasInspectorOpenRef = useRef(inspectorOpen);
   useEffect(() => {
     const closing = wasInspectorOpenRef.current && !inspectorOpen;
@@ -509,8 +512,9 @@ export const WorkShell: React.FC<WorkShellProps> = ({ renderTeamPage }) => {
 
   return (
     <div {...pageRoot} className="h-full flex flex-col bg-background overflow-hidden outline-none">
+      <WorkPeekContext.Provider value={peek}>
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
-        <div className={`flex min-w-0 flex-1 flex-col overflow-hidden${inspectorOpen ? ' max-xl:hidden' : ''}`}>{renderMain()}</div>
+        <div className={`flex min-w-0 flex-1 flex-col overflow-hidden${mainHiddenClass(peek.mode, inspectorOpen)}`}>{renderMain()}</div>
         {inspectorOpen && !isPhone && (
           <WorkItemInspector
             key={state.itemId ?? 'missing'}
@@ -521,6 +525,7 @@ export const WorkShell: React.FC<WorkShellProps> = ({ renderTeamPage }) => {
           />
         )}
       </div>
+      </WorkPeekContext.Provider>
 
       {isPhone && inspectorOpen && (
         <WorkItemInspector

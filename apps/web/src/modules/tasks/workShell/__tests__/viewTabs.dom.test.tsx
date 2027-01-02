@@ -48,7 +48,7 @@ function mountTabs() {
   return control;
 }
 
-const options = () => screen.getByRole('button', { name: /view options$/ });
+const options = () => screen.getByRole('button', { name: /^Edit .* view$/ });
 
 async function choose(item: string) {
   await userEvent.click(options());
@@ -61,7 +61,7 @@ describe('ViewTabs', () => {
     const list = screen.getByRole('tablist', { name: 'Views' });
     const inside = Array.from(list.querySelectorAll('button, input, [role]'));
     expect(inside.every((el) => el.getAttribute('role') === 'tab')).toBe(true);
-    expect(within(list).queryByRole('button', { name: /view options$/ }) === null).toBe(true);
+    expect(within(list).queryByRole('button', { name: /^Edit .* view$/ }) === null).toBe(true);
   });
 
   it('gives the open tab the focus after rename, duplicate, delete and Undo', async () => {
