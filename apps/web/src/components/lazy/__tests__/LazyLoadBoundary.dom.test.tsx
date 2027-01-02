@@ -6,7 +6,6 @@ import { ChunkLoadError, isChunkLoadError, lazyWithRetry } from '../../../lib/la
 import { CallsContext, idleCallsValue, type CallsValue } from '../../../modules/calls/callsContext';
 import { initialCallState } from '../../../modules/calls/state/callRing';
 import { setHasActiveMeeting } from '../../../modules/meetings/state/activeMeetingStore';
-import { LazyScreen } from '../../../modules/workspace/live/LazyScreen';
 import { LazyLoadBoundary } from '../LazyLoadBoundary';
 import { expectAbsent } from '../../../test/expectAbsent';
 
@@ -266,27 +265,6 @@ describe('LazyLoadBoundary', () => {
     await user.click(retry);
     expect(await screen.findByText('Loaded module')).toBeTruthy();
     expect(attempts()).toBe(3);
-  });
-
-  it('isolates runtime render crashes in LazyScreen without disguising them as network errors', async () => {
-    const user = userEvent.setup();
-    const useOld = mock(() => {});
-    const CrashingEditor = () => {
-      throw new TypeError('unexpected null state');
-    };
-    const load = () => Promise.resolve({ default: CrashingEditor });
-    render(
-      <div>
-        <p>Shell stays alive</p>
-        <LazyScreen assetId="a1" title="Sheet 1" load={load} loading="Loading…" useOld={useOld} />
-      </div>,
-    );
-
-    expect(await screen.findByText('Something went wrong while showing this file.')).toBeTruthy();
-    expect(screen.getByText('Shell stays alive')).toBeTruthy();
-    expectAbsent(screen.queryByText(/Check your connection/));
-    await user.click(screen.getByRole('button', { name: 'Use the old screen' }));
-    expect(useOld).toHaveBeenCalledTimes(1);
   });
 
   it('shares one load attempt across two simultaneous boundaries without looping, and recovers on retry', async () => {

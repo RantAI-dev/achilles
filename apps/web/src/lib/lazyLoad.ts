@@ -46,11 +46,7 @@ export function nextLazyRetryGeneration(): number {
  * swaps in a fresh lazy() when the surrounding boundary mounts fresh or bumps the retry token.
  * Once the module has loaded it is kept, so a later retry elsewhere never re-suspends a loaded sibling.
  */
-// Two shapes: infer the component type like React.lazy, or name its props type explicitly.
 export function lazyWithRetry<T extends ComponentType<any>>(loader: () => Promise<{ default: T }>): T;
-export function lazyWithRetry<P extends object>(
-  loader: () => Promise<{ default: ComponentType<P> }>,
-): ComponentType<P>;
 export function lazyWithRetry(loader: () => Promise<{ default: ComponentType<any> }>): ComponentType<any> {
   const cache: {
     resolved: boolean;

@@ -1,36 +1,11 @@
 // Loads the document screen with its editor only when it is shown. Nothing here may import yjs or
 // Tiptap: the Drive loads this file.
-import React, { Component, Suspense, type ReactNode } from 'react';
+import React, { Component, lazy, Suspense, useState } from 'react';
 import { Button } from '../../../components/ui/button';
-import { LazyLoadBoundary } from '../../../components/lazy/LazyLoadBoundary';
-import { lazyWithRetry } from '../../../lib/lazyLoad';
 import type { DocScreenProps } from './DocScreen';
 
-const Screen = lazyWithRetry(() => import('./DocScreen'));
-
-/** Isolates runtime render errors in an editor screen so they never take down the shell or a live call. */
-export class EditorCrashBoundary extends Component<{ useOld?: () => void; children: ReactNode }, { crashed: boolean }> {
-  state = { crashed: false };
-
-  static getDerivedStateFromError() {
-    return { crashed: true };
-  }
-
-  render() {
-    if (!this.state.crashed) return this.props.children;
-    const { useOld } = this.props;
-    return (
-      <div role="alert" className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center">
-        <p className="text-sm text-muted-foreground">Something went wrong while showing this file.</p>
-        {useOld && (
-          <Button type="button" variant="ghost" size="sm" onClick={useOld}>
-            Use the old screen
-          </Button>
-        )}
-      </div>
-    );
-  }
-}
+const load = () => lazy(() => import('./DocScreen'));
+let Screen = load();
 
 /** `useOld`: left out, there is no older screen to go back to from here. */
 export const EditorLoadFailed: React.FC<{ onRetry: () => void; useOld?: () => void }> = ({ onRetry, useOld }) => (
@@ -49,9 +24,27 @@ export const EditorLoadFailed: React.FC<{ onRetry: () => void; useOld?: () => vo
   </div>
 );
 
-export const LiveDocScreen: React.FC<DocScreenProps> = (props) => (
-  <EditorCrashBoundary>
-    <LazyLoadBoundary label="the editor">
+class LoadBoundary extends Component<{ onRetry: () => void; children: React.ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  render() {
+    return this.state.failed ? <EditorLoadFailed onRetry={this.props.onRetry} /> : this.props.children;
+  }
+}
+
+export const LiveDocScreen: React.FC<DocScreenProps> = (props) => {
+  const [attempt, setAttempt] = useState(0);
+  const retry = () => {
+    // A lazy component keeps its failed import for good.
+    Screen = load();
+    setAttempt((n) => n + 1);
+  };
+  return (
+    <LoadBoundary key={attempt} onRetry={retry}>
       <Suspense
         fallback={
           <p role="status" className="flex-1 p-8 text-center text-sm text-muted-foreground">
@@ -61,6 +54,6 @@ export const LiveDocScreen: React.FC<DocScreenProps> = (props) => (
       >
         <Screen {...props} />
       </Suspense>
-    </LazyLoadBoundary>
-  </EditorCrashBoundary>
-);
+    </LoadBoundary>
+  );
+};
