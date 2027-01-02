@@ -6,7 +6,7 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
 
 import openapi from "../../apps/web/src/api/openapi.json";
-import { type ContractFetch, type ContractFixtures, type ContractTarget, describeContract, expectErrorEnvelope } from "./harness.ts";
+import { type ContractTarget, describeContract, expectErrorEnvelope } from "./harness.ts";
 import { api, json, orgWithRoles, person, type Person } from "./org-fixtures.ts";
 import { attachedFile, bytesOf, createAssetAs, ORG_QUOTA_LIMIT, setOrgStorage } from "./workspace-files-fixtures.ts";
 import { oldAsset, syncOrgTuples, type Asset, type AssetKind } from "./workspace-fixtures.ts";
@@ -230,11 +230,7 @@ describeContract("workspace-assets", (target) => {
       expect(restored.trashedAt).toBeNull();
     }
   });
-});
-
-// The import routes are gone on the server too; the demo door below answers the same way.
-describeContract("office imports", (target) => {
-  test("import: 404 with a session", async () => {
+  test("import: 404 with a session on both doors", async () => {
     const member = await person(target(), "member");
     const id = Bun.randomUUIDv7();
     await expectErrorEnvelope(
@@ -247,49 +243,13 @@ describeContract("office imports", (target) => {
       "not_found",
     );
   });
+
 });
 
-// The browser demo builds no import, so its door does not know the routes.
-describe("office imports (demo transport)", () => {
-  test("the demo door has no import routes", async () => {
-    const transport = await import("../../apps/web/src/demo/transport.ts");
-    const fetch = transport.contractFetch as ContractFetch;
-    const demo: ContractTarget = {
-      name: "demo",
-      fetch,
-      fixtures: transport.contractFixtures as unknown as ContractFixtures,
-      external: fetch,
-      openSocket: (url, headers) => new transport.contractSocket(url, { headers }) as unknown as WebSocket,
-    };
-    const member = await person(demo, "member");
-    const id = Bun.randomUUIDv7();
-    const start = { blobId: id, format: "docx", title: "Meeting notes", spaceId: null };
-
-    await expectErrorEnvelope(await api(demo, "POST", "/v1/office/imports", { cookie: member.cookie, body: start }), "not_found");
-    await expectErrorEnvelope(await api(demo, "GET", `/v1/office/imports/${id}`, { cookie: member.cookie }), "not_found");
-    await expectErrorEnvelope(await api(demo, "POST", `/v1/office/imports/${id}/cancel`, { cookie: member.cookie }), "not_found");
-  });
-});
-
-test("the import routes stay in the schema", () => {
-  const paths = openapi.paths as Record<string, unknown>;
-  expect(Object.keys(paths).filter((p) => p.startsWith("/v1/office/")).sort()).toEqual([
-    "/v1/office/imports",
-    "/v1/office/imports/{importId}",
-    "/v1/office/imports/{importId}/cancel",
-  ]);
-  expect([...openapi.components.schemas.ImportJobResponse.required].sort()).toEqual([
-    "createdAt",
-    "dropped",
-    "error",
-    "finishedAt",
-    "format",
-    "id",
-    "resultAssetId",
-    "spaceId",
-    "startedAt",
-    "status",
-    "title",
-    "updatedAt",
-  ]);
+test("the document routes stay out of the schema", () => {
+  const paths = Object.keys(openapi.paths as Record<string, unknown>);
+  for (const prefix of ["/v1/office/", "/v1/crdt/", "/v1/docs/", "/v1/slides", "/v1/sheets"]) {
+    expect(paths.filter((p) => p.startsWith(prefix))).toEqual([]);
+  }
+  expect(paths).not.toContain("/v1/conversations/{conversationId}/docs");
 });
