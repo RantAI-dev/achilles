@@ -24,13 +24,24 @@ export const PhoneEventSheet: React.FC<PhoneEventSheetProps> = ({ item, timeZone
   const [shown, setShown] = React.useState(item);
   if (item && item !== shown) setShown(item);
   usePhoneBack(item !== null, onClose);
+  // The sheet opens from a row, not from a drawer trigger, so it keeps that row to hand the focus back to.
+  const opener = React.useRef<HTMLElement | null>(null);
   return (
-    <Drawer.Root open={item !== null} onOpenChange={(open) => !open && onClose()} direction="bottom">
+    <Drawer.Root open={item !== null} onOpenChange={(open) => !open && onClose()} direction="bottom" autoFocus>
       <Drawer.Portal>
         <Drawer.Overlay className="fixed inset-0 z-50 bg-black/30" />
         <Drawer.Content
           aria-describedby={undefined}
           onPointerDownOutside={ignoreTapsAbove}
+          onOpenAutoFocus={() => {
+            const active = document.activeElement;
+            opener.current = active instanceof HTMLElement && active !== document.body ? active : null;
+          }}
+          onCloseAutoFocus={(e) => {
+            e.preventDefault();
+            if (opener.current?.isConnected) opener.current.focus({ preventScroll: true });
+            opener.current = null;
+          }}
           className="fixed inset-x-0 bottom-0 z-50 flex max-h-[88dvh] flex-col rounded-t-[24px] bg-background text-foreground outline-none dark:bg-popover"
         >
           <Drawer.Handle className="mx-auto mt-2 mb-1 h-[5px] w-9 shrink-0 rounded-full bg-border" />
