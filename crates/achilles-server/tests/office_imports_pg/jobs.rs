@@ -556,3 +556,30 @@ async fn a_job_queued_before_the_closing_fails_and_gives_up_its_source() {
     assert!(world.imports.clone().run_next().await.is_none());
     world.finish().await;
 }
+
+#[tokio::test]
+async fn a_closed_kind_job_whose_source_is_broken_fails_without_running_the_child() {
+    let world = World::closed().await;
+    // No readable file behind the upload, and the child would refuse it anyway: the
+    // closed kind is judged first, so neither changes the answer.
+    let source = world
+        .upload(&world.owner, "Office budget.xlsx", b"not a workbook")
+        .await;
+    world.child.fail(OfficeError::Invalid);
+    assert!(world.reserved(source).await);
+    let job = world.queued_direct(&world.owner, source).await;
+
+    let run = world.imports.clone().run_next().await.unwrap().unwrap();
+    assert_eq!(run.status.as_str(), "failed", "{run:?}");
+    assert_eq!(
+        run.error.as_ref().map(|error| error.code.as_str()),
+        Some("unsupported_media_type"),
+        "{run:?}"
+    );
+    assert_eq!(world.child.runs.load(Ordering::SeqCst), 0);
+    assert!(!world.reserved(source).await);
+    assert!(world.reclaim_scheduled(source).await);
+    let view = world.job(&world.owner, job).await;
+    assert_eq!(view["error"]["code"], "unsupported_media_type", "{view}");
+    world.finish().await;
+}

@@ -121,6 +121,11 @@ impl ImportRun {
             .get(format)
             .ok_or(OfficeError::UnsupportedMediaType)?;
         let kind = importer.asset_kind();
+        // Judged before the source is read or parsed: a broken file, an oversize one or a
+        // silent store must not change the answer for a kind that is closed here.
+        if self.imports.workspace.hooks().is_closed(kind) {
+            return Err(OfficeError::UnsupportedMediaType);
+        }
         let max_bytes =
             *self.imports.document_limits.get(&kind).ok_or_else(|| {
                 OfficeError::Internal("no document limit for the kind".to_owned())
