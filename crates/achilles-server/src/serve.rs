@@ -21,7 +21,6 @@ use achilles_meetings::{
     RecordingWakes,
 };
 use achilles_notify::{NotificationPublisher, NotificationRegistry, RegistryError};
-use achilles_office::OfficeSemaphore;
 use achilles_perm::PgPermissionService;
 use achilles_realtime::bus::BroadcastBus;
 use achilles_realtime::clock::SystemClock;
@@ -41,11 +40,10 @@ use crate::notifications::{
     DocsNotificationSource, GatewayNotificationPublisher, NotificationsState,
     WorkNotificationSource, WorkspaceNotificationSource,
 };
-use crate::office;
 use crate::org::OrgState;
 use crate::ready::AppState;
 use crate::recordings::RecordingWorkers;
-use crate::router::build_app_with_meetings_and_crdt;
+use crate::router::build_app_with_meetings;
 use crate::test_jobs::{ContractPingJob, TestJobsState};
 use crate::ws::WsState;
 use crate::ws::deps::{AuthSessionCheck, PgPresenceVisibility};
@@ -87,14 +85,6 @@ pub enum ServerError {
     Serve(std::io::Error),
     #[error("failed to initialize logger: {0}")]
     Logging(#[from] tracing::subscriber::SetGlobalDefaultError),
-    #[error(
-        "document handler for {kind:?} allows updates up to {handler_bytes} bytes, above the store limit {store_bytes}"
-    )]
-    CrdtHandlerLimit {
-        kind: achilles_core::asset_kind::AssetKind,
-        handler_bytes: usize,
-        store_bytes: usize,
-    },
 }
 
 /// The master key of the recording logs, or `None` when `ACHILLES_RECORDING_LOG_KEY` is unset.
@@ -199,33 +189,16 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
     };
     // The org's Workspace storage quota and hooks, built before the capabilities they judge:
     // a full quota refuses a new or duplicated Doc, Sheet, Slide, Form or Base, and the hooks
-    // say which kinds are closed. Compaction releases the reservations of the blobs it pins.
+    // say which kinds are closed.
     let quota_limit = config.workspace.org_quota_bytes;
     let contributors = crate::storage_boot::quota_contributors();
     let workspace_hooks = crate::storage_boot::workspace_hooks(quota_limit, &contributors)?;
     let purge_trash_hooks = Arc::new(workspace_hooks.clone());
-    let mut capabilities = server_capabilities(
+    let capabilities = server_capabilities(
         config.media.is_some(),
         config.s3.is_some(),
         config.recording.egress_enabled || rust_keyring.is_some(),
     );
-    // An import reads its source from object storage, so without it there is no import.
-    let office_readers = if config.s3.is_some() {
-        office::boot::readers().await
-    } else {
-        None
-    };
-    if office_readers
-        .as_ref()
-        .is_some_and(|readers| readers.offers_a_format(&workspace_hooks))
-    {
-        capabilities.push(office::CAPABILITY.to_owned());
-    }
-    // An export needs both too: the readers exist only with storage and a child program.
-    if office_readers.is_some() {
-        capabilities.push(office::DOCS_EXPORT_CAPABILITY.to_owned());
-        capabilities.push(office::SHEETS_EXPORT_CAPABILITY.to_owned());
-    }
     let auth = AuthState::new(
         auth_service,
         config.web.clone(),
@@ -378,51 +351,6 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
         tickets,
         config.ws.allowed_origins.clone(),
     );
-    let crdt_boot = crate::crdt::boot::build(
-        db.pool().clone(),
-        org.workspace_service(),
-        &purge_trash_hooks,
-        Arc::clone(&notify),
-        Arc::clone(&ws.tickets),
-        Arc::clone(&gateway),
-        ws.auth.clone(),
-        config.ws.allowed_origins.clone(),
-        config.crdt.max_frame_bytes,
-        config.shutdown_timeout,
-    )?;
-    // Made once: imports and exports share the job slots.
-    let office_slots = Arc::new(OfficeSemaphore::new(config.office.max_concurrent_jobs));
-    let office_exports = blobs.clone().zip(blob_store.clone()).map(|(blobs, store)| {
-        office::exports::ExportServices {
-            blobs,
-            store,
-            semaphore: Arc::clone(&office_slots),
-            running: office::exports::RunningExports::default(),
-            child: office_readers.as_ref().map(office::boot::Readers::child),
-            pool: db.pool().clone(),
-            perm: Arc::clone(&perm),
-        }
-    });
-    let office_imports = match (office_readers, blobs.clone(), blob_store.clone()) {
-        (Some(readers), Some(blobs), Some(store)) => {
-            Some(readers.service(office::boot::Services {
-                pool: db.pool().clone(),
-                quota_guard: blob_quota_guard.clone(),
-                blobs,
-                store,
-                semaphore: office_slots,
-                workspace: org.workspace_service(),
-                crdt: Arc::clone(&crdt_boot.state.store),
-                document_limits: crdt_boot.document_limits.clone(),
-                outbox_wake: Arc::clone(&notify),
-            }))
-        }
-        _ => None,
-    };
-    let org = org
-        .with_thread_notifier(Arc::new(crdt_boot.state.clone()))
-        .with_asked_rechecks(crdt_boot.asked_rechecks.clone())
-        .with_office_imports(office_imports.clone());
     let mut job_registry = JobRegistry::new();
     if config.env == AppEnv::Test {
         job_registry = job_registry.register(Arc::new(ContractPingJob))?;
@@ -456,7 +384,7 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
     });
     let leftover_finder = meetings.leftover_meeting_finder();
     let calendar_notice_reader = meetings.calendar_notice_reader();
-    let router = build_app_with_meetings_and_crdt(
+    let router = build_app_with_meetings(
         state,
         org,
         blobs.clone(),
@@ -468,7 +396,6 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
         webhook,
         config.env,
         test_jobs,
-        Some(crdt_boot.state.clone().with_office_exports(office_exports)),
     );
 
     let addr = SocketAddr::from((config.host, config.port));
@@ -482,8 +409,6 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
     );
 
     let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
-    crdt_boot.spawn_worker();
-    let import_loop = office::boot::Loop::spawn(office_imports, &shutdown_tx);
     let dispatcher_handle = tokio::spawn(achilles_db::outbox::run_dispatcher(
         db.pool().clone(),
         outbox_router,
@@ -510,13 +435,6 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
         db.pool().clone(),
         job_registry,
         Arc::clone(&notify),
-        shutdown_tx.subscribe(),
-    ));
-    let version_thinning_handle = tokio::spawn(achilles_crdt::run_version_thinning_loop(
-        db.pool().clone(),
-        Arc::clone(purge_trash_hooks.legal_hold_guard()),
-        achilles_crdt::VERSION_THINNING_FIRST_DELAY,
-        achilles_crdt::VERSION_THINNING_INTERVAL,
         shutdown_tx.subscribe(),
     ));
     let file_version_thinning_handle =
@@ -575,19 +493,16 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
         result = &mut server => {
             let _ = shutdown_tx.send(true);
             // The server stopped by itself, so nothing bounds this wait except the same
-            // timeout the signal path has always had: sockets close, rooms checkpoint,
-            // then the compaction worker stops, all inside the one bounded shutdown.
+            // timeout the signal path has always had, all inside the one bounded shutdown.
             let shutdown = async {
                 drain_and_join_workers(
                     &gateway,
-                    &crdt_boot,
                     gateway_share,
                     dispatcher_handle,
                     notify_consumer_handle,
                     sweeper_handle,
                     recovery_handle,
                     purge_trash_handle,
-                    version_thinning_handle,
                     file_version_thinning_handle,
                     session_repair_handle,
                     leftover_repair_handle,
@@ -595,7 +510,6 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
                 )
                 .await;
                 wait_for_detached_tasks(&thumbnail_tasks, &complete_tasks).await;
-                import_loop.stopped().await;
             };
             let _ = run_bounded_shutdown(config.shutdown_timeout, shutdown).await;
             result.map_err(ServerError::Serve)?;
@@ -607,14 +521,12 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
                     &mut server,
                     drain_and_join_workers(
                         &gateway,
-                        &crdt_boot,
                         gateway_share,
                         dispatcher_handle,
                         notify_consumer_handle,
                         sweeper_handle,
                         recovery_handle,
                         purge_trash_handle,
-                        version_thinning_handle,
                         file_version_thinning_handle,
                         session_repair_handle,
                         leftover_repair_handle,
@@ -625,7 +537,6 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
                 // blob completions must land (or lose to this timeout) before the
                 // process goes.
                 wait_for_detached_tasks(&thumbnail_tasks, &complete_tasks).await;
-                import_loop.stopped().await;
                 server_res
             };
             if let Ok(result) = run_bounded_shutdown(config.shutdown_timeout, shutdown).await {
@@ -638,19 +549,37 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
     Ok(())
 }
 
-/// The gateway drain's share of the shutdown timeout: what `shutdown_budget` leaves
-/// after the room checkpoints' share, so a socket ignoring the close cannot starve
-/// the checkpoints. Never the whole timeout while the checkpoint share is positive.
-fn gateway_wait(config: &Config) -> Duration {
-    crate::crdt::boot::shutdown_budget(config.shutdown_timeout).0
+/// How long a room shutdown may wait for checkpoints when the whole shutdown has
+/// `shutdown_timeout`: the timeout minus 2 s, and never less than half of it, so a
+/// short timeout still leaves room for a checkpoint to land. The gateway's share is
+/// the rest of the timeout: at 4 s or more it is the whole 2 s margin, and below
+/// 4 s it is half the timeout, because the checkpoint share is then the other half.
+fn checkpoint_wait(shutdown_timeout: Duration) -> Duration {
+    let minus_two = shutdown_timeout
+        .checked_sub(Duration::from_secs(2))
+        .unwrap_or(Duration::ZERO);
+    (shutdown_timeout / 2).max(minus_two)
 }
 
-/// Drains the gateway and rooms and joins every background worker in the same
+/// Splits the whole shutdown timeout into the gateway drain's share and the reserved
+/// checkpoint share: `(gateway, checkpoint)`. The shares sum to at most
+/// `shutdown_timeout`, and the whole timeout still bounds the shutdown.
+fn shutdown_budget(shutdown_timeout: Duration) -> (Duration, Duration) {
+    let checkpoint = checkpoint_wait(shutdown_timeout);
+    let gateway = shutdown_timeout.saturating_sub(checkpoint);
+    (gateway, checkpoint)
+}
+
+/// The gateway drain's share of the shutdown timeout: what [`shutdown_budget`] leaves
+/// after the reserved checkpoint share. Never the whole timeout while that share is
+/// positive, so the total bound the rest of the shutdown runs under is unchanged.
+fn gateway_wait(config: &Config) -> Duration {
+    shutdown_budget(config.shutdown_timeout).0
+}
+
+/// Drains the gateway and joins every background worker in the same
 /// `tokio::join!`, so a slow worker pass gets the same share of the shutdown bound on
-/// both exit paths. The revocation tailer is signalled before the gateway drain
-/// below, its handle is joined inside `drain_after_gateway` before the rooms drain,
-/// rooms checkpoint, and only then does the compaction worker stop. Both exit paths
-/// (signal and self-stop) come through here, so the tailer is stopped and joined on each.
+/// both exit paths. Both exit paths (signal and self-stop) come through here.
 ///
 /// Shared by the signal and self-stop branches so the two joins cannot drift apart.
 #[allow(
@@ -659,26 +588,18 @@ fn gateway_wait(config: &Config) -> Duration {
 )]
 pub(crate) async fn drain_and_join_workers(
     gateway: &Gateway,
-    crdt_boot: &crate::crdt::boot::CrdtBoot,
     gateway_wait: Duration,
     dispatcher_handle: JoinHandle<()>,
     notify_consumer_handle: JoinHandle<()>,
     sweeper_handle: JoinHandle<()>,
     recovery_handle: JoinHandle<()>,
     purge_trash_handle: JoinHandle<()>,
-    version_thinning_handle: JoinHandle<()>,
     file_version_thinning_handle: JoinHandle<()>,
     session_repair_handle: JoinHandle<()>,
     leftover_repair_handle: JoinHandle<()>,
     recording_workers: RecordingWorkers,
 ) {
-    // Stop the revocation tailer as shutdown begins; its handle is joined inside
-    // `drain_after_gateway`, before the rooms drain.
-    crdt_boot.stop_revocation_tailer();
-    let drain = async {
-        gateway.shutdown(gateway_wait).await;
-        crdt_boot.drain_after_gateway().await;
-    };
+    let drain = gateway.shutdown(gateway_wait);
     let _ = tokio::join!(
         drain,
         dispatcher_handle,
@@ -686,7 +607,6 @@ pub(crate) async fn drain_and_join_workers(
         sweeper_handle,
         recovery_handle,
         purge_trash_handle,
-        version_thinning_handle,
         file_version_thinning_handle,
         session_repair_handle,
         leftover_repair_handle,
@@ -897,13 +817,12 @@ mod tests {
             let wait = gateway_wait(&config);
             assert_eq!(
                 wait,
-                crate::crdt::boot::shutdown_budget(timeout).0,
+                shutdown_budget(timeout).0,
                 "the gateway gets its budget share of {timeout:?}"
             );
             assert!(
                 wait < timeout,
-                "the gateway wait {wait:?} must stay below the whole timeout {timeout:?}, \
-                 or a stuck socket starves the room checkpoints"
+                "the gateway wait {wait:?} must stay below the whole timeout {timeout:?}"
             );
         }
     }

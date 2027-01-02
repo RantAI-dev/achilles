@@ -21,12 +21,10 @@ use achilles_auth::{
 };
 use achilles_blobs::BlobService;
 use achilles_calendar::EventService;
-use achilles_collab::manager::RecheckScope;
 use achilles_contacts::Caller;
 use achilles_contacts::external::ExternalContactService;
 use achilles_contacts::teams::TeamService;
 use achilles_contacts::user_groups::UserGroupService;
-use achilles_core::asset_kind::AssetKind;
 use achilles_core::error::ApiError;
 use achilles_core::meetings::{
     ConferenceProvisioner, LiveMeetingAvailability, MeetingOpenCheck, NoopConferenceProvisioner,
@@ -35,25 +33,18 @@ use achilles_core::meetings::{
 use achilles_core::request_id::RequestId;
 use achilles_core::team_space::TeamSpaceProvisioner;
 use achilles_core::team_work::TeamWorkDetach;
-use achilles_docs::comments::{
-    DocsCommentsService, NoopThreadChangeNotifier, ThreadChangeNotifier,
-};
 use achilles_perm::PermissionService;
 use achilles_realtime::gateway::Gateway;
 use achilles_tasks::PgTeamWorkDetach;
-use achilles_workspace::assets::{AssetGrant, GrantSubjectType};
 use achilles_workspace::{PgTeamSpaceProvisioner, WorkspaceHooks, WorkspaceService};
 use axum::Router;
 use axum::extract::FromRequestParts;
 use axum::http::request::Parts;
 use sqlx::{PgConnection, PgPool};
 use tokio::sync::Notify;
-use uuid::Uuid;
 
 use crate::auth::{AuthState, Session};
 use crate::body_limit::MAX_BODY_BYTES;
-use crate::crdt::revocation::AskedRechecks;
-use crate::office::OfficeImports;
 
 /// Everything the org endpoints need. The services in `achilles-contacts` are built per request
 /// from these shared handles.
@@ -83,12 +74,6 @@ pub struct OrgState {
     thumbnail_tasks: crate::ThumbnailTasks,
     /// Counts the detached blob completion tasks, so shutdown can wait for them.
     complete_tasks: crate::CompleteTasks,
-    /// Post-commit live room notifier for document comment thread changes.
-    thread_notifier: Arc<dyn ThreadChangeNotifier>,
-    /// The Office import service; `None` answers its routes with 503.
-    office_imports: Option<Arc<OfficeImports>>,
-    /// The revocation tailer's list, once boot binds it.
-    asked_rechecks: AskedRechecks,
 }
 
 impl OrgState {
@@ -112,9 +97,6 @@ impl OrgState {
             team_work_detach: Arc::new(PgTeamWorkDetach::new()),
             thumbnail_tasks: crate::ThumbnailTasks::default(),
             complete_tasks: crate::CompleteTasks::default(),
-            thread_notifier: Arc::new(NoopThreadChangeNotifier),
-            office_imports: None,
-            asked_rechecks: AskedRechecks::default(),
         }
     }
 
@@ -237,31 +219,6 @@ impl OrgState {
         self
     }
 
-    /// Attaches the post-commit live room notifier for document comment changes.
-    #[must_use]
-    pub fn with_thread_notifier(mut self, notifier: Arc<dyn ThreadChangeNotifier>) -> Self {
-        self.thread_notifier = notifier;
-        self
-    }
-
-    /// Attaches the Office import service the import routes use.
-    #[must_use]
-    pub fn with_office_imports(mut self, imports: Option<Arc<OfficeImports>>) -> Self {
-        self.office_imports = imports;
-        self
-    }
-
-    pub(crate) fn office_imports(&self) -> Option<Arc<OfficeImports>> {
-        self.office_imports.clone()
-    }
-
-    /// Attaches the list the revocation tailer takes asked rechecks from.
-    #[must_use]
-    pub(crate) fn with_asked_rechecks(mut self, asked: AskedRechecks) -> Self {
-        self.asked_rechecks = asked;
-        self
-    }
-
     /// The shared outbox wake, for services built outside this module.
     pub(crate) fn outbox_wake(&self) -> Option<Arc<Notify>> {
         self.outbox_wake.clone()
@@ -296,34 +253,13 @@ impl OrgState {
         }
     }
 
-    /// The workspace service with this state's hooks, outbox wake and document recheck.
+    /// The workspace service with this state's hooks and outbox wake.
     pub(crate) fn workspace_service(&self) -> WorkspaceService {
-        let asked = self.asked_rechecks.clone();
-        // A hint in this process: the request answers the same without it.
         let service = WorkspaceService::new(
             self.pool.clone(),
             Arc::clone(&self.perm),
             self.workspace_hooks.clone(),
-        )
-        .with_changed_grant_listener(Arc::new(move |asset_id, grant| {
-            asked.ask(recheck_scope(asset_id, grant));
-        }));
-        match &self.outbox_wake {
-            Some(wake) => service.with_outbox_wake(Arc::clone(wake)),
-            None => service,
-        }
-    }
-
-    /// The comments service of one kind of asset, sharing this state's pool, permissions,
-    /// workspace, and wake.
-    pub(crate) fn comments_service(&self, kind: AssetKind) -> DocsCommentsService {
-        let service = DocsCommentsService::new(
-            self.pool.clone(),
-            Arc::clone(&self.perm),
-            self.workspace_service(),
-            kind,
-        )
-        .with_thread_notifier(Arc::clone(&self.thread_notifier));
+        );
         match &self.outbox_wake {
             Some(wake) => service.with_outbox_wake(Arc::clone(wake)),
             None => service,
@@ -419,55 +355,5 @@ impl FromRequestParts<OrgState> for OrgCaller {
         let session = Session::from_request_parts(parts, &state.auth).await?;
         let request_id = parts.extensions.get::<RequestId>().cloned();
         Ok(Self(Caller::from_session(&session.ctx, request_id)))
-    }
-}
-
-/// The open document sockets a grant covers.
-fn recheck_scope(asset_id: Uuid, grant: &AssetGrant) -> RecheckScope {
-    let subject = &grant.subject;
-    match subject.subject_type {
-        GrantSubjectType::User | GrantSubjectType::Guest => RecheckScope::AssetUser {
-            asset_id,
-            user_id: subject.id,
-        },
-        GrantSubjectType::Group | GrantSubjectType::Conversation => {
-            RecheckScope::Asset { asset_id }
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use achilles_workspace::assets::{AssetRole, GrantSubjectView};
-
-    use super::*;
-
-    #[test]
-    fn a_person_is_rechecked_alone_and_a_group_or_chat_with_the_whole_document() {
-        let asset_id = Uuid::from_u128(1);
-        let user_id = Uuid::from_u128(2);
-        let scope = |subject_type| {
-            recheck_scope(
-                asset_id,
-                &AssetGrant {
-                    id: Uuid::from_u128(3),
-                    subject: GrantSubjectView {
-                        subject_type,
-                        id: user_id,
-                        display_name: None,
-                        email: None,
-                    },
-                    role: AssetRole::Editor,
-                    granted_by: None,
-                    created_at: String::new(),
-                },
-            )
-        };
-        for one in [GrantSubjectType::User, GrantSubjectType::Guest] {
-            assert_eq!(scope(one), RecheckScope::AssetUser { asset_id, user_id });
-        }
-        for many in [GrantSubjectType::Group, GrantSubjectType::Conversation] {
-            assert_eq!(scope(many), RecheckScope::Asset { asset_id });
-        }
     }
 }

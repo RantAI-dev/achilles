@@ -6,7 +6,7 @@
 
 #[path = "../../achilles-perm/tests/support/pg.rs"]
 mod pg;
-#[path = "doc_from_chat_pg/support.rs"]
+#[path = "chat_grant_name_pg/support.rs"]
 mod support;
 
 use axum::http::StatusCode;
@@ -18,7 +18,7 @@ async fn an_owner_who_left_the_chat_no_longer_reads_its_name() {
     let world = World::new().await;
     let writer = world.member("sari").await;
     let chat = world.channel(&world.owner, "Site crew", &[&writer]).await;
-    let doc = world.doc_from(&writer, chat, "Site report").await;
+    let doc = world.shared_file(&writer, chat, "Site report").await;
     let uri = format!("/v1/workspace/assets/{doc}/grants");
     let name = |listed: Value| listed["data"][0]["subject"]["displayName"].clone();
 

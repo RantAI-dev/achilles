@@ -18,7 +18,6 @@ mod storage;
 mod version_history;
 
 pub(crate) use downloads::FileDownloadResponse;
-pub(crate) use version_history::parse_version_ids;
 
 use achilles_contacts::Caller;
 use achilles_core::error::ApiError;

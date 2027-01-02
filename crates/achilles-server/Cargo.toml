@@ -193,10 +193,6 @@ required-features = ["pg-tests"]
 name = "workspace_storage_read_pg"
 required-features = ["pg-tests"]
 
-# The document ticket route: one 404 for no access and for a missing asset, in-process.
-[[test]]
-name = "crdt_router_pg"
-required-features = ["pg-tests"]
 
 # Thumbnail places shared fairly between organizations, through the route in-process.
 [[test]]
@@ -216,9 +212,6 @@ required-features = ["pg-tests"]
 [lints]
 workspace = true
 
-[[test]]
-name = "doc_comments_pg"
-required-features = ["pg-tests"]
 
 # Images in a Doc: registration against reclaim, duplicate, revoke and compaction.
 [[test]]
@@ -229,33 +222,11 @@ required-features = ["pg-tests"]
 name = "chat_grant_name_pg"
 required-features = ["pg-tests"]
 
-[[test]]
-name = "doc_from_chat_pg"
-required-features = ["pg-tests"]
 
-[[test]]
-name = "doc_markdown_export_pg"
-required-features = ["pg-tests"]
 
-# The Word export of a Doc: access, the pictures that may leave, limits, through the real child.
-[[test]]
-name = "doc_docx_export_pg"
-required-features = ["pg-tests"]
 
-# A sheet through the store boot wires: compaction and the kept version, with the real handler.
-[[test]]
-name = "sheet_document_pg"
-required-features = ["pg-tests"]
 
-# A deck through the store boot wires: compaction, its pictures and its search text.
-[[test]]
-name = "slide_document_pg"
-required-features = ["pg-tests"]
 
-# Comments on a deck; doc_comments_pg.rs is protected.
-[[test]]
-name = "slide_comments_pg"
-required-features = ["pg-tests"]
 
 # Blob routes on uploads in parts that are not ready, against an in-process router.
 [[test]]
@@ -267,19 +238,8 @@ required-features = ["pg-tests"]
 name = "multipart_routes_pg"
 required-features = ["pg-tests"]
 
-[[test]]
-name = "office_imports_pg"
-required-features = ["pg-tests"]
 
-# `store_export`, the one way an Office export reaches a person.
-[[test]]
-name = "office_export_store_pg"
-required-features = ["pg-tests"]
 
-# The CSV export of a sheet through the booted router and the real office child.
-[[test]]
-name = "sheet_exports_pg"
-required-features = ["pg-tests"]
 
 # Work daily essentials: concurrent ranking, equal ranks, cursor paging, NULL assignee,
 # image reclaim & quota, notifications and guest mention candidates.
