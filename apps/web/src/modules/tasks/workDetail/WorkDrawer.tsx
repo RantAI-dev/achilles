@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { X } from 'lucide-react';
+import { Dialog, DialogContent, DialogTitle } from '../../../components/ui/dialog';
 import { cn } from '../../../lib/cn';
 import { useWorkPeek } from './workPeek';
 
@@ -20,45 +21,29 @@ export const WorkDrawer: React.FC<WorkDrawerProps> = ({ label, project, itemKey,
   const { mode, back } = useWorkPeek();
 
   useEffect(() => {
-    if (mode !== 'center') return;
-    asideRef.current?.focus();
-    // The inspector leaves Esc alone while a dialog is open, and this panel is that dialog.
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing) return;
-      const active = document.activeElement;
-      if (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement || active instanceof HTMLSelectElement) return;
-      if (document.querySelector('[aria-haspopup][aria-expanded="true"]') || document.querySelectorAll('[role="dialog"]').length > 1) return;
-      onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [mode, onClose]);
-
-  useEffect(() => {
-    // When switching items from inside the drawer (e.g. parent/child links), the old button unmounts
-    // and focus falls to body; keep keyboard focus in the new drawer without stealing it from a list.
-    if (document.activeElement === document.body) {
+    // A full page replaces the list, so the focus moves into it. Otherwise only when switching items
+    // from inside the drawer left it on body, so it is never taken from a list.
+    if (mode === 'page' || document.activeElement === document.body) {
       asideRef.current?.focus();
     }
-  }, []);
+    // Only when the drawer opens or changes mode.
+  }, [mode]);
 
   const panel = (
     <aside
       ref={asideRef}
       tabIndex={-1}
       aria-label={label}
-      role={mode === 'center' ? 'dialog' : undefined}
-      aria-modal={mode === 'center' ? true : undefined}
       className={cn(
         'relative flex min-h-0 w-full shrink-0 flex-col bg-background outline-none',
         !mode && 'xl:absolute xl:inset-y-0 xl:right-0 xl:z-20 xl:w-[min(900px,calc(100%-180px))] xl:border-l xl:border-border xl:shadow-2xl',
         // Beside the list, pushing it narrower; the line on its left closes it.
         mode === 'side' && 'xl:w-[min(720px,50%)] xl:border-l xl:border-border',
-        mode === 'center' &&
-          'fixed inset-x-0 top-[6vh] z-50 mx-auto h-[88vh] w-[min(1000px,calc(100vw-48px))] rounded-xl border border-border shadow-2xl animate-in fade-in zoom-in-95 duration-200 motion-reduce:animate-none',
+        mode === 'center' && 'h-full',
         mode === 'page' && 'flex-1'
       )}
     >
+    {mode === 'center' && <DialogTitle className="sr-only">{label}</DialogTitle>}
     {mode === 'side' && (
       <button
         type="button"
@@ -110,10 +95,26 @@ export const WorkDrawer: React.FC<WorkDrawerProps> = ({ label, project, itemKey,
   );
 
   if (mode !== 'center') return panel;
+  // The shared dialog keeps the focus inside and hides the page behind it.
   return (
-    <>
-      <div aria-hidden="true" onClick={onClose} className="fixed inset-0 z-40 bg-black/25 animate-in fade-in duration-200 motion-reduce:animate-none" />
-      {panel}
-    </>
+    <Dialog
+      open
+      onOpenChange={(open, details) => {
+        if (open) return;
+        // Esc in a field or the text editor belongs to that field, not to the peek.
+        const active = document.activeElement as HTMLElement | null;
+        const typing = !!active && (active.isContentEditable || active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement || active instanceof HTMLSelectElement);
+        if (details.reason === 'escape-key' && typing) return;
+        onClose();
+      }}
+    >
+      <DialogContent
+        showCloseButton={false}
+        initialFocus={asideRef}
+        className="flex h-[88vh] w-[min(1000px,calc(100vw-48px))] max-w-none flex-col overflow-hidden rounded-xl p-0 shadow-2xl"
+      >
+        {panel}
+      </DialogContent>
+    </Dialog>
   );
 };
