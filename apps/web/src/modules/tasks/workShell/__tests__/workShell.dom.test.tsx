@@ -241,7 +241,7 @@ describe('Work item inspector, routes and phone', () => {
     fireEvent.click(teamButton);
     const unfolded = await within(teamSection).findByRole('group');
     fireEvent.click(within(unfolded).getByRole('button', { name: /^Intake/ }));
-    expect(await screen.findByRole('heading', { name: /Team inbox/ })).toBeTruthy();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Intake' })).toBeTruthy();
     expect(document.querySelectorAll('section[aria-label$="team inbox"]').length).toBeGreaterThan(0);
     fireEvent.click(within(sidebar()).getByRole('button', { name: /^All Work/ }));
     expect(await screen.findByRole('heading', { name: 'All Work' })).toBeTruthy();

@@ -73,7 +73,7 @@ const DECISION_LABEL: Record<RequestView['decision'], string> = {
   routed: 'Routed to Discovery',
 };
 
-const DECISION_TONE: Record<RequestView['decision'], string> = {
+export const DECISION_TONE: Record<RequestView['decision'], string> = {
   pending: 'cal-tone-orange',
   changes_requested: 'cal-tone-orange',
   needs_info: 'cal-tone-orange',
@@ -85,7 +85,7 @@ const DECISION_TONE: Record<RequestView['decision'], string> = {
   routed: 'cal-tone-blue',
 };
 
-function decisionText(view: RequestView): string {
+export function decisionText(view: RequestView): string {
   if (view.decision === 'pending') {
     return view.kind === 'approval' ? 'Waiting for approval' : 'Waiting for triage';
   }
