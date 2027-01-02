@@ -11,7 +11,7 @@ import { ManageTeamDialog } from '../../../../components/overlays/ManageTeamDial
 import { PersonAvatar } from '../../../../components/profile/PersonAvatar';
 import { teamMemberIds } from '../../../contacts/teamMembers';
 import { TaskListTable } from '../../TaskListTable';
-import { PhoneTaskList, usePhoneTaskGrouping } from '../../PhoneTaskList';
+import { PhoneTaskGroupMenu, PhoneTaskList, usePhoneTaskGrouping } from '../../PhoneTaskList';
 import type { ContextKey, WorkTeams } from '../contract';
 import { LinkTeamDialog } from './LinkTeamDialog';
 import { TeamCalendar } from './TeamCalendar';
@@ -63,7 +63,7 @@ export const TeamPage: React.FC<TeamPageProps> = ({ workTeams, onCreateWork, onO
   const openProfile = useOpenPersonProfile();
   const isPhone = useIsPhone();
   const intakeEnabled = useAccess().canAccess('approvals');
-  const [phoneGrouping] = usePhoneTaskGrouping();
+  const [phoneGrouping, setPhoneGrouping] = usePhoneTaskGrouping();
   const rawPage = workTeams.page;
   const page = rawPage?.kind === 'team' ? rawPage : null;
   const team = page ? directoryTeams.find((t) => t.id === page.teamId) : undefined;
@@ -117,6 +117,7 @@ export const TeamPage: React.FC<TeamPageProps> = ({ workTeams, onCreateWork, onO
   return (
     <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
       <PageHeader title={team.name} leading={<TeamTile name={team.name} id={team.id} className="h-8 w-8 rounded-xl" />}>
+        {isPhone && <PhoneTaskGroupMenu value={phoneGrouping} onChange={setPhoneGrouping} />}
         <Button size="sm" onClick={() => onCreateWork({ teamId: team.id, projectId: projectDefault, context: workTeams.focus ?? undefined })}>
           <Plus className="h-3.5 w-3.5" aria-hidden="true" />
           New task
