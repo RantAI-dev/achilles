@@ -12,9 +12,11 @@ import { CancelledEventBadge } from './CancelledEventBadge';
 import { CANCELLED_CHIP_CLASS, isCancelledEvent } from './cancelledEvent';
 import { SeriesMark } from './SeriesMark';
 
+/** `span` is set on a day that an event starts before or ends after: that day's part of its time. */
+type DaySpan = { span?: { start: string; end: string } };
 export type AgendaEntry =
-  | { kind: 'event'; key: string; event: CalendarViewEvent }
-  | { kind: 'busy'; key: string; busy: CalendarBusyBlock };
+  | ({ kind: 'event'; key: string; event: CalendarViewEvent } & DaySpan)
+  | ({ kind: 'busy'; key: string; busy: CalendarBusyBlock } & DaySpan);
 
 interface PhoneAgendaDayProps {
   iso: string;
@@ -27,6 +29,8 @@ interface PhoneAgendaDayProps {
   roomById: ReadonlyMap<string, RoomResponse>;
   onOpen: (key: string) => void;
   onAdd: () => void;
+  /** The last day fills the list, so it too can scroll up to the top and take the strip's mark. */
+  fill?: boolean;
 }
 
 const day = (iso: string, opts: Intl.DateTimeFormatOptions) =>
@@ -47,6 +51,7 @@ export const PhoneAgendaDay: React.FC<PhoneAgendaDayProps> = ({
   roomById,
   onOpen,
   onAdd,
+  fill,
 }) => {
   const isToday = iso === todayIso;
   const startOf = (e: AgendaEntry) => Date.parse(e.kind === 'event' ? e.event.startAt : e.busy.startAt);
@@ -66,7 +71,7 @@ export const PhoneAgendaDay: React.FC<PhoneAgendaDayProps> = ({
   );
 
   return (
-    <section data-agenda-day={iso} aria-label={isToday ? 'Today' : day(iso, { weekday: 'long', day: 'numeric', month: 'long' })}>
+    <section data-agenda-day={iso} className={fill ? 'min-h-full' : undefined} aria-label={isToday ? 'Today' : day(iso, { weekday: 'long', day: 'numeric', month: 'long' })}>
       <h3
         className={cn(
           'sticky top-0 z-[2] flex items-center justify-between bg-background pt-[18px] pb-2 text-[13px] font-semibold',
@@ -135,7 +140,7 @@ const AgendaRow: React.FC<{
   const startAt = ev ? ev.startAt : busy!.startAt;
   const endAt = ev ? ev.endAt : busy!.endAt;
   const range = formatInstantRange(startAt, endAt, timeZone);
-  const [start, end] = range.split('–');
+  const [start, end] = entry.span ? [entry.span.start, entry.span.end] : range.split('–');
   const cancelled = ev ? isCancelledEvent(ev) : false;
   const now = !cancelled && Date.parse(startAt) <= nowAtMs && nowAtMs < Date.parse(endAt);
   const past = Date.parse(endAt) <= nowAtMs;
