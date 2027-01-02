@@ -36,10 +36,10 @@ async fn insert_head(
     pending_bytes: i64,
 ) {
     sqlx::query(
-        "INSERT INTO crdt_heads (id, org_id, asset_id, generation, last_seq, compacted_seq, \\
-         current_snapshot_id, pending_count, pending_bytes, pending_since, dirty_since, \\
-         last_update_at, last_checkpoint_at, pins_incomplete, compaction_failures, \\
-         next_compaction_at, last_compacted_at) \\
+        "INSERT INTO crdt_heads (id, org_id, asset_id, generation, last_seq, compacted_seq, \
+         current_snapshot_id, pending_count, pending_bytes, pending_since, dirty_since, \
+         last_update_at, last_checkpoint_at, pins_incomplete, compaction_failures, \
+         next_compaction_at, last_compacted_at) \
          VALUES ($1, $2, $3, $4, $5, $6, NULL, $7, $8, now(), now(), now(), NULL, false, 0, NULL, NULL)",
     )
     .bind(Uuid::now_v7())
@@ -65,7 +65,7 @@ async fn insert_update(
     payload: &[u8],
 ) {
     sqlx::query(
-        "INSERT INTO crdt_updates (id, org_id, asset_id, generation, seq, payload) \\
+        "INSERT INTO crdt_updates (id, org_id, asset_id, generation, seq, payload) \
          VALUES ($1, $2, $3, $4, $5, $6)",
     )
     .bind(Uuid::now_v7())
@@ -257,9 +257,9 @@ async fn an_append_to_the_source_is_not_blocked_by_an_open_duplicate() {
     let append = async {
         let mut tx = db.pool.begin().await.unwrap();
         let last_seq: i64 = sqlx::query_scalar(
-            "UPDATE crdt_heads SET last_seq = last_seq + 1, pending_count = pending_count + 1, \\
-             pending_bytes = pending_bytes + $3::bigint, pending_since = COALESCE(pending_since, now()), \\
-             dirty_since = COALESCE(dirty_since, now()), last_update_at = now(), updated_at = now() \\
+            "UPDATE crdt_heads SET last_seq = last_seq + 1, pending_count = pending_count + 1, \
+             pending_bytes = pending_bytes + $3::bigint, pending_since = COALESCE(pending_since, now()), \
+             dirty_since = COALESCE(dirty_since, now()), last_update_at = now(), updated_at = now() \
              WHERE org_id = $1 AND asset_id = $2 AND generation = 1 RETURNING last_seq",
         )
         .bind(org)
@@ -269,7 +269,7 @@ async fn an_append_to_the_source_is_not_blocked_by_an_open_duplicate() {
         .await
         .unwrap();
         sqlx::query(
-            "INSERT INTO crdt_updates (id, org_id, asset_id, generation, seq, payload) \\
+            "INSERT INTO crdt_updates (id, org_id, asset_id, generation, seq, payload) \
              VALUES ($1, $2, $3, 1, $4, $5)",
         )
         .bind(Uuid::now_v7())
