@@ -155,11 +155,18 @@ export async function mountView(
     handlers?: Record<string, Handler>;
     eventsById?: Record<string, Record<string, unknown> | null>;
     aside?: ReactNode;
+    capabilities?: string[];
   } = {}
 ) {
   resetCalendarStore(dateIso);
   act(() => useCalendarUiStore.setState({ viewMode }));
-  const mounted = mountCalendar({ events: opts.events ?? [], handlers: opts.handlers, eventsById: opts.eventsById, aside: opts.aside });
+  const mounted = mountCalendar({
+    events: opts.events ?? [],
+    handlers: opts.handlers,
+    eventsById: opts.eventsById,
+    aside: opts.aside,
+    capabilities: opts.capabilities,
+  });
   await ready();
   return mounted;
 }

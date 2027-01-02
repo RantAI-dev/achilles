@@ -121,7 +121,8 @@ export function mountCalendar(opts: MountOptions = {}) {
     const handler = merged[`${method} ${pathOnly}`];
     return handler ? handler({ method, path: input, body }) : envelope(404, 'not_found');
   };
-  const runtime = createAppRuntime(API_ONLY, null, { fetch, migrated: ['calendar', 'calendar.settings', 'contacts', 'teams', 'chat'] });
+  const migrated = ['calendar', 'calendar.settings', 'contacts', 'teams', 'chat', ...(me.capabilities.includes('meetings') ? ['meetings'] : [])];
+  const runtime = createAppRuntime(API_ONLY, null, { fetch, migrated });
   render(
     <QueryClientProvider client={queryClient}>
       <SessionGate runtime={runtime} navigate={() => {}} location={{ pathname: '/calendar', search: '' }}>
