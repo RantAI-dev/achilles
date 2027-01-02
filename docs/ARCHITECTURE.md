@@ -5,7 +5,7 @@
 | **Product** | **Achilles** (All-in-One AI-Native Workspace Suite) |
 | **Document Status** | Draft v1.8 (Aligned with `REQUIREMENTS.md` v1.8, W4/W5 ditukar — Chat Engine, Decoupled Email Track & 8-Wave + 2-Track Roadmap) |
 | **Architecture Style** | **Rust Modular Monolith** (Single-Binary Ready → Microservice Splittable) + **Modular React SPA** |
-| **Core Tech Stack** | **Frontend:** Vite, React, TypeScript, WASM (`IronCalc`) · **Backend:** Rust (`Axum`, `Tokio`, `SQLx`, `yrs`, `Tantivy`, `Rig`) · **Data:** PostgreSQL (`pgvector`), S3-Compatible Storage |
+| **Core Tech Stack** | **Frontend:** Vite, React, TypeScript · **Backend:** Rust (`Axum`, `Tokio`, `SQLx`, `Tantivy`, `Rig`) · **Data:** PostgreSQL (`pgvector`), S3-Compatible Storage |
 | **Deployment Target** | *Cloud-First, Self-Host Ready* (1-Node Minimal hingga Multi-Node Enterprise Cluster) |
 
 ---
@@ -40,10 +40,10 @@ flowchart TB
 
     subgraph RustCore["Achilles Rust Core (Modular Monolith Binary)"]
         API["HTTP REST / SSE API (Axum)"]
-        WS["Unified WebSocket Gateway (Chat, Presence, Notifications, CRDT)"]
+        WS["Unified WebSocket Gateway (Chat, Presence, Notifications)"]
         AuthPerm["Identity (Opaque Session / Invite-Only -> SSO) + ReBAC Permission Engine"]
         Domain["Domain Crates: Contacts · Message · Calendar · Drive/Docs · Base/Flow · Tasks"]
-        CRDT["CRDT Sync Engine (yrs)"]
+        CRDT["Storage Hooks (achilles-crdt)"]
         Search["Search Engine Trait (PG FTS -> Tantivy)"]
         AI["AI Copilot Orchestrator & RAG (Rig)"]
         Jobs["Background Workers & Flow Runner"]
@@ -75,7 +75,6 @@ flowchart TB
 
     Domain <--> PG
     CRDT <--> PG
-    CRDT -.->|"tiering async snapshot dingin/besar (nanti)"| S3
     Domain <--> S3
     Search -.->|"Mode B / indeks file unggahan"| S3
     AI <--> PG
