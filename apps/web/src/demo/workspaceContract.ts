@@ -1,3 +1,4 @@
+import { randomUuid } from '../lib/randomUuid';
 import type { DemoStore } from './store';
 import { guestSpaceKey, starKey } from './workspaceStore';
 
@@ -136,7 +137,7 @@ export function createWorkspaceContractHook(store: DemoStore) {
     /** Writes one conversation grant row, as a chat-created document's grant would leave it. */
     grantConversation(orgId: string, assetId: string, conversationId: string, role: 'viewer' | 'commenter' | 'editor', grantedBy: string): void {
       ws.grants.push({
-        id: crypto.randomUUID(),
+        id: randomUuid(),
         orgId,
         assetId,
         subjectType: 'conversation',
