@@ -2,7 +2,6 @@
 // the build; do not edit to make the suites pass. Image bytes are built here from their headers only.
 import { expect } from "bun:test";
 
-import { createAsset, grant, type GrantRole } from "./crdt-fixtures.ts";
 import { exec } from "./fixtures.ts";
 import type { ContractTarget } from "./harness.ts";
 import { api, json, type Person, person } from "./org-fixtures.ts";
@@ -14,7 +13,33 @@ import {
   readyWorkspaceBlob,
   webpBytes,
 } from "./workspace-files-fixtures.ts";
-import { syncOrgTuples } from "./workspace-fixtures.ts";
+import { oldAsset, syncOrgTuples, type Asset, type AssetKind } from "./workspace-fixtures.ts";
+
+export type GrantRole = "viewer" | "commenter" | "editor";
+
+const ASSETS = "/v1/workspace/assets";
+
+export async function createAsset(target: ContractTarget, who: Person, kind: AssetKind, title = "Launch plan"): Promise<Asset> {
+  // A closed kind is no longer created through the API; these suites are about documents, so
+  // they keep using one that already exists (workspace-fixtures.ts `oldAsset`).
+  if (kind === "doc" || kind === "sheet" || kind === "slide") return oldAsset(target, who, kind, title);
+  return json<Asset>(await api(target, "POST", ASSETS, { cookie: who.cookie, body: { kind, title } }), 201);
+}
+
+export async function grant(target: ContractTarget, owner: Person, assetId: string, who: Person, role: GrantRole): Promise<void> {
+  const res = await api(target, "POST", `${ASSETS}/${assetId}/grants`, { cookie: owner.cookie, body: { email: who.email, role } });
+  await json(res, 201);
+}
+
+export async function grantWithId(target: ContractTarget, owner: Person, assetId: string, who: Person, role: GrantRole): Promise<string> {
+  const res = await api(target, "POST", `${ASSETS}/${assetId}/grants`, { cookie: owner.cookie, body: { email: who.email, role } });
+  return (await json<{ id: string }>(res, 201)).id;
+}
+
+export async function deleteGrant(target: ContractTarget, owner: Person, assetId: string, grantId: string): Promise<void> {
+  const res = await api(target, "DELETE", `${ASSETS}/${assetId}/grants/${grantId}`, { cookie: owner.cookie });
+  expect(res.status).toBe(204);
+}
 
 export async function joinedAs(
   target: ContractTarget,
