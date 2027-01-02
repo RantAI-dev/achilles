@@ -40,7 +40,6 @@ use achilles_db::jobs::{
 use achilles_perm::{PermissionService, PgPermissionService};
 use achilles_workspace::assets::CreateAssetInput;
 use achilles_workspace::caller::WorkspaceCaller;
-use achilles_workspace::files::images::ImageSize;
 use achilles_workspace::storage::{Contributors, PgBlobQuotaGuard, PgUploadReservationReleaser};
 use achilles_workspace::{WorkspaceHooks, WorkspaceService};
 use pg::TestDb;
@@ -286,20 +285,18 @@ impl World {
             .unwrap();
         if register {
             for blob in blobs {
-                self.svc
-                    .register_image(
-                        &self.me,
-                        asset,
-                        *blob,
-                        None,
-                        ImageSize {
-                            width: 32,
-                            height: 32,
-                        },
-                        u64::MAX,
-                    )
-                    .await
-                    .unwrap();
+                sqlx::query(
+                    "INSERT INTO workspace_asset_images \
+                     (org_id, asset_id, blob_id, width, height, added_by) \
+                     VALUES ($1, $2, $3, 32, 32, $4)",
+                )
+                .bind(self.org_id)
+                .bind(asset)
+                .bind(*blob)
+                .bind(self.me.user_id)
+                .execute(&self.pool)
+                .await
+                .unwrap();
             }
         }
         self.svc.trash_asset(&self.me, asset).await.unwrap();

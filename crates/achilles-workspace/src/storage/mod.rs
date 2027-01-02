@@ -60,7 +60,7 @@ pub use ledger::{
     OrgStorage, RefDelta, apply_ref_delta, apply_ref_deltas, lock_org_storage, take_reservation,
     used_bytes,
 };
-pub(crate) use ledger::{lock_organization_row, read_row, reserve_uncounted};
+pub(crate) use ledger::{lock_organization_row, read_row};
 pub use prune::{PruneOutcome, prune_expired, prune_expired_committed};
 pub(crate) use purge_trash::wait_for_shutdown;
 pub use purge_trash::{

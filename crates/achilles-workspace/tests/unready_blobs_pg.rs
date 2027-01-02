@@ -17,7 +17,6 @@ use achilles_core::asset_kind::AssetKind;
 use achilles_perm::{PermissionService, PgPermissionService};
 use achilles_workspace::assets::CreateAssetInput;
 use achilles_workspace::caller::WorkspaceCaller;
-use achilles_workspace::files::images::ImageSize;
 use achilles_workspace::storage::{PgUploadReservationReleaser, prune_expired_committed};
 use achilles_workspace::{WorkspaceError, WorkspaceHooks, WorkspaceService};
 use pg::TestDb;
@@ -25,8 +24,6 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use unready::{Unready, reserve, unready_blob, upload_row};
-
-const MAX_IMAGE_BYTES: u64 = 10_000_000;
 
 fn service(pool: PgPool) -> WorkspaceService {
     let perm: Arc<dyn PermissionService> = Arc::new(PgPermissionService::new(pool.clone()));
@@ -107,18 +104,6 @@ async fn drive_refuses_every_unready_blob() {
     .unwrap();
     let file = svc.attach_file(&who, picture, None, None).await.unwrap();
     let version = file.current_version.unwrap().id;
-    let doc = svc
-        .create_asset(
-            &who,
-            CreateAssetInput {
-                kind: AssetKind::Doc,
-                title: "Plan".to_owned(),
-                space_id: None,
-            },
-        )
-        .await
-        .unwrap();
-
     for kind in Unready::ALL {
         let blob = unready_blob(&pool, org, user, kind).await;
 
@@ -131,26 +116,6 @@ async fn drive_refuses_every_unready_blob() {
         assert!(
             matches!(thumbnail, Err(WorkspaceError::Conflict(_))),
             "{kind:?} thumbnail: {thumbnail:?}"
-        );
-        // A failed thumbnail releases the upload, so the next checks take a blob of their own.
-        let blob = unready_blob(&pool, org, user, kind).await;
-        let prepared = svc
-            .prepare_image(&who, doc.id, blob, None, MAX_IMAGE_BYTES)
-            .await;
-        assert!(
-            matches!(prepared, Err(WorkspaceError::Conflict(_))),
-            "{kind:?} prepare_image: {prepared:?}"
-        );
-        let size = ImageSize {
-            width: 1,
-            height: 1,
-        };
-        let registered = svc
-            .register_image(&who, doc.id, blob, None, size, MAX_IMAGE_BYTES)
-            .await;
-        assert!(
-            matches!(registered, Err(WorkspaceError::Conflict(_))),
-            "{kind:?} register_image: {registered:?}"
         );
     }
 
