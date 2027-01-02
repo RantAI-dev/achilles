@@ -18,8 +18,8 @@ async fn an_owner_who_left_the_chat_no_longer_reads_its_name() {
     let world = World::new().await;
     let writer = world.member("sari").await;
     let chat = world.channel(&world.owner, "Site crew", &[&writer]).await;
-    let doc = world.shared_file(&writer, chat, "Site report").await;
-    let uri = format!("/v1/workspace/assets/{doc}/grants");
+    let base = world.shared_base(&writer, chat, "Site report").await;
+    let uri = format!("/v1/workspace/assets/{base}/grants");
     let name = |listed: Value| listed["data"][0]["subject"]["displayName"].clone();
 
     let list = call(&writer, "GET", uri.clone(), None);

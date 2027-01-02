@@ -1,18 +1,12 @@
-//! The in-process router as the booted server builds it (chat, Workspace, documents and the chat
-//! membership hook), an object store that only answers `head` unless a suite brings its own, and
-//! the second connection the races hold their locks on. Shared with the export suites. Written
-//! before the build.
+//! The in-process router as the booted server builds it (chat, Workspace and the chat membership
+//! hook), and an object store that only answers `head`.
 
-#![allow(dead_code, reason = "each suite uses its own part")]
-
-use std::cell::RefCell;
 use std::future::Future;
-use std::io::Write;
 use std::net::{IpAddr, Ipv4Addr};
 use std::pin::Pin;
 use std::str::FromStr;
-use std::sync::{Arc, Once};
-use std::time::{Duration, Instant};
+use std::sync::Arc;
+use std::time::Duration;
 
 use achilles_auth::{AuthService, AuthSettings, ClientInfo, LogOnly, NewInvite, OrgRole};
 use achilles_blobs::{BlobService, BoxFuture, ObjectStore, StoreError, VerifiedObject};
@@ -41,10 +35,9 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
+use sqlx::PgPool;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
-use sqlx::{Connection, PgConnection, PgPool};
 use tokio::sync::Notify;
-use tokio::task::JoinHandle;
 use tower::ServiceExt;
 use uuid::Uuid;
 
@@ -53,52 +46,7 @@ use super::pg;
 const WEB_ORIGIN: &str = "http://web.allowed.test";
 const PASSWORD: &str = "strong-password-1234";
 const LIMIT: u64 = 1 << 30;
-pub const BLOB_SIZE: i64 = 4096;
-// A prefix of its own: a literal starting at the docs folder reads as a repository path to the gate.
-
-thread_local! {
-    /// The log of this thread while a test reads it; `None` keeps nothing.
-    static LOG: RefCell<Option<Vec<u8>>> = const { RefCell::new(None) };
-}
-
-struct ThreadLog;
-
-impl Write for ThreadLog {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        LOG.with_borrow_mut(|log| {
-            if let Some(log) = log {
-                log.extend_from_slice(bytes);
-            }
-        });
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
-/// One subscriber for the whole binary: a scoped one loses events, because `tracing` caches a
-/// callsite's interest as judged by whichever thread reaches it first.
-fn install_log() {
-    static ONCE: Once = Once::new();
-    ONCE.call_once(|| {
-        let subscriber = tracing_subscriber::fmt()
-            .with_max_level(tracing::Level::DEBUG)
-            .with_writer(|| ThreadLog)
-            .finish();
-        tracing::subscriber::set_global_default(subscriber).unwrap();
-    });
-}
-
-/// `work` and what this thread logs while it runs.
-pub async fn logged<T>(work: impl Future<Output = T>) -> (T, String) {
-    LOG.set(Some(Vec::new()));
-    let out = work.await;
-    let log = LOG.take().unwrap_or_default();
-    (out, String::from_utf8(log).unwrap())
-}
-
+const BLOB_SIZE: i64 = 4096;
 struct OkProbe;
 impl ReadinessProbe for OkProbe {
     fn check_postgres(&self) -> Pin<Box<dyn Future<Output = Result<(), ProbeError>> + Send + '_>> {
@@ -255,7 +203,6 @@ pub struct Call {
     method: &'static str,
     uri: String,
     body: Option<Value>,
-    key: Option<&'static str>,
 }
 
 pub fn call(who: &Person, method: &'static str, uri: String, body: Option<Value>) -> Call {
@@ -264,25 +211,16 @@ pub fn call(who: &Person, method: &'static str, uri: String, body: Option<Value>
         method,
         uri,
         body,
-        key: None,
     }
 }
 
 impl Call {
-    pub fn keyed(mut self, key: &'static str) -> Self {
-        self.key = Some(key);
-        self
-    }
-
     pub fn request(&self) -> Request<Body> {
         let mut builder = Request::builder()
             .method(self.method)
             .uri(&self.uri)
             .header(header::COOKIE, &self.cookie)
             .header(header::ORIGIN, WEB_ORIGIN);
-        if let Some(key) = self.key {
-            builder = builder.header("idempotency-key", key);
-        }
         let body = match &self.body {
             Some(value) => {
                 builder = builder.header(header::CONTENT_TYPE, "application/json");
@@ -343,7 +281,6 @@ async fn org_with_owner(
 
 pub struct World {
     pub db: pg::TestDb,
-    /// Wider than `db.pool`: a race holds two requests, a lock and the watcher at once.
     pub pool: PgPool,
     pub org_id: Uuid,
     /// The org's owner.
@@ -354,12 +291,6 @@ pub struct World {
 
 impl World {
     pub async fn new() -> Self {
-        Self::with_services(Arc::new(HeadStore)).await
-    }
-
-    /// A world whose blobs live in `store`.
-    pub async fn with_services(store: Arc<dyn ObjectStore>) -> Self {
-        install_log();
         let db = pg::TestDb::new().await;
         let url = std::env::var("TEST_DATABASE_URL").expect("TEST_DATABASE_URL");
         let options = PgConnectOptions::from_str(&url)
@@ -377,7 +308,7 @@ impl World {
         };
         let auth = Arc::new(AuthService::new(pool.clone(), Arc::new(LogOnly), settings));
         let (org_id, owner) = org_with_owner(&pool, &auth, OrgCreation::Bootstrap, "acme").await;
-        let app = app(&pool, Arc::clone(&auth), store);
+        let app = app(&pool, Arc::clone(&auth), Arc::new(HeadStore));
         Self {
             org_id,
             owner,
@@ -386,13 +317,6 @@ impl World {
             app,
             auth,
         }
-    }
-
-    /// The signed-in owner of a second organization in the same database.
-    pub async fn outsider(&self) -> Person {
-        org_with_owner(&self.pool, &self.auth, OrgCreation::Seed, "other")
-            .await
-            .1
     }
 
     pub async fn finish(self) {
@@ -446,9 +370,9 @@ impl World {
         id_of(&self.ok(request, StatusCode::CREATED).await["id"])
     }
 
-    /// A file `who` creates and grants to `chat` as editor.
-    pub async fn shared_file(&self, who: &Person, chat: Uuid, title: &str) -> Uuid {
-        let asset = self.asset(who, "file", title).await;
+    /// A Base `who` creates in My Drive and grants to `chat` as editor.
+    pub async fn shared_base(&self, who: &Person, chat: Uuid, title: &str) -> Uuid {
+        let asset = self.asset(who, "base", title).await;
         sqlx::query(
             "INSERT INTO workspace_asset_grants \
              (id, org_id, asset_id, subject_type, subject_id, role, granted_by) \
@@ -472,91 +396,4 @@ impl World {
         let request = call(who, "POST", uri, Some(body));
         id_of(&self.ok(request, StatusCode::CREATED).await["id"])
     }
-
-    /// Runs `sql` with `ids` bound in order and returns how many rows it touched.
-    pub async fn exec(&self, sql: &'static str, ids: &[Uuid]) -> u64 {
-        exec(&mut self.pool.acquire().await.unwrap(), sql, ids).await
-    }
-
-    pub async fn count(&self, sql: &'static str, id: Uuid) -> i64 {
-        sqlx::query_scalar(sql)
-            .bind(id)
-            .fetch_one(&self.pool)
-            .await
-            .unwrap()
-    }
-
-    /// A ready PNG another person owns, registered in `asset`: the source of a paste.
-    pub async fn registered_image(&self, asset: Uuid, uploader: Uuid) -> Uuid {
-        let blob = Uuid::now_v7();
-        sqlx::query(
-            "INSERT INTO blobs (id, org_id, sha256, size, content_type, detected_type, filename, \
-             status, uploaded_by, storage_key, expires_at, uploaded_at) \
-             VALUES ($1, $2, $3, $4, 'image/png', 'image/png', 'site-plan.png', 'ready', $5, $6, \
-             now() + interval '1 hour', now())",
-        )
-        .bind(blob)
-        .bind(self.org_id)
-        .bind(vec![0_u8; 32])
-        .bind(BLOB_SIZE)
-        .bind(uploader)
-        .bind(format!("blobs/{}/{blob}", self.org_id))
-        .execute(&self.pool)
-        .await
-        .unwrap();
-        let sql = "INSERT INTO workspace_asset_images (org_id, asset_id, blob_id, width, height) \
-                   VALUES ($1, $2, $3, 640, 480)";
-        self.exec(sql, &[self.org_id, asset, blob]).await;
-        blob
-    }
-
-    /// A second connection with an open transaction, and its backend's pid.
-    pub async fn holder(&self) -> (PgConnection, i32) {
-        let options = (*self.pool.connect_options()).clone();
-        let mut conn = PgConnection::connect_with(&options).await.unwrap();
-        sqlx::query("BEGIN").execute(&mut conn).await.unwrap();
-        let pid = sqlx::query_scalar("SELECT pg_backend_pid()")
-            .fetch_one(&mut conn)
-            .await
-            .unwrap();
-        (conn, pid)
-    }
-
-    /// The pid PostgreSQL reports waiting behind `pid`. `task` finishing first never waited.
-    pub async fn blocked_by<T>(&self, pid: i32, task: &JoinHandle<T>) -> i32 {
-        let sql = "SELECT pid FROM pg_stat_activity WHERE $1 = ANY (pg_blocking_pids(pid)) LIMIT 1";
-        // Under the request's 5 s lock wait, so a late commit is a failure here and not a 503.
-        let deadline = Instant::now() + Duration::from_secs(4);
-        loop {
-            let waiting: Option<i32> = sqlx::query_scalar(sql)
-                .bind(pid)
-                .fetch_optional(&self.pool)
-                .await
-                .unwrap();
-            if let Some(waiting) = waiting {
-                return waiting;
-            }
-            assert!(!task.is_finished(), "finished without waiting for {pid}");
-            assert!(Instant::now() < deadline, "nothing waited for {pid}");
-        }
-    }
-
-    /// Sends `request` on its own task and returns once it waits behind `pid`.
-    pub async fn behind(&self, pid: i32, request: Call) -> (i32, JoinHandle<(StatusCode, Value)>) {
-        let task = tokio::spawn(send(self.app.clone(), request));
-        let waiting = self.blocked_by(pid, &task).await;
-        (waiting, task)
-    }
-}
-
-pub async fn exec(conn: &mut PgConnection, sql: &'static str, ids: &[Uuid]) -> u64 {
-    let mut query = sqlx::query(sql);
-    for id in ids {
-        query = query.bind(*id);
-    }
-    query.execute(conn).await.unwrap().rows_affected()
-}
-
-pub async fn commit(mut holder: PgConnection) {
-    sqlx::query("COMMIT").execute(&mut holder).await.unwrap();
 }
