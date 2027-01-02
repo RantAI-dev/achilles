@@ -18,6 +18,7 @@ import { createThread, docsPath, send, threadInput } from "./doc-comments-fixtur
 import { DOC_SYNC, ROLE, write } from "./doc-sync-doors.ts";
 import { type ContractTarget, describeContract, expectErrorEnvelope } from "./harness.ts";
 import { api, json, type Person, person } from "./org-fixtures.ts";
+import { editSpace } from "./workspace-files-fixtures.ts";
 import { grantConversation, oldAsset, syncOrgTuples } from "./workspace-fixtures.ts";
 
 const TITLE = "Rencana peluncuran Q1";
@@ -42,8 +43,13 @@ async function launchRoom(
 }
 
 /** An existing Doc carrying the chat's Editor grant, as a chat-created Doc leaves it. */
-async function docWithChatGrant(target: ContractTarget, creator: Person, conversationId: string): Promise<{ assetId: string }> {
-  const asset = await oldAsset(target, creator, "doc", TITLE);
+async function docWithChatGrant(
+  target: ContractTarget,
+  creator: Person,
+  conversationId: string,
+  spaceId?: string,
+): Promise<{ assetId: string }> {
+  const asset = await oldAsset(target, creator, "doc", TITLE, spaceId);
   await grantConversation(target, creator.orgId, asset.id, conversationId, "editor", creator.userId);
   return { assetId: asset.id };
 }
@@ -180,14 +186,23 @@ describeContract("doc-conversation-grants", (target) => {
     await createThread(target(), member, assetId);
   });
 
-  test("the grant list names the chat to a member, and a DM grant has no name", async () => {
-    const { creator, member, channel } = await launchRoom(target(), "Tim rilis seluler");
-    const { assetId } = await docWithChatGrant(target(), creator, channel.id);
+  test("the grant list names the chat to a member of it and to nobody else, and a DM grant has no name", async () => {
+    const { orgId, creator, member, channel } = await launchRoom(target(), "Tim rilis seluler");
+    const reviewer = await person(target(), "member", orgId);
+    // Only people who may share read the list. In a Space that everybody edits, all three may.
+    const admin = await person(target(), "admin", orgId);
+    await syncOrgTuples(target(), orgId);
+    const { id: spaceId } = await editSpace(target(), admin);
+    const { assetId } = await docWithChatGrant(target(), creator, channel.id, spaceId);
 
-    const listed = (await grantsOf(target(), creator, assetId)).find((g) => g.subject.type === "conversation");
-    expect(listed).toMatchObject({ role: "editor", subject: { id: channel.id, displayName: "Tim rilis seluler", email: null } });
-    const memberListed = (await grantsOf(target(), member, assetId)).find((g) => g.subject.type === "conversation");
-    expect(memberListed?.subject.displayName).toBe("Tim rilis seluler");
+    const forReader = async (who: Person) => (await grantsOf(target(), who, assetId)).find((g) => g.subject.type === "conversation");
+    for (const who of [creator, member]) {
+      expect(await forReader(who)).toMatchObject({
+        role: "editor",
+        subject: { id: channel.id, displayName: "Tim rilis seluler", email: null },
+      });
+    }
+    expect((await forReader(reviewer))?.subject).toMatchObject({ id: channel.id, displayName: null });
 
     const dm = await json<Conversation>(await openDm(target(), creator, "dm", member.userId), 201);
     const dmDoc = await docWithChatGrant(target(), creator, dm.id);
