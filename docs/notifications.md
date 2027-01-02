@@ -77,6 +77,20 @@ Quote replies (W2-17):
 A top-level DM message that also mentions the other member still makes both `chat_dm` and
 `chat_mention`, as before W2-14.
 
+## Docs comments and mentions
+
+Nothing writes these events any more. Rows written earlier stay listed, counted and hidden by the rules below, in `notifications/docs_source.rs`. The source reads `doc.comment_created`, `doc.comment_mentioned`, `doc.comment_deleted` and `doc.mentioned` rows, which carry ids, never text: a preview is read when a row is consumed, and a comment deleted by then makes nothing.
+
+| Kind | Row | Target | Preview | Group key | Group seq |
+|---|---|---|---|---|---|
+| `docs_comment_mention` | a new comment or an edit naming the person | `doc_comment:{commentId}` in the document | the comment body, trimmed | none | none |
+| `docs_comment_reply` | a reply to a thread the person wrote in or was mentioned in | `doc_comment:{commentId}` in the document | the reply body, trimmed | none | none |
+| `docs_mention` | a mention typed in a document | `asset:{assetId}` | the document title, trimmed | `mention:{assetId}:{actorId}` | the event's `seq` |
+
+Visibility: a comment row is visible only while the comment exists on a document that is not trashed, the target's parent is that document, and the viewer holds `commenter` on it. A `docs_mention` row needs the asset not trashed and `viewer` only. Anything else is restricted. A failed lookup is never visible.
+
+Recount: `doc.comment_deleted` lists the deleted comment ids. Every person with an unread row for one of them gets the badge counted again, found from the stored rows, so a person an edit no longer mentions is counted too.
+
 ## Work items
 
 The `work` source reads `work_item.assigned`, `work_item.commented` and `work_item.transitioned`,
