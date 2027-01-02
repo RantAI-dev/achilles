@@ -51,6 +51,7 @@ warn()  { echo "WARN  $1"; warns=$((warns + 1)); }
 
 test_file='(\.|_)(test|spec)\.[a-z]+$|(^|/)tests?/|^(verify|e2e)/|(^|/)test_[^/]+\.py$|_test\.(go|rs|py)$'
 flow_file='^(verify|e2e)/'
+note_file='^(verify|e2e)/.*\.md$'
 test_decl='^\s*((test|it|describe)(\.each)?\(|#\[(tokio::)?test|def test_|func Test)'
 # Counted on its own: a new #[sqlx::test] must not make up for a removed test of another kind.
 sqlx_decl='^\s*#\[sqlx::test'
@@ -143,7 +144,9 @@ fi
 # deleted here. A type change (a regular file replaced by a symlink) counts as a change to keep its cases.
 lane_read "$work/deleted" -z --name-only --diff-filter=D
 name_grep "$work/hits" "$work/deleted" -- "$test_file"
-while IFS= read -r -d '' f; do block "tests: $f was deleted"; done < "$work/hits"
+# A note beside the flows is not a test: settling the last finding may delete verify/findings.md.
+name_grep "$work/gone-tests" "$work/hits" -v -- "$note_file"
+while IFS= read -r -d '' f; do block "tests: $f was deleted"; done < "$work/gone-tests"
 lane_read "$work/changed-tests" -z --name-only --diff-filter=MT
 name_grep "$work/hits" "$work/changed-tests" -- "$test_file"
 while IFS= read -r -d '' f; do

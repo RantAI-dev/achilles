@@ -51,6 +51,7 @@ template() {
   printf 'step 1\nstep 2\nstep 3\n' > e2e/login.sh
   printf -- '- a: did x\n- b: did y\n' > verify/findings.md
   printf '# Verify\n' > .agents/skills/verify/SKILL.md
+  printf '# Flows\n' > e2e/README.md
   printf '#[test]\nfn a() {}\n' > crates/app/tests/unit.rs
   printf 'step 1\nstep 2\nstep 3\n' > verify/auth.ts
   printf '#[sqlx::test]\nasync fn keeps_one() {}\n#[sqlx::test]\nasync fn keeps_two() {}\n' > crates/app/tests/db.rs
@@ -354,6 +355,9 @@ expect "deleting a flow in e2e/ is owner" owner "rm e2e/login.sh"
 expect "shortening a flow in e2e/ is owner" owner "printf 'step 1\\n' > e2e/login.sh"
 expect "deleting a file in .agents/skills/verify/ is auto" auto "rm .agents/skills/verify/SKILL.md"
 expect "a settled line in verify/findings.md is auto" auto "printf -- '- a: did x\\n' > verify/findings.md"
+
+expect "deleting verify/findings.md is auto" auto "rm verify/findings.md"
+expect "deleting a note in e2e/ is auto" auto "rm e2e/README.md"
 
 # Every way of switching a lint off goes to the owner.
 expect "adding #[cfg_attr(.., allow(..))] is owner" owner \
