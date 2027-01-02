@@ -295,6 +295,11 @@ export function toActiveRecordingResponse(
   };
 }
 
+/** Only `false` is kept from here, also when the rest of the word that brings it is too old to count. */
+export function noteIsOptIn(epoch: number, meetingId: string, recordingId: string, isOptIn: boolean | undefined): void {
+  if (isOptIn === false && noteNotOptIn(epoch, meetingId, recordingId)) notify();
+}
+
 /** `asked`: the word is a fetched meeting's, which counts from when the question left. */
 export function recordRecordingChange(
   epoch: number,
@@ -302,7 +307,7 @@ export function recordRecordingChange(
   asked?: DetailFetchStamp
 ): boolean {
   const key = trackerKey(epoch, frame.meetingId);
-  if (frame.isOptIn === false && noteNotOptIn(epoch, frame.meetingId, frame.recordingId)) notify();
+  noteIsOptIn(epoch, frame.meetingId, frame.recordingId, frame.isOptIn);
   const candidate: MonotonicRecordingEntry = {
     ...frameToMonotonicEntry(frame),
     receivedAtMs: asked?.atMs ?? Date.now(),

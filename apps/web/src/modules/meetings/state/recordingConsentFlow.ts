@@ -324,19 +324,20 @@ export function evaluateConnectedRecording(params: {
   // Known limit, as for REC (recordingState.ts:408-411): a late terminal frame of the previous recording after a new LiveKit rise, before that recording's starting frame, delays the new prompt to the next frame or poll; a hidden tab does not poll.
   // While the room still records, the prompt of a person who is joining waits for the server's next word, and moves to the next recording with it.
   const isInRoom = openPrompt !== null && (openPrompt.reason === 'live_start' || waitsSinceConnection(openPrompt));
-  const isAboutOne = isInRoom && !(openPrompt.isJoining && livekitRecording);
+  const waitsForNext = Boolean(openPrompt?.isJoining) && livekitRecording;
+  const isAboutOne = isInRoom && !waitsForNext;
   const promptRecordingId = isAboutOne ? openPrompt.recordingId : null;
   const promptRecordingEnded = promptRecordingId !== null && hasRecordingEnded(epoch, meeting.id, promptRecordingId);
   if (promptRecordingEnded && (effective.recordingId === null || effective.recordingId === promptRecordingId)) {
     return { nextLivekitToken, nextPrompt: null };
   }
-  const livePrompt = promptRecordingEnded ? null : openPrompt;
+  const livePrompt = promptRecordingEnded && !openPrompt?.isJoining ? null : openPrompt;
 
   // A live_start prompt consents to a running recording; once it ends there is nothing left to consent to.
   if (!effective.isActive) {
     const isOver =
-      livePrompt?.reason === 'live_start' ||
-      (livePrompt !== null && waitsSinceConnection(livePrompt) && isSaidToBeOver(livePrompt, effective, livekitRecording, detailFetched, tracker));
+      (livePrompt?.reason === 'live_start' && !waitsForNext) ||
+      (livePrompt !== null && (waitsForNext || waitsSinceConnection(livePrompt)) && isSaidToBeOver(livePrompt, effective, livekitRecording, detailFetched, tracker));
     return { nextLivekitToken, nextPrompt: isOver ? null : livePrompt };
   }
   if (livePrompt !== null) {
@@ -423,8 +424,8 @@ export function resolveConsentAcceptance(params: {
   const currentEffective =
     meeting.kind === 'call' ? null : getEffectiveActiveRecording(meeting, epoch, isRecordingNow, null, detailFetched);
 
+  // The press is for the recording that the notice showed. One that had no name then is not the one that has a name now.
   if (
-    prompt.recordingId !== null &&
     currentEffective?.isActive &&
     currentEffective.recordingId &&
     currentEffective.recordingId !== prompt.recordingId &&
@@ -462,7 +463,6 @@ export function resolveConsentAcceptance(params: {
           livekitRunId: tracker.runId,
           bound: false,
           createdAtTerminalSeq: openedAtTerminalSeq,
-          pressedAtMs: Date.now(),
         },
       };
     }

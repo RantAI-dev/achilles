@@ -235,6 +235,10 @@ describe('when a later recording runs before the server has named it', () => {
         page.serverSays({ ...makeActiveRec(later, 'recording', LATER_AT), sessionNumber: 3, startedAt: LATER_AT });
         await page.poll();
         await page.pass(1_000);
+        // The Stay was given before the recording had a name, so the page asks about this one.
+        expect([page.live(), page.notice(), page.line()]).toEqual(['nothing', later, '']);
+        await page.stay();
+        await page.pass(1_000);
         await page.turn('camera', false);
         await page.turn('camera', true);
         expect([page.live(), page.notice(), page.line()]).toEqual(['mic camera', 'none', '']);
