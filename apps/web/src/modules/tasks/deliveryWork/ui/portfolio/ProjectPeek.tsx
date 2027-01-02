@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import { ArrowUpRight, Circle, CircleCheck, Flag, TriangleAlert, UsersRound } from 'lucide-react';
 import { UserAvatar } from '../../../../../components/ui/UserAvatar';
 import { cn } from '../../../../../lib/cn';
@@ -24,7 +24,7 @@ const Section: React.FC<{ title: string; count?: number; children: React.ReactNo
   </section>
 );
 
-/** A project's standing beside the portfolio: why it is at risk and which milestones are left. Pushes the list, never covers it. */
+/** A project's standing beside the portfolio: why it is at risk and which milestones are left. Pushes the list on a wide screen, lies over it below 1280 px. */
 export const ProjectPeek: React.FC<{
   row: PortfolioRow;
   today: string;
@@ -35,10 +35,34 @@ export const ProjectPeek: React.FC<{
   const { project, health, delivery } = row;
   const causes = health.visibleCauses;
   const milestones = [...delivery.milestones].sort((a, b) => a.date.localeCompare(b.date));
+  const ref = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    ref.current?.focus({ preventScroll: true });
+  }, [project.id]);
+
+  // Esc closes it from anywhere on the page, but not while a dialog, menu or field has the key.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      const el = document.activeElement as HTMLElement | null;
+      if (el?.closest('[role="dialog"],[role="menu"],[role="listbox"]') || el?.matches('input,textarea,select,[contenteditable="true"]')) return;
+      onClose();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
   return (
     <aside
+      ref={ref}
+      tabIndex={-1}
       aria-label={`${project.name} summary`}
-      className="relative flex min-h-0 w-[420px] shrink-0 flex-col border-l border-border bg-background max-xl:w-[360px] animate-in fade-in slide-in-from-right-2 duration-200 motion-reduce:animate-none"
+      className={cn(
+        'relative flex min-h-0 w-[420px] shrink-0 flex-col border-l border-border bg-background outline-none animate-in fade-in slide-in-from-right-2 duration-200 motion-reduce:animate-none',
+        // Under 1280 px it lies over the list instead of squeezing it.
+        'max-xl:absolute max-xl:inset-y-0 max-xl:right-0 max-xl:z-20 max-xl:w-[380px] max-xl:shadow-xl'
+      )}
     >
       {/* The line on its left closes the panel, like the details beside any list. */}
       <button

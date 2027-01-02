@@ -1,6 +1,7 @@
 import React from 'react';
 import { TriangleAlert } from 'lucide-react';
 import { cn } from '../../../../../lib/cn';
+import { TODAY_BADGE } from '../../../../../lib/calendarTone';
 import { addCalendarDays, formatDate } from '../../dates';
 import type { PortfolioRow } from '../../portfolioData';
 import { ProjectTile } from './projectBits';
@@ -58,7 +59,7 @@ export const PortfolioTimeline: React.FC<{
                 {label}
               </span>
             ))}
-            <span className="absolute bottom-0 z-10 -translate-x-1/2 translate-y-1/2 rounded-[5px] bg-[var(--ce-text)] cal-tone-red px-1.5 text-[10.5px] font-semibold leading-4 text-white" style={{ left: `${at(today)}%` }}>
+            <span className={cn(TODAY_BADGE, 'absolute bottom-0 z-10 -translate-x-1/2 translate-y-1/2 px-1.5 text-[10.5px] font-semibold leading-4')} style={{ left: `${at(today)}%` }}>
               Today
             </span>
           </span>
@@ -69,6 +70,8 @@ export const PortfolioTimeline: React.FC<{
         const left = at(row.start);
         const width = Math.max(0.8, at(row.delivery.targetDate) - left);
         const roomy = width > 16;
+        // A short bar's label goes on the side with more room and is cut there, so nothing scrolls sideways.
+        const labelLeft = left > 100 - left - width;
         const risk = health.health === 'At risk';
         return (
           <div
@@ -92,7 +95,7 @@ export const PortfolioTimeline: React.FC<{
                 )}
               </button>
             </span>
-            <span role="cell" className="relative" style={grid}>
+            <span role="cell" className="relative overflow-hidden" style={grid}>
               <span aria-hidden="true" className="absolute inset-y-0 w-[1.5px] bg-[var(--ce-text)] cal-tone-red opacity-50" style={{ left: `${at(today)}%` }} />
               <button
                 type="button"
@@ -124,8 +127,11 @@ export const PortfolioTimeline: React.FC<{
               {!roomy && (
                 <span
                   aria-hidden="true"
-                  className="pointer-events-none absolute top-1/2 -translate-y-1/2 whitespace-nowrap pl-2 text-[12.5px] font-medium text-foreground"
-                  style={{ left: `${left + width}%` }}
+                  className={cn(
+                    'pointer-events-none absolute top-1/2 -translate-y-1/2 truncate whitespace-nowrap text-[12.5px] font-medium text-foreground',
+                    labelLeft ? 'pr-2 text-right' : 'pl-2'
+                  )}
+                  style={labelLeft ? { right: `${100 - left}%`, maxWidth: `${left}%` } : { left: `${left + width}%`, maxWidth: `${100 - left - width}%` }}
                 >
                   {project.name} <span className="tabular-nums text-fg-3">{health.progress.done}/{health.progress.total}</span>
                 </span>

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { ArrowUpRight } from 'lucide-react';
 import { useAchilles } from '../../../../store/AchillesContext';
 import { useIsPhone } from '../../../../lib/phone';
@@ -67,7 +67,23 @@ export const PortfolioSurface: React.FC<DeliverySurfaceProps> = (props) => {
   const canCreate = currentUser.orgRole !== 'guest';
   const openProject = (id: string) => props.open({ kind: 'project', id, tab: 'overview' });
   // A project opens beside the list first; a second click on it closes the peek again.
-  const peek = (id: string) => (isPhone ? openProject(id) : setPeekId((current) => (current === id ? null : id)));
+  // The control that opened the summary gets the focus back when it closes.
+  const opener = useRef<HTMLElement | null>(null);
+  const peek = (id: string) => {
+    if (isPhone) return openProject(id);
+    opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setPeekId((current) => (current === id ? null : id));
+  };
+  const closePeek = () => {
+    setPeekId(null);
+    requestAnimationFrame(() => opener.current?.isConnected && opener.current.focus({ preventScroll: true }));
+  };
+  // A cause opens its item in place of the summary; the item hands the focus back to the project's row.
+  const openCause = (id: string) => {
+    setPeekId(null);
+    opener.current?.focus({ preventScroll: true });
+    props.open({ kind: 'item', id });
+  };
   const peekRow = all.find((r) => r.project.id === peekId);
 
   const empty =
@@ -80,7 +96,7 @@ export const PortfolioSurface: React.FC<DeliverySurfaceProps> = (props) => {
     );
 
   return (
-    <div className="flex h-full min-h-0 overflow-hidden bg-background">
+    <div className="relative flex h-full min-h-0 overflow-hidden bg-background">
     <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
       <PortfolioHeader
         count={rows.length}
@@ -140,8 +156,8 @@ export const PortfolioSurface: React.FC<DeliverySurfaceProps> = (props) => {
           row={peekRow}
           today={today}
           onOpen={() => openProject(peekRow.project.id)}
-          onOpenItem={(id) => props.open({ kind: 'item', id })}
-          onClose={() => setPeekId(null)}
+          onOpenItem={openCause}
+          onClose={closePeek}
         />
       )}
       <NewProjectDialog open={newOpen} onOpenChange={setNewOpen} surface={props} />
