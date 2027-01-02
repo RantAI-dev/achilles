@@ -7,14 +7,24 @@
 #   scripts/feature-map.sh list          one line per feature: name, where it is, its flow
 #   scripts/feature-map.sh get <name>    that feature's file
 #   scripts/feature-map.sh check         every feature says where it is and what must be true, and
-#                                        every flow and spec it names exists (the gate runs this)
+#                                        every flow and spec it names is a file: a flow under
+#                                        verify/ or e2e/, a spec under docs/specs/ (the gate runs this)
 #
 # A feature is docs/features/<name>.md, written from .agents/skills/spec/feature.md.
 set -uo pipefail
 cd "$(git rev-parse --show-toplevel)"
 dir="${FEATURE_DIR:-docs/features}"
+spec_dir="${SPEC_DIR:-docs/specs}"
+# A folder that cannot be read must not look like a map with no features.
+if [ -e "$dir" ] && ! { [ -d "$dir" ] && [ -r "$dir" ] && [ -x "$dir" ]; }; then echo "feature-map: $dir is not a folder this script can read." >&2; exit 2; fi
 
-names() { [ -d "$dir" ] && find "$dir" -maxdepth 1 -name '*.md' ! -name 'README.md' -printf '%f\n' | sed 's/\.md$//' | sort; }
+names() {
+  local f
+  for f in "$dir"/*.md; do
+    { [ -e "$f" ] || [ -L "$f" ]; } && [ "${f##*/}" != README.md ] && { f="${f##*/}"; echo "${f%.md}"; }
+  done | sort
+}
+is_file() { [ -f "$1" ] && [ ! -L "$1" ] && [[ "/$1/" != */../* ]]; }  # a regular file, by the path as written
 field() {  # file, label -> the text after "- Label:", without code marks
   sed -nE "s/^[-*][[:space:]]+$2:[[:space:]]*//p" "$1" | head -1 | sed -E 's/`//g; s/[[:space:]]+$//'
 }
@@ -43,12 +53,14 @@ case "${1:-}" in
       [ -n "$(field "$f" Where)" ] || no "$name" "no '- Where:' line. Say how a user gets there, step by step, so an agent can open it without reading code."
       [ "$(bullets "$f" "Must be true")" -gt 0 ] || no "$name" "nothing under '## Must be true'. Write what is checked when this feature is verified."
       spec="$(field "$f" Spec)"
-      [ -z "$spec" ] || [ "$spec" = none ] || [ -f "$spec" ] || no "$name" "its spec, $spec, does not exist."
+      [ -z "$spec" ] || [ "$spec" = none ] || { [[ "$spec" == "$spec_dir"/*.md ]] && is_file "$spec"; } \
+        || no "$name" "its spec, $spec, is not a file under $spec_dir/."
       flow="$(field "$f" Flow)"
       case "$flow" in
         "") no "$name" "no '- Flow:' line. Name the file that drives this feature in the running product, or write: none yet." ;;
         "none yet") unflowed=$((unflowed + 1)) ;;
-        *) [ -e "$flow" ] || no "$name" "its flow, $flow, does not exist. The map and the flows move together: fix the path, or write: none yet." ;;
+        *) { [[ "$flow" =~ ^(verify|e2e)/ ]] && is_file "$flow"; } \
+             || no "$name" "its flow, $flow, is not a file under verify/ or e2e/. The map and the flows move together: fix the path, or write: none yet." ;;
       esac
     done
     [ "$fail" -eq 0 ] && echo "feature-map: ok ($n feature(s), $unflowed with no flow yet)"
