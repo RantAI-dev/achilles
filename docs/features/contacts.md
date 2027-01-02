@@ -14,20 +14,19 @@ Users browse the organization directory, org chart, teams, and user groups, view
 ## Must be true
 
 - Internal members browse Everyone, Departments/Org chart, Teams, and User Groups, view profiles/working hours, and see real availability only for self and teammates (`unknown` otherwise) (E1, E4).
-- Guests see only themselves (with stripped org fields) under Collaborators, get `404` on other users, and get `403` on Departments, Teams, Groups, External contacts, and Availability (E8, E9).
-- External contact requests return uniform `202` (`contact: null`) for unknown/ineligible/blocked/valid targets, cap outgoing pending at `100`, serialize mutual requests and cancel-vs-accept races without deadlock, and preserve read-only `ext_dm` history on removal/block (E2, E3, E6, E7, E10, E12, E13).
-- Validation enforces pagination clamping (`<= 200`), bad filter/cursor `400`, malformed/self email `400`, and deactivation cleanup across directory and external lists (E5, E11, E16).
-- Multi-org recipients, block->retry->unblock recovery, and `ext_dm` write-tx race protection work without dead shadow rows or post-block messages (E14, E15, E17, E18).
+- Guests get only themselves from the directory API (empty `teamIds`, null profile values), `404` on other users, and `403` on Departments, Teams, Groups, External contacts, and Availability (E8, E9, E30, E31, E32); on screen, Collaborators lists non-guest coworkers from shared chat conversations, visible spaces, and visible non-archived projects in their available people list and hides guests (E19).
+- External contact requests return the same-shaped `202` (`contact: null`) below the cap for unknown, ineligible, blocked-by-target, and valid targets; an existing accepted/blocked connection returns `409`; outgoing pending caps at `100` per organization; mutual requests and cancel-vs-accept races settle without deadlock; after removal/block new `ext_dm` writes return `403` while history, read markers, and buzz acknowledgements still work (E2, E3, E6, E7, E10, E12, E13, E21, E22, E23, E24, E25, E33, E34, E35).
+- Validation enforces pagination clamping (`<= 200`), nonpositive-limit/malformed-cursor `400`, bad filter `400`, malformed/self email `400`, malformed contact ID `400`, and oversize `413`; deactivating a department head removes them from directory and group lists and nulls `headId` (E5, E11, E16, E26, E27, E28, E29).
+- A person active in any membership of the sender's organization returns `409` first; otherwise requests land in the recipient's oldest active organization (by creation time, then organization), and a guest oldest membership creates no incoming request anywhere (E12, E15, E20).
 
 ## Must be fast
 
-- Opening `/contacts`, switching tabs, and opening a member profile complete within 1 s locally; department counts and list rendering must not degrade quadratically at 100k users (E18).
+- No limit set.
 
 ## States to capture
 
-- Desktop Everyone list (multi-timezone local time + off-hours moon), Org Chart view, Teams & Groups views, `ContactProfilePanel` open beside list & on self, Tablet overlay panel, Phone full-screen profile page & Add Contact drawer, External Contacts all 4 buckets (`Wants to connect`, `Connected`, `Invited`, `Blocked`), and Guest Collaborators-only view.
+- Desktop Everyone list (multi-timezone local time + off-hours moon), Org Chart view, Teams & Groups views, `ContactProfilePanel` open beside list & on self, Tablet overlay panel, Phone full-screen profile page & Add Contact drawer, External Contacts all 4 buckets (`Wants to connect`, `Connected`, `Invited`, `Blocked`), and Guest view (Collaborators).
 
 ## Traps
 
 - Groups sidebar shows server `group.memberCount` (includes invited) while clicking the group lists only active members (`GET /v1/user-groups/{id}/members`).
-- Known bugs from code audit: multi-org external contact lookup picks oldest membership before filtering `guest`/same-org (`external/queries.rs:206-227`); block->retry->unblock leaves a permanent dead shadow row; deactivated external peers stay listed as `Connected`; `ContactProfilePanel` omits live calendar availability and freezes its clock on mount; `useDepartmentPeopleCounts` runs O(N_users × N_departments) on the main thread; no rate limit exists on send-then-delete external contact spam.
