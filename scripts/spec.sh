@@ -13,12 +13,14 @@
 #
 # A spec is docs/specs/<slug>.md, written from .agents/skills/spec/spec.md. An example is a row
 #   | E1 | positive / boundary / negative | situation → what must be true | test / verify / person |
+# A spec has at least one positive and one negative example. Rules that are agreed and not in the
+# product yet stand under "## Not built yet" with ids P1, P2. Nothing there is checked or claimed.
 # A test or a flow covers an example by naming it: "<slug> E1" in the test's name. Between the parts,
 # and in place of the slug's hyphens, any of - _ . : / # or a space will do, in any letter case, so
 # `test("save-draft E1: ...")`, `fn save_draft_e1_...()` and `def test_save_draft_e1_...()` all count.
 # An example checked by `verify` is covered only by a flow (a file under verify/ or e2e/ at the top
-# of the repository): a unit test that names it does not show the running product. A line that is
-# only a comment does not count. "Approved" means on the branch the owner merges into: origin's
+# of the repository): a unit test that names it does not show the running product. A comment and a
+# skipped test on the same line do not count. "Approved" means on the branch the owner merges into: origin's
 # default branch, else main or master; set SPEC_BASE when it has another name.
 set -uo pipefail
 cd "$(git rev-parse --show-toplevel)"
@@ -34,7 +36,14 @@ else
 fi
 no_base="no main or master branch here, so nothing can be called approved. Set SPEC_BASE to the branch the owner merges into."
 
-slugs() { [ -d "$dir" ] && find "$dir" -maxdepth 1 -name '*.md' ! -name 'README.md' -printf '%f\n' | sed 's/\.md$//' | sort; }
+# A folder that cannot be read must not look like a folder with no specs.
+if [ -e "$dir" ] && ! { [ -d "$dir" ] && [ -r "$dir" ] && [ -x "$dir" ]; }; then echo "spec: $dir is not a folder this script can read." >&2; exit 2; fi
+slugs() {
+  local f
+  for f in "$dir"/*.md; do
+    { [ -e "$f" ] || [ -L "$f" ]; } && [ "${f##*/}" != README.md ] && { f="${f##*/}"; echo "${f%.md}"; }
+  done | sort
+}
 file() { [ -f "$dir/$1.md" ] || { echo "spec: no $dir/$1.md. Run scripts/spec.sh list to see the specs." >&2; exit 2; }; }
 section() {  # file, heading -> the lines under that "## heading"
   awk -v want="$2" '/^## / { h = $0; sub(/^## +/, "", h); sub(/[[:space:]]+$/, "", h); on = (tolower(h) == tolower(want)); next } on' "$1"
@@ -63,6 +72,7 @@ approval() {  # slug -> approved | changed | no | nobase
 }
 
 team="$(grep -Ev '^[[:space:]]*(#|$)' .agents/team 2>/dev/null | head -1 | tr -d '[:space:]')"   # full, lean or none
+images_of() { section "$1" "Design" | grep -oE "$2/[A-Za-z0-9._-]+\.(png|jpe?g|webp|svg)" | sort -u; }  # file, slug
 design_kind() { section "$1" "Design" | sed -nE 's/^[-*] Kind: *`?(none|existing pattern|new flow)`?([^a-z].*)?$/\1/p' | head -1; }
 
 check_one() {  # slug -> prints each problem, returns 1 if there is one
@@ -84,7 +94,7 @@ check_one() {  # slug -> prints each problem, returns 1 if there is one
     "existing pattern")
       section "$f" "Design" | grep -qE '^[-*] Kind: *`?existing pattern`?[^a-z]*[A-Za-z]{3}' || no "it says existing pattern and not which. Write the screen it is like: '- Kind: existing pattern: the list of projects'." ;;
     "new flow")
-      images="$(section "$f" "Design" | grep -oE "$slug/[A-Za-z0-9._-]+\.(png|jpe?g|webp|svg)" | sort -u)"
+      images="$(images_of "$f" "$slug")"
       [ -n "$images" ] || no "it is a new flow with no approved image. Choose a prototype, put a capture of each state in $dir/$slug/ and name it in the Design section."
       for img in $images; do [ -s "$dir/$img" ] || no "the Design section names $img, and $dir/$img does not exist."; done ;;
   esac
@@ -92,17 +102,32 @@ check_one() {  # slug -> prints each problem, returns 1 if there is one
 
   local ex; ex="$(rows "$f" "Examples of done" E)"
   n="$(printf '%s' "$ex" | grep -c . || true)"
-  [ "$n" -ge 2 ] || no "it has $n example(s) of done. Write at least two: one that works and one at an edge or one that must be refused."
+  [ "$n" -ge 2 ] || no "it has $n example(s) of done. Write at least two: one that works and one that must be refused."
   local dup; dup="$(printf '%s\n' "$ex" | cut -f1 | sort | uniq -d | tr '\n' ' ')"
   [ -z "${dup// /}" ] || no "example id(s) used twice: $dup. An id is never reused, because tests name it."
-  local id kind text by edges=0
+  local id kind text by works=0 refused=0
   while IFS=$'\t' read -r id kind text by _; do
     [ -n "$id" ] || continue
-    case "$kind" in positive) ;; boundary|negative) edges=1 ;; *) no "$id has the kind '$kind'. Use positive, boundary or negative." ;; esac
+    case "$kind" in positive) works=1 ;; boundary) ;; negative) refused=1 ;; *) no "$id has the kind '$kind'. Use positive, boundary or negative." ;; esac
     case "$by" in test|verify|person) ;; *) no "$id is checked by '$by'. Use test (the gate runs it), verify (a flow drives the running product) or person (the owner looks)." ;; esac
     printf '%s' "$text" | grep -Eq '.+(→|->|=>).+' || no "$id is not a situation and an outcome. Write it as: what happens → what must then be true."
   done <<<"$ex"
-  [ "$n" -lt 2 ] || [ "$edges" -eq 1 ] || no "every example is the happy path. Add a boundary or a negative one: the edge is where a builder guesses."
+  [ "$n" -lt 2 ] || [ "$works" -eq 1 ] || no "it has no positive example. Add at least one: what a user does → what then works."
+  [ "$n" -lt 2 ] || [ "$refused" -eq 1 ] || no "it has no negative example. Add at least one: what must be refused or must not happen → what then stays true."
+
+  # Rules that are agreed and not in the product yet. Nothing checks them, so nothing may lean on one.
+  local later planned stray
+  later="$(rows "$f" "Not built yet" P)"
+  dup="$(printf '%s\n' "$later" | cut -f1 | sort | uniq -d | tr '\n' ' ')"
+  [ -z "${dup// /}" ] || no "id(s) used twice under Not built yet: $dup. A P id is never reused."
+  while IFS=$'\t' read -r id kind text _; do
+    [ -n "$id" ] || continue
+    printf '%s' "$text" | grep -Eq '.+(→|->|=>).+' || no "$id is not a situation and an outcome. Write it as: what happens → what must then be true."
+  done <<<"$later"
+  planned="$(printf '%s\n' "$later" | cut -f1 | grep . | paste -sd'|' -)"
+  stray="$({ [ -z "$planned" ] || { section "$f" "Risks"; section "$f" "Slices"; } | grep '^[[:space:]]*|' | grep -owE "$planned"
+             rows "$f" "Slices" S | cut -f3 | grep -owE 'P[0-9]+'; } | sort -u | tr '\n' ' ')"
+  [ -z "${stray// /}" ] || no "Risks or Slices name $stray, which is not built yet. Name E ids only: move the row into Examples of done first."
 
   # Each risk has an example that settles it, or a reason why it cannot happen here.
   local risk answer e
@@ -122,7 +147,7 @@ check_one() {  # slug -> prints each problem, returns 1 if there is one
     printf '%s\n' "$sl" | awk -F'\t' -v s="$slug" '{ n = gsub(/E[0-9]+/, "&", $3); if (n > 15) print "spec: " s ": note: slice " $1 " claims " n " examples. If they are not all edges of one behaviour, consider cutting it."
       if (n < 3 && tolower($2) !~ /^polish:/) thin = thin " " $1 }
       END { if (NR > 1 && thin != "") print "spec: " s ": note: few examples in" thin ". Each slice costs a build, a review and a verification: is it a path of its own, or an edge of another slice?" }'
-    local all_ex all_sl sid title exs deps d
+    local all_ex all_sl sid title exs deps d order=""
     all_ex="$(printf '%s\n' "$ex" | cut -f1)"; all_sl="$(printf '%s\n' "$sl" | cut -f1)"
     while IFS=$'\t' read -r sid title exs deps _; do
       [ -n "$sid" ] || continue
@@ -130,8 +155,10 @@ check_one() {  # slug -> prints each problem, returns 1 if there is one
       for e in $(ids_in "$exs" E); do grep -qx "$e" <<<"$all_ex" || no "slice $sid claims $e, which is not an example in this spec."; done
       for d in $(ids_in "${deps:-}" S); do
         [ "$d" != "$sid" ] && grep -qx "$d" <<<"$all_sl" || no "slice $sid depends on $d, which is not another slice of this spec."
+        order+="$d $sid"$'\n'
       done
     done <<<"$sl"
+    printf '%s' "$order" | tsort >/dev/null 2>&1 || no "slices depend on each other in a circle, so none of them can be built first."
     # In the lean team the maker builds a plain screen, and the designer finishes it before the release.
     if [ "$team" = lean ] && [ "$design" != none ] && [ -n "$design" ]; then
       printf '%s\n' "$sl" | tail -1 | cut -f2 | grep -qi '^polish:' || no "the last slice is not 'Polish: ...'. In the lean team the designer finishes every feature that has a screen; give that slice the person examples (.agents/skills/feature/team-lean.md)."
@@ -174,6 +201,11 @@ case "$cmd" in
     n="$(rows "$f" "Slices" S | grep -c . || true)"
     [ "$n" -gt 0 ] || { echo "spec: $s has no slices. Load the slice skill and cut it into slices first."; exit 1; }
     [ -z "${2:-}" ] || [ -n "$(claimed "$f" "$2")" ] || { echo "spec: $s has no slice $2."; exit 1; }
+    if [ "$(design_kind "$f")" = "new flow" ]; then
+      for img in $(images_of "$f" "$s"); do
+        git cat-file -e "$ref:$dir/$img" 2>/dev/null || { echo "spec: $s: the design image $img is not on $ref. Commit it in the spec's pull request: the owner approves it by merging."; exit 1; }
+      done
+    fi
     echo "spec: $s is ready ($(rows "$f" "Examples of done" E | grep -c .) examples, $n slices, approved at $ref $(git rev-parse --short "$ref"))" ;;
   trace)
     s="${1:?which spec? scripts/spec.sh list}"; file "$s"; f="$dir/$s.md"
@@ -182,6 +214,8 @@ case "$cmd" in
     want=""; [ -z "$slice" ] || { want="$(claimed "$f" "$slice")"; [ -n "$want" ] || { echo "spec: $s has no slice $slice with examples" >&2; exit 1; }; }
     files="$(git ls-files --cached --others --exclude-standard | grep -E "$test_file" || true)"
     slugpat="$(printf '%s' "$s" | sed 's/-/[-_ ]?/g')"
+    # A skipped test proves nothing. The x in xit( must not be the end of a longer word.
+    skip_line='^[^:]*:.*(\.(skip|todo|fixme)[.(]|#\[ignore|@(pytest\.mark|unittest)\.skip|\bt\.Skip(Now)?\()|^[^:]*(:|:.*[^A-Za-z0-9_])x(it|test|describe)\('
     covered=0; missing=0; person=0
     while IFS=$'\t' read -r id kind text by _; do
       [ -n "$id" ] || continue
@@ -189,11 +223,15 @@ case "$cmd" in
       [ -z "$only" ] || [ "$by" = "$only" ] || continue
       if [ "$by" = person ]; then person=$((person + 1)); printf '%s\tperson\tthe owner looks: %s\n' "$id" "$text"; continue; fi
       in="$files"; [ "$by" != verify ] || in="$(printf '%s\n' "$files" | grep -E "$flow_file" || true)"
-      hits="$(printf '%s\n' "$in" | grep . | xargs -r -d '\n' grep -HiE -- "(^|[^a-z0-9])$slugpat[-_ .:/#]*e${id#E}([^0-9]|\$)" 2>/dev/null | grep -Ev "$comment_line" | cut -d: -f1 | sort -u | paste -sd' ' -)"
+      # No "-" before the slug: not-save-draft is another spec. A match must survive cutting off a comment.
+      named="$slugpat[-_ .:/#]*e${id#E}([^0-9]|\$)"
+      hits="$(printf '%s\n' "$in" | grep . | xargs -r -d '\n' grep -HiE -- "(^|[^a-z0-9-])$named" 2>/dev/null \
+        | grep -Ev "$comment_line" | grep -Ev "$skip_line" | sed -E 's~([[:space:];{})])(//|/\*).*~\1~; s~[[:space:]]#[[:space:]].*~~' \
+        | grep -iE "^[^:]*(:|:.*[^a-z0-9-])$named" | cut -d: -f1 | sort -u | paste -sd' ' -)"
       if [ -n "$hits" ]; then covered=$((covered + 1)); printf '%s\t%s\t%s\n' "$id" "$by" "$hits"
       else missing=$((missing + 1)); printf '%s\t%s\tMISSING: %s\n' "$id" "$by" "$text"; fi
     done < <(rows "$f" "Examples of done" E)
     echo "trace: $s${slice:+ $slice}${only:+ ($only only)}: $covered covered, $missing missing, $person for a person"
     [ "$missing" -eq 0 ] || { echo "       Name each missing example in what checks it, for example \"$s E1: ...\": a test for 'test', a flow under verify/ for 'verify'."; exit 1; } ;;
-  *) sed -n '2,22p' scripts/spec.sh | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,24p' scripts/spec.sh | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
