@@ -71,5 +71,33 @@ describe('TaskTimeline sections', () => {
       fireEvent.click(title);
       expect(onOpen).toHaveBeenCalledWith('c');
     });
+
+    // An item with only a due date shows as a diamond; its title must not be centred with it behind the names.
+    it('puts a one-day title on the side of its diamond with more room and cuts it there', () => {
+      Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => 480 });
+      const early = { ...task('e'), title: 'Kickoff notes', startDate: undefined, dueDate: '2026-11-02' } as TaskItem;
+      const late = { ...task('f'), title: 'Pricing page FAQ', startDate: undefined, dueDate: '2026-12-30' } as TaskItem;
+      const tasks = [early, late];
+      render(
+        <TaskTimeline
+          groups={[]}
+          unlinked={[]}
+          window={computeTimelineWindow(tasks.map((t) => ({ startDate: t.dueDate, endDate: t.dueDate })))}
+          sections={[{ key: 'p1', label: 'Q4 Launch', tasks }]}
+          selectedId={null}
+          onOpen={() => {}}
+          fit
+        />
+      );
+      const labelOf = (title: string) => Array.from(document.querySelectorAll<HTMLElement>('[role="cell"] span')).filter((el) => el.textContent === title && el.children.length === 0)[0];
+      const first = labelOf('Kickoff notes');
+      const last = labelOf('Pricing page FAQ');
+      expect(first.className).toContain('left-full');
+      expect(last.className).toContain('right-full');
+      for (const label of [first, last]) {
+        expect(label.className).toContain('truncate');
+        expect(Number.parseFloat(label.style.maxWidth)).toBeLessThanOrEqual(480);
+      }
+    });
   });
 });
