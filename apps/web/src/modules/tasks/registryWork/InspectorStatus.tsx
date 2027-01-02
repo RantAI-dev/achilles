@@ -56,7 +56,8 @@ export const InspectorStatus: React.FC<InspectorStatusProps> = ({ item, customTy
 
   return (
     <div ref={rootRef}>
-      <div className="flex min-w-0 items-center gap-2">
+      {/* When both do not fit, the next step takes its own line rather than cutting either name. */}
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
         <PropertyPicker
           label="Status"
           value={item.status}
@@ -65,7 +66,7 @@ export const InspectorStatus: React.FC<InspectorStatusProps> = ({ item, customTy
           options={statusOptions(item, customTypes)}
           className={cn(
             STATUS_TONE_CLASS[item.status],
-            'h-8 rounded-md bg-[var(--ce-bg)] px-2.5 font-medium text-[var(--ce-text)] hover:bg-[var(--ce-bg)] hover:brightness-[0.97] data-[popup-open]:bg-[var(--ce-bg)] disabled:opacity-100 [&_svg]:text-[var(--ce-text)]',
+            'h-8 max-w-full shrink-0 rounded-md bg-[var(--ce-bg)] px-2.5 max-md:h-11 font-medium text-[var(--ce-text)] hover:bg-[var(--ce-bg)] hover:brightness-[0.97] data-[popup-open]:bg-[var(--ce-bg)] disabled:opacity-100 [&_svg]:text-[var(--ce-text)]',
           )}
         />
         {canMove && (
@@ -77,7 +78,7 @@ export const InspectorStatus: React.FC<InspectorStatusProps> = ({ item, customTy
               movedRef.current = onStatusChange(nextStatus);
             }}
             aria-label={reopen ? 'Reopen' : `Move to ${nextLabel}`}
-            className="ml-auto inline-flex h-8 min-w-0 shrink cursor-pointer items-center gap-1.5 rounded-md border border-border px-2.5 text-[13px] text-fg-2 transition-colors duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] hover:bg-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 active:scale-[0.98] disabled:cursor-default disabled:opacity-50 max-md:h-10"
+            className="ml-auto inline-flex h-8 max-w-full shrink-0 cursor-pointer items-center gap-1.5 rounded-md border border-border px-2.5 text-[13px] text-fg-2 transition-colors duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] hover:bg-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 active:scale-[0.98] disabled:cursor-default disabled:opacity-50 max-md:h-11"
           >
             {reopen ? <RotateCcw className="h-3.5 w-3.5 shrink-0" /> : <ArrowRight className="h-3.5 w-3.5 shrink-0" />}
             <span className="truncate">{nextLabel}</span>
