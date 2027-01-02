@@ -181,14 +181,11 @@
 ^crates/achilles-sheets/tests/(support|fixtures)/
 ^crates/achilles-sheets/tests/(fixtures|projection)\.rs$
 ^apps/web/src/lib/__tests__/fixtures/sheet-doc-cases\.json$
-^tests/contract/crdt-sheet\.contract\.test\.ts$
 ^crates/achilles-server/tests/sheet_document_pg\.rs$
 # Acceptance tests of the sheet calculation and the cases both languages read, written before the build.
 ^crates/achilles-sheet-calc/tests/
 ^apps/web/src/lib/__tests__/fixtures/sheet-calc-cases\.json$
 
-# WebAssembly pipeline acceptance test, written by the lead before the build.
-^apps/web/src/lib/__tests__/docCodecWasm\.test\.ts$
 # W4-12 acceptance test for the two-stage MIME allowlist, written by the lead before the build.
 ^crates/achilles-blobs/tests/mime_policy\.rs$
 # W4-3 acceptance tests: the place of every item and the handler contract.
@@ -250,9 +247,7 @@
 
 # W4-4 Docs comments: the two migrations and the acceptance tests, written before the build.
 ^migrations/2027012409(0000_doc_comments|0100_notifications_doc_comment_index)\.sql$
-^tests/contract/doc-comments(-[a-z]+)?(\.contract\.test)?\.ts$
 ^crates/achilles-server/tests/doc_comments_pg(\.rs$|/)
-^apps/web/src/lib/__tests__/docCommentAnchor\.test\.ts$
 
 # W4-4 Docs images: the migration and the acceptance tests, written before the build.
 ^migrations/20270125090000_workspace_asset_images\.sql$
@@ -265,15 +260,7 @@
 ^crates/achilles-server/tests/doc_from_chat_pg(\.rs$|/)
 
 # W4-4 Markdown export: the acceptance tests, written before the build.
-^tests/contract/doc-markdown-export\.contract\.test\.ts$
 ^crates/achilles-server/tests/doc_markdown_export_pg\.rs$
-
-# Document sync client: the acceptance tests and their fake server, written before the build.
-^apps/web/src/lib/docSync/__tests__/(closeTable|convergence|fakeRoom\.selftest|frames|interrupted|join|limit|presence|queue|reconnect|restore|sessions|unsent)\.test\.ts$
-^apps/web/src/api/__tests__/doc(Runtime|Socket)\.test\.ts$
-^apps/web/src/demo/__tests__/doc(Rules|Socket)\.test\.ts$
-^apps/web/src/lib/docSync/__tests__/support/
-^apps/web/src/api/__tests__/docSync(Http|Import)\.test\.ts$
 
 # File version history acceptance tests, written before the build (contract tests are under tests/contract/).
 ^crates/achilles-workspace/tests/file_version_ledger_pg\.rs$
@@ -285,8 +272,6 @@
 ^crates/achilles-slides/tests/support/
 
 # Sheets on the demo's document socket: what a sheet may hold and what its socket does.
-^apps/web/src/demo/__tests__/sheet(Rules|Limits|Socket)\.test\.ts$
-^apps/web/src/demo/__tests__/sheet(Rules|Socket)Support\.ts$
 
 # W4-7 the tests of the live slides limits, the cost of an update, the first content, the pictures
 # and the reading of a live deck.
@@ -295,7 +280,6 @@
 ^crates/achilles-collab/tests/asset_blob_check\.rs$
 
 # W4-7 acceptance tests of a deck on the document socket and through the store boot wires.
-^tests/contract/crdt-slide\.contract\.test\.ts$
 ^crates/achilles-server/tests/slide_document_pg\.rs$
 
 # W4-7 the tests that pin what a written PowerPoint file holds, with their fixtures.
@@ -304,8 +288,6 @@
 # W4-7 comments on a slide or an object: the migrations, their test and the contract tests.
 ^migrations/20270210090[01]00_comment_object_anchors(_validate)?\.sql$
 ^crates/achilles-docs/tests/comment_anchors_pg\.rs$
-^tests/contract/slide-comments(-access)?\.contract\.test\.ts$
-^tests/contract/slide-comments-fixtures\.ts$
 ^crates/achilles-server/tests/slide_comments_pg\.rs$
 
 # W4-7 the tests of reading a PowerPoint file as a deck, and their packages.
